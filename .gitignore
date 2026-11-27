@@ -10,6 +10,7 @@ htmlcov/
 *.egg-info/
 dist/
 build/
+code_report.html
 
 # node
 node_modules/

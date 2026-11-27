@@ -11,7 +11,63 @@
 
 这些功能都是券商没有对散户提供的，市面上也没有发现同类型的软件。个人投资者很难去把自己的交易数据量化和指标化，以及运用AI分析的能力，去复盘提升自己。
 
+# 技术栈
+
+**整体形态**：前后端分离的 Monorepo——后端 `uv` workspace（6 个分层包 + api/worker 两个服务），前端 `pnpm` workspace（Web 应用 + 独立 API client 包），接口以 OpenAPI 契约为唯一事实源。
+
+## 后端
+
+| 层 | 选型 |
+|---|---|
+| 语言与运行时 | Python 3.12，`uv` 管理依赖与工作区 |
+| Web 框架 | FastAPI + Uvicorn，Pydantic 严格模型（禁止额外字段），orjson 序列化 |
+| 数据库 | PostgreSQL：行级安全（RLS）做租户隔离，三角色（迁移 / 运行 / 只读备份）分离 |
+| ORM 与迁移 | SQLAlchemy 2.0（asyncio）+ asyncpg，Alembic 管理迁移 |
+| 异步任务 | 基于 PG 的自有队列（`SKIP LOCKED` + 租约 + 单飞），SSE 推送进度，长任务一律 202 + `Location` |
+| 认证与安全 | JWT + PAT，argon2 密码哈希，幂等键防重复提交 |
+| AI 助手 | LangChain + LangGraph 编排只读工具调用；模型供应商可运行时切换（智谱 GLM / 小米 MiMo），SSE 流式输出 |
+| 行情与板块数据 | akshare 开源框架同步行情与板块目录，同花顺页面抓取补成分股，中证指数（csindex）供基准权重；公共缓存与业务数据分库分权 |
+| 可观测 | structlog 结构化日志、Prometheus 指标 |
+
+## 前端
+
+| 层 | 选型 |
+|---|---|
+| 框架 | React 18 + TypeScript + Vite，React Router |
+| 数据层 | TanStack Query；自研 API client（Bearer 注入、RFC 7807 错误解析、401 自动刷新重放、SSE 流） |
+| 类型同步 | openapi-typescript 从后端契约快照自动生成 TS 类型，禁止手改 |
+| UI 体系 | 自研设计 tokens（亮/暗主题、密度、A 股红涨绿跌）+ Tailwind CSS（`tw-` 前缀）+ Radix UI 二次封装组件层 |
+| 图表 | 自研 SVG 图表（几何投影收敛在唯一模块）+ Nivo |
+| AI 交互 | assistant-ui 悬浮窗 + Markdown 渲染，支持流式与回放 |
+
+## 工程质量与口径保障
+
+- **金额零浮点**：金额/数量/价格/比率全程标度整数（数据库 `BigInteger *_units` 列），仅在 API 边界转定点字符串；前端只做展示，ESLint 规则禁止 `Number()`/`parseFloat` 参与业务数值。
+- **分层铁律**：import-linter 强制 L1–L5 依赖方向（contracts → core → platform → ledger → api/worker），下层禁止反向依赖。
+- **契约门禁**：OpenAPI 快照 + 端点目录 + 错误码表三处一致性校验，接口变更先改契约再写代码。
+- **测试与静态检查**：pytest（含 golden 金标、多租户越权矩阵、Hypothesis 性质测试）、mypy strict、ruff、mutmut 变异测试；前端 vitest + tsc + 首屏体积预算。
+- **可复现**：领域层时间一律注入 Clock，口径有版本号，版本变化自动触发历史重算。
+
+# 项目规模
+
+统计时间 2026-11-27（仓库实测 + `code_report.html` 静态扫描；仅计首方代码，排除依赖缓存与构建产物）。
+
+| 指标 | 数值 |
+|---|---|
+| 后端源码（packages + services） | 267 个 Python 文件，72,477 行（其中代码 62,119 行） |
+| 后端测试 | 176 个文件，52,709 行，1,860 个测试用例 |
+| 数据库迁移 | 24 个（`0001_phase1_schema` → `0024_user_llm_prefs`） |
+| 前端源码（TS/TSX/CSS） | 188 个文件，50,720 行（其中代码 42,385 行，含自动生成的 API 类型） |
+| 前端测试 | 157 个文件，1,455 个测试用例 |
+| HTTP 接口 | 76 个路径、89 个操作（以 `contracts/openapi.json` 为准） |
+| 前端路由 / 页面 | 24 条路由、19 个业务页面（另有 2 个占位入口） |
+| 首方代码总量 | 约 180,990 行，其中代码约 151,162 行 |
+| 提交数 | 397（首次提交 2026-10-19） |
+
+> 代码报告全仓口径（含 Python/前端依赖缓存）为 5,158 个文件、1,116,128 行；上表已剔除依赖，只统计本项目代码。
+
 # TRAE 编程工具的作用
+
 Trae 这个工具完成了80%的设计和开发任务。
 
 Trae 完成了最原始的需求的调研、设计、修订，我主要决策核心需求点，以及核心技术栈，如：前后端分离，前端React和后端FashAPI，使用akshare开源框架同步市场行情。决策好后Trae完成akshare的对接，代码编写和单元测试。
