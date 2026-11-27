@@ -126,7 +126,7 @@
 
 | ID | 事项 | 验收标准 | 状态 | 证据 / 待办 |
 |---|---|---|---|---|
-| P0-2.1 | 入口与 TLS（宿主 Caddy） | 80→443 301；证书自动签发/续期；`reverse_proxy` 到 `127.0.0.1:8002` | [~] | 站点示例 `infra/caddy/Caddyfile.example`（`flush_interval -1` 保 SSE、`X-Real-IP` 逐跳传递）；对接步骤见 §3.6，云主机 Caddy 对接待配置验证 |
+| P0-2.1 | 入口与 TLS（宿主 Caddy） | 80→443 301；证书自动签发/续期；`reverse_proxy` 到 `127.0.0.1:8002` | [x] | 站点示例 `infra/caddy/Caddyfile.example`（`flush_interval -1` 保 SSE、`X-Real-IP` 逐跳传递）；对接步骤见 §3.6。**2026-11-27 云主机实测通过**：`xingst.site` 与 `www.xingst.site` 均 Let's Encrypt 自动签发（tls-alpn-01，2027-02-25 到期，Caddy 自动续期）；`curl` 200 + 证书链校验通过、80→443 308、HSTS/CSP 生效（此前失败系备案拦截致 ACME 校验超限/重置，拦截解除后热加载即签发成功） |
 | P0-2.2 | 路由与优先级（web 内 nginx） | `/api/*` 与探针到 api，其余到 web 静态；`/metrics`、`/docs` 公网不可达 | [~] | `infra/nginx/default.conf`：`location /api/` + 探针正则反代 api:8000；`/metrics`、`/docs`、`/redoc` 显式 404 |
 | P0-2.3 | 中间件栈（nginx） | 安全头（HSTS/CSP 等）、gzip（**不含 `text/event-stream`**）、网关粗限流 | [~] | `security-headers.conf`（原 Traefik security-headers 口径）、`limit_req` 120r/s burst 240、`gzip_types` 不含 event-stream；待冒烟 |
 | P0-2.4 | **真实 IP 对接** | 网关后登录失败计数/验证码限流按真实客户端 IP 生效（XFF 最右可信值） | [~] | Caddy `X-Real-IP`→nginx `realip` 还原→应用优先 X-Real-IP；XFF 最右可信值实现 + 6 单测含伪造最左负向；端到端随 P0-1.6 |
@@ -228,7 +228,7 @@
 1. **改 Caddyfile**：为本域名加/改站点段（已有的旧站点段——如 `root`/`file_server` 静态服务——**整段替换**，其它域名的段不动）：
 
    ```caddyfile
-   xingst.site {
+   xingst.site, www.xingst.site {
        reverse_proxy 127.0.0.1:8002 {
            flush_interval -1                    # SSE 逐帧透传（chat/任务进度）
            header_up X-Real-IP {remote_host}    # 真实客户端 IP（登录限流按它计）
@@ -237,14 +237,17 @@
    }
    ```
 
+   站点段同时挂裸域与 `www`（两个主机名各自自动签发证书）；只挂裸域时 `www` 会因无证书 TLS 握手失败（`tlsv1 alert internal error`）。
    **禁止加 `encode`**（gzip）：静态压缩 web 内 nginx 已负责，且 SSE 被压缩会整段缓冲。
 2. **校验并热加载**（不断已有连接）：`sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`。
    顺序建议先 `make deploy-prod` 再 reload；反了也只是暂时 502，栈起来即恢复。TLS 证书由 Caddy 自动签发/续期，无需配置证书路径。
-3. **验证**：`curl -I https://xingst.site/` 200 且带 HSTS/CSP；`BASE_URL=https://xingst.site ./scripts/deploy-smoke.sh` 全绿；`curl -N` 看 SSE 逐帧（P0-2.5）。
+3. **验证**：`curl -I https://xingst.site/` 与 `https://www.xingst.site/` 均 200 且带 HSTS/CSP、证书链校验通过；`BASE_URL=https://xingst.site ./scripts/deploy-smoke.sh` 全绿；`curl -N` 看 SSE 逐帧（P0-2.5）。
 4. **边界**：80/443 必须由 Caddy 独占（Traefik 已从编排移除，不会冲突）；若 Caddy 以**容器**方式运行，上游改 `host.docker.internal:8002`（或宿主机 IP），其余不变。
 5. **备案期间临时访问**：备案拦截只按域名（Host/SNI）触发，**按 IPv4 直连不拦**——可加临时段
    `http://<服务器IP> { reverse_proxy 127.0.0.1:8002 { ...同上 } }` 供公网访问应用；
-   备案通过、域名 HTTPS 可用后删除该临时段（2026-11-23 已在云主机这样配置，冒烟全绿）。
+   备案通过、域名 HTTPS 可用后删除该临时段（2026-11-23 已在云主机这样配置，冒烟全绿；**2026-11-27 域名 HTTPS 可用后已删除该临时段**，IP 直连回到 `:80` 兜底默认页）。
+   备案拦截还会干扰 ACME 校验（校验节点拿到拦截页/连接重置 → `reader size limit exceeded` / `Connection reset`），
+   失败后 certmagic 自动回落 LE staging 重试（日志见 `acme-staging-v02`），属重试机制而非配置错误；拦截解除后 `caddy validate && systemctl reload caddy` 即可签发生产证书。
 
 ### 3.7 邮件（阿里云 DM）凭据与非阿里云主机（2026-11-23 实战坑）
 
@@ -450,6 +453,7 @@ sudo -u postgres pg_restore -d stock_analyze --clean --if-exists /tmp/backup-<�
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
+| 2026-11-27 | **云主机 Caddy 自动 SSL 落地**：`xingst.site` 与 `www.xingst.site` 均 Let's Encrypt 生产证书自动签发（tls-alpn-01，2027-02-25 到期，Caddy 自动续期）；站点段补挂 `www`（原只挂裸域致 `www` TLS 握手失败）；备案临时段 `http://<IP>` 已删（IP 直连回 `:80` 兜底默认页）；P0-2.1 转 `[x]` | 两域名 `curl` 200 + 证书链校验通过、80→443 308、HSTS/CSP 生效、`/version` 正常；此前失败系备案拦截干扰 ACME 校验（详见 §3.6 步骤 5），拦截解除后热加载即签发 |
 | 2026-11-23 | **网关口径再改：Traefik → 宿主 Caddy + web 内 nginx**（云主机已有 Caddy）；`infra/traefik/` 删除；路由/限流/安全头/gzip 迁入 `infra/nginx/default.conf`+`security-headers.conf`；web 端口收敛 `127.0.0.1:8002`、api 不发布端口；新增 `infra/caddy/Caddyfile.example`；`.env.prod.example` 去 DOMAIN/ACME_EMAIL、LLM 口径同步（JSON 目录） | `docker compose config -q` 通过；`nginx -t` 通过（见本轮提交） |
 | 2026-11-22 | 制定准入清单；D-02 由 nginx 改为 Traefik | 本文件 |
 | 2026-11-22 | 落地 Dockerfile.api / Dockerfile.web / prod compose / Traefik 动态中间件 / 生产 env 模板 / init-prod | `infra/docker/`、`infra/compose/`、`infra/traefik/` |
