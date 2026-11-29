@@ -35,7 +35,7 @@
   background: var(--accent); color: var(--accent-contrast);
   display: grid; place-items: center; font-size: 16px; font-weight: 600;
 }
-.guide-brand-text strong { font-size: 16px; letter-spacing: .5px; display: block; }
+.guide-brand-text strong { font-size: 16px; letter-spacing: .5px; display: block; text-wrap: nowrap;}
 .guide-brand-text small { display: block; font-size: var(--fs-xs); color: var(--muted); font-family: var(--font-ui); }
 .guide-nav { display: flex; gap: var(--s5); margin-left: var(--s4); }
 .guide-nav a { color: var(--muted); font-size: var(--fs-sm); padding: var(--s1) 0; border-bottom: 2px solid transparent; }
@@ -60,6 +60,7 @@
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line);
   background: var(--surface-raised); color: var(--text-2); cursor: pointer;
   display: grid; place-items: center; font-size: 16px;
+  flex-shrink: 0;
 }
 .guide-theme-toggle:hover { color: var(--text); }
 
@@ -123,7 +124,7 @@
 @media (max-width: 1024px) { .guide-compare { grid-template-columns: 1fr; } }
 .guide-compare-col { display: flex; flex-direction: column; gap: var(--s2); }
 .guide-compare-figure { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); box-shadow: var(--shadow-1); }
-.guide-compare-figure img { width: 100%; height: 340px; object-fit: contain; background: var(--surface); }
+.guide-compare-figure img { width: 100%; height: 340px; object-fit: cover; background: var(--surface); }
 .guide-compare-caption { font-size: var(--fs-xs); color: var(--muted); text-align: center; }
 .guide-compare-caption strong { color: var(--text); display: block; margin-bottom: 2px; font-size: var(--fs-sm); }
 .guide-process { display: flex; flex-direction: column; justify-content: center; gap: var(--s2); min-width: 120px; }
@@ -131,7 +132,7 @@
 .guide-process-step { display: contents; }
 .guide-step-pill { background: var(--accent-soft); color: var(--accent); border-radius: var(--r-pill); padding: var(--s2) var(--s3); font-size: var(--fs-xs); font-weight: 500; text-align: center; }
 .guide-step-arrow { text-align: center; color: var(--line-strong); font-size: 14px; }
-@media (max-width: 1024px) { .guide-step-arrow { transform: rotate(90deg); } }
+@media (max-width: 1024px) { .guide-step-arrow { transform: rotate(-90deg); } }
 
 .guide-process-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s3); margin-top: var(--s6); }
 @media (max-width: 1024px) { .guide-process-grid { grid-template-columns: repeat(2, 1fr); } }

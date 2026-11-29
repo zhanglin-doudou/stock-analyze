@@ -554,7 +554,7 @@ export function Dashboard(): ReactElement {
                       <td>
                         <span className="dash-weight-cell">
                           <span className="num">{displayValue(row.weight_display ?? row.weight_pct)}</span>
-                          <span className="dash-weight-track" aria-hidden="true">
+                          <span data-hideInMobile className="dash-weight-track" aria-hidden="true">
                             <i style={{ "--w": row.weight_pct ?? "0" } as CSSProperties} />
                           </span>
                         </span>

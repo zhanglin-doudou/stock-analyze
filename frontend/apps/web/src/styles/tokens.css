@@ -308,3 +308,9 @@
     --dur: 0ms;
   }
 }
+
+@media (max-width: 440px) {
+  [data-hideInMobile] {
+    display: none !important;
+  }
+}

@@ -250,3 +250,16 @@
     height: 260px;
   }
 }
+
+@media (max-width: 440px) {
+  .tfc-range {
+    border: none;
+    background-color: transparent;
+  }
+  .tfc-range-btn[aria-pressed="true"] {
+    border: 1px solid var(--line);
+  }
+  .dash-table .badge{
+    white-space: wrap;
+  }
+}
