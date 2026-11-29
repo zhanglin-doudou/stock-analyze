@@ -882,12 +882,118 @@ def attach_contracts(specs: Sequence[ToolSpec]) -> tuple[ToolSpec, ...]:
     return tuple(out)
 
 
+# ── 能力发现（§6，API-120）────────────────────────────────────────
+
+#: 零对话空态与能力面板「建议提问」的**唯一来源**（后端配置，前端同源消费）。
+#: 顺序即展示顺序；内容取自 IntentSpec.examples 的精选子集，保证点击后能命中对应意图。
+SUGGESTION_CASES: tuple[str, ...] = (
+    "本月赚了多少",
+    "现在有多少资产",
+    "为什么亏",
+    "胜率多少",
+    "最大回撤",
+    "最赚的回合",
+    "本月有哪些操作",
+    "持仓集中在哪些行业",
+    "数据可信吗",
+)
+
+#: 系统不给买卖建议时的透明边界文案（能力面板 + 降级引导共用）。
+ADVICE_NOTE = "我不能给买卖建议，但能帮你看到数据、风险和历史表现。"
+
+
+def render_capability_catalog(
+    specs: Sequence[ToolSpec] = (),
+    *,
+    external_tools_enabled: bool = False,
+) -> dict[str, Any]:
+    """构建能力发现响应体（API-120）：domains + intents + tools + limits + suggestions。
+
+    纯数据拼装（零 I/O）：domains/intents/examples 来自 ``INTENT_CATALOG``，
+    tools 来自传入的 ``ToolSpec``（已挂 contract）+ ``TOOL_CONTRACTS``；
+    前端能力面板与零对话 chips 消费同一份响应，避免两套文案漂移。
+    """
+    title_by_id = {spec.id: spec.title for spec in specs}
+    available_by_id = {spec.id: not spec.deprecated for spec in specs}
+
+    domains: list[dict[str, Any]] = []
+    for domain in DOMAIN_CATALOG:
+        intents = [
+            {
+                "code": spec.code,
+                "label": spec.label,
+                "definition": spec.definition,
+                # advice 是明确的边界：系统只做数据/风险解释，不给买卖建议。
+                "available": spec.code != "advice",
+                "examples": list(spec.examples),
+            }
+            for spec in INTENT_CATALOG
+            if spec.domain == domain.code and spec.code != "unknown"
+        ]
+        domains.append(
+            {
+                "code": domain.code,
+                "label": domain.label,
+                "description": domain.description,
+                "intents": intents,
+            }
+        )
+
+    tools: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for spec in specs:
+        if spec.id in seen:
+            continue
+        contract = spec.contract or TOOL_CONTRACTS.get(spec.id)
+        if contract is None:
+            continue
+        seen.add(spec.id)
+        tools.append(
+            {
+                "tool_id": spec.id,
+                "title": spec.title,
+                "answers": contract.answers,
+                "user_examples": list(contract.user_examples),
+                "source": str(spec.source.value),
+                "trust": str(spec.trust.value),
+                "available": available_by_id.get(spec.id, True),
+            }
+        )
+    # 未传入 specs（如契约自检）时，仍可从 TOOL_CONTRACTS 输出基础工具目录。
+    if not tools:
+        for tool_id, contract in TOOL_CONTRACTS.items():
+            tools.append(
+                {
+                    "tool_id": tool_id,
+                    "title": title_by_id.get(tool_id, tool_id),
+                    "answers": contract.answers,
+                    "user_examples": list(contract.user_examples),
+                    "source": "builtin",
+                    "trust": "local",
+                    "available": True,
+                }
+            )
+
+    return {
+        "domains": domains,
+        "tools": tools,
+        "limits": {
+            "can_advice": False,
+            "advice_note": ADVICE_NOTE,
+            "external_tools_enabled": external_tools_enabled,
+        },
+        "suggestions": list(SUGGESTION_CASES),
+    }
+
+
 __all__ = [
+    "ADVICE_NOTE",
     "CAPABILITY_CATALOG",
     "CONSTRAINTS_SCHEMA",
     "CONSTRAINT_KEYS",
     "DOMAIN_CATALOG",
     "INTENT_CATALOG",
+    "SUGGESTION_CASES",
     "TOOL_CONTRACTS",
     "CapabilitySpec",
     "ConstraintSpec",
@@ -904,6 +1010,7 @@ __all__ = [
     "get_tool_contract",
     "intent_capabilities",
     "normalize_constraints",
+    "render_capability_catalog",
     "render_constraints_for_prompt",
     "render_intent_catalog_for_prompt",
     "render_metric_catalog",

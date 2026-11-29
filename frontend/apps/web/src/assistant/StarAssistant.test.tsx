@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   ensureSession: vi.fn(),
   getConversation: vi.fn(),
+  capabilities: vi.fn(),
 }));
 
 vi.mock("../client", () => ({
@@ -13,6 +14,7 @@ vi.mock("../client", () => ({
     chat: {
       ensureSession: mocks.ensureSession,
       getConversation: mocks.getConversation,
+      capabilities: mocks.capabilities,
     },
   },
 }));
@@ -51,7 +53,43 @@ describe("StarAssistant", () => {
     window.localStorage.clear();
     mocks.ensureSession.mockClear();
     mocks.getConversation.mockClear();
+    mocks.capabilities.mockClear();
     mocks.ensureSession.mockResolvedValue({ conversation_id: "cnv_test" });
+    mocks.capabilities.mockResolvedValue({
+      domains: [
+        {
+          code: "portfolio",
+          label: "资产与收益",
+          description: "看总资产、收益、持仓和板块分布",
+          intents: [
+            {
+              code: "portfolio",
+              label: "资产概览",
+              definition: "资产/收益/仓位概览",
+              examples: ["本月赚了多少"],
+              available: true,
+            },
+          ],
+        },
+      ],
+      tools: [
+        {
+          tool_id: "builtin.portfolio_snapshot",
+          title: "资产概览",
+          answers: "当前总资产/现金/仓位/累计盈亏",
+          user_examples: ["本月赚了多少", "现在有多少资产"],
+          source: "builtin",
+          trust: "local",
+          available: true,
+        },
+      ],
+      limits: {
+        can_advice: false,
+        advice_note: "我不能给买卖建议，但能帮你看到数据、风险和历史表现。",
+        external_tools_enabled: false,
+      },
+      suggestions: ["本月赚了多少", "现在有多少资产"],
+    });
     mocks.getConversation.mockResolvedValue({
       conversation_id: "cnv_test",
       messages: [
@@ -89,7 +127,7 @@ describe("StarAssistant", () => {
     expect(screen.queryByText("数据来源")).toBeNull();
   });
 
-  it("无历史时展示固定问题入口", async () => {
+  it("无历史时展示后端配置的建议提问", async () => {
     mocks.getConversation.mockResolvedValue({ conversation_id: "cnv_test", messages: [] });
     const user = userEvent.setup();
     render(
@@ -98,8 +136,30 @@ describe("StarAssistant", () => {
       </MemoryRouter>,
     );
     await user.click(screen.getByRole("button", { name: "打开星星助手" }));
-    expect(await screen.findByText("本月赚了多少？")).toBeTruthy();
+    expect(await screen.findByText("本月赚了多少")).toBeTruthy();
+    expect(screen.getByText("现在有多少资产")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "星星助手" })).toBeTruthy();
+  });
+
+  it("能力介绍弹窗展示工具表格，点击示例问法覆盖输入框", async () => {
+    mocks.getConversation.mockResolvedValue({ conversation_id: "cnv_test", messages: [] });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <StarAssistant />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+    await user.click(await screen.findByRole("button", { name: "能力介绍" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "能力介绍" });
+    expect(within(dialog).getByText("当前总资产/现金/仓位/累计盈亏")).toBeTruthy();
+    expect(within(dialog).getByText("我不能给买卖建议，但能帮你看到数据、风险和历史表现。")).toBeTruthy();
+
+    await user.click(within(dialog).getAllByRole("button", { name: "现在有多少资产" })[0]);
+    const input = screen.getByLabelText("向星星助手提问") as HTMLTextAreaElement;
+    expect(input.value).toBe("现在有多少资产");
+    expect(screen.queryByRole("dialog", { name: "能力介绍" })).toBeNull();
   });
 
   it("默认只加载 8 条，顶部可加载更早消息并显示 Spinner 状态", async () => {

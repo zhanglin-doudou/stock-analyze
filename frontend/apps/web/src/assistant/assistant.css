@@ -338,3 +338,57 @@
 .sa-timeline-item[data-status="run"] .sa-timeline-mark { color: var(--accent); }
 .sa-timeline-label { flex: 1; min-width: 0; }
 .sa-timeline-meta { color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* ── 能力介绍（API-120，星星助手标题旁入口） ───────────────── */
+.sa-assistant-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sa-cap-trigger {
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--text);
+  padding: 3px 9px;
+  font: 500 11.5px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+.sa-cap-trigger:hover { border-color: var(--accent); background: var(--surface); }
+.sa-cap-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.sa-cap-dialog { max-height: min(720px, calc(100dvh - 2rem)); }
+.sa-cap-section { display: flex; flex-direction: column; gap: 8px; }
+.sa-cap-heading { margin: 0; color: var(--text); font: 600 13px/1.3 var(--font-ui); }
+.sa-cap-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.sa-cap-example {
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 4px 8px;
+  font: 500 11.5px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+.sa-cap-example:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.sa-cap-example:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.sa-cap-tool-title { font-weight: 600; white-space: nowrap; }
+.sa-cap-tool-answers { color: var(--text-2); }
+.sa-cap-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 500 10.5px/1.4 var(--font-ui);
+}
+.sa-cap-limits {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sa-cap-error { margin: 0; color: var(--danger); font-size: 12.5px; }

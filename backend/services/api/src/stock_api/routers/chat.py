@@ -15,6 +15,7 @@ from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from stock_contracts.chat.catalog import render_capability_catalog
 from stock_contracts.chat.enums import ToolName
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.graph import build_graph
@@ -26,11 +27,12 @@ from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
 from stock_review.application.chat.facade import ChatQueryFacade
 from stock_review.application.chat.metric_catalog import build_metric_catalog
-from stock_review.application.chat.provider import BuiltinToolProvider
+from stock_review.application.chat.provider import BUILTIN_SPECS, BuiltinToolProvider
 
 from stock_api.deps import get_state, get_tenant
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
+    ChatCapabilitiesOut,
     ChatCitationOut,
     ChatClaimOut,
     ChatContextUsageOut,
@@ -72,6 +74,21 @@ async def create_session(
         title=str(conversation["title"]),
         window_turns=int(conversation["window_turns"]),
     )
+
+
+@router.get(
+    "/chat/capabilities",
+    response_model=ChatCapabilitiesOut,
+    operation_id="getChatCapabilities",
+)
+async def get_capabilities(
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> ChatCapabilitiesOut:
+    """API-120：能力目录（domains/intents/tools/limits/suggestions，只读、部署级静态）。"""
+    ctx.forbid_admin_trades()
+    ctx.require_user()
+    payload = render_capability_catalog(BUILTIN_SPECS, external_tools_enabled=False)
+    return ChatCapabilitiesOut.model_validate(payload)
 
 
 @router.post(

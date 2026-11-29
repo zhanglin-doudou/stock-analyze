@@ -7,6 +7,7 @@ from stock_contracts.chat.catalog import (
     CONSTRAINTS_SCHEMA,
     DOMAIN_CATALOG,
     INTENT_CATALOG,
+    SUGGESTION_CASES,
     TOOL_CONTRACTS,
     MetricCatalogEntry,
     attach_contracts,
@@ -16,6 +17,7 @@ from stock_contracts.chat.catalog import (
     get_tool_contract,
     intent_capabilities,
     normalize_constraints,
+    render_capability_catalog,
     render_constraints_for_prompt,
     render_intent_catalog_for_prompt,
     render_metric_catalog,
@@ -147,3 +149,37 @@ def test_render_metric_catalog() -> None:
     assert "perf.win_rate" in text
     assert "盈利回合占比" in text  # meaning 渲染
     assert "## 可选指标 id" in text
+
+
+def test_render_capability_catalog_consistency() -> None:
+    """API-120：建议提问 → 意图示例、工具 → 数据契约，三份 catalog 同源一致。"""
+    payload = render_capability_catalog(())
+    assert payload["suggestions"] == list(SUGGESTION_CASES)
+    assert payload["limits"]["can_advice"] is False
+    assert payload["limits"]["advice_note"]
+
+    examples = {
+        example
+        for domain in payload["domains"]
+        for intent in domain["intents"]
+        for example in intent["examples"]
+    }
+    for suggestion in SUGGESTION_CASES:
+        assert suggestion in examples, suggestion
+
+    # unknown 是兜底，不对用户展示；advice 显示但标记不可用。
+    intent_codes = {intent["code"] for domain in payload["domains"] for intent in domain["intents"]}
+    assert "unknown" not in intent_codes
+    assert "advice" in intent_codes
+    advice = next(
+        intent
+        for domain in payload["domains"]
+        for intent in domain["intents"]
+        if intent["code"] == "advice"
+    )
+    assert advice["available"] is False
+
+    # 未传 specs 时仍可从 TOOL_CONTRACTS 输出 11 个内置工具，且都有示例问法。
+    assert len(payload["tools"]) == len(TOOL_CONTRACTS) == 11
+    for tool in payload["tools"]:
+        assert tool["answers"] and tool["user_examples"]
