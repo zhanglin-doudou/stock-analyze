@@ -366,6 +366,8 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/chat/turns/{turn_id}/trace"),
     ("get", "/chat/turns/{turn_id}/events"),
     ("post", "/chat/turns/{turn_id}/replay"),
+    # 2026-11-29（API-120）：能力目录（身份越权 → 403）
+    ("get", "/chat/capabilities"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -485,6 +487,8 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/chat/turns/{turn_id}/trace"),
     ("get", "/chat/turns/{turn_id}/events"),
     ("post", "/chat/turns/{turn_id}/replay"),
+    # 2026-11-29（API-120）
+    ("get", "/chat/capabilities"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
