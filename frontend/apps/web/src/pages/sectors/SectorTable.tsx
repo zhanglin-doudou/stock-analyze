@@ -32,55 +32,57 @@ export function SectorTable({ rows, taxonomy }: SectorTableProps): ReactElement 
   }
   const isConcept = taxonomy === "concept";
   return (
-    <table className="dt-static sector-table">
-      <thead>
-        <tr>
-          <th>板块</th>
-          <th>市值</th>
-          {isConcept ? <th>暴露</th> : <th>权重</th>}
-          {isConcept ? <th>多归属</th> : <th>基准权重</th>}
-          {isConcept ? null : <th>主动权重</th>}
-          <th>持仓数</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => {
-          return (
-            <tr
-              key={row.sector_code}
-              data-testid={`sector-row-${row.sector_code}`}
-              data-level={row.level}
-            >
-              <td>
-                <span className="dt-label">
-                  {row.sector_name}
-                  <span className="dt-label-code">{row.sector_code}</span>
-                </span>
-              </td>
-              <td>{displayValue(row.market_value_display ?? row.market_value)}</td>
-              {isConcept ? (
-                <td>{displayValue(row.exposure_pct ?? row.exposure)}</td>
-              ) : (
-                <td>{displayValue(row.weight_pct ?? row.weight)}</td>
-              )}
-              {isConcept ? (
+    <div className="dt-wrap dt-wrap-embedded">
+      <table className="dt-static sector-table">
+        <thead>
+          <tr>
+            <th>板块</th>
+            <th>市值</th>
+            {isConcept ? <th>暴露</th> : <th>权重</th>}
+            {isConcept ? <th>多归属</th> : <th>基准权重</th>}
+            {isConcept ? null : <th>主动权重</th>}
+            <th>持仓数</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            return (
+              <tr
+                key={row.sector_code}
+                data-testid={`sector-row-${row.sector_code}`}
+                data-level={row.level}
+              >
                 <td>
-                  {row.overlap ? <span className="badge badge-degraded">多归属</span> : <span className="muted">—</span>}
+                  <span className="dt-label">
+                    {row.sector_name}
+                    <span className="dt-label-code">{row.sector_code}</span>
+                  </span>
                 </td>
-              ) : (
-                <td>{displayValue(row.benchmark_weight_pct ?? row.benchmark_weight)}</td>
-              )}
-              {isConcept ? null : (
-                <td className={toneClass(row.active_weight_pct ?? row.active_weight)}>
-                  {directionText(row.direction)}
-                  {displayValue(row.active_weight_pct ?? row.active_weight)}
-                </td>
-              )}
-              <td>{row.holding_count}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+                <td>{displayValue(row.market_value_display ?? row.market_value)}</td>
+                {isConcept ? (
+                  <td>{displayValue(row.exposure_pct ?? row.exposure)}</td>
+                ) : (
+                  <td>{displayValue(row.weight_pct ?? row.weight)}</td>
+                )}
+                {isConcept ? (
+                  <td>
+                    {row.overlap ? <span className="badge badge-degraded">多归属</span> : <span className="muted">—</span>}
+                  </td>
+                ) : (
+                  <td>{displayValue(row.benchmark_weight_pct ?? row.benchmark_weight)}</td>
+                )}
+                {isConcept ? null : (
+                  <td className={toneClass(row.active_weight_pct ?? row.active_weight)}>
+                    {directionText(row.direction)}
+                    {displayValue(row.active_weight_pct ?? row.active_weight)}
+                  </td>
+                )}
+                <td>{row.holding_count}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

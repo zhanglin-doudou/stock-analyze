@@ -79,6 +79,14 @@
     gap: var(--s4);
     align-items: start;
 }
+.tfc-chart-block {
+  min-width: 0;
+}
+.tfc-bar-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
 .tfc-chart-block + .tfc-chart-block {
   margin-top: var(--s5);
 }
@@ -162,7 +170,7 @@
 /* ── 平板 ──────────────────────────────────── */
 @media (max-width: 1279px) {
   .tfc-chart-container {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

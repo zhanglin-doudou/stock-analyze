@@ -12,6 +12,14 @@
   background: var(--surface);
 }
 
+/* 面板内嵌表：只在容器内部横滚，不重复描边/铺底。 */
+.dt-wrap.dt-wrap-embedded {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+}
+
 .dt {
   width: 100%;
   min-width: 640px;

@@ -384,6 +384,10 @@
   align-items: start;
 }
 
+.dash-grid > * {
+  min-width: 0;
+}
+
 /* ── 胜负堆叠条 ────────────────────────────── */
 .dash-win-stack {
   display: flex;
@@ -676,7 +680,7 @@
   }
 
   .dash-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .dash-trend-svg {

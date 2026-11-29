@@ -669,56 +669,60 @@ export function Import() {
           </CardDescription>
         </CardHeader>
         <CardContent className="tw-flex tw-flex-col tw-gap-3">
-          <div className="tw-flex tw-items-center tw-gap-3">
-            <Label htmlFor="import-broker">券商模板</Label>
-            <Select
-              value={broker}
-              onValueChange={onBrokerChange}
-              disabled={lockedBroker !== null}
-            >
-              <SelectTrigger id="import-broker" aria-label="券商" className="tw-w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">自动识别</SelectItem>
-                <SelectItem value="huatai">华泰证券</SelectItem>
-                <SelectItem value="pingan">平安证券</SelectItem>
-                <SelectItem value="generic">通用</SelectItem>
-              </SelectContent>
-            </Select>
-            <Label htmlFor="import-template">列对应模板</Label>
-            <Select value={templateChoice} onValueChange={onTemplateChange}>
-              <SelectTrigger id="import-template" aria-label="列对应模板" className="tw-w-60">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">自动匹配（推荐）</SelectItem>
-                <SelectItem value="none">不复用模板</SelectItem>
-                {templateOptions.system.length > 0 ? (
-                  <SelectGroup>
-                    <SelectLabel>系统预设</SelectLabel>
-                    {templateOptions.system.map((item) => (
-                      <SelectItem key={item.template_id} value={item.template_id}>
-                        {brokerLabel(item.broker)}
-                        {item.preset_version ? ` · v${item.preset_version}` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-                {templateOptions.mine.length > 0 ? (
-                  <SelectGroup>
-                    <SelectLabel>我的模板</SelectLabel>
-                    {templateOptions.mine.map((item) => (
-                      <SelectItem key={item.template_id} value={item.template_id}>
-                        {brokerLabel(item.broker)}
-                        {` · ${item.signature}`}
-                        {item.has_user_overrides ? " · 已自定义" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ) : null}
-              </SelectContent>
-            </Select>
+          <div className="tw-flex tw-flex-col tw-items-stretch tw-gap-3 sm:tw-flex-row sm:tw-items-center">
+            <div className="tw-flex tw-min-w-0 tw-flex-col tw-gap-2 sm:tw-flex-row sm:tw-items-center">
+              <Label htmlFor="import-broker" className="tw-shrink-0">券商模板</Label>
+              <Select
+                value={broker}
+                onValueChange={onBrokerChange}
+                disabled={lockedBroker !== null}
+              >
+                <SelectTrigger id="import-broker" aria-label="券商" className="tw-w-full sm:tw-w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">自动识别</SelectItem>
+                  <SelectItem value="huatai">华泰证券</SelectItem>
+                  <SelectItem value="pingan">平安证券</SelectItem>
+                  <SelectItem value="generic">通用</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="tw-flex tw-min-w-0 tw-flex-col tw-gap-2 sm:tw-flex-row sm:tw-items-center">
+              <Label htmlFor="import-template" className="tw-shrink-0">列对应模板</Label>
+              <Select value={templateChoice} onValueChange={onTemplateChange}>
+                <SelectTrigger id="import-template" aria-label="列对应模板" className="tw-w-full sm:tw-w-60">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">自动匹配（推荐）</SelectItem>
+                  <SelectItem value="none">不复用模板</SelectItem>
+                  {templateOptions.system.length > 0 ? (
+                    <SelectGroup>
+                      <SelectLabel>系统预设</SelectLabel>
+                      {templateOptions.system.map((item) => (
+                        <SelectItem key={item.template_id} value={item.template_id}>
+                          {brokerLabel(item.broker)}
+                          {item.preset_version ? ` · v${item.preset_version}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ) : null}
+                  {templateOptions.mine.length > 0 ? (
+                    <SelectGroup>
+                      <SelectLabel>我的模板</SelectLabel>
+                      {templateOptions.mine.map((item) => (
+                        <SelectItem key={item.template_id} value={item.template_id}>
+                          {brokerLabel(item.broker)}
+                          {` · ${item.signature}`}
+                          {item.has_user_overrides ? " · 已自定义" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ) : null}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <Uploader disabled={busy} onFile={(file) => void onFile(file)} />
           {previewing ? (

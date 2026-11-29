@@ -286,7 +286,9 @@ input[type="checkbox"] {
 }
 .uploader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 10px;
 }
 .cursor {

@@ -228,6 +228,27 @@ const pinganPreset: ImportTemplateOut = {
 };
 
 describe("Import 券商模板切换", () => {
+  it("上传区字段独立分组，窄屏纵排且选择器占满可用宽度", () => {
+    renderPage();
+
+    const broker = screen.getByLabelText("券商");
+    const template = screen.getByLabelText("列对应模板");
+    const brokerGroup = broker.parentElement;
+    const templateGroup = template.parentElement;
+    expect(brokerGroup).not.toBe(templateGroup);
+    for (const group of [brokerGroup, templateGroup]) {
+      expect(group?.classList.contains("tw-flex-col")).toBe(true);
+      expect(group?.classList.contains("sm:tw-flex-row")).toBe(true);
+    }
+    expect(broker.classList.contains("tw-w-full")).toBe(true);
+    expect(broker.classList.contains("sm:tw-w-40")).toBe(true);
+    expect(template.classList.contains("tw-w-full")).toBe(true);
+    expect(template.classList.contains("sm:tw-w-60")).toBe(true);
+    expect(screen.getByText("券商模板").classList.contains("tw-shrink-0")).toBe(true);
+    expect(screen.getByText("列对应模板").classList.contains("tw-shrink-0")).toBe(true);
+    expect(screen.getByRole("button", { name: "选择账单文件" }).parentElement?.classList.contains("uploader")).toBe(true);
+  });
+
   it("按券商匹配系统预设：平安走 sys:pingan，自动/通用各有口径", () => {
     expect(templateChoiceForBroker("auto", [pinganPreset])).toBe("auto");
     expect(templateChoiceForBroker("generic", [pinganPreset])).toBe("none");

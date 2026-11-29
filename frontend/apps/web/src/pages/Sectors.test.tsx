@@ -208,6 +208,9 @@ describe("Sectors 板块分析页", () => {
     expect(screen.getByTestId("preference-bar-801120.SI")).toBeTruthy();
     expect(screen.getByTestId("sector-row-801120.SI").textContent).toContain("食品饮料");
     expect(screen.getByTestId("sector-row-801120.SI").textContent).toContain("170,620.00");
+    const table = screen.getByTestId("sector-row-801120.SI").closest("table");
+    expect(table?.parentElement?.classList.contains("dt-wrap")).toBe(true);
+    expect(table?.parentElement?.classList.contains("dt-wrap-embedded")).toBe(true);
   });
 
   it("概念标签页（深链 taxonomy=concept）：概念 KPI + caveat + 无基准列", async () => {
