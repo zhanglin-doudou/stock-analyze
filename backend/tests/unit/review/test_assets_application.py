@@ -20,7 +20,10 @@ from stock_review.application.assets import (
     MISSING_PRICE_PREFIX,
     MISSING_QUOTE_HINT,
     OVERSELL_REASON,
+    PRICE_LOOKBACK,
     STALE_QUOTE_REASON_PREFIX,
+    _pull_missing_quotes,
+    _pull_stale_quotes,
     _ratio_units,
     _session_notice,
     align_to_trading_day,
@@ -1249,3 +1252,71 @@ def test_cbond_alias_valued_at_cost_throughout() -> None:
     assert listed["market_value_units"] == cents("1000")
     assert listed["total_assets_units"] == cents("100000")
     assert listed["holding_count"] == 1
+
+
+# ── 构建内行情补拉：整批一次调用（2026-11-29）───────────────
+
+
+class _RecordingSyncSource:
+    """记录补拉调用的桩行情源（同步层锁/重试由 market 侧单测覆盖）。"""
+
+    def __init__(self, *, failed: tuple[str, ...] = ()) -> None:
+        self.calls: list[tuple[tuple[str, ...], date, date]] = []
+        self._failed = set(failed)
+
+    async def sync_daily_bars(
+        self, symbols, start: date, end: date, *, skip_up_to_date: bool = False
+    ) -> tuple[int, tuple[str, ...]]:
+        self.calls.append((tuple(symbols), start, end))
+        return 0, tuple(symbol for symbol in symbols if symbol in self._failed)
+
+
+async def test_pull_missing_quotes_batches_all_symbols_into_one_call() -> None:
+    """缺行情补拉：所有标的合并成**一次** sync_daily_bars（而非逐标的 N 次）。"""
+    source = _RecordingSyncSource()
+    missing = {
+        "000938": (date(2026, 11, 20), date(2026, 11, 27)),
+        "600519": (date(2026, 11, 18), date(2026, 11, 25)),
+    }
+    pulled, failed = await _pull_missing_quotes(source, missing)  # type: ignore[arg-type]
+
+    assert pulled == ("000938", "600519")
+    assert failed == ()
+    assert len(source.calls) == 1
+    symbols, start, end = source.calls[0]
+    assert symbols == ("000938", "600519")
+    # 区间 = [最早缺失日 − 回溯窗, 最晚缺失日]
+    assert start == date(2026, 11, 18) - PRICE_LOOKBACK
+    assert end == date(2026, 11, 27)
+
+
+async def test_pull_missing_quotes_reports_failed_symbols() -> None:
+    source = _RecordingSyncSource(failed=("600519",))
+    pulled, failed = await _pull_missing_quotes(
+        source,
+        {
+            "000938": (date(2026, 11, 27), date(2026, 11, 27)),
+            "600519": (date(2026, 11, 27), date(2026, 11, 27)),
+        },
+    )  # type: ignore[arg-type]
+
+    assert pulled == ("000938", "600519")
+    assert failed == ("600519",)
+
+
+async def test_pull_stale_quotes_batches_all_symbols_into_one_call() -> None:
+    source = _RecordingSyncSource()
+    target = date(2026, 11, 27)
+    pulled, failed = await _pull_stale_quotes(
+        source,
+        {"000938": date(2026, 11, 26), "600519": date(2026, 11, 24)},
+        target,
+    )  # type: ignore[arg-type]
+
+    assert pulled == ("000938", "600519")
+    assert failed == ()
+    assert len(source.calls) == 1
+    symbols, start, end = source.calls[0]
+    assert symbols == ("000938", "600519")
+    assert start == date(2026, 11, 25)  # 最早「最近收盘次日」
+    assert end == target

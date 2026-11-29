@@ -304,6 +304,40 @@ return AppState(..., db=db, market_data=market_data, ...)
 - 分层：platform 只依赖 contracts/core ✅；ledger → platform ✅；api 顶层装配 ✅（import-linter L1–L5 不新增边）。
 - 行情是跨用户公共基础设施，放 platform 语义最准；与 Extensibility EP-2 的 `review/infra/marketdata/` 路径偏离，记录在 ADR-0025。
 
+### 10. 同步层跨进程单飞与重试（2026-11-29）
+
+**问题**：`POST /assets/build`（自动/手动）在「已收盘但当日行情未入缓存」时会在构建内定向补拉
+（`_pull_missing_quotes` / `_pull_stale_quotes`）。改造前该补拉**逐标的**调用
+`sync_daily_bars`，用户量上来后同一标的会被多个构建并发重复拉取，且单次瞬时失败没有重试。
+
+**改造**：
+
+1. **整批补拉**：`stock_review.application.assets` 的两个补拉函数先汇总
+   `targets / starts / ends`，再**一次**调用
+   `sync_daily_bars(targets, min(starts), max(ends))`；`except (ApiError, RuntimeError)`
+   时整批记入失败，交给 `missing[]`/`stale` 语义降级。
+2. **跨进程单飞**：`CachedMarketDataSource.sync_daily_bars` 对每个标的分两阶段——
+   先判缺口（`_has_gap`，无缺口直接跳过、不联网），再抢 **PG 咨询锁**
+   `pg_advisory_lock(advisory_key("market_sync:<symbol>"))`，锁内**重判**缺口（可能已被
+   对端拉完）。锁键用 `blake2b(digest_size=8)` 转 64 位有符号整数，跨进程/跨版本稳定
+   （不用 `hashtext`）。锁等待上限 `SYNC_LOCK_TIMEOUT_SECONDS`（默认 30s，走
+   `set_config('statement_timeout', ...)`）；超时或异常视为 `locked`，跳过而不失败。
+3. **自动重试**：`_fetch_with_sync_retry` 对瞬时故障重试 `SYNC_ATTEMPTS`（默认 3）次，
+   退避 `market_live_retry_backoff_seconds × attempt`；`_InvalidMarketDataError`（坏数据）
+   **不重试**，直接失败。
+4. **消息通知**：每次拉取结束（成功或失败）`_notify_sync_done` 发
+   `pg_notify('market_sync', {"symbol","ok","bars"})`，best-effort（通知失败不影响行情写入），
+   供后续进度推送/前端提示订阅。
+
+**语义保证**：
+- 缓存已覆盖目标区间 → `no_gap`，**零上游请求**（正常「不需要补拉」路径不被拖慢）。
+- 同一标的被对端持锁 → `locked`，本次跳过；对端完成后结果已落缓存，后续查询直接命中。
+- 单标的失败 → 计入 `failed`，不阻断其它标的；构建层据此降级为 `degraded`/`stale`。
+
+**配置**（`config/settings.py`，同步 `infra/.env.example`）：`SYNC_ATTEMPTS`、
+`SYNC_LOCK_TIMEOUT_SECONDS`、`SYNC_NOTIFY_CHANNEL` 为模块常量（默认 3 / 30 / `market_sync`），
+重试退避复用既有 `MARKET_LIVE_RETRY_BACKOFF_SECONDS`。
+
 ---
 
 ## 文件清单

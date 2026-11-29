@@ -880,9 +880,10 @@ async def test_build_pulls_missing_quotes_once_and_fills_blocked_rows(
     assert summary.mode == "full"
     assert summary.status == "ok"
 
-    # 每只缺行情标的只补拉一次；区间 = 首个缺行情日 − 45 天回溯窗 ~ 最后缺行情日。
+    # 整批一次调用（同步层再按标的做跨进程单飞）；
+    # 区间 = 最早缺行情日 − 45 天回溯窗 ~ 最晚缺行情日。
     assert market.pull_calls == [
-        ("000001", date(2026, 5, 12), date(2026, 6, 30)),
+        ("000001", date(2026, 5, 11), date(2026, 6, 30)),
         ("600519", date(2026, 5, 11), date(2026, 6, 30)),
     ]
     rows = await _rows(app_db, user_id)
@@ -932,9 +933,9 @@ async def test_build_degrades_data_as_of_day_when_held_quote_is_stale(
     assert reason.startswith(STALE_QUOTE_REASON_PREFIX)
     assert "600519" in reason
     assert "000001" in reason
-    # 陈旧标的各定向补拉一次：最近收盘次日 ~ as_of。
+    # 陈旧标的整批定向补拉一次：最早「最近收盘次日」~ as_of。
     assert market.pull_calls[-2:] == [
-        ("000001", date(2026, 6, 26), date(2026, 6, 30)),
+        ("000001", date(2026, 6, 25), date(2026, 6, 30)),
         ("600519", date(2026, 6, 25), date(2026, 6, 30)),
     ]
     # 补拉后仍非最新 → 整体状态 stale（不是 current），原因透传代码+名称。
@@ -1000,7 +1001,7 @@ async def test_build_pulls_stale_quotes_and_recovers_current(
 
     assert summary.status == "ok"
     assert market.pull_calls == [
-        ("000001", date(2026, 6, 26), date(2026, 6, 30)),
+        ("000001", date(2026, 6, 25), date(2026, 6, 30)),
         ("600519", date(2026, 6, 25), date(2026, 6, 30)),
     ]
     rows = await _rows(app_db, user_id)
@@ -1032,9 +1033,9 @@ async def test_build_shows_support_hint_when_pull_still_missing(
 
     await _build(app_db, user_id, market)
 
-    # 每只标的只补拉一次（不循环、不递归重建）。
+    # 每只标的只补拉一次（整批调用、不循环、不递归重建）。
     assert market.pull_calls == [
-        ("000001", date(2026, 5, 12), date(2026, 6, 30)),
+        ("000001", date(2026, 5, 11), date(2026, 6, 30)),
         ("600519", date(2026, 5, 11), date(2026, 6, 30)),
     ]
     rows = await _rows(app_db, user_id)

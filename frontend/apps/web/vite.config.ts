@@ -68,6 +68,9 @@ export default defineConfig({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   build: {
+    // 静态产物目录不用默认的 `assets`：SPA 路由 `/assets` 与之同名，nginx 会把
+    // 刷新请求当成目录（301 → /assets/ → 404）。改用 `static` 彻底解耦路由与产物。
+    assetsDir: "static",
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
