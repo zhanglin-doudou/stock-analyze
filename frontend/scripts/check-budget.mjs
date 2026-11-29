@@ -9,7 +9,8 @@ import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 
 const LIMITS = { js: 220 * 1024, css: 30 * 1024 };
-const assetsDir = join(process.cwd(), "apps/web/dist/assets");
+// 与 apps/web/vite.config.ts 的 build.assetsDir 保持一致（`static`，非默认 `assets`）。
+const assetsDir = join(process.cwd(), "apps/web/dist/static");
 if (!existsSync(assetsDir)) {
   console.error(`[budget] 未找到构建产物：${assetsDir}，请先运行 pnpm -r build`);
   process.exit(1);
