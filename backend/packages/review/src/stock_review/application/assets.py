@@ -962,31 +962,39 @@ async def _pull_missing_quotes(
     或之前最近一个收盘价，向前多留回溯窗是为了在停牌/节假日/上市首日之前也能找到可用
     的前收盘；不拉资产表窗口以外的更早区间。`sync_daily_bars` 内部只补真实缺口（已覆盖
     区间与「上游确认无数据」的负缓存都不会重复请求），因此退市/停牌标的不会被反复拉取。
-    **每个标的至多调用一次，不重试**；单个标的失败不影响其他标的。
+    **整批一次调用**（同步层按标的做跨进程单飞 + 3 次重试）；单个标的失败不影响其余标的。
     """
+    targets: list[str] = []
+    starts: list[date] = []
+    ends: list[date] = []
     pulled: list[str] = []
     failed: list[str] = []
     for symbol, (first, last) in sorted(missing.items()):
         start = first - PRICE_LOOKBACK
         if start > last:
             continue
+        targets.append(symbol)
+        starts.append(start)
+        ends.append(last)
         pulled.append(symbol)
+    if targets:
+        # 统一区间 [最早起点, 最晚终点]：plan_fetch 逐标的判缺口，不会多拉已覆盖段。
         try:
-            _bars, symbol_failed = await market_data.sync_daily_bars([symbol], start, last)
-        except ApiError as exc:
-            # 单个标的的行情源异常（限流/不支持该代码等）不影响其余标的与本轮构建。
-            failed.append(symbol)
+            _bars, symbol_failed = await market_data.sync_daily_bars(
+                targets, min(starts), max(ends)
+            )
+        except (ApiError, RuntimeError) as exc:
+            # 整批失败（行情源不可用/连接中断）：不影响本轮构建，行级仍按缺行情降级。
+            failed.extend(targets)
             log.warning(
                 "assets.quotes_pull_failed",
-                symbol=symbol,
-                start=start.isoformat(),
-                end=last.isoformat(),
-                code=str(exc.code),
-                error=exc.detail,
+                symbols=len(targets),
+                start=min(starts).isoformat(),
+                end=max(ends).isoformat(),
+                error=f"{type(exc).__name__}: {exc}",
             )
-            continue
-        if symbol_failed:
-            failed.append(symbol)
+        else:
+            failed.extend(symbol_failed)
     return tuple(pulled), tuple(failed)
 
 
@@ -997,31 +1005,34 @@ async def _pull_stale_quotes(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """对 data_as_of 当天行情不是最新的标的定向补拉一次（最近收盘次日 ~ `target`）。
 
-    与缺行情补拉同样「每标的至多一次、不重试、单标的失败不影响其余」；
+    与缺行情补拉同样**整批一次调用**（同步层按标的做跨进程单飞 + 3 次重试）；
     `sync_daily_bars` 内部只补真实缺口，停牌/退市标的不会产生无意义的上游请求。
     """
     pulled: list[str] = []
     failed: list[str] = []
+    targets: list[str] = []
+    starts: list[date] = []
     for symbol, last_bar in sorted(stale.items()):
         start = last_bar + timedelta(days=1)
         if start > target:
             continue
+        targets.append(symbol)
+        starts.append(start)
         pulled.append(symbol)
+    if targets:
         try:
-            _bars, symbol_failed = await market_data.sync_daily_bars([symbol], start, target)
-        except ApiError as exc:
-            failed.append(symbol)
+            _bars, symbol_failed = await market_data.sync_daily_bars(targets, min(starts), target)
+        except (ApiError, RuntimeError) as exc:
+            failed.extend(targets)
             log.warning(
                 "assets.stale_quotes_pull_failed",
-                symbol=symbol,
-                start=start.isoformat(),
+                symbols=len(targets),
+                start=min(starts).isoformat(),
                 end=target.isoformat(),
-                code=str(exc.code),
-                error=exc.detail,
+                error=f"{type(exc).__name__}: {exc}",
             )
-            continue
-        if symbol_failed:
-            failed.append(symbol)
+        else:
+            failed.extend(symbol_failed)
     return tuple(pulled), tuple(failed)
 
 

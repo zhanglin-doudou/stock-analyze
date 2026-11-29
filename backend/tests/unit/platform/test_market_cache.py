@@ -23,9 +23,15 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from stock_contracts.clock import FrozenClock
 from stock_contracts.errors import ApiError, ErrorCode
+from stock_platform import market_live
 from stock_platform.config import Settings
 from stock_platform.db import Database
-from stock_platform.market_live import CachedMarketDataSource, plan_fetch
+from stock_platform.market_live import (
+    SYNC_ATTEMPTS,
+    SYNC_NOTIFY_CHANNEL,
+    CachedMarketDataSource,
+    plan_fetch,
+)
 from stock_platform.market_models import DailyBar, PullRange
 from stock_platform.ports import Bar, MarketCapabilities, MarketDataSource, Quote
 
@@ -523,3 +529,88 @@ async def test_sync_empty_current_day_retries_next_run(
     await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
     assert len(inner.calls) == 1
     assert inner.calls[0][2] == TODAY
+
+
+# ── 同步层：跨进程单飞锁 + 自动重试 + 通知（2026-11-29）─────
+
+
+class FlakyMarketDataSource(StubMarketDataSource):
+    """前 `fail_times` 次调用抛「行情源不可用」，之后正常返回。"""
+
+    def __init__(self, bars: dict[str, list[Bar]], *, fail_times: int) -> None:
+        super().__init__(bars)
+        self._fail_times = fail_times
+
+    async def get_daily_bars(self, symbols: Sequence[str], start: date, end: date) -> Sequence[Bar]:
+        if self._fail_times > 0:
+            self._fail_times -= 1
+            self.calls.append((tuple(symbols), start, end))
+            raise _market_error_unavailable()
+        return await super().get_daily_bars(symbols, start, end)
+
+
+async def test_sync_retries_transient_failure_then_succeeds(
+    app_db: Database, read_only_settings: Settings
+) -> None:
+    """瞬时故障自动重试：前 2 次失败、第 3 次成功 → 标的最终同步成功。"""
+    clock = FrozenClock("2026-10-23T17:00:00+08:00")
+    settings = read_only_settings.model_copy(update={"market_live_retry_backoff_seconds": 0.0})
+    inner = FlakyMarketDataSource(
+        {"000651": _bars("000651", (TODAY, 102))}, fail_times=SYNC_ATTEMPTS - 1
+    )
+    cache = _cache(app_db, settings, clock, inner)
+
+    bars, failed = await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
+    assert failed == ()
+    assert bars == 1
+    assert len(inner.calls) == SYNC_ATTEMPTS  # 恰好用满重试次数
+
+
+async def test_sync_marks_failed_after_retries_exhausted(
+    app_db: Database, read_only_settings: Settings
+) -> None:
+    """重试耗尽 → 该标的记入 failed，不抛异常、不影响整批。"""
+    clock = FrozenClock("2026-10-23T17:00:00+08:00")
+    settings = read_only_settings.model_copy(update={"market_live_retry_backoff_seconds": 0.0})
+    inner = FlakyMarketDataSource({"000651": _bars("000651", (TODAY, 102))}, fail_times=99)
+    cache = _cache(app_db, settings, clock, inner)
+
+    bars, failed = await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
+    assert (bars, failed) == (0, ("000651",))
+    assert len(inner.calls) == SYNC_ATTEMPTS
+
+
+async def test_sync_skips_symbol_locked_by_peer(
+    app_db: Database, read_only_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """别的进程已持锁在拉同一标的 → 本次直接跳过（不重复请求上游）。"""
+    monkeypatch.setattr(market_live, "SYNC_LOCK_TIMEOUT_SECONDS", 1)
+    clock = FrozenClock("2026-10-23T17:00:00+08:00")
+    inner = StubMarketDataSource({"000651": _bars("000651", (TODAY, 102))})
+    cache = _cache(app_db, read_only_settings, clock, inner)
+    key = market_live.advisory_key(f"{SYNC_NOTIFY_CHANNEL}:000651")
+
+    async with app_db.session(begin=True) as holder:
+        await holder.execute(text("select pg_advisory_lock(:k)"), {"k": key})
+        try:
+            bars, failed = await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
+        finally:
+            await holder.execute(text("select pg_advisory_unlock(:k)"), {"k": key})
+
+    assert (bars, failed) == (0, ())
+    assert inner.calls == []  # 等锁超时后放弃，绝不重复拉取
+
+
+async def test_sync_second_process_reuses_peer_result(
+    app_db: Database, read_only_settings: Settings
+) -> None:
+    """抢到锁后重新判定缺口：对方已补齐 → 不再请求上游（单飞复用结果）。"""
+    clock = FrozenClock("2026-10-23T17:00:00+08:00")
+    inner = StubMarketDataSource({"000651": _bars("000651", (TODAY, 102))})
+    cache = _cache(app_db, read_only_settings, clock, inner)
+
+    first, _ = await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
+    inner.calls.clear()
+    second, _ = await cache.sync_daily_bars(["000651"], date(2026, 10, 20), TODAY)
+    assert first == second == 1
+    assert inner.calls == []

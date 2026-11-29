@@ -24,16 +24,17 @@ import asyncio
 import hashlib
 import importlib
 import importlib.util
+import json
 import math
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, DecimalException
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import SHANGHAI, Clock
@@ -75,6 +76,13 @@ FAILURE_INVALID_DATA: str = "invalid_data"
 # 避免提示文案与实际阈值漂移。
 CURRENT_DAY_PULL_AFTER: tuple[int, int] = (16, 30)
 FINAL_READY_AFTER: tuple[int, int] = (18, 0)
+
+# 同步层的跨进程单飞与重试（2026-11-29）：
+# 多个用户同时触发资产表重建时，同一标的只应由一个进程实际拉取，其余等待并复用
+# 结果（PG 咨询锁 + `pg_notify` 通知）。单个标的失败自动重试 `SYNC_ATTEMPTS` 次。
+SYNC_ATTEMPTS: int = 3
+SYNC_LOCK_TIMEOUT_SECONDS: int = 30
+SYNC_NOTIFY_CHANNEL: str = "market_sync"
 
 
 def sync_pull_end(clock: Clock) -> date:
@@ -133,6 +141,16 @@ def _market_error(code: ErrorCode, *, reason: str, detail: str) -> ApiError:
 
 def _invalid_data(detail: str) -> _InvalidMarketDataError:
     return _InvalidMarketDataError(detail)
+
+
+def advisory_key(name: str) -> int:
+    """字符串 → 64 位有符号整数（PG 咨询锁键）。
+
+    用 blake2b 而非 PG 的 `hashtext`：后者随大版本可能变化，且只给 32 位；
+    这里跨进程/跨版本稳定，范围落在 `bigint` 内。
+    """
+    digest = hashlib.blake2b(name.encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
 
 
 def _max_units_guard(units: int, *, where: str) -> int:
@@ -823,106 +841,15 @@ class CachedMarketDataSource:
                         result="up_to_date_skip",
                     )
                     continue
-            ranges = await self._load_ranges(symbol, include_stale=True)
-            # today=effective_end+1 让 plan_fetch 不再把尾段当缺口：本地已覆盖就不请求。
-            gaps = plan_fetch(
-                ranges,
-                start=start,
-                end=effective_end,
-                today=effective_end + timedelta(days=1),
-                tail_refetch_days=0,
-            )
-            if not gaps:
-                continue
-            fetch_start, fetch_end = gaps[0][0], gaps[-1][1]
-            try:
-                fetched = await self._inner.get_daily_bars([symbol], fetch_start, fetch_end)
-            except (ApiError, _TransientMarketError, _InvalidMarketDataError) as exc:
-                # 适配器抛出的所有可预期异常：ApiError（业务错误码）、
-                # _TransientMarketError（瞬时网络故障，可重试）、
-                # _InvalidMarketDataError（上游返回非法数据，不可重试）。
-                # 全部记到 failed 列表，让循环继续处理下一个标的，
-                # 避免一颗坏代码/一次网络抖动让整批同步静默中断。
-                failed.append(symbol)
-                log.warning(
-                    "market.sync",
-                    symbol=symbol,
-                    start=fetch_start.isoformat(),
-                    end=fetch_end.isoformat(),
-                    result="failed",
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                continue
-            rows = [(bar.trade_date, bar.close_units, bar.return_units) for bar in fetched]
-            data_end = rows[-1][0] if rows else None
-            if fetch_end >= today:
-                # 当天空结果/未发布：只覆盖到昨天，今天留缺口供下一次 sync 重试。
-                if data_end is None:
-                    if fetch_start < today:
-                        await self._store(
-                            symbol,
-                            fetch_start,
-                            today - timedelta(days=1),
-                            [],
-                            None,
-                            negative_covers_end=True,
-                        )
-                    if final_ready:
-                        await self._store(
-                            symbol,
-                            today,
-                            today,
-                            [],
-                            None,
-                            negative_covers_end=True,
-                        )
-                else:
-                    await self._store(
-                        symbol, fetch_start, fetch_end, rows, data_end, negative_covers_end=True
-                    )
-                    if data_end < today - timedelta(days=1):
-                        await self._store(
-                            symbol,
-                            data_end + timedelta(days=1),
-                            today - timedelta(days=1),
-                            [],
-                            None,
-                            negative_covers_end=True,
-                        )
-                    if final_ready and data_end < today:
-                        await self._store(
-                            symbol,
-                            today,
-                            today,
-                            [],
-                            None,
-                            negative_covers_end=True,
-                        )
-                log.info(
-                    "market.sync",
-                    symbol=symbol,
-                    start=fetch_start.isoformat(),
-                    end=fetch_end.isoformat(),
-                    bars=len(rows),
-                    result="current_day_gap_retained",
-                )
-                continue
-            await self._store(
+            result = await self._sync_symbol(
                 symbol,
-                fetch_start,
-                fetch_end,
-                rows,
-                data_end,
-                negative_covers_end=True,
+                start=start,
+                effective_end=effective_end,
+                today=today,
+                final_ready=final_ready,
             )
-            log.info(
-                "market.sync",
-                symbol=symbol,
-                start=fetch_start.isoformat(),
-                end=fetch_end.isoformat(),
-                bars=len(rows),
-                result="ok",
-            )
+            if result == "failed":
+                failed.append(symbol)
         total = 0
         latest: date | None = None
         for symbol in wanted:
@@ -935,6 +862,235 @@ class CachedMarketDataSource:
         ):
             self._last_known_as_of = latest
         return total, tuple(failed)
+
+    # ── 逐标的同步（单飞 + 重试 + 通知）──────────────────────
+    async def _sync_symbol(
+        self,
+        symbol: str,
+        *,
+        start: date,
+        effective_end: date,
+        today: date,
+        final_ready: bool,
+    ) -> str:
+        """补一个标的的缺口；返回 `no_gap` / `ok` / `failed` / `locked`。
+
+        跨进程单飞：同一标的同一时间只允许一个进程实际拉取（PG 咨询锁）。抢不到锁
+        说明别的进程正在拉——直接跳过，等对方写完，本轮读取自然命中缓存。
+        拿到锁后**重新判定缺口**，避免重复拉已被别人补齐的区间。
+        """
+        if not await self._has_gap(symbol, start=start, effective_end=effective_end):
+            return "no_gap"
+        async with self._symbol_lock(symbol) as acquired:
+            if not acquired:
+                log.info("market.sync", symbol=symbol, result="locked_by_peer")
+                return "locked"
+            if not await self._has_gap(symbol, start=start, effective_end=effective_end):
+                return "no_gap"
+            return await self._fetch_and_store(
+                symbol,
+                start=start,
+                effective_end=effective_end,
+                today=today,
+                final_ready=final_ready,
+            )
+
+    async def _has_gap(self, symbol: str, *, start: date, effective_end: date) -> bool:
+        ranges = await self._load_ranges(symbol, include_stale=True)
+        # today=effective_end+1 让 plan_fetch 不再把尾段当缺口：本地已覆盖就不请求。
+        gaps = plan_fetch(
+            ranges,
+            start=start,
+            end=effective_end,
+            today=effective_end + timedelta(days=1),
+            tail_refetch_days=0,
+        )
+        return bool(gaps)
+
+    async def _fetch_and_store(
+        self,
+        symbol: str,
+        *,
+        start: date,
+        effective_end: date,
+        today: date,
+        final_ready: bool,
+    ) -> str:
+        ranges = await self._load_ranges(symbol, include_stale=True)
+        gaps = plan_fetch(
+            ranges,
+            start=start,
+            end=effective_end,
+            today=effective_end + timedelta(days=1),
+            tail_refetch_days=0,
+        )
+        if not gaps:
+            return "no_gap"
+        fetch_start, fetch_end = gaps[0][0], gaps[-1][1]
+        try:
+            fetched = await self._fetch_with_sync_retry(symbol, fetch_start, fetch_end)
+        except (ApiError, _TransientMarketError, _InvalidMarketDataError) as exc:
+            # 适配器抛出的所有可预期异常（业务错误码 / 瞬时网络故障 / 上游非法数据）
+            # 都只影响当前标的：记入 failed 继续下一个，不让一次抖动中断整批同步。
+            log.warning(
+                "market.sync",
+                symbol=symbol,
+                start=fetch_start.isoformat(),
+                end=fetch_end.isoformat(),
+                result="failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            await self._notify_sync_done(symbol, ok=False, bars=0)
+            return "failed"
+        rows = [(bar.trade_date, bar.close_units, bar.return_units) for bar in fetched]
+        data_end = rows[-1][0] if rows else None
+        if fetch_end >= today:
+            # 当天空结果/未发布：只覆盖到昨天，今天留缺口供下一次 sync 重试。
+            if data_end is None:
+                if fetch_start < today:
+                    await self._store(
+                        symbol,
+                        fetch_start,
+                        today - timedelta(days=1),
+                        [],
+                        None,
+                        negative_covers_end=True,
+                    )
+                if final_ready:
+                    await self._store(
+                        symbol,
+                        today,
+                        today,
+                        [],
+                        None,
+                        negative_covers_end=True,
+                    )
+            else:
+                await self._store(
+                    symbol, fetch_start, fetch_end, rows, data_end, negative_covers_end=True
+                )
+                if data_end < today - timedelta(days=1):
+                    await self._store(
+                        symbol,
+                        data_end + timedelta(days=1),
+                        today - timedelta(days=1),
+                        [],
+                        None,
+                        negative_covers_end=True,
+                    )
+                if final_ready and data_end < today:
+                    await self._store(
+                        symbol,
+                        today,
+                        today,
+                        [],
+                        None,
+                        negative_covers_end=True,
+                    )
+            log.info(
+                "market.sync",
+                symbol=symbol,
+                start=fetch_start.isoformat(),
+                end=fetch_end.isoformat(),
+                bars=len(rows),
+                result="current_day_gap_retained",
+            )
+            await self._notify_sync_done(symbol, ok=True, bars=len(rows))
+            return "ok"
+        await self._store(
+            symbol,
+            fetch_start,
+            fetch_end,
+            rows,
+            data_end,
+            negative_covers_end=True,
+        )
+        log.info(
+            "market.sync",
+            symbol=symbol,
+            start=fetch_start.isoformat(),
+            end=fetch_end.isoformat(),
+            bars=len(rows),
+            result="ok",
+        )
+        await self._notify_sync_done(symbol, ok=True, bars=len(rows))
+        return "ok"
+
+    async def _fetch_with_sync_retry(self, symbol: str, start: date, end: date) -> Sequence[Bar]:
+        """同步层的自动重试（`SYNC_ATTEMPTS` 次，指数退避）。
+
+        适配器自身已按 `MARKET_LIVE_RETRY_ATTEMPTS` 重试过瞬时故障；这里再兜一层，
+        覆盖「批次内某个标的连续失败」的场景。`_InvalidMarketDataError` 不可重试，直接抛。
+        """
+        last: Exception | None = None
+        for attempt in range(1, SYNC_ATTEMPTS + 1):
+            try:
+                return await self._inner.get_daily_bars([symbol], start, end)
+            except _InvalidMarketDataError:
+                raise
+            except (ApiError, _TransientMarketError) as exc:
+                last = exc
+                if attempt >= SYNC_ATTEMPTS:
+                    raise
+                log.warning(
+                    "market.sync.retry",
+                    symbol=symbol,
+                    attempt=attempt,
+                    max_attempts=SYNC_ATTEMPTS,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+                await asyncio.sleep(self._settings.market_live_retry_backoff_seconds * attempt)
+        assert last is not None  # pragma: no cover - 循环内要么 return 要么 raise
+        raise last
+
+    @asynccontextmanager
+    async def _symbol_lock(self, symbol: str) -> AsyncIterator[bool]:
+        """同一标的的跨进程单飞锁（PG 会话级咨询锁）。
+
+        yield `True` = 本进程拿到锁、负责拉取；`False` = 等待超时/连接异常，
+        说明别的进程仍在处理（或数据库不可用），跳过该标的。
+        """
+        key = advisory_key(f"{SYNC_NOTIFY_CHANNEL}:{symbol}")
+        acquired = False
+        async with self._session_factory(begin=False) as session:
+            # 等待上限：避免别的进程卡住时本进程无限期占着连接。
+            await session.execute(
+                text("select set_config('statement_timeout', :ms, true)"),
+                {"ms": str(SYNC_LOCK_TIMEOUT_SECONDS * 1000)},
+            )
+            try:
+                await session.execute(text("select pg_advisory_lock(:k)"), {"k": key})
+                acquired = True
+            except Exception as exc:  # 等待超时（query_canceled）/ 连接中断
+                log.warning(
+                    "market.sync.lock_timeout",
+                    symbol=symbol,
+                    timeout_seconds=SYNC_LOCK_TIMEOUT_SECONDS,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    # 连接已断开时锁随会话释放，忽略解锁失败。
+                    with suppress(Exception):
+                        await session.execute(text("select pg_advisory_unlock(:k)"), {"k": key})
+
+    async def _notify_sync_done(self, symbol: str, *, ok: bool, bars: int) -> None:
+        """`pg_notify` 广播单标的同步完成（成功/失败），供等待方/前端进度感知。
+
+        纯通知（best-effort）：发不出去不影响同步结果。
+        """
+        session_factory = self._session_factory
+        payload = json.dumps({"symbol": symbol, "ok": ok, "bars": bars}, separators=(",", ":"))
+        try:
+            async with session_factory(begin=True) as session:
+                await session.execute(
+                    text("select pg_notify(:ch, :payload)"),
+                    {"ch": SYNC_NOTIFY_CHANNEL, "payload": payload},
+                )
+        except Exception as exc:  # pragma: no cover - 通知失败不影响同步
+            log.warning("market.sync.notify_failed", symbol=symbol, error=str(exc))
 
     async def get_latest_quotes(self, symbols: Sequence[str]) -> Sequence[Quote]:
         wanted = validate_symbols(symbols)
@@ -1185,13 +1341,19 @@ class CachedMarketDataSource:
 
 __all__ = [
     "ADJUST",
+    "CURRENT_DAY_PULL_AFTER",
     "FAILURE_INVALID_DATA",
     "FAILURE_KEY",
     "FAILURE_NOT_SUPPORTED",
     "FAILURE_UNAVAILABLE",
+    "FINAL_READY_AFTER",
+    "SYNC_ATTEMPTS",
+    "SYNC_LOCK_TIMEOUT_SECONDS",
+    "SYNC_NOTIFY_CHANNEL",
     "AkshareMarketDataSource",
     "CachedMarketDataSource",
     "SessionFactory",
+    "advisory_key",
     "akshare_available",
     "plan_fetch",
     "sync_pull_end",
