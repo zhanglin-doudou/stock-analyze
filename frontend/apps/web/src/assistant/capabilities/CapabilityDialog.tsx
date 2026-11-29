@@ -34,8 +34,13 @@ export function CapabilityDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="sa-cap-dialog"
+        overlayClassName="sa-cap-overlay"
         aria-describedby="sa-cap-desc"
-        style={{ maxWidth: "min(760px, calc(100vw - 2rem))" }}
+        style={{
+          maxWidth: "min(760px, calc(100vw - 2rem))",
+          // 星星助手悬浮框自身是 --z-command；能力介绍必须盖在它之上。
+          zIndex: "calc(var(--z-command) + 1)",
+        }}
       >
         <DialogHeader>
           <DialogTitle>能力介绍</DialogTitle>

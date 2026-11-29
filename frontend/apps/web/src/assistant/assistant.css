@@ -358,6 +358,8 @@
 .sa-cap-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .sa-cap-dialog { max-height: min(720px, calc(100dvh - 2rem)); }
+/* 星星助手悬浮框是 --z-command；能力介绍遮罩也要盖在它之上。 */
+.sa-cap-overlay { z-index: calc(var(--z-command) + 1); }
 .sa-cap-section { display: flex; flex-direction: column; gap: 8px; }
 .sa-cap-heading { margin: 0; color: var(--text); font: 600 13px/1.3 var(--font-ui); }
 .sa-cap-examples { display: flex; flex-wrap: wrap; gap: 6px; }
