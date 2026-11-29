@@ -311,6 +311,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capabilities
+         * @description API-120：能力目录（domains/intents/tools/limits/suggestions，只读、部署级静态）。
+         */
+        get: operations["getChatCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversation": {
         parameters: {
             query?: never;
@@ -2410,6 +2430,78 @@ export interface components {
             realized_pnl: string;
             /** Residual */
             residual: string;
+        };
+        /** ChatCapabilitiesOut */
+        ChatCapabilitiesOut: {
+            /** Domains */
+            domains?: components["schemas"]["ChatCapabilityDomainOut"][];
+            limits: components["schemas"]["ChatCapabilityLimitsOut"];
+            /** Suggestions */
+            suggestions?: string[];
+            /** Tools */
+            tools?: components["schemas"]["ChatCapabilityToolOut"][];
+        };
+        /** ChatCapabilityDomainOut */
+        ChatCapabilityDomainOut: {
+            /** Code */
+            code: string;
+            /** Description */
+            description: string;
+            /** Intents */
+            intents?: components["schemas"]["ChatCapabilityIntentOut"][];
+            /** Label */
+            label: string;
+        };
+        /** ChatCapabilityIntentOut */
+        ChatCapabilityIntentOut: {
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /** Code */
+            code: string;
+            /** Definition */
+            definition: string;
+            /** Examples */
+            examples?: string[];
+            /** Label */
+            label: string;
+        };
+        /** ChatCapabilityLimitsOut */
+        ChatCapabilityLimitsOut: {
+            /** Advice Note */
+            advice_note: string;
+            /**
+             * Can Advice
+             * @default false
+             */
+            can_advice: boolean;
+            /**
+             * External Tools Enabled
+             * @default false
+             */
+            external_tools_enabled: boolean;
+        };
+        /** ChatCapabilityToolOut */
+        ChatCapabilityToolOut: {
+            /** Answers */
+            answers: string;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /** Source */
+            source: string;
+            /** Title */
+            title: string;
+            /** Tool Id */
+            tool_id: string;
+            /** Trust */
+            trust: string;
+            /** User Examples */
+            user_examples?: string[];
         };
         /** ChatCitationOut */
         ChatCitationOut: {
@@ -7316,6 +7408,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getChatCapabilities: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCapabilitiesOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };

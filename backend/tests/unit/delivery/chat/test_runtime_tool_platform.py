@@ -25,6 +25,7 @@ class _Repo:
         self.llm_calls: list[dict[str, Any]] = []
         self.messages: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
+        self.turn_updates: list[dict[str, Any]] = []
 
     async def list_messages(self, *args: Any, **kwargs: Any) -> list[Any]:
         return []
@@ -47,6 +48,7 @@ class _Repo:
         return {"id": "msg_1"}
 
     async def update_turn(self, *args: Any, **kwargs: Any) -> None:
+        self.turn_updates.append(kwargs)
         return None
 
     async def increment_turn_count(self, **kwargs: Any) -> None:
@@ -156,3 +158,168 @@ async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
     assert kinds[-1] == "turn.completed"
     assert len(repo.events) == len(runtime.events())
     assert [event["kind"] for event in live_events] == [event["kind"] for event in runtime.events()]
+
+
+async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> None:
+    """CHAT_PLANNER_MODE=llm：LLM 规划命中 → 执行规划工具 → plan/planner 落库。"""
+    original_mode = settings.chat_planner_mode
+    settings.llm_provider = "auto"
+    settings.chat_planner_mode = "llm"
+    settings.tool_platform_enabled = True
+    try:
+        provider = FakeProvider(
+            [
+                json.dumps(
+                    {
+                        "intents": ["portfolio"],
+                        "confidence": 0.9,
+                        "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                        "entities": [],
+                        "resolved_query": "本月赚了多少",
+                        "needs_clarification": False,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "tool_calls": [
+                            {"tool_id": "builtin.portfolio_snapshot", "args": {"period": "2026-11"}}
+                        ]
+                    }
+                ),
+                json.dumps(
+                    {
+                        "answer_markdown": "本月收益 1,234.56 元 [[1]]",
+                        "claims": [
+                            {
+                                "claim_id": "k1",
+                                "text": "本月收益 1,234.56 元",
+                                "citation_ids": ["c1_1"],
+                            }
+                        ],
+                        "used_citations": ["c1_1"],
+                        "confidence": "high",
+                        "followups": [],
+                    }
+                ),
+            ]
+        )
+        data = _Data()
+        builtin = BuiltinToolProvider(data)
+        registry = ToolRegistry()
+        for spec in BUILTIN_SPECS:
+            registry.register(spec, builtin)
+        repo = _Repo()
+        live_events: list[dict[str, Any]] = []
+        runtime = ChatRuntime(
+            repo=repo,  # type: ignore[arg-type]
+            data_port=data,
+            llm=provider,
+            clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+            settings=settings,
+            user_id=uuid.uuid4(),
+            conversation={
+                "id": "cnv_1",
+                "summary": "",
+                "focus": {},
+                "window_turns": 10,
+                "summary_version": 0,
+            },
+            turn_id="trn_1",
+            question="本月赚了多少",
+            tool_registry=registry,
+            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            on_event=live_events.append,
+        )
+        final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+    finally:
+        settings.chat_planner_mode = original_mode
+
+    assert final["status"] == "ok"
+
+    plan_created = next(event for event in live_events if event["kind"] == "plan.created")
+    assert plan_created["payload"]["planner"] == "llm"
+    assert plan_created["payload"].get("fallback") is False
+    assert plan_created["payload"]["action"] == "call"
+    assert plan_created["payload"]["repairs"] == 0
+
+    # 只执行 LLM 规划的工具，不回落到 legacy 工具集
+    assert {item["tool_name"] for item in repo.tool_calls} == {"portfolio_snapshot"}
+
+    # plan / planner 落库到 chat_turn
+    assert repo.turn_updates, "update_turn 未被调用"
+    persisted = repo.turn_updates[-1]
+    assert persisted["planner"] == "llm"
+    assert persisted["plan"] is not None
+    assert persisted["plan"]["action"] == "call"
+    assert persisted["plan"]["calls"][0]["tool_id"] == "builtin.portfolio_snapshot"
+
+
+async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> None:
+    """设计 §5.6：CHAT_PLANNER_MODE=llm 规划失败 → clarify/降级，不回落 RulePlanner/legacy。"""
+    original_mode = settings.chat_planner_mode
+    settings.llm_provider = "auto"
+    settings.chat_planner_mode = "llm"
+    settings.tool_platform_enabled = True
+    try:
+        provider = FakeProvider(
+            [
+                json.dumps(
+                    {
+                        "intents": ["portfolio"],
+                        "confidence": 0.9,
+                        "period": {"kind": "none"},
+                        "entities": [],
+                        "resolved_query": "本月赚了多少",
+                        "needs_clarification": False,
+                    }
+                )
+            ]
+        )
+        data = _Data()
+        builtin = BuiltinToolProvider(data)
+        registry = ToolRegistry()
+        for spec in BUILTIN_SPECS:
+            registry.register(spec, builtin)
+        repo = _Repo()
+        live_events: list[dict[str, Any]] = []
+        runtime = ChatRuntime(
+            repo=repo,  # type: ignore[arg-type]
+            data_port=data,
+            llm=provider,
+            clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+            settings=settings,
+            user_id=uuid.uuid4(),
+            conversation={
+                "id": "cnv_1",
+                "summary": "",
+                "focus": {},
+                "window_turns": 10,
+                "summary_version": 0,
+            },
+            turn_id="trn_1",
+            question="本月赚了多少",
+            tool_registry=registry,
+            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            on_event=live_events.append,
+        )
+        final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+    finally:
+        settings.chat_planner_mode = original_mode
+
+    # 回合完成（降级而非异常）
+    assert final.get("status")
+
+    # 不回落规则/legacy：没有任何工具被调用
+    assert repo.tool_calls == []
+
+    plan_created = next(event for event in live_events if event["kind"] == "plan.created")
+    assert plan_created["payload"]["planner"] == "llm"
+    assert plan_created["payload"]["fallback"] is True
+    assert plan_created["payload"]["action"] == "clarify"
+
+    # plan / planner 落库到 chat_turn
+    assert repo.turn_updates, "update_turn 未被调用"
+    persisted = repo.turn_updates[-1]
+    assert persisted["planner"] == "llm"
+    assert persisted["plan"] is not None
+    assert persisted["plan"]["action"] == "clarify"

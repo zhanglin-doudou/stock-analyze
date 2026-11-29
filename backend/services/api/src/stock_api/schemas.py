@@ -2542,6 +2542,44 @@ class ChatEventsOut(BaseModel):
     synthetic: bool = False
 
 
+class ChatCapabilityIntentOut(BaseModel):
+    code: str
+    label: str
+    definition: str
+    examples: list[str] = Field(default_factory=list)
+    available: bool = True
+
+
+class ChatCapabilityDomainOut(BaseModel):
+    code: str
+    label: str
+    description: str
+    intents: list[ChatCapabilityIntentOut] = Field(default_factory=list)
+
+
+class ChatCapabilityToolOut(BaseModel):
+    tool_id: str
+    title: str
+    answers: str
+    user_examples: list[str] = Field(default_factory=list)
+    source: str
+    trust: str
+    available: bool = True
+
+
+class ChatCapabilityLimitsOut(BaseModel):
+    can_advice: bool = False
+    advice_note: str
+    external_tools_enabled: bool = False
+
+
+class ChatCapabilitiesOut(BaseModel):
+    domains: list[ChatCapabilityDomainOut] = Field(default_factory=list)
+    tools: list[ChatCapabilityToolOut] = Field(default_factory=list)
+    limits: ChatCapabilityLimitsOut
+    suggestions: list[str] = Field(default_factory=list)
+
+
 class ChatReplayIn(StrictModel):
     mode: Literal["deterministic", "llm", "full"] = "deterministic"
     persist: bool = False

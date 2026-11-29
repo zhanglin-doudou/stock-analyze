@@ -902,21 +902,23 @@ async def test_api_015_revoke_revisions_cleanup(
         await s.commit()
         revision_row_id = revision_row.id
 
-    revoked = await client.post(
-        f"{api_prefix}/imports/{batch_id}/revoke", headers=user.headers
-    )
+    revoked = await client.post(f"{api_prefix}/imports/{batch_id}/revoke", headers=user.headers)
     assert revoked.status_code == 200, revoked.text
 
     async with factory() as s:
-        rows = (await s.execute(
-            select(Trade.deleted_at).where(Trade.id.in_([imported_id, revision_row_id]))
-        )).all()
+        rows = (
+            await s.execute(
+                select(Trade.deleted_at).where(Trade.id.in_([imported_id, revision_row_id]))
+            )
+        ).all()
         assert len(rows) == 2
         assert all(r[0] is not None for r in rows), f"仍有活跃行: {rows}"
 
-        alive = (await s.execute(
-            select(Trade.id).where(Trade.user_id == user.user_id, Trade.deleted_at.is_(None))
-        )).all()
+        alive = (
+            await s.execute(
+                select(Trade.id).where(Trade.user_id == user.user_id, Trade.deleted_at.is_(None))
+            )
+        ).all()
         assert alive == [], f"撤销后应无任何活跃行: {alive}"
 
 

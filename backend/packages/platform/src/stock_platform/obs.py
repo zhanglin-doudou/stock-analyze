@@ -48,6 +48,14 @@ MARKET_CACHE_HITS = Counter("sa_market_cache_hits_total", "行情缓存命中情
 MARKET_CACHE_STALE_FALLBACKS = Counter(
     "sa_market_cache_stale_fallback_total", "缺口拉取失败降级复用缓存次数"
 )
+# 聊天助手 LLM Planner（2026-11-29 P1）：mode=llm|rules，result=success|repaired|fallback|rules。
+CHAT_PLANNER_TOTAL = Counter("sa_chat_planner_total", "聊天规划次数", ["mode", "result"])
+CHAT_PLANNER_DURATION = Histogram(
+    "sa_chat_planner_duration_seconds",
+    "聊天规划耗时",
+    ["mode"],
+    buckets=(0.1, 0.25, 0.5, 1.0, 2.0, 5.0),
+)
 
 
 def new_request_id_ctx() -> str:

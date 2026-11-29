@@ -372,3 +372,48 @@ async def test_model_failure_answer_fallback_hints_switch(settings) -> None:
     assert answer["degrade_reason"] == "LLM_RATE_LIMITED"
     assert "切换到 glm-4-flash" in answer["what_to_do"]
     assert "mimo-v2.6-pro" in answer["what_to_do"]
+
+
+async def test_understanding_structured_failure_emits_fallback_event(settings) -> None:
+    """理解模型返回空 JSON（结构化失败）时，时间线必须留痕，不能静默兜底。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            "{}",
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    repo = _Repo()
+    runtime = ChatRuntime(
+        repo=repo,  # type: ignore[arg-type]
+        data_port=_Data(),
+        llm=provider,
+        clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        settings=settings,
+        user_id=uuid.uuid4(),
+        conversation={
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        turn_id="trn_1",
+        question="本月赚了多少",
+    )
+    await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+    events = runtime.events()
+    kinds = [event["kind"] for event in events]
+    assert "understanding.fallback" in kinds
+    fallback = next(event for event in events if event["kind"] == "understanding.fallback")
+    assert fallback["payload"]["reason"] == "structured_failure"
+    completed = next(event for event in events if event["kind"] == "understanding.completed")
+    assert completed["payload"]["fallback"] is True

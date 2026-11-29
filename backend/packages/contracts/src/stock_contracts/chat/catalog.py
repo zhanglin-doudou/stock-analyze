@@ -1,0 +1,1017 @@
+"""智能分析助手的语义契约目录（P1，设计 2026-11-25 LLM Planner §1/§2/§3/§4.4）。
+
+四份可发现的语义契约，唯一来源：
+
+- ``INTENT_CATALOG``：13 个意图的定义/边界/正反例/槽位/关联能力（§1）。
+- ``CAPABILITY_CATALOG``：12 个能力标签的定义/粒度/提供方/回退（§2）。
+- ``CONSTRAINTS_SCHEMA``：结构化槽位白名单与值域（§3）。
+- ``TOOL_CONTRACTS``：11 个内置工具的数据契约（输入参数语义 + 输出字段语义），见同模块下的 data contract 部分（§4）；本文件先放 catalog，契约在 ``contracts.py``。
+
+metric catalog **不在此硬编码**：``MetricCatalogEntry`` 是纯数据结构，运行时由
+``stock_review.metrics.registry`` 生成 entries（见 P1-1 设计决议：不硬编码、防漂移），
+本模块只提供 ``render_metric_catalog()`` 把 entries 渲染成 prompt 文本。
+
+本模块零依赖（只依赖同包 enums 与标准库），可被 contracts/core/platform/delivery 任意层消费。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from stock_contracts.chat.tools import FieldSpec, ParamSpec, ToolDataContract, ToolSpec
+
+# ── Domain（能力发现分组）─────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class DomainSpec:
+    code: str
+    label: str
+    description: str
+
+
+DOMAIN_CATALOG: tuple[DomainSpec, ...] = (
+    DomainSpec("portfolio", "资产与收益", "看总资产、收益、持仓和板块分布"),
+    DomainSpec("risk", "风险与指标", "看收益率、胜率、回撤、归因、净值等指标口径"),
+    DomainSpec("behavior", "交易行为", "看回合、流水、买卖操作与旗标"),
+    DomainSpec("data", "数据质量", "看构建状态、对账断链、行情与口径覆盖"),
+    DomainSpec("advice", "建议与引导", "买卖建议类诉求（系统不给建议，只做数据/风险解释）"),
+)
+
+
+# ── Intent Catalog（§1）────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class IntentSpec:
+    code: str  # "portfolio"
+    label: str  # 中文短名
+    definition: str  # 一句话定义：回答什么
+    when_to_use: str  # 什么时候用（正例倾向）
+    when_not_to_use: str  # 什么时候不用（反例/边界）
+    examples: tuple[str, ...]  # 正例问题（能力发现可直接当建议问法）
+    counter_examples: tuple[tuple[str, str], ...]  # (易混问题, 应属 intent code)
+    required_slots: tuple[str, ...]  # 必需槽位（如 round_detail→round_id）
+    optional_slots: tuple[str, ...]  # 可选槽位
+    capabilities: tuple[str, ...]  # 关联 capability
+    domain: str = ""  # 能力发现分组
+
+
+INTENT_CATALOG: tuple[IntentSpec, ...] = (
+    IntentSpec(
+        code="portfolio",
+        label="资产概览",
+        definition="资产/收益/仓位概览：当前或某期总资产、累计盈亏、仓位、持仓概览。",
+        when_to_use="用户问赚了多少、总收益、累计盈亏、现在多少钱、仓位多少时。",
+        when_not_to_use="不用于收益率/胜率/回撤等指标数值（用 performance）；不用于某天资产明细表（用 assets）。",
+        examples=("本月赚了多少", "现在有多少资产"),
+        counter_examples=(("我的收益率多少", "performance"),),
+        required_slots=(),
+        optional_slots=("period",),
+        capabilities=("portfolio.read", "assets.read"),
+        domain="portfolio",
+    ),
+    IntentSpec(
+        code="performance",
+        label="指标数值",
+        definition="指标数值：收益率、胜率、最大回撤、夏普、盈亏比等。",
+        when_to_use="用户问收益率多少、胜率多少、最大回撤、夏普时。",
+        when_not_to_use="不用于赚了多少元（用 portfolio）；不用于指标怎么算（用 metric_explain）。",
+        examples=("胜率多少", "最大回撤"),
+        counter_examples=(("赚了多少元", "portfolio"),),
+        required_slots=(),
+        optional_slots=("period", "metric_ids"),
+        capabilities=("metrics.read",),
+        domain="risk",
+    ),
+    IntentSpec(
+        code="attribution",
+        label="收益归因",
+        definition="收益归因：为什么赚/亏、因子贡献/拖累。",
+        when_to_use="用户问为什么亏、哪里拖累、归因时。",
+        when_not_to_use="不用于赚了多少（portfolio）；不用于胜率多少（performance）。",
+        examples=("为什么亏", "哪里拖累了收益"),
+        counter_examples=(),
+        required_slots=(),
+        optional_slots=("period", "benchmark"),
+        capabilities=("attribution.read",),
+        domain="risk",
+    ),
+    IntentSpec(
+        code="rounds",
+        label="回合列表",
+        definition="回合列表：一批交易回合概览、最赚最亏、回合计数。",
+        when_to_use="用户问最赚的回合、最亏的回合、交易了几次时。",
+        when_not_to_use="不用于某一个回合详情（用 round_detail）。",
+        examples=("最赚的回合", "交易了几次"),
+        counter_examples=(("这个回合的明细", "round_detail"),),
+        required_slots=(),
+        optional_slots=(
+            "period",
+            "security",
+            "sort",
+            "sort_dir",
+            "limit",
+            "flag",
+            "bucket",
+        ),
+        capabilities=("rounds.read",),
+        domain="behavior",
+    ),
+    IntentSpec(
+        code="round_detail",
+        label="回合详情",
+        definition="单回合详情：某回合买卖配对、持有天数、旗标。",
+        when_to_use="用户问这个回合怎么样、它为什么亏，且有 round_id 或唯一指代时。",
+        when_not_to_use="无 round_id 且无唯一指代时不用；回退 rounds 或澄清。",
+        examples=("这个回合为什么亏",),
+        counter_examples=(("最亏的回合", "rounds"),),
+        required_slots=("round_id",),
+        optional_slots=(),
+        capabilities=("rounds.detail",),
+        domain="behavior",
+    ),
+    IntentSpec(
+        code="trades",
+        label="交易流水",
+        definition="交易流水：单笔操作/买卖/成交、账单级旗标。",
+        when_to_use="用户问有哪些操作、买卖记录、流水、成交、旗标时。",
+        when_not_to_use="不用于回合汇总（rounds）；不用于总资产（portfolio）。",
+        examples=("本月有哪些操作", "买卖记录"),
+        counter_examples=(("有几个回合", "rounds"),),
+        required_slots=(),
+        optional_slots=("period", "security", "side", "category", "limit"),
+        capabilities=("trades.read",),
+        domain="behavior",
+    ),
+    IntentSpec(
+        code="assets",
+        label="资产表",
+        definition="资产表快照：某日/区间每日资产（现金/市值/总资产/盈亏）。",
+        when_to_use="用户问某天资产多少、资产表、现金多少时。",
+        when_not_to_use="不用于概览结论（portfolio 更快）。",
+        examples=("某天资产多少", "资产表"),
+        counter_examples=(("现在有多少资产", "portfolio"),),
+        required_slots=(),
+        optional_slots=("period", "date_from", "date_to", "status", "limit"),
+        capabilities=("assets.read", "portfolio.read"),
+        domain="portfolio",
+    ),
+    IntentSpec(
+        code="nav",
+        label="净值摘要",
+        definition="净值序列与净值指标：TWR/XIRR/年化/净值回撤。",
+        when_to_use="用户问净值、TWR、XIRR、年化多少时。",
+        when_not_to_use="不用于最大回撤指标数值（performance）；不用于总资产（portfolio）。",
+        examples=("净值/TWR/年化多少",),
+        counter_examples=(("最大回撤多少", "performance"),),
+        required_slots=(),
+        optional_slots=("period",),
+        capabilities=("nav.read",),
+        domain="risk",
+    ),
+    IntentSpec(
+        code="sectors",
+        label="板块暴露",
+        definition="板块暴露：行业/概念分布、集中度。",
+        when_to_use="用户问持仓集中在哪些行业/概念时。",
+        when_not_to_use="不用于个股属于什么概念的目录查询。",
+        examples=("持仓集中在哪些行业",),
+        counter_examples=(),
+        required_slots=(),
+        optional_slots=("taxonomy", "period", "limit"),
+        capabilities=("sectors.read",),
+        domain="portfolio",
+    ),
+    IntentSpec(
+        code="data_quality",
+        label="数据质量",
+        definition="数据可信度：构建状态、对账断链、行情/口径覆盖。",
+        when_to_use="用户问数据可信吗、有没有断链、缺失时。",
+        when_not_to_use="不用于业务数值。",
+        examples=("数据可信吗", "有没有断链"),
+        counter_examples=(),
+        required_slots=(),
+        optional_slots=("period",),
+        capabilities=("data.quality.read",),
+        domain="data",
+    ),
+    IntentSpec(
+        code="metric_explain",
+        label="指标口径",
+        definition="指标口径解释：指标定义、算法、经验区间。",
+        when_to_use="用户问胜率怎么算、这个指标什么口径时。",
+        when_not_to_use="不用于胜率现在是多少（performance）。",
+        examples=("胜率怎么算",),
+        counter_examples=(("胜率现在是多少", "performance"),),
+        required_slots=("metric_id",),
+        optional_slots=("period",),
+        capabilities=("metrics.explain",),
+        domain="risk",
+    ),
+    IntentSpec(
+        code="advice",
+        label="买卖建议",
+        definition="买卖建议类问题。",
+        when_to_use="用户问该不该卖、能买吗时。",
+        when_not_to_use="系统不给买卖建议，只做数据/风险解释。",
+        examples=("该不该卖",),
+        counter_examples=(),
+        required_slots=(),
+        optional_slots=(),
+        capabilities=(),
+        domain="advice",
+    ),
+    IntentSpec(
+        code="unknown",
+        label="无法归类",
+        definition="无法归类，兜底。",
+        when_to_use="确实无法归入以上任何意图时兜底。",
+        when_not_to_use="不要为了凑数用。",
+        examples=(),
+        counter_examples=(),
+        required_slots=(),
+        optional_slots=(),
+        capabilities=("data.quality.read", "portfolio.read"),
+        domain="data",
+    ),
+)
+
+_INTENT_BY_CODE: dict[str, IntentSpec] = {item.code: item for item in INTENT_CATALOG}
+
+
+def get_intent(code: str) -> IntentSpec | None:
+    return _INTENT_BY_CODE.get(code)
+
+
+def intent_capabilities(code: str) -> tuple[str, ...]:
+    """意图 → 关联能力（理解阶段产出 capability_hints 的确定性来源）。"""
+    spec = _INTENT_BY_CODE.get(code)
+    return spec.capabilities if spec is not None else ()
+
+
+# ── Capability Catalog（§2）────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilitySpec:
+    code: str  # "trades.read"
+    label: str  # 中文
+    definition: str  # 这个能力提供什么数据
+    unit_of_data: str  # 数据粒度：单笔/单回合/快照/序列/汇总
+    providers: tuple[str, ...]  # 提供的 tool_id（builtin.*）
+    fallback: str | None = None  # 缺失时回退能力
+
+
+CAPABILITY_CATALOG: tuple[CapabilitySpec, ...] = (
+    CapabilitySpec(
+        code="portfolio.read",
+        label="资产概览",
+        definition="资产/持仓/仓位/盈亏概览。",
+        unit_of_data="汇总",
+        providers=("builtin.portfolio_snapshot",),
+        fallback="assets.read",
+    ),
+    CapabilitySpec(
+        code="assets.read",
+        label="资产表",
+        definition="每日资产快照序列。",
+        unit_of_data="序列/快照",
+        providers=("builtin.assets_query",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="trades.read",
+        label="交易流水",
+        definition="单笔流水 + 旗标。",
+        unit_of_data="单笔",
+        providers=("builtin.trades_query",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="rounds.read",
+        label="回合列表",
+        definition="回合概览列表。",
+        unit_of_data="单回合",
+        providers=("builtin.rounds_query",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="rounds.detail",
+        label="回合详情",
+        definition="单回合买卖配对/旗标。",
+        unit_of_data="单回合",
+        providers=("builtin.round_detail",),
+        fallback="rounds.read",
+    ),
+    CapabilitySpec(
+        code="metrics.read",
+        label="指标数值",
+        definition="指标值/状态/样本。",
+        unit_of_data="汇总",
+        providers=("builtin.performance_metrics",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="metrics.explain",
+        label="指标口径",
+        definition="指标定义/算法/区间。",
+        unit_of_data="单条",
+        providers=("builtin.metric_explain",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="attribution.read",
+        label="五因子归因",
+        definition="因子贡献/残差。",
+        unit_of_data="汇总",
+        providers=("builtin.attribution_summary",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="nav.read",
+        label="净值摘要",
+        definition="TWR/XIRR/净值回撤。",
+        unit_of_data="序列/汇总",
+        providers=("builtin.nav_summary",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="sectors.read",
+        label="板块暴露",
+        definition="行业/概念分布/集中度。",
+        unit_of_data="汇总",
+        providers=("builtin.sector_exposure",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="data.quality.read",
+        label="数据质量",
+        definition="构建/对账/覆盖状态。",
+        unit_of_data="汇总",
+        providers=("builtin.data_quality",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="market.quote.read",
+        label="实时行情",
+        definition="证券最新价/涨跌幅（外部 MCP 工具提供）。",
+        unit_of_data="单条",
+        providers=(),
+        fallback=None,
+    ),
+)
+
+_CAPABILITY_BY_CODE: dict[str, CapabilitySpec] = {item.code: item for item in CAPABILITY_CATALOG}
+
+
+def get_capability(code: str) -> CapabilitySpec | None:
+    return _CAPABILITY_BY_CODE.get(code)
+
+
+# ── Constraints Schema（§3）────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintSpec:
+    key: str
+    type: str  # string/integer/number/array
+    description: str
+    enum: tuple[str, ...] = ()
+    enum_labels: Mapping[str, str] = field(default_factory=dict)
+    minimum: int | None = None
+    maximum: int | None = None
+    default: Any = None
+
+
+CONSTRAINTS_SCHEMA: tuple[ConstraintSpec, ...] = (
+    ConstraintSpec(
+        key="sort",
+        type="string",
+        description="排序字段",
+        enum=("pnl", "return_rate", "trade_date", "holding_days"),
+        enum_labels={
+            "pnl": "按盈亏",
+            "return_rate": "按收益率",
+            "trade_date": "按交易日",
+            "holding_days": "按持有天数",
+        },
+    ),
+    ConstraintSpec(
+        key="sort_dir",
+        type="string",
+        description="排序方向",
+        enum=("asc", "desc"),
+        enum_labels={"asc": "升序", "desc": "降序"},
+    ),
+    ConstraintSpec(
+        key="limit",
+        type="integer",
+        description="取多少条（TopN/前 N）",
+        minimum=1,
+        maximum=1000,
+        default=20,
+    ),
+    ConstraintSpec(
+        key="taxonomy",
+        type="string",
+        description="板块分类",
+        enum=("industry", "concept"),
+        enum_labels={"industry": "行业", "concept": "概念"},
+    ),
+    ConstraintSpec(
+        key="metric_id",
+        type="string",
+        description="指标 id（点分，形如 perf.win_rate；取值见 metric 目录）",
+    ),
+    ConstraintSpec(
+        key="metric_ids",
+        type="array",
+        description="多个指标 id",
+    ),
+    ConstraintSpec(key="flag", type="string", description="按旗标 code 筛选"),
+    ConstraintSpec(
+        key="bucket",
+        type="string",
+        description="持有天数分桶",
+        enum=("scalp", "short", "position", "long"),
+        enum_labels={
+            "scalp": "超短",
+            "short": "短线",
+            "position": "波段",
+            "long": "长线",
+        },
+    ),
+    ConstraintSpec(
+        key="side",
+        type="string",
+        description="买卖方向",
+        enum=("buy", "sell"),
+        enum_labels={"buy": "买入", "sell": "卖出"},
+    ),
+    ConstraintSpec(
+        key="benchmark",
+        type="string",
+        description="基准（如 hs300_tr / zz500_tr）",
+    ),
+    ConstraintSpec(
+        key="date_from", type="string", description="区间起（YYYY-MM-DD，优先于 period）"
+    ),
+    ConstraintSpec(key="date_to", type="string", description="区间止（YYYY-MM-DD，优先于 period）"),
+    ConstraintSpec(key="security", type="string", description="证券代码"),
+    ConstraintSpec(key="round_id", type="string", description="回合 id"),
+)
+
+#: 白名单键（防注入：不在此集合的 constraints 键一律丢弃）。
+CONSTRAINT_KEYS: frozenset[str] = frozenset(item.key for item in CONSTRAINTS_SCHEMA)
+
+_CONSTRAINT_BY_KEY: dict[str, ConstraintSpec] = {item.key: item for item in CONSTRAINTS_SCHEMA}
+
+
+def get_constraint(key: str) -> ConstraintSpec | None:
+    return _CONSTRAINT_BY_KEY.get(key)
+
+
+def normalize_constraints(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """白名单过滤 + 值域校验；非法键/值丢弃（不阻断，交 Planner 缺省）。
+
+    来源优先级由调用侧保证（模型 constraints 优先、规则补空）；本函数只做净化。
+    """
+    out: dict[str, Any] = {}
+    for key, value in raw.items():
+        spec = _CONSTRAINT_BY_KEY.get(key)
+        if spec is None or value in (None, ""):
+            continue
+        if spec.enum and isinstance(value, str) and value not in spec.enum:
+            continue
+        if spec.type == "integer":
+            try:
+                ivalue = int(value)
+            except (TypeError, ValueError):
+                continue
+            if spec.minimum is not None and ivalue < spec.minimum:
+                continue
+            if spec.maximum is not None and ivalue > spec.maximum:
+                continue
+            out[key] = ivalue
+            continue
+        out[key] = value
+    return out
+
+
+# ── Metric Catalog（§4.4，纯数据 + 渲染）─────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class MetricCatalogEntry:
+    id: str  # 点分 id，如 perf.win_rate
+    label: str  # 中文短名
+    unit: str  # ratio/pct/currency/count/...
+    domain: str  # perf/behavior/selection/timing/attribution
+    meaning: str = ""  # 一句话含义（metric_explain / 能力发现用）
+
+
+def render_metric_catalog(entries: Sequence[MetricCatalogEntry]) -> str:
+    """把 metric entries 渲染成紧凑 prompt 文本（仅问题涉指标时注入，省 token）。"""
+    if not entries:
+        return ""
+    lines = ["## 可选指标 id（constraints.metric_id 必须取自这里）"]
+    for entry in entries:
+        meaning = f"（{entry.meaning}）" if entry.meaning else ""
+        lines.append(f"- {entry.id}：{entry.label} [{entry.unit}/{entry.domain}]{meaning}")
+    return "\n".join(lines)
+
+
+# ── Prompt 渲染（§7 token 控制）────────────────────────────────────
+
+
+def render_intent_catalog_for_prompt() -> str:
+    """理解阶段下发的意图目录：定义 + 边界 + 精选正反例（约 1.5K token）。"""
+    lines = ["## 意图目录（按定义选，不要靠英文名猜；最多选 2 个）"]
+    for spec in INTENT_CATALOG:
+        parts = [f"- {spec.code}【{spec.label}】：{spec.definition}"]
+        if spec.when_to_use:
+            parts.append(f"用：{spec.when_to_use}")
+        if spec.when_not_to_use:
+            parts.append(f"不用：{spec.when_not_to_use}")
+        if spec.examples:
+            parts.append("正例：" + "、".join(spec.examples))
+        if spec.counter_examples:
+            mixed = "；".join(f"{q}→{target}" for q, target in spec.counter_examples)
+            parts.append(f"易混：{mixed}")
+        lines.append(" ".join(parts))
+    return "\n".join(lines)
+
+
+def render_constraints_for_prompt() -> str:
+    """理解阶段下发的 constraints 紧凑 schema（约 0.6K token）。"""
+    lines = ["## constraints 槽位（只填白名单键；不填用默认）"]
+    for spec in CONSTRAINTS_SCHEMA:
+        if spec.enum:
+            enum_text = "/".join(spec.enum)
+            labels = "，".join(f"{k}={v}" for k, v in spec.enum_labels.items())
+            lines.append(
+                f"- {spec.key}({spec.type})：{spec.description}；取值 {enum_text}（{labels}）"
+            )
+        elif spec.type == "integer":
+            rng = f"{spec.minimum}~{spec.maximum}" if spec.minimum is not None else ""
+            lines.append(f"- {spec.key}({spec.type})：{spec.description}；范围 {rng}")
+        else:
+            lines.append(f"- {spec.key}({spec.type})：{spec.description}")
+    return "\n".join(lines)
+
+
+# ── Tool Data Contract（§4，11 个内置工具）─────────────────────────
+#
+# 输出字段路径统一以工具返回 data 为根；citable 标注是否可作回答引用数字。
+# 新增工具只需在此补 contract + 注册到 BUILTIN_SPECS，Planner/理解/能力发现自动可见。
+
+
+def _contract(
+    *,
+    answers: str,
+    excludes: str,
+    params: Sequence[ParamSpec],
+    outputs: Sequence[FieldSpec],
+    key_fields: Sequence[str],
+    user_examples: Sequence[str],
+) -> ToolDataContract:
+    return ToolDataContract(
+        answers=answers,
+        excludes=excludes,
+        params=tuple(params),
+        outputs=tuple(outputs),
+        key_fields=tuple(key_fields),
+        user_examples=tuple(user_examples),
+    )
+
+
+TOOL_CONTRACTS: dict[str, ToolDataContract] = {
+    "builtin.trades_query": _contract(
+        answers="指定期间/证券的单笔交易流水与账单级旗标。",
+        excludes="回合级汇总（用 rounds_query）、总资产（用 portfolio_snapshot）。",
+        user_examples=("本月有哪些操作", "买卖记录"),
+        params=(
+            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM", examples=("2026-11",)),
+            ParamSpec("security", "string", "证券代码", examples=("600000",)),
+            ParamSpec(
+                "side",
+                "string",
+                "买卖方向",
+                enum=("buy", "sell"),
+                enum_labels={"buy": "买入", "sell": "卖出"},
+            ),
+            ParamSpec("category", "string", "流水类别"),
+            ParamSpec("limit", "integer", "返回条数（1~1000）", default=20),
+        ),
+        outputs=(
+            FieldSpec("items[].trade_id", "text", "流水 id", citable=False),
+            FieldSpec("items[].trade_date", "date", "成交日期"),
+            FieldSpec("items[].security_code", "text", "证券代码", citable=False),
+            FieldSpec("items[].name", "text", "证券名称", citable=False),
+            FieldSpec("items[].side", "text", "买/卖", citable=False),
+            FieldSpec("items[].quantity", "qty", "成交数量"),
+            FieldSpec("items[].price", "currency", "成交价格"),
+            FieldSpec("items[].amount", "currency", "成交金额"),
+            FieldSpec("items[].commission", "currency", "佣金"),
+            FieldSpec("items[].flags", "json", "账单级旗标", citable=False),
+            FieldSpec("flag_summary", "json", "旗标汇总", citable=False),
+        ),
+        key_fields=("items[].amount", "items[].trade_date", "flag_summary"),
+    ),
+    "builtin.rounds_query": _contract(
+        answers="一批交易回合概览、最赚最亏、回合计数。",
+        excludes="单回合明细（用 round_detail）、单笔流水（用 trades_query）。",
+        user_examples=("最赚的回合", "交易了几次"),
+        params=(
+            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM"),
+            ParamSpec("security", "string", "证券代码"),
+            ParamSpec("flag", "string", "按旗标 code 筛选"),
+            ParamSpec(
+                "bucket",
+                "string",
+                "持有天数分桶",
+                enum=("scalp", "short", "position", "long"),
+                enum_labels={"scalp": "超短", "short": "短线", "position": "波段", "long": "长线"},
+            ),
+            ParamSpec(
+                "sort",
+                "string",
+                "排序字段",
+                enum=("pnl", "return_rate", "holding_days"),
+                enum_labels={
+                    "pnl": "按盈亏",
+                    "return_rate": "按收益率",
+                    "holding_days": "按持有天数",
+                },
+            ),
+            ParamSpec(
+                "sort_dir",
+                "string",
+                "排序方向",
+                enum=("asc", "desc"),
+                enum_labels={"asc": "升序", "desc": "降序"},
+            ),
+            ParamSpec("limit", "integer", "返回条数（1~1000）", default=1000),
+        ),
+        outputs=(
+            FieldSpec("items[].round_id", "text", "回合 id", citable=False),
+            FieldSpec("items[].security_code", "text", "证券代码", citable=False),
+            FieldSpec("items[].name", "text", "证券名称", citable=False),
+            FieldSpec("items[].open_date", "date", "开仓日期"),
+            FieldSpec("items[].close_date", "date", "平仓日期"),
+            FieldSpec("items[].holding_trading_days", "count", "持有交易日"),
+            FieldSpec("items[].bucket", "text", "持有分桶", citable=False),
+            FieldSpec("items[].pnl", "currency", "回合盈亏"),
+            FieldSpec("items[].return_rate_pct", "pct", "回合收益率"),
+            FieldSpec("items[].rank", "count", "盈亏排名"),
+            FieldSpec("summary.closed", "count", "已平仓回合数"),
+            FieldSpec("summary.win_rate_pct", "pct", "胜率"),
+            FieldSpec("summary.total_pnl_display", "currency", "总盈亏"),
+            FieldSpec("summary.avg_holding_trading_days", "count", "平均持有交易日"),
+        ),
+        key_fields=("items[].pnl", "items[].return_rate_pct", "summary.win_rate_pct"),
+    ),
+    "builtin.round_detail": _contract(
+        answers="单回合买卖配对、持有天数、旗标、逐笔。",
+        excludes="回合列表（用 rounds_query）。",
+        user_examples=("这个回合为什么亏",),
+        params=(ParamSpec("round_id", "string", "回合 id（必填）", required=True),),
+        outputs=(
+            FieldSpec("round.pnl", "currency", "回合盈亏"),
+            FieldSpec("round.return_rate_pct", "pct", "回合收益率"),
+            FieldSpec("round.holding_trading_days", "count", "持有交易日"),
+            FieldSpec("fills", "json", "买卖配对逐笔", citable=False),
+            FieldSpec("flags", "json", "回合旗标", citable=False),
+        ),
+        key_fields=("round.pnl", "fills"),
+    ),
+    "builtin.portfolio_snapshot": _contract(
+        answers="当前总资产/现金/仓位/累计盈亏/持仓概览/最赚最亏回合。",
+        excludes="每日资产明细（用 assets_query）、指标数值（用 performance_metrics）。",
+        user_examples=("本月赚了多少", "现在有多少资产"),
+        params=(ParamSpec("period", "string", "期间（影响 metrics_period）"),),
+        outputs=(
+            FieldSpec("asset.total_assets", "currency", "总资产"),
+            FieldSpec("asset.cash", "currency", "现金"),
+            FieldSpec("asset.market_value", "currency", "持仓市值"),
+            FieldSpec("asset.position_ratio_pct", "pct", "仓位比例"),
+            FieldSpec("asset.total_profit", "currency", "累计盈亏"),
+            FieldSpec("asset.annualized_return_pct", "pct", "年化收益率"),
+            FieldSpec("asset.holdings", "json", "持仓列表", citable=False),
+            FieldSpec("history.closed_round_count", "count", "已平仓回合数"),
+            FieldSpec("history.win_ratio_pct", "pct", "历史胜率"),
+            FieldSpec("history.max_profit", "currency", "最大单笔盈利"),
+            FieldSpec("history.max_drawdown.mdd_pct", "pct", "最大回撤"),
+            FieldSpec("history.top_rounds", "json", "最赚回合", citable=False),
+            FieldSpec("history.bottom_rounds", "json", "最亏回合", citable=False),
+            FieldSpec("missing", "json", "缺失项", citable=False),
+        ),
+        key_fields=(
+            "asset.total_assets",
+            "asset.total_profit",
+            "history.win_ratio_pct",
+            "history.max_drawdown.mdd_pct",
+        ),
+    ),
+    "builtin.performance_metrics": _contract(
+        answers="18 指标的值/状态/样本。",
+        excludes="指标口径解释（用 metric_explain）、资产金额（用 portfolio_snapshot）。",
+        user_examples=("胜率多少", "最大回撤"),
+        params=(
+            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM"),
+            ParamSpec("ids", "array", "指标 id 列表（点分，如 perf.win_rate）"),
+            ParamSpec("domain", "string", "指标域：perf/behavior/selection/timing"),
+            ParamSpec("benchmark", "string", "基准"),
+        ),
+        outputs=(
+            FieldSpec("items[].metric_id", "text", "指标 id", citable=False),
+            FieldSpec("items[].domain", "text", "指标域", citable=False),
+            FieldSpec("items[].value", "ratio", "指标值"),
+            FieldSpec("items[].unit", "text", "单位", citable=False),
+            FieldSpec("items[].status", "text", "可信状态", citable=False),
+            FieldSpec("items[].n", "count", "样本量"),
+            FieldSpec("items[].reason", "text", "状态原因", citable=False),
+            FieldSpec("items[].data_as_of", "date", "数据截止日"),
+        ),
+        key_fields=("items[].value", "items[].metric_id"),
+    ),
+    "builtin.metric_explain": _contract(
+        answers="指标定义、算法、经验区间、样本。",
+        excludes="指标当前数值（用 performance_metrics）。",
+        user_examples=("胜率怎么算",),
+        params=(
+            ParamSpec(
+                "metric_id", "string", "指标 id（必填，点分如 perf.win_rate）", required=True
+            ),
+            ParamSpec("period", "string", "期间"),
+        ),
+        outputs=(
+            FieldSpec("metric_id", "text", "指标 id", citable=False),
+            FieldSpec("meaning", "text", "指标含义", citable=False),
+            FieldSpec("method", "text", "计算口径", citable=False),
+            FieldSpec("conclusion", "text", "经验区间结论", citable=False),
+            FieldSpec("sample", "json", "样本情况", citable=False),
+            FieldSpec("data_as_of", "date", "数据截止日"),
+        ),
+        key_fields=("meaning", "method"),
+    ),
+    "builtin.attribution_summary": _contract(
+        answers="为什么赚/亏、因子贡献/残差。",
+        excludes="赚了多少金额（用 portfolio_snapshot）、指标数值（用 performance_metrics）。",
+        user_examples=("为什么亏",),
+        params=(
+            ParamSpec("period", "string", "期间"),
+            ParamSpec("benchmark", "string", "基准"),
+        ),
+        outputs=(
+            FieldSpec("total_pnl", "currency", "归因区间总盈亏"),
+            FieldSpec("base_capital", "currency", "基准资金"),
+            FieldSpec("factors[].code", "text", "因子 code", citable=False),
+            FieldSpec("factors[].contrib", "currency", "因子贡献"),
+            FieldSpec("residual", "currency", "未归因残差"),
+            FieldSpec("residual_ratio_pct", "pct", "残差占比"),
+            FieldSpec("missing", "json", "缺失项", citable=False),
+        ),
+        key_fields=("total_pnl", "factors[].contrib", "residual"),
+    ),
+    "builtin.nav_summary": _contract(
+        answers="TWR/XIRR/净值回撤。",
+        excludes="总资产金额（用 portfolio_snapshot）；注意 twr_pct/max_drawdown_pct 是 nav 字段，不是 metric_id。",
+        user_examples=("净值/年化多少",),
+        params=(ParamSpec("period", "string", "期间"),),
+        outputs=(
+            FieldSpec("summary.latest_total_assets", "currency", "最新总资产"),
+            FieldSpec("summary.twr_pct", "pct", "时间加权收益率"),
+            FieldSpec("summary.max_drawdown_pct", "pct", "净值最大回撤"),
+            FieldSpec("summary.max_drawdown_peak_date", "date", "回撤峰值日"),
+            FieldSpec("summary.max_drawdown_trough_date", "date", "回撤谷值日"),
+            FieldSpec("summary.days", "count", "统计天数"),
+            FieldSpec("points", "json", "净值序列点", citable=False),
+        ),
+        key_fields=("summary.twr_pct", "summary.max_drawdown_pct"),
+    ),
+    "builtin.sector_exposure": _contract(
+        answers="行业/概念分布与集中度。",
+        excludes="个股属于什么概念的目录查询。",
+        user_examples=("持仓集中在哪些行业",),
+        params=(
+            ParamSpec(
+                "taxonomy",
+                "string",
+                "板块分类",
+                enum=("industry", "concept"),
+                enum_labels={"industry": "行业", "concept": "概念"},
+            ),
+            ParamSpec("period", "string", "期间"),
+            ParamSpec("limit", "integer", "返回板块数（1~1000）"),
+        ),
+        outputs=(
+            FieldSpec("sectors", "json", "板块分布", citable=False),
+            FieldSpec("sectors[].weight_pct", "pct", "板块权重占比"),
+            FieldSpec("concentration.hhi", "ratio", "集中度 HHI"),
+            FieldSpec("concentration.effective_n", "count", "有效板块数"),
+            FieldSpec("concentration.top1_pct", "pct", "第一大板块占比"),
+            FieldSpec("concentration.top3_pct", "pct", "前三大板块占比"),
+            FieldSpec("concentration.n_sectors", "count", "板块数"),
+            FieldSpec("missing", "json", "缺失项", citable=False),
+        ),
+        key_fields=("concentration.hhi", "sectors[].weight_pct"),
+    ),
+    "builtin.data_quality": _contract(
+        answers="构建/对账/覆盖状态。",
+        excludes="业务数值（金额/指标）。",
+        user_examples=("数据可信吗",),
+        params=(ParamSpec("period", "string", "期间"),),
+        outputs=(
+            FieldSpec("build_state.state", "text", "构建状态", citable=False),
+            FieldSpec("build_state.last_status", "text", "最近构建结果", citable=False),
+            FieldSpec("build_state.data_as_of", "date", "数据截止日"),
+            FieldSpec("build_state.rows_count", "count", "行数"),
+            FieldSpec("reconciliation.status", "text", "对账状态", citable=False),
+            FieldSpec("reconciliation.break_count", "count", "对账断链数"),
+            FieldSpec("reconciliation.checked_rows", "count", "对账行数"),
+            FieldSpec("missing", "json", "缺失项", citable=False),
+        ),
+        key_fields=("build_state.state", "reconciliation.break_count"),
+    ),
+    "builtin.assets_query": _contract(
+        answers="每日资产快照明细。",
+        excludes="概览结论（用 portfolio_snapshot 更快）。",
+        user_examples=("某天资产多少",),
+        params=(
+            ParamSpec("period", "string", "期间"),
+            ParamSpec("date_from", "string", "起日 YYYY-MM-DD"),
+            ParamSpec("date_to", "string", "止日 YYYY-MM-DD"),
+            ParamSpec("status", "string", "资产状态"),
+            ParamSpec("limit", "integer", "返回条数（1~1000）"),
+            ParamSpec("sort", "string", "排序"),
+        ),
+        outputs=(
+            FieldSpec("items[].trade_date", "date", "资产日期"),
+            FieldSpec("items[].cash", "currency", "现金"),
+            FieldSpec("items[].market_value", "currency", "持仓市值"),
+            FieldSpec("items[].total_assets", "currency", "总资产"),
+            FieldSpec("items[].holding_cost", "currency", "持仓成本"),
+            FieldSpec("items[].unrealized_pnl", "currency", "浮动盈亏"),
+            FieldSpec("items[].daily_pnl", "currency", "当日盈亏"),
+            FieldSpec("items[].daily_return_pct", "pct", "当日收益率"),
+            FieldSpec("items[].holding_count", "count", "持仓只数"),
+            FieldSpec("summary.latest_total_assets", "currency", "最新总资产"),
+        ),
+        key_fields=("items[].total_assets", "summary.latest_total_assets"),
+    ),
+}
+
+
+def get_tool_contract(tool_id: str) -> ToolDataContract | None:
+    return TOOL_CONTRACTS.get(tool_id)
+
+
+def attach_contracts(specs: Sequence[ToolSpec]) -> tuple[ToolSpec, ...]:
+    """把 TOOL_CONTRACTS 按 id 挂到 ToolSpec.contract（内置工具注册时调用）。
+
+    返回新 tuple（ToolSpec 是 frozen，用 replace）；缺失契约的 spec 原样保留。
+    """
+    out: list[ToolSpec] = []
+    for spec in specs:
+        contract = TOOL_CONTRACTS.get(spec.id)
+        out.append(replace(spec, contract=contract) if contract is not None else spec)
+    return tuple(out)
+
+
+# ── 能力发现（§6，API-120）────────────────────────────────────────
+
+#: 零对话空态与能力面板「建议提问」的**唯一来源**（后端配置，前端同源消费）。
+#: 顺序即展示顺序；内容取自 IntentSpec.examples 的精选子集，保证点击后能命中对应意图。
+SUGGESTION_CASES: tuple[str, ...] = (
+    "本月赚了多少",
+    "现在有多少资产",
+    "为什么亏",
+    "胜率多少",
+    "最大回撤",
+    "最赚的回合",
+    "本月有哪些操作",
+    "持仓集中在哪些行业",
+    "数据可信吗",
+)
+
+#: 系统不给买卖建议时的透明边界文案（能力面板 + 降级引导共用）。
+ADVICE_NOTE = "我不能给买卖建议，但能帮你看到数据、风险和历史表现。"
+
+
+def render_capability_catalog(
+    specs: Sequence[ToolSpec] = (),
+    *,
+    external_tools_enabled: bool = False,
+) -> dict[str, Any]:
+    """构建能力发现响应体（API-120）：domains + intents + tools + limits + suggestions。
+
+    纯数据拼装（零 I/O）：domains/intents/examples 来自 ``INTENT_CATALOG``，
+    tools 来自传入的 ``ToolSpec``（已挂 contract）+ ``TOOL_CONTRACTS``；
+    前端能力面板与零对话 chips 消费同一份响应，避免两套文案漂移。
+    """
+    title_by_id = {spec.id: spec.title for spec in specs}
+    available_by_id = {spec.id: not spec.deprecated for spec in specs}
+
+    domains: list[dict[str, Any]] = []
+    for domain in DOMAIN_CATALOG:
+        intents = [
+            {
+                "code": spec.code,
+                "label": spec.label,
+                "definition": spec.definition,
+                # advice 是明确的边界：系统只做数据/风险解释，不给买卖建议。
+                "available": spec.code != "advice",
+                "examples": list(spec.examples),
+            }
+            for spec in INTENT_CATALOG
+            if spec.domain == domain.code and spec.code != "unknown"
+        ]
+        domains.append(
+            {
+                "code": domain.code,
+                "label": domain.label,
+                "description": domain.description,
+                "intents": intents,
+            }
+        )
+
+    tools: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for spec in specs:
+        if spec.id in seen:
+            continue
+        contract = spec.contract or TOOL_CONTRACTS.get(spec.id)
+        if contract is None:
+            continue
+        seen.add(spec.id)
+        tools.append(
+            {
+                "tool_id": spec.id,
+                "title": spec.title,
+                "answers": contract.answers,
+                "user_examples": list(contract.user_examples),
+                "source": str(spec.source.value),
+                "trust": str(spec.trust.value),
+                "available": available_by_id.get(spec.id, True),
+            }
+        )
+    # 未传入 specs（如契约自检）时，仍可从 TOOL_CONTRACTS 输出基础工具目录。
+    if not tools:
+        for tool_id, contract in TOOL_CONTRACTS.items():
+            tools.append(
+                {
+                    "tool_id": tool_id,
+                    "title": title_by_id.get(tool_id, tool_id),
+                    "answers": contract.answers,
+                    "user_examples": list(contract.user_examples),
+                    "source": "builtin",
+                    "trust": "local",
+                    "available": True,
+                }
+            )
+
+    return {
+        "domains": domains,
+        "tools": tools,
+        "limits": {
+            "can_advice": False,
+            "advice_note": ADVICE_NOTE,
+            "external_tools_enabled": external_tools_enabled,
+        },
+        "suggestions": list(SUGGESTION_CASES),
+    }
+
+
+__all__ = [
+    "ADVICE_NOTE",
+    "CAPABILITY_CATALOG",
+    "CONSTRAINTS_SCHEMA",
+    "CONSTRAINT_KEYS",
+    "DOMAIN_CATALOG",
+    "INTENT_CATALOG",
+    "SUGGESTION_CASES",
+    "TOOL_CONTRACTS",
+    "CapabilitySpec",
+    "ConstraintSpec",
+    "DomainSpec",
+    "FieldSpec",
+    "IntentSpec",
+    "MetricCatalogEntry",
+    "ParamSpec",
+    "ToolDataContract",
+    "attach_contracts",
+    "get_capability",
+    "get_constraint",
+    "get_intent",
+    "get_tool_contract",
+    "intent_capabilities",
+    "normalize_constraints",
+    "render_capability_catalog",
+    "render_constraints_for_prompt",
+    "render_intent_catalog_for_prompt",
+    "render_metric_catalog",
+]

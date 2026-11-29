@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
@@ -246,7 +246,53 @@ function ChatMessage() {
   );
 }
 
-export function AssistantThread({ initialCursor }: { initialCursor: string | null }) {
+export type PendingPrompt = { text: string; nonce: number };
+
+function PromptComposer({
+  pendingPrompt,
+  onPromptConsumed,
+}: {
+  pendingPrompt: PendingPrompt | null;
+  onPromptConsumed: () => void;
+}) {
+  const aui = useAui();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const consumedRef = useRef(onPromptConsumed);
+  consumedRef.current = onPromptConsumed;
+
+  useEffect(() => {
+    if (!pendingPrompt) return;
+    // 先写入再聚焦：覆盖已有草稿；由父组件在能力弹窗点击示例问法时触发。
+    aui.composer.setText(pendingPrompt.text);
+    inputRef.current?.focus();
+    consumedRef.current();
+  }, [aui, pendingPrompt]);
+
+  return (
+    <ComposerPrimitive.Root className="sa-assistant-composer">
+      <ComposerPrimitive.Input
+        ref={inputRef}
+        className="sa-assistant-input"
+        placeholder="问点什么，比如：这个月为什么亏？"
+        rows={1}
+        aria-label="向星星助手提问"
+      />
+      <ComposerPrimitive.Send className="sa-send">发送</ComposerPrimitive.Send>
+    </ComposerPrimitive.Root>
+  );
+}
+
+export function AssistantThread({
+  initialCursor,
+  suggestions = [],
+  pendingPrompt = null,
+  onPromptConsumed,
+}: {
+  initialCursor: string | null;
+  suggestions?: string[];
+  pendingPrompt?: PendingPrompt | null;
+  onPromptConsumed?: () => void;
+}) {
   return (
     <ThreadPrimitive.Root className="sa-assistant-thread">
       <ThreadPrimitive.Viewport className="sa-assistant-viewport" autoScroll>
@@ -258,23 +304,15 @@ export function AssistantThread({ initialCursor }: { initialCursor: string | nul
               <br />
               基于你的账单、回合、指标和归因回答；每个数字都能在“数据来源”里找到出处。
             </div>
-            <div className="sa-suggestions">
-              <ThreadPrimitive.Suggestion prompt="本月赚了多少？" send className="sa-suggestion">
-                本月赚了多少？
-              </ThreadPrimitive.Suggestion>
-              <ThreadPrimitive.Suggestion prompt="这个月为什么亏？" send className="sa-suggestion">
-                为什么亏？
-              </ThreadPrimitive.Suggestion>
-              <ThreadPrimitive.Suggestion prompt="我的胜率和最大回撤怎么样？" send className="sa-suggestion">
-                胜率与回撤
-              </ThreadPrimitive.Suggestion>
-              <ThreadPrimitive.Suggestion prompt="我的持仓集中在哪些行业？" send className="sa-suggestion">
-                持仓集中度
-              </ThreadPrimitive.Suggestion>
-              <ThreadPrimitive.Suggestion prompt="数据可信吗？" send className="sa-suggestion">
-                数据可信吗？
-              </ThreadPrimitive.Suggestion>
-            </div>
+            {suggestions.length > 0 ? (
+              <div className="sa-suggestions">
+                {suggestions.map((prompt) => (
+                  <ThreadPrimitive.Suggestion key={prompt} prompt={prompt} send className="sa-suggestion">
+                    {prompt}
+                  </ThreadPrimitive.Suggestion>
+                ))}
+              </div>
+            ) : null}
           </div>
         </ThreadPrimitive.Empty>
         <ThreadPrimitive.Messages>{() => <ChatMessage />}</ThreadPrimitive.Messages>
@@ -282,15 +320,10 @@ export function AssistantThread({ initialCursor }: { initialCursor: string | nul
           <LoadingState label="星星正在看数据…" className="sa-thinking" />
         </ThreadPrimitive.If>
       </ThreadPrimitive.Viewport>
-      <ComposerPrimitive.Root className="sa-assistant-composer">
-        <ComposerPrimitive.Input
-          className="sa-assistant-input"
-          placeholder="问点什么，比如：这个月为什么亏？"
-          rows={1}
-          aria-label="向星星助手提问"
-        />
-        <ComposerPrimitive.Send className="sa-send">发送</ComposerPrimitive.Send>
-      </ComposerPrimitive.Root>
+      <PromptComposer
+        pendingPrompt={pendingPrompt}
+        onPromptConsumed={onPromptConsumed ?? (() => undefined)}
+      />
     </ThreadPrimitive.Root>
   );
 }

@@ -139,7 +139,7 @@ function TopNav({
           <span className="guide-brand-mark" aria-hidden="true">静</span>
           <span className="guide-brand-text">
             <strong>交易复盘</strong>
-            <small>个人复盘工作台</small>
+            <small data-hideInMobile>个人复盘工作台</small>
           </span>
         </a>
         <nav className="guide-nav" aria-label="页面导航">

@@ -8,11 +8,12 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from stock_contracts.chat.catalog import MetricCatalogEntry, render_metric_catalog
 from stock_contracts.chat.dto import ContextUsage
 from stock_platform.config import Settings
 from stock_platform.repositories.chat import ChatRepository
 
-from .prompts import UNDERSTANDING_SYSTEM
+from .prompts import UNDERSTANDING_SYSTEM_V2, question_mentions_metric
 
 
 def estimate_tokens(text: str) -> int:
@@ -32,9 +33,16 @@ class ContextBundle:
 
 
 class ContextManager:
-    def __init__(self, repo: ChatRepository, settings: Settings) -> None:
+    def __init__(
+        self,
+        repo: ChatRepository,
+        settings: Settings,
+        *,
+        metric_catalog: Sequence[MetricCatalogEntry] = (),
+    ) -> None:
         self.repo = repo
         self.settings = settings
+        self.metric_catalog = tuple(metric_catalog)
 
     def input_budget(self) -> int:
         window = self.settings.llm_context_window_tokens
@@ -143,7 +151,12 @@ class ContextManager:
         )
 
     def understanding_messages(self, bundle: ContextBundle, question: str) -> list[dict[str, str]]:
-        messages = [{"role": "system", "content": UNDERSTANDING_SYSTEM}]
+        messages = [{"role": "system", "content": UNDERSTANDING_SYSTEM_V2}]
+        # 仅问题涉指标时注入 metric catalog（设计 §4.4，省 token）
+        if self.metric_catalog and question_mentions_metric(question):
+            metric_block = render_metric_catalog(self.metric_catalog)
+            if metric_block:
+                messages.append({"role": "system", "content": metric_block})
         if bundle.summary:
             messages.append({"role": "system", "content": f"对话摘要：{bundle.summary}"})
         if bundle.focus:
@@ -165,8 +178,14 @@ class ContextManager:
         question: str,
         summary: str,
     ) -> ContextUsage:
+        metric_block = (
+            render_metric_catalog(self.metric_catalog)
+            if self.metric_catalog and question_mentions_metric(question)
+            else ""
+        )
         text = "\n".join(
-            [UNDERSTANDING_SYSTEM, summary, question] + [item["content"] for item in history]
+            [UNDERSTANDING_SYSTEM_V2, metric_block, summary, question]
+            + [item["content"] for item in history]
         )
         return ContextUsage(
             window_turns=int(conversation.get("window_turns") or self.settings.llm_history_turns),

@@ -82,8 +82,8 @@ def test_migrations_head_matches_code_schema_version() -> None:
         assert not missing, f"{item.path.name}: down_revision 指向不存在的 {sorted(missing)}"
 
     heads = _heads(migrations)
-    assert len(heads) == 1, (
-        "迁移出现多个 head，请先合并分支：" + ", ".join(sorted(item.revision for item in heads))
+    assert len(heads) == 1, "迁移出现多个 head，请先合并分支：" + ", ".join(
+        sorted(item.revision for item in heads)
     )
     head = heads[0]
     assert head.schema_version is not None, (

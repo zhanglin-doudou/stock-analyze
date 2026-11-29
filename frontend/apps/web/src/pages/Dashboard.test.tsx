@@ -917,6 +917,9 @@ describe("Dashboard 看板", () => {
     expect(screen.getByTestId("kpi-max-drawdown").textContent).toContain("92");
 
     expect(screen.getByTestId("holding-row-600519").textContent).toContain("贵州茅台");
+    const holdingsTable = screen.getByTestId("holding-row-600519").closest("table");
+    expect(holdingsTable?.parentElement?.classList.contains("dt-wrap")).toBe(true);
+    expect(holdingsTable?.parentElement?.classList.contains("dt-wrap-embedded")).toBe(true);
     // 数量沿用后端展示串：整数份额不带尾零（"100"）。
     expect(within(screen.getByTestId("holding-row-600519")).getByText("100")).toBeTruthy();
     expect(screen.getByTestId("top-round-rnd_600519")).toBeTruthy();

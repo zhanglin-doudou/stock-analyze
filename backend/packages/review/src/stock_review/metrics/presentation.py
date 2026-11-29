@@ -44,6 +44,8 @@ class Semantics:
     caveat_en: str | None = None
     metric_hint_zh: str | None = None
     metric_hint_en: str | None = None
+    #: 该 ratio 指标的展示语义是否为百分比（16.16%）；beta/盈亏比等无量纲比率保持原始小数。
+    percent: bool = False
 
 
 # 经验区间（非权威阈值）：只用于 direction 提示；正式判定优先看 CI 是否跨过边界。
@@ -81,6 +83,7 @@ SEMANTICS: dict[str, Semantics] = {
         "Read win rate together with payoff ratio; bands are rules of thumb.",
         "盈利平仓回合占比；高胜率常伴低赔率，单看会奖励“截断利润、放任亏损”。",
         "Share of profitable closed rounds; high win rate often pairs with low payoff.",
+        percent=True,
     ),
     "perf.pnl_ratio": Semantics(
         "盈亏比",
@@ -101,6 +104,7 @@ SEMANTICS: dict[str, Semantics] = {
         "High variance in small samples; trust the bootstrap interval.",
         "DE>0 表示倾向卖盈持亏；越大越明显。",
         "DE>0 means selling winners and holding losers; larger is stronger.",
+        percent=True,
     ),
     "timing.drawdown": Semantics(
         "最大回撤",
@@ -111,21 +115,24 @@ SEMANTICS: dict[str, Semantics] = {
         "Drawdown over the trailing 60 trading days; compare with benchmark and exposure.",
         "峰谷最大跌幅；回撤小也可能因为低仓位。",
         "Peak-to-trough decline; a small drawdown may just mean low exposure.",
+        percent=True,
     ),
-    "perf.fee": Semantics("费用占比", "Fee ratio", "lower_better"),
-    "perf.fee_breakeven": Semantics("费用回本门槛", "Fee breakeven", "lower_better"),
+    "perf.fee": Semantics("费用占比", "Fee ratio", "lower_better", percent=True),
+    "perf.fee_breakeven": Semantics("费用回本门槛", "Fee breakeven", "lower_better", percent=True),
     "perf.expectancy": Semantics("每笔期望", "Expectancy", "higher_better"),
     "perf.holding_days": Semantics("平均持仓天数", "Avg holding days", "neutral"),
-    "perf.concentration": Semantics("盈利集中度", "Profit concentration", "neutral"),
+    "perf.concentration": Semantics("盈利集中度", "Profit concentration", "neutral", percent=True),
     "timing.beta": Semantics("组合贝塔", "Portfolio beta", "neutral"),
-    "timing.chase": Semantics("追涨倾向", "Chase tendency", "lower_better"),
-    "timing.fly": Semantics("波段能力", "Swing capture", "neutral"),
-    "behavior.turnover": Semantics("换手率", "Turnover", "lower_better"),
-    "behavior.hhi": Semantics("持仓集中度", "Holding concentration", "lower_better"),
-    "behavior.averaging_down": Semantics("越跌越买", "Averaging down", "neutral"),
-    "selection.bhar_20": Semantics("买入后 20 日超额", "BHAR(20)", "higher_better"),
-    "selection.bhar_60": Semantics("买入后 60 日超额", "BHAR(60)", "higher_better"),
-    "selection.bhar_hit": Semantics("跑赢基准比例", "Benchmark hit rate", "higher_better"),
+    "timing.chase": Semantics("追涨倾向", "Chase tendency", "lower_better", percent=True),
+    "timing.fly": Semantics("波段能力", "Swing capture", "neutral", percent=True),
+    "behavior.turnover": Semantics("换手率", "Turnover", "lower_better", percent=True),
+    "behavior.hhi": Semantics("持仓集中度", "Holding concentration", "lower_better", percent=True),
+    "behavior.averaging_down": Semantics("越跌越买", "Averaging down", "neutral", percent=True),
+    "selection.bhar_20": Semantics("买入后 20 日超额", "BHAR(20)", "higher_better", percent=True),
+    "selection.bhar_60": Semantics("买入后 60 日超额", "BHAR(60)", "higher_better", percent=True),
+    "selection.bhar_hit": Semantics(
+        "跑赢基准比例", "Benchmark hit rate", "higher_better", percent=True
+    ),
 }
 
 _REASON_TEXT = {

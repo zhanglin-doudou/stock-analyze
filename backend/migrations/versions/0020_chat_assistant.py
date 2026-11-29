@@ -69,8 +69,18 @@ def upgrade() -> None:
         ),
         sa.Column("window_turns", sa.SmallInteger(), nullable=False, server_default="10"),
         sa.Column("turn_count", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("deleted_at", sa.DateTime(timezone=True)),
         sa.UniqueConstraint("user_id", name="uq_chat_conversation_user"),
         schema=SCHEMA,
@@ -96,7 +106,12 @@ def upgrade() -> None:
         sa.Column("content_json", postgresql.JSONB(astext_type=sa.Text())),
         sa.Column("token_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(length=16), nullable=False, server_default="ok"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("deleted_at", sa.DateTime(timezone=True)),
         sa.CheckConstraint("role in ('user','assistant')", name="ck_chat_message_role"),
         schema=SCHEMA,
@@ -127,7 +142,12 @@ def upgrade() -> None:
         sa.Column("llm_used", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("fallback", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("latency_ms", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         schema=SCHEMA,
     )
     op.create_table(
@@ -147,14 +167,29 @@ def upgrade() -> None:
         ),
         sa.Column("seq", sa.SmallInteger(), nullable=False),
         sa.Column("tool_name", sa.String(length=40), nullable=False),
-        sa.Column("args", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("result", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "args",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "result",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("status", sa.String(length=24), nullable=False),
         sa.Column("error_code", sa.String(length=40)),
         sa.Column("row_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("result_bytes", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("latency_ms", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         schema=SCHEMA,
     )
     op.create_table(
@@ -177,28 +212,63 @@ def upgrade() -> None:
         sa.Column("provider", sa.String(length=24), nullable=False),
         sa.Column("model", sa.String(length=80), nullable=False),
         sa.Column("prompt_version", sa.String(length=40)),
-        sa.Column("request", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("response", postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column(
+            "request",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
+        sa.Column(
+            "response",
+            postgresql.JSONB(astext_type=sa.Text()),
+            nullable=False,
+            server_default=sa.text("'{}'::jsonb"),
+        ),
         sa.Column("prompt_tokens", sa.Integer()),
         sa.Column("completion_tokens", sa.Integer()),
         sa.Column("total_tokens", sa.Integer()),
         sa.Column("latency_ms", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(length=24), nullable=False),
         sa.Column("error_code", sa.String(length=40)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         schema=SCHEMA,
     )
 
-    op.create_index("ix_chat_message_conversation_at", "chat_message", ["conversation_id", "created_at"], schema=SCHEMA)
+    op.create_index(
+        "ix_chat_message_conversation_at",
+        "chat_message",
+        ["conversation_id", "created_at"],
+        schema=SCHEMA,
+    )
     op.create_index("ix_chat_message_turn", "chat_message", ["turn_id"], schema=SCHEMA)
-    op.create_index("ix_chat_message_user_at", "chat_message", ["user_id", "created_at"], schema=SCHEMA)
-    op.create_index("ix_chat_turn_conversation_at", "chat_turn", ["conversation_id", "created_at"], schema=SCHEMA)
+    op.create_index(
+        "ix_chat_message_user_at", "chat_message", ["user_id", "created_at"], schema=SCHEMA
+    )
+    op.create_index(
+        "ix_chat_turn_conversation_at",
+        "chat_turn",
+        ["conversation_id", "created_at"],
+        schema=SCHEMA,
+    )
     op.create_index("ix_chat_turn_user_at", "chat_turn", ["user_id", "created_at"], schema=SCHEMA)
-    op.create_index("ix_chat_tool_call_turn_seq", "chat_tool_call", ["turn_id", "seq"], schema=SCHEMA)
-    op.create_index("ix_chat_tool_call_user_at", "chat_tool_call", ["user_id", "created_at"], schema=SCHEMA)
+    op.create_index(
+        "ix_chat_tool_call_turn_seq", "chat_tool_call", ["turn_id", "seq"], schema=SCHEMA
+    )
+    op.create_index(
+        "ix_chat_tool_call_user_at", "chat_tool_call", ["user_id", "created_at"], schema=SCHEMA
+    )
     op.create_index("ix_chat_llm_call_turn_seq", "chat_llm_call", ["turn_id", "seq"], schema=SCHEMA)
-    op.create_index("ix_chat_llm_call_user_at", "chat_llm_call", ["user_id", "created_at"], schema=SCHEMA)
-    op.create_index("ix_chat_llm_call_purpose_at", "chat_llm_call", ["purpose", "created_at"], schema=SCHEMA)
+    op.create_index(
+        "ix_chat_llm_call_user_at", "chat_llm_call", ["user_id", "created_at"], schema=SCHEMA
+    )
+    op.create_index(
+        "ix_chat_llm_call_purpose_at", "chat_llm_call", ["purpose", "created_at"], schema=SCHEMA
+    )
 
     for table in RLS_TABLES:
         op.execute(f"ALTER TABLE {SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")

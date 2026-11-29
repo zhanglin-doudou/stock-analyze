@@ -37,6 +37,17 @@ def _ctx() -> ToolContext:
     )
 
 
+def test_metric_display_uses_percent_for_percent_metrics() -> None:
+    """证据展示值：百分比语义 ratio 渲染为 16.16%，无量纲 ratio 保持原始小数。"""
+    from stock_review.application.chat.metrics import _display
+
+    assert _display("timing.drawdown", 16_164_708, "ratio", 8) == "16.16%"
+    assert _display("perf.win_rate", 55_813_953, "ratio", 8) == "55.81%"
+    assert _display("timing.beta", 163_621_923, "ratio", 8) == "1.63621923"
+    assert _display("perf.holding_days", 12, "days", 0) == "12"
+    assert _display("timing.drawdown", None, "ratio", 8) is None
+
+
 def test_builtin_specs_are_unique_and_read_only() -> None:
     ids = [spec.id for spec in BUILTIN_SPECS]
     names = [spec.name for spec in BUILTIN_SPECS]

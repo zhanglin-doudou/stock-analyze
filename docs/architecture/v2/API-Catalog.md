@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（118 个；API-089 预留不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~119 均已实现；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（119 个；API-089 预留不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~120 均已实现；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -141,6 +141,7 @@
 | API-114 | POST | `/chat/turns/{turn_id}/replay` | 回放（deterministic/llm/full） | D7 | write | — | 同步 | P1 | 200 |
 | API-115 | DELETE | `/chat/conversation` | 用户删除单会话（硬删聊天+时间线） | D7 | write | 幂等 | 同步 | P1 | 204 |
 | API-116 | GET | `/chat/turns/{turn_id}/events` | 单轮执行过程事件（after_seq 增量） | D7 | read | — | 同步 | P1 | 200 |
+| API-120 | GET | `/chat/capabilities` | 能力目录（domains/intents/tools/limits/suggestions，能力发现与空态建议同源） | D7 | read | — | 同步 | P1 | 200 |
 | API-079 | GET | `/metrics/{metric_id}` | 指标详情（单指标完整 MetricResult） | R5/R8/D1 | read | — | 同步 | P0 | 200 |
 | API-080 | GET | `/trades/{trade_id}` | 流水详情（含血缘与版本） | L4/L8/D1 | read | — | 同步 | P0 | 200 |
 | API-081 | GET | `/assets` | 每日资产快照列表（现金/持仓市值/成本/浮盈/日收益） | D1 | read | — | 同步 | P0 | 200 |
@@ -548,6 +549,13 @@
 - 响应 200：`{items[]{seq,kind,phase,call_id?,step?,at,payload},next_seq,complete,synthetic}`；事件按 `seq` 升序。
 - 错误码：NOT_FOUND(404)、TOKEN_*(401)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
 - 验收断言：① 一次问答后 items 含 understanding/tool/answer/turn 事件且 seq 单调；② `after_seq` 只返回更大 seq；③ 跨用户/删除后 404；④ 事件超过 180 天返回空并由 trace 合成。
+
+#### API-120 GET /chat/capabilities
+- 用途：能力发现目录（助手能做什么/怎么问）；FR-D7；认证 read；同步、只读、部署级静态目录（不落库、不联网）。
+- 响应 200：`domains[]{code,label,description,intents[]{code,label,definition,examples[],available}}` / `tools[]{tool_id,title,answers,user_examples[],source,trust,available}` / `limits{can_advice,advice_note,external_tools_enabled}` / `suggestions[]`。
+- 口径：`domains/intents/examples` 来自 `stock_contracts.chat.catalog`（Intent Catalog）；`tools` 来自已挂 `ToolDataContract` 的 `BUILTIN_SPECS`；`suggestions` 为后端配置的 `SUGGESTION_CASES`，与空态建议 chips 同源。
+- 错误码：TOKEN_*(401)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 200 且 `suggestions` 非空并与零对话 chips 完全一致；② 每个 `intents[].examples` 非空且能在 catalog 找到；③ `limits.can_advice=false` 且 `advice_note` 非空；④ admin 403、无 token 401；⑤ 响应只读（无 job/写表副作用）。
 
 ### 2.5 板块（2026-10-31 新增）
 #### API-087 GET /sectors/overview
@@ -962,6 +970,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-114 | chat_replay | deterministic 匹配；llm/full 可跑；跨用户 404 | fx_base | P1 |
 | API-115 | chat_conversation_delete | 204；重复 204；聊天/时间线硬删，trace/events 404 | fx_base | P1 |
 | API-116 | chat_turn_events | 200 items/next_seq/complete；seq 单调；after_seq 增量；跨用户/删除后 404 | fx_base | P1 |
+| API-120 | chat_capabilities_get | 200 domains/intents/tools/limits/suggestions；suggestions 与空态 chips 同源；advice 不可用；admin 403、无 token 401 | fx_base | P1 |
 | API-079 | metrics_detail_single | 200 且 definition_version/inputs_hash/data_as_of 齐全；blocked 无 value | fx_round30 | P0 |
 | API-080 | trades_detail_owner | 200 且字段与列表一致；跨用户 404 | fx_base | P0 |
 | API-081 | assets_daily_series | 200 日期倒序且 06-30 行金额==oracle（含 daily_return_pct）；未构建 items=[]+build.state=missing；blocked 行数值全 null；from/to 闭区间/status/sort/limit 校验；跨用户 0 条、admin 403 | fx_round30 | P0 |
@@ -1058,5 +1067,5 @@ grep -c '2026-09' report.html
 | D4 交易日志 | API-046~051 | 201；按 round_id 过滤；平仓后 prompts；季度 summary；跨用户不可见 |
 | D5 趋势 | API-037 | points 含 definition_version；断点 breaks 且 segment 区分 |
 | D6 行为规则与提醒 | API-052、API-053、API-057、API-058 | PUT 200；alerts 含 rule_code/payload；ack 200；无买卖建议 |
-| D7 对话 | API-077、API-078、API-112~115 | 201/200；citations 可追溯；LLM 关闭仍答金额；单会话/回放/降级可验证 |
+| D7 对话 | API-077、API-078、API-112~115、API-120 | 201/200；citations 可追溯；LLM 关闭仍答金额；单会话/回放/降级可验证；能力目录与空态建议同源 |
 | D8 通知与分享 | API-043~045、API-054 | 分享 201 含 url/expires_at；匿名 200 仅该报告；撤销 410；通知仅本人 |

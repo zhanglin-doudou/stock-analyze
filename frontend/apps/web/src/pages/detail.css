@@ -163,7 +163,8 @@
 }
 
 .uploader-btn {
-  height: var(--control-h);
+  min-height: var(--control-h);
+  flex-shrink: 0;
   padding: 0 16px;
   border: 1px solid var(--accent);
   border-radius: var(--r-sm);
@@ -171,6 +172,7 @@
   color: var(--accent-contrast);
   font: inherit;
   font-size: var(--fs-sm);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -185,8 +187,10 @@
 }
 
 .uploader-name {
+  min-width: 0;
   color: var(--muted);
   font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 
 /* 预览接口 loading：选择文件后到预览返回之间的等待态（tokens-only） */
@@ -261,10 +265,29 @@
     font-size: 32px;
   }
 
+  .detail-stats,
+  .detail-stats tbody {
+    display: block;
+  }
+
+  .detail-stats tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
   .detail-stats th,
   .detail-stats td {
+    min-width: 0;
     padding: 8px var(--s2);
     font-size: 12px;
+  }
+
+  .detail-stats th {
+    width: auto;
+  }
+
+  .detail-stats td {
+    overflow-wrap: anywhere;
   }
 }
 

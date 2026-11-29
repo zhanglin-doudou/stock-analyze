@@ -16,6 +16,47 @@ from stock_contracts.chat.enums import ToolSource, ToolTrust
 
 
 @dataclass(frozen=True, slots=True)
+class ParamSpec:
+    """工具输入参数的语义描述（Tool Data Contract §4.2）。"""
+
+    name: str
+    type: str  # string/integer/number/boolean/array/object
+    description: str  # 参数含义
+    required: bool = False
+    enum: tuple[str, ...] = ()
+    enum_labels: Mapping[str, str] = field(default_factory=dict)  # 枚举值→中文含义
+    default: Any = None
+    unit: str | None = None  # 单位（如 pct/date/currency）
+    examples: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FieldSpec:
+    """工具输出字段的语义描述（以工具返回 data 为根；§4.2 / 附录 C）。"""
+
+    path: str  # "items[].pnl" 或 "summary.total_pnl"
+    type: str  # currency/pct/ratio/qty/date/count/text/json
+    description: str  # 字段含义
+    unit: str | None = None
+    nullable: bool = False
+    citable: bool = True  # 是否可作为回答引用数字
+    children: tuple[FieldSpec, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDataContract:
+    """工具数据能力契约：能回答什么、不回答什么、输入输出语义（§4.2）。"""
+
+    answers: str  # 这个工具能回答什么问题（自然语言）
+    excludes: str  # 不回答什么
+    params: tuple[ParamSpec, ...] = ()
+    outputs: tuple[FieldSpec, ...] = ()
+    key_fields: tuple[str, ...] = ()  # 最常引用的字段路径（提示 LLM 优先看）
+    sample: Mapping[str, Any] = field(default_factory=dict)  # 最小示例响应（可选）
+    user_examples: tuple[str, ...] = ()  # 给用户的示例问法（能力发现用）
+
+
+@dataclass(frozen=True, slots=True)
 class ToolSpec:
     """工具的不可变元数据；注册表、MCP schema、规划器都从这里取。"""
 
@@ -39,6 +80,8 @@ class ToolSpec:
     annotations: Mapping[str, Any] = field(default_factory=dict)
     deprecated: bool = False
     mcp_exposed: bool = False
+    # 2026-11-29 P1：数据契约（内置工具必填；外部工具由模板提供）。
+    contract: ToolDataContract | None = None
 
 
 @dataclass(frozen=True, slots=True)

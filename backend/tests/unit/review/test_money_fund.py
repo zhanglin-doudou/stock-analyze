@@ -182,14 +182,18 @@ def test_balances_fold_and_backsolve_first_redemption() -> None:
 def test_oversell_after_purchase_is_income_not_initial_balance() -> None:
     """申购后的赎回缺口是超卖（券商补记份额）：计入当日收益，不进期初资产。"""
     rows = [
-        _trade(trade_date=date(2026, 9, 23), quantity_units=1_162_953_800, amount_units=-11_629_538),
+        _trade(
+            trade_date=date(2026, 9, 23), quantity_units=1_162_953_800, amount_units=-11_629_538
+        ),
         _trade(
             trade_date=date(2026, 9, 29),
             category="sell",
             quantity_units=1_162_953_800,
             amount_units=11_629_538,
         ),
-        _trade(trade_date=date(2026, 9, 29), quantity_units=1_067_085_300, amount_units=-10_670_853),
+        _trade(
+            trade_date=date(2026, 9, 29), quantity_units=1_067_085_300, amount_units=-10_670_853
+        ),
         # 赎回 106,720.80 份 > 持有 106,708.53 份：超卖 12.27 份。
         _trade(
             trade_date=date(2026, 9, 30),
@@ -301,8 +305,10 @@ def test_same_name_oversell_uses_merged_balance() -> None:
             amount_units=1_500_00,
         ),
     ]
-    assert [(item.trade_date, item.security_code, item.quantity_units) for item in
-            money_fund_oversells(rows)] == [(date(2026, 6, 3), "970172", 3_000_000)]
+    assert [
+        (item.trade_date, item.security_code, item.quantity_units)
+        for item in money_fund_oversells(rows)
+    ] == [(date(2026, 6, 3), "970172", 3_000_000)]
 
 
 def test_different_names_stay_separate() -> None:

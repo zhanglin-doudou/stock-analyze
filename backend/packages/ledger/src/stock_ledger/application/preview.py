@@ -846,9 +846,7 @@ async def _load_column_rules(session: AsyncSession, user_id: uuid.UUID) -> list[
     return await ImportColumnRuleRepository(session).list_effective(user_id)
 
 
-def _apply_template_types(
-    groups: dict[str, TypeGroup], bill_types: list[dict[str, Any]]
-) -> None:
+def _apply_template_types(groups: dict[str, TypeGroup], bill_types: list[dict[str, Any]]) -> None:
     """把模板里的类型映射盖到聚合结果上（`source="template"`）。
 
     模板只覆盖本文件真正出现的 `type_key`；失效 id 在 payload 里已标 `invalid`，

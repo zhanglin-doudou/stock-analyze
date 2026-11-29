@@ -14,11 +14,17 @@ import {
   AssistantDialogTitle,
   AssistantDialogTrigger,
 } from "@/components/ui/assistant-dialog";
-import { isApiProblemError } from "@sa/api-client";
+import { isApiProblemError, type ChatCapabilitiesOut } from "@sa/api-client";
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { api } from "../client";
 import { Icon } from "../ui/icons";
-import { AssistantSessionProvider, AssistantThread, toInitialMessages } from "./AssistantRuntime";
+import {
+  AssistantSessionProvider,
+  AssistantThread,
+  toInitialMessages,
+  type PendingPrompt,
+} from "./AssistantRuntime";
+import { CapabilityDialog } from "./capabilities/CapabilityDialog";
 import { LoadingState } from "../components/ui/spinner";
 import { useMediaQuery } from "../layout/useMediaQuery";
 import "./assistant.css";
@@ -72,20 +78,32 @@ function AssistantHeader({
   docked,
   onToggleMode,
   onClose,
+  onOpenCapabilities,
 }: {
   canDock: boolean;
   docked: boolean;
   onToggleMode: () => void;
   onClose: () => void;
+  onOpenCapabilities: () => void;
 }) {
   const modeLabel = docked ? "切换为悬浮窗" : "固定到右侧";
   return (
     <header className="sa-assistant-header">
       <div>
-        <AssistantDialogTitle className="sa-assistant-title">
-          <Icon name="star" size={20} />
-          <span>星星助手</span>
-        </AssistantDialogTitle>
+        <div className="sa-assistant-title-row">
+          <AssistantDialogTitle className="sa-assistant-title">
+            <Icon name="star" size={20} />
+            <span>星星助手</span>
+          </AssistantDialogTitle>
+          <button
+            type="button"
+            className="sa-cap-trigger"
+            onClick={onOpenCapabilities}
+            aria-haspopup="dialog"
+          >
+            能力介绍
+          </button>
+        </div>
         <AssistantDialogDescription id="sa-assistant-desc" className="sa-assistant-subtitle">
           基于你的账单、回合、指标与归因回答
         </AssistantDialogDescription>
@@ -132,6 +150,10 @@ export function StarAssistant() {
   const [mode, setMode] = useState<AssistantMode>(readStoredMode);
   const [widthPercent, setWidthPercent] = useState(DEFAULT_WIDTH_PERCENT);
   const [boot, setBoot] = useState<BootState>({ status: "idle" });
+  const [capabilities, setCapabilities] = useState<ChatCapabilitiesOut | null>(null);
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
   const dragging = useRef(false);
   const asideRef = useRef<HTMLElement>(null);
   const docked = open && canDock && mode === "docked";
@@ -148,6 +170,16 @@ export function StarAssistant() {
     if (!open) return;
     let cancelled = false;
     setBoot({ status: "loading" });
+    setCapabilities(null);
+    setCapabilitiesError(null);
+    void (async () => {
+      try {
+        const caps = await api.chat.capabilities();
+        if (!cancelled) setCapabilities(caps);
+      } catch {
+        if (!cancelled) setCapabilitiesError("能力介绍暂时不可用，请稍后重试。");
+      }
+    })();
     void (async () => {
       try {
         const session = await api.chat.ensureSession();
@@ -178,7 +210,14 @@ export function StarAssistant() {
 
   function close(): void {
     setOpen(false);
+    setCapabilitiesOpen(false);
     setBoot({ status: "idle" });
+  }
+
+  function fillPrompt(text: string): void {
+    // 明确覆盖：无论输入框是否已有内容，都替换为所点击的示例问法。
+    setPendingPrompt({ text, nonce: Date.now() });
+    setCapabilitiesOpen(false);
   }
 
   function toggleMode(): void {
@@ -226,10 +265,23 @@ export function StarAssistant() {
         docked={docked}
         onToggleMode={toggleMode}
         onClose={close}
+        onOpenCapabilities={() => setCapabilitiesOpen(true)}
+      />
+      <CapabilityDialog
+        open={capabilitiesOpen}
+        data={capabilities}
+        error={capabilitiesError}
+        onOpenChange={setCapabilitiesOpen}
+        onSelectPrompt={fillPrompt}
       />
       {boot.status === "ready" ? (
         <AssistantSessionProvider sessionId={boot.sessionId} initialMessages={boot.initialMessages}>
-          <AssistantThread initialCursor={boot.nextCursor} />
+          <AssistantThread
+            initialCursor={boot.nextCursor}
+            suggestions={capabilities?.suggestions ?? []}
+            pendingPrompt={pendingPrompt}
+            onPromptConsumed={() => setPendingPrompt(null)}
+          />
         </AssistantSessionProvider>
       ) : boot.status === "error" ? (
         <div className="sa-assistant-error" role="alert">

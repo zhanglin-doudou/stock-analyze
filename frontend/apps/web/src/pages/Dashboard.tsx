@@ -18,6 +18,7 @@ import { SectorBlock } from "./dashboard/SectorBlock";
 import { TradeFlagCharts } from "./dashboard/TradeFlagCharts";
 import { ProblemView } from "../ui/Problem";
 import { displayValue, signTone } from "../ui/format";
+import "../ui/data-table.css";
 import {
   buildStateLabel,
   dataStatusLabel,
@@ -529,38 +530,40 @@ export function Dashboard(): ReactElement {
           {asset.holdings.length === 0 ? (
             <p className="dash-muted">当前没有持仓。</p>
           ) : (
-            <table className="dash-table dash-holdings">
-              <thead>
-                <tr>
-                  <th>标的</th>
-                  <th>数量</th>
-                  <th>市值</th>
-                  <th>权重</th>
-                </tr>
-              </thead>
-              <tbody>
-                {asset.holdings.map((row) => (
-                  <tr key={row.security_code} data-testid={`holding-row-${row.security_code}`}>
-                    <td>
-                      <span className="dash-holding-name">
-                        {row.security_name}
-                        <span className="dash-holding-code">{row.security_code}</span>
-                      </span>
-                    </td>
-                    <td className="num">{row.quantity}</td>
-                    <td className="num">{displayValue(shown(row.market_value_display, row.market_value))}</td>
-                    <td>
-                      <span className="dash-weight-cell">
-                        <span className="num">{displayValue(row.weight_display ?? row.weight_pct)}</span>
-                        <span className="dash-weight-track" aria-hidden="true">
-                          <i style={{ "--w": row.weight_pct ?? "0" } as CSSProperties} />
-                        </span>
-                      </span>
-                    </td>
+            <div className="dt-wrap dt-wrap-embedded">
+              <table className="dash-table dash-holdings">
+                <thead>
+                  <tr>
+                    <th>标的</th>
+                    <th>数量</th>
+                    <th>市值</th>
+                    <th>权重</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {asset.holdings.map((row) => (
+                    <tr key={row.security_code} data-testid={`holding-row-${row.security_code}`}>
+                      <td>
+                        <span className="dash-holding-name">
+                          {row.security_name}
+                          <span className="dash-holding-code">{row.security_code}</span>
+                        </span>
+                      </td>
+                      <td className="num">{row.quantity}</td>
+                      <td className="num">{displayValue(shown(row.market_value_display, row.market_value))}</td>
+                      <td>
+                        <span className="dash-weight-cell">
+                          <span className="num">{displayValue(row.weight_display ?? row.weight_pct)}</span>
+                          <span data-hideInMobile className="dash-weight-track" aria-hidden="true">
+                            <i style={{ "--w": row.weight_pct ?? "0" } as CSSProperties} />
+                          </span>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
         <section className="dash-panel" data-testid="history-overview">

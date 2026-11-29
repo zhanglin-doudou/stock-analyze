@@ -335,8 +335,7 @@ async def load_viewset(
         classification_raw = await repo.trades_for_codes(user_id, candidate_codes, period_end)
         # 与资产表/净值/归因同一口径：发债代码归并到上市代码后再做判定。
         bond_alias, _alias_unresolved = build_bond_alias(
-            (row.security_code, row.security_name)
-            for row in (*trades_raw, *classification_raw)
+            (row.security_code, row.security_name) for row in (*trades_raw, *classification_raw)
         )
         rights = rights_resolution(classification_raw, bond_alias=bond_alias)
     # 资产日多取一段回看：beta/drawdown 用「期末回看 60 个交易日」而不是自然月内。

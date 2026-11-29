@@ -41,14 +41,16 @@ type FieldsPresent<T, K extends PropertyKey> = Exclude<K, keyof T> extends never
 
 /** RFC 7807 错误体（OpenAPI schema 名 `Error`）。 */
 export type ChatSessionOut = ApiSchemas["ChatSessionOut"];
-export type ChatMessageIn = ApiSchemas["ChatMessageIn"];
-export type ChatMessageOut = ApiSchemas["ChatMessageOut"];
+export type ChatMessageIn = ApiSchemas["ChatMessageIn"];export type ChatMessageOut = ApiSchemas["ChatMessageOut"];
 export type ChatConversationOut = ApiSchemas["ChatConversationOut"];
 export type ChatHistoryMessageOut = ApiSchemas["ChatHistoryMessageOut"];
 export type ChatTraceOut = ApiSchemas["ChatTraceOut"];
 export type ChatEventsOut = ApiSchemas["ChatEventsOut"];
 export type ChatTimelineEventOut = ApiSchemas["ChatTimelineEventOut"];
 export type ChatReplayOut = ApiSchemas["ChatReplayOut"];
+/** 能力发现目录（API-120）：domains/intents/tools/limits/suggestions。 */
+export type ChatCapabilitiesOut = ApiSchemas["ChatCapabilitiesOut"];
+export type ChatCapabilityToolOut = ApiSchemas["ChatCapabilityToolOut"];
 
 export type ErrorDocument = ApiSchemas["Error"];
 export type ProblemFieldError = NonNullable<ErrorDocument["errors"]>[number];

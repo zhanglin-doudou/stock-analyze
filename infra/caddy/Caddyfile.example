@@ -6,7 +6,8 @@
 # 全部在 web 容器内 nginx（infra/nginx/default.conf），不再双层网关。
 # web 容器端口只绑 127.0.0.1:8002（infra/compose/docker-compose.prod.yml）。
 
-your.domain {
+# 站点段同时挂裸域与 www（各自自动签发证书）；只挂裸域时 www 会因无证书 TLS 握手失败。
+your.domain, www.your.domain {
     # 不要启用 encode（gzip）：静态压缩已由 web 内 nginx 负责，
     # 且 SSE（text/event-stream）绝不能被压缩/缓冲
 

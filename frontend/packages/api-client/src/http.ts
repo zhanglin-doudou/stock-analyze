@@ -13,6 +13,7 @@ import type {
   Attribution,
   BatchList,
   BillDataResetOut,
+  ChatCapabilitiesOut,
   ChatConversationOut,
   ChatEventsOut,
   ChatMessageIn,
@@ -1050,6 +1051,10 @@ export function createClient(options: ClientOptions) {
   };
 
   const chat = {
+    /** API-120：能力发现目录（domains/intents/tools/limits/suggestions）。 */
+    capabilities() {
+      return send<ChatCapabilitiesOut>({ path: "/chat/capabilities" }).then((r) => r.data);
+    },
     /** API-077：确保单会话存在（首次 201；已存在 200）。 */
     ensureSession() {
       return send<ChatSessionOut>({ path: "/chat/sessions", method: "POST" }).then((r) => r.data);

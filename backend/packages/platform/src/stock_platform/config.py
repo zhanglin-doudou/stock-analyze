@@ -180,6 +180,8 @@ class Settings(BaseSettings):
     chat_timeline_retention_days: int = Field(180, alias="CHAT_TIMELINE_RETENTION_DAYS")
     tool_platform_enabled: bool = Field(False, alias="TOOL_PLATFORM_ENABLED")
     chat_planner_mode: Literal["auto", "rules", "llm"] = Field("auto", alias="CHAT_PLANNER_MODE")
+    chat_planner_llm_max_tokens: int = Field(1024, alias="CHAT_PLANNER_LLM_MAX_TOKENS")
+    chat_planner_max_repair: int = Field(1, alias="CHAT_PLANNER_MAX_REPAIR")
     chat_max_steps: int = Field(3, alias="CHAT_MAX_STEPS")
     chat_max_tool_calls: int = Field(6, alias="CHAT_MAX_TOOL_CALLS")
     tool_max_concurrency: int = Field(4, alias="TOOL_MAX_CONCURRENCY")
