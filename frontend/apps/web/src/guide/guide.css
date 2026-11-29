@@ -29,6 +29,7 @@
   border-bottom: 1px solid var(--line);
 }
 .guide-topbar-inner { display: flex; align-items: center; gap: var(--s5); min-height: var(--topbar-h); }
+@media (max-width: 440px) { .guide-topbar-inner{ gap: 0; justify-content: space-between; }}
 .guide-brand { display: flex; align-items: center; gap: var(--s3); font-family: var(--font-display); }
 .guide-brand-mark {
   width: 30px; height: 30px; border-radius: var(--r-md);

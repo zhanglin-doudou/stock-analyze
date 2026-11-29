@@ -149,7 +149,7 @@ function TopNav({
           <a href="#assistant">星星助手</a>
           <a href="#faq">常见问题</a>
         </nav>
-        <div className="guide-topbar-grow" />
+        <div className="guide-topbar-grow" data-hideInMobile />
         <button
           type="button"
           className="guide-theme-toggle"
