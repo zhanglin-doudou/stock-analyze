@@ -1081,7 +1081,7 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
 
 ### 7.6 LLM Planner（默认 `auto`）
 
-> **细化设计**：Intent Catalog / Capability Catalog / Constraints Schema / Tool Data Contract / 选择策略见 [LLM Planner 开发设计](2026-11-25-llm-planner-design.md)；本节只保留骨架，语义与选择策略以新设计为准。
+> **细化设计**：Intent Catalog / Capability Catalog / Constraints Schema / Tool Data Contract / 选择策略见 [LLM Planner 开发设计](2026-11-25-llm-planner-design.md)；本节只保留骨架，语义与选择策略以新设计为准。**该设计的 P1（契约 + LLM Planner）与 P2（能力发现 API-120 + 前端能力介绍）已于 2026-11-29 交付。**
 
 **模式**
 

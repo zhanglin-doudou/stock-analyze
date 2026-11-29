@@ -1,23 +1,23 @@
 # LLM Planner 开发设计 v1.1
 
-> 状态：**设计评审修订稿（2026-11-29）**，已评审；本文只做设计，不改代码。
+> 状态：**已实现（P1 与 P2 均于 2026-11-29 交付）**；设计评审修订稿 v1.1，落地范围与代码清单一节见 §10。
 > 关联：[工具平台重构设计](2026-11-21-tool-platform-refactor.md)（§7 Planner 骨架）、[智能分析助手](2026-11-20-intelligent-assistant-design.md)、[模型供应商切换](2026-11-22-llm-provider-switching.md)。
-> 一句话：把「intent 只是一个英文标签、工具语义靠 LLM 猜」升级为「Intent Catalog + Capability Catalog + Tool Data Contract 三份可发现的语义契约 + 确定性选择策略」，让 LLM 在看到**工具能给什么数据、字段什么含义、什么场景该用**之后再决定调用哪个工具、传什么参数；同时把这套契约**复用为对用户的能力发现**（下一次任务实现，本设计前瞻规划）。
+> 一句话：把「intent 只是一个英文标签、工具语义靠 LLM 猜」升级为「Intent Catalog + Capability Catalog + Tool Data Contract 三份可发现的语义契约 + 确定性选择策略」，让 LLM 在看到**工具能给什么数据、字段什么含义、什么场景该用**之后再决定调用哪个工具、传什么参数；同时把这套契约**复用为对用户的能力发现**（P2 已实现：API-120 + 星星助手「能力介绍」弹窗）。
 
 ---
 
 ## 0. 为什么需要这份设计
 
-### 0.1 当前问题（代码事实）
+### 0.1 设计起点（P1 前的代码事实）
 
-| 问题 | 现状 | 后果 |
-|---|---|---|
-| intent 含义没进 prompt | `UNDERSTANDING_SYSTEM` 只列英文枚举名，无定义/边界/示例 | `portfolio` vs `performance`、`metric_explain` vs `performance` 靠模型猜 |
-| 工具语义没进 prompt | 理解阶段不发 `ToolSpec`，规划阶段（`RulePlanner`）只看 capability 字符串 | 模型不知道 `trades_query` 和 `rounds_query` 返回什么 |
-| 参数 schema 不清晰 | `input_schema` 有 pattern/enum 但字段含义、枚举值含义没说明 | `sort` 能填什么、`bucket` 是什么、`metric_id` 有哪些值都得看代码 |
-| 输出字段含义不透明 | 工具返回的 `data` 字段名对 LLM/外部调用方是黑盒 | 能力发现难、扩展难、回答引用数字易错 |
-| Planner 是规则 | `_execute_via_tool_platform()` 写死 `RulePlanner()`；`CHAT_PLANNER_MODE=auto` 配置存在但未接 | LLM Planner（§5）未实现，多步/多跳问题无法表达 |
-| 用户不知道能问什么 | 空态建议是硬编码 chips；没有「助手能做什么」的引导 | 用户靠猜，能力利用率低、试错成本高 |
+| 问题 | 设计起点现状 | 后果 | 落地状态 |
+|---|---|---|---|
+| intent 含义没进 prompt | `UNDERSTANDING_SYSTEM` 只列英文枚举名，无定义/边界/示例 | `portfolio` vs `performance`、`metric_explain` vs `performance` 靠模型猜 | P1-3 已解决 |
+| 工具语义没进 prompt | 理解阶段不发 `ToolSpec`，规划阶段（`RulePlanner`）只看 capability 字符串 | 模型不知道 `trades_query` 和 `rounds_query` 返回什么 | P1-2/P1-4 已解决 |
+| 参数 schema 不清晰 | `input_schema` 有 pattern/enum 但字段含义、枚举值含义没说明 | `sort` 能填什么、`bucket` 是什么、`metric_id` 有哪些值都得看代码 | P1-2/P1-3 已解决 |
+| 输出字段含义不透明 | 工具返回的 `data` 字段名对 LLM/外部调用方是黑盒 | 能力发现难、扩展难、回答引用数字易错 | P1-2 已解决 |
+| Planner 是规则 | `_execute_via_tool_platform()` 写死 `RulePlanner()`；`CHAT_PLANNER_MODE=auto` 配置存在但未接 | LLM Planner（§5）未实现，多步/多跳问题无法表达 | P1-4/P1-5 已解决 |
+| 用户不知道能问什么 | 空态建议是硬编码 chips；没有「助手能做什么」的引导 | 用户靠猜，能力利用率低、试错成本高 | P2 已解决 |
 
 ### 0.2 目标
 
@@ -26,7 +26,7 @@
 - **G3 Constraints Schema**：结构化槽位（sort/limit/taxonomy/metric_id...）有 schema、枚举、默认值、来源优先级。
 - **G4 Tool Data Contract**：每个工具的**输入参数**与**输出字段**都有语义描述，可被 Planner/MCP 外部客户端/能力发现消费。
 - **G5 LLM Planner**：默认 `auto`，LLM 看「Intent Catalog + 工具 data contract」做选择；`RulePlanner` 兜底。
-- **G6 能力发现（对用户友好）**：同一套契约复用为**用户可见的能力引导**——「助手能帮你做什么、怎么问」，下一次任务实现，本设计前瞻规划。
+- **G6 能力发现（对用户友好）**：同一套契约复用为**用户可见的能力引导**——「助手能帮你做什么、怎么问」；P2 已实现 API-120 + 星星助手「能力介绍」弹窗与同源建议 chips。
 - **G7 可扩展**：新增工具只需补 spec + data contract + capability，Planner/理解/能力发现自动可见。
 
 ### 0.3 非目标
@@ -35,7 +35,22 @@
 - 不做向量/RAG 检索式工具选择（本期用结构化 catalog + prompt）。
 - 不改工具执行口径、不改业务 SQL。
 - 不把完整工具 schema 塞进 understanding prompt（分层：理解→轻；规划→全）。
-- 能力发现**本期不实现 UI/交互**，只做契约与接口前瞻设计（见 §6）。
+- 能力发现 P2 已实现（弹窗 + 空态建议 chips）；「问得最多的问题」聚类、输入联想、回答后追问、时间线能力 tooltip 本期不做。
+
+### 0.4 实施状态（2026-11-29）
+
+| 阶段 | 状态 | 代码/文档 |
+|---|---|---|
+| P1 契约 + LLM Planner | 已交付（commit `012ccef`） | `catalog.py`、`tools.py`、`planner.py`、`planner_prompts.py`、`prompts.py`、`runtime.py`、迁移 `0025_llm_planner` |
+| P2-1 能力发现 API | 已交付（commit `6bdd74c`） | API-120、`render_capability_catalog()`、`test_chat_capabilities.py` |
+| P2-2 前端能力介绍 | 已交付（commit `6bdd74c`，层级修复 `e6758d5`） | `assistant/capabilities/CapabilityDialog.tsx`、空态 chips 同源 |
+| P2-3 边界引导 + 一致性 | 已交付 | `advice_note`、`available=false` 标记、建议提问→意图示例一致性测试 |
+
+**已知缺口（未实现，非缺陷）**：
+- `chat_capability_hit_total` 指标未接（无面板/chips 点击埋点）。
+- 输入联想、回答后追问、时间线能力 tooltip 未实现。
+- 外部工具未启用（`limits.external_tools_enabled=false`），启用后其 contract 自动进入能力目录。
+- 「问得最多的问题」聚类未做（本期明确不做）。
 
 ---
 
@@ -502,7 +517,7 @@ class ToolDataContract:
 
 ---
 
-## 6. 用户能力发现（Capability Discovery · 前瞻设计）
+## 6. 用户能力发现（Capability Discovery · 已实现）
 
 > **产品决策（2026-11-29）**：需要对用户做能力发现、对用户友好。**P2 已实现（2026-11-29）**：API-120 `GET /chat/capabilities` + 前端 `assistant/capabilities/` 能力介绍弹窗；空态建议 chips 与弹窗「建议提问」同源（后端 `SUGGESTION_CASES`）。后续「问得最多的问题」聚类本期不做。
 
@@ -555,23 +570,26 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
     "can_advice": false,
     "advice_note":"我不能给买卖建议，但能帮你看到数据、风险和历史表现。",
     "external_tools_enabled": false
-  }
+  },
+  "suggestions": ["本月赚了多少", "现在有多少资产", "为什么亏"]
 }
 ```
 
+- `suggestions` 是后端配置的 `SUGGESTION_CASES`，**零对话空态 chips 与能力弹窗「建议提问」消费同一字段**；其中每条都能在某个 `intents[].examples` 找到，保证点击后可命中对应意图。
+
 - `available=false` 的 intent/tool 表示暂不可用（如外部工具未启用），前端显示「暂未启用」而非隐藏，便于用户知道边界。
-- 响应可缓存（部署级静态目录），前端首屏预取。
+- 响应可缓存（部署级静态目录）；前端在打开星星助手时与单会话并行加载一次，供空态 chips 与能力弹窗共用。
 
-### 6.4 交互形态（下一次任务实现，此处定方向）
+### 6.4 交互形态（P2 已实现，2026-11-29）
 
-| 形态 | 说明 | 数据来源 |
-|---|---|---|
-| **能力面板 / 引导页** | 空态或「我能做什么」入口：按 domain 分组列出能力 + 示例问法，点击即填入输入框 | `domains[].intents[].examples` |
-| **建议 chips** | 空态建议问法由 catalog 生成（替换现硬编码 chips），按 domain 轮换 | `examples` |
-| **输入联想** | 输入时按 intent/examples 给「你可以这样问」补全（可选） | `examples` + 前缀匹配 |
-| **回答后追问** | 回答附 `followups`，并从同 domain/相邻 capability 推荐「继续问」 | `followups` + catalog 邻接 |
-| **能力说明 tooltip** | 时间线里「用了 xx 能力」可展开解释「这意味着回答来自哪类数据」 | `ToolDataContract.answers` |
-| **边界/降级引导** | advice/未启用外部工具时，提示「我能做到的替代」+ 链接到能力面板 | `limits.advice_note` + catalog |
+| 形态 | 说明 | 数据来源 | 状态 |
+|---|---|---|---|
+| **能力面板** | 星星助手标题旁「能力介绍」→ Radix Modal，表格列出工具能力 + 示例问法，点击填入/覆盖输入框 | `tools[]` + `user_examples` | 已实现 |
+| **建议 chips** | 空态建议问法与弹窗「建议提问」同源 | `suggestions`（`SUGGESTION_CASES`） | 已实现 |
+| **输入联想** | 输入时按 intent/examples 给「你可以这样问」补全（可选） | `examples` + 前缀匹配 | 未实现 |
+| **回答后追问** | 回答附 `followups`，并从同 domain/相邻 capability 推荐「继续问」 | `followups` + catalog 邻接 | 未实现 |
+| **能力说明 tooltip** | 时间线里「用了 xx 能力」可展开解释 | `ToolDataContract.answers` | 未实现 |
+| **边界/降级引导** | advice/未启用外部工具时提示替代能力 | `limits.advice_note` + `available=false` | 已实现（弹窗内） |
 
 ### 6.5 对用户友好原则
 
@@ -581,12 +599,13 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
 4. **透明边界**：做不到的（买卖建议、未启用外部工具）明说 + 给替代，不假装能做。
 5. **低打扰**：能力发现是引导不是弹窗轰炸；默认空态/入口可见，不主动打断。
 
-### 6.6 实现要点（下次任务）
+### 6.6 实现要点（P2 已实现，2026-11-29）
 
-- 后端：`stock_contracts.chat.catalog` 提供 `render_capability_catalog()`；`routers/chat.py` 加 `GET /chat/capabilities`（API-120）。
-- 前端：`apps/web/src/assistant/capabilities/`（面板 + chips + tooltip）；空态 chips 改为 catalog 驱动。
+- 后端：`stock_contracts.chat.catalog.render_capability_catalog()` 输出结构化响应；`routers/chat.py` 提供 `GET /chat/capabilities`（API-120，只读、部署级静态、不落库）。
+- 前端：`apps/web/src/assistant/capabilities/CapabilityDialog.tsx`（Radix Modal + 表格）；空态 chips 改为消费同一响应的 `suggestions`；点击示例通过 `aui.composer.setText()` 写入/覆盖输入框并聚焦。
+- 层级：能力弹窗与遮罩用 `calc(var(--z-command) + 1)`，确保盖在星星助手悬浮窗之上。
 - 国际化/语气：文案在前端映射，catalog 给结构化语义（与时间线文案一致）。
-- 测试：契约测试（字段齐全）、UI smoke、能力发现与 Planner 行为一致（示例问法能命中对应 intent/工具）。
+- 测试：契约一致性（每条 suggestion 命中意图示例、11 工具 contract 齐全）、API happy/越权/未认证、前端弹窗填词 smoke。
 
 ---
 
@@ -629,7 +648,7 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
 | `chat_planner_repair_total` | — | 修复重试率 |
 | `chat_planner_tool_selected` | `tool_id` | 工具命中分布 |
 | `chat_tool_mismatch_total` | — | planner 选错/超预算 |
-| `chat_capability_hit_total` | `intent`, `source`(panel/chips/typing) | 能力发现转化（下次任务） |
+| `chat_capability_hit_total` | `intent`, `source`(panel/chips/typing) | 能力发现转化（**未接入**，P2 未做埋点） |
 
 ### 9.2 Golden 验收（新增，覆盖边界）
 
@@ -654,7 +673,7 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
 - `round_detail` 缺 round_id 时不瞎猜。
 - LLM 不可用时 RulePlanner 兜底 100% 不 500。
 - 工具选择与旧 `_tools_for()` 在已知 40 题上的集合 diff 逐条评审，不静默改变口径。
-- 能力发现（下次任务）：面板示例问法点击后，Planner 能命中对应 intent/工具（一致性测试）。
+- 能力发现（P2 已交付）：`suggestions` 与 `intents[].examples` 同源一致性测试已覆盖；「点击示例 → 实际调用哪个工具」的端到端一致性暂未做（见 §0.4 已知缺口）。
 
 ---
 
@@ -679,14 +698,14 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
 | **P2-3** | 边界引导 + 一致性测试 | advice/未启用引导 + 面板→Planner 一致性 | 1.0d |
 | **合计** | | | **4.0d** |
 
-> 本期（P1）交付 Planner 与契约；能力发现（P2）在下一次任务实现，但契约（§1/§2/§4）本期就按「可被 UI 消费」设计，避免返工。
+> P1（Planner 与契约）与 P2（能力发现）均已于 2026-11-29 交付；P2-2 的输入联想 / 回答后追问 / tooltip 未做（见 §0.4）。
 
 ### 10.1 里程碑
 
 - **M1（P1-1~2，3.5d）**：四份 catalog + 工具数据契约落地，可被测试/Planner/未来 UI 消费。
 - **M2（P1-3~5，4.5d）**：LLM Planner 上线，默认 `auto`，规则兜底。
 - **M3（P1-6，1.5d）**：Golden 达标。
-- **M4（P2，4.0d，下次任务）**：能力发现 API + 前端引导。
+- **M4（P2，4.0d）**：已交付（2026-11-29）：能力发现 API + 前端能力介绍弹窗 + 同源建议 chips。
 
 ### 10.2 代码/文档清单
 
@@ -701,8 +720,14 @@ backend/packages/delivery/src/stock_delivery/chat/
   runtime.py                   # 按 mode 选 Planner；plan 落库
 backend/migrations/versions/0025_llm_planner.py   # chat_turn.plan/planner
 backend/packages/review/src/stock_review/application/chat/provider.py  # 补 contract
-backend/services/api/src/stock_api/routers/chat.py  # （P2）GET /chat/capabilities
-docs/architecture/v2/API-Catalog.md               # （P2）+API-120
+backend/services/api/src/stock_api/routers/chat.py  # GET /chat/capabilities（API-120，P2）
+backend/services/api/src/stock_api/schemas.py       # ChatCapabilitiesOut 等（P2）
+backend/tests/api/test_chat_capabilities.py          # API-120 happy/越权/未认证（P2）
+backend/tests/unit/contracts/test_chat_catalog.py    # 建议提问→意图示例一致性（P2）
+frontend/apps/web/src/assistant/capabilities/        # 能力介绍 Radix Modal + 工具表格（P2）
+frontend/apps/web/src/assistant/AssistantRuntime.tsx # 空态 chips + 输入框填词（P2）
+frontend/packages/api-client/src/                    # capabilities() + 生成类型（P2）
+docs/architecture/v2/API-Catalog.md               # +API-120（P2）
 ```
 
 ---
@@ -724,7 +749,7 @@ docs/architecture/v2/API-Catalog.md               # （P2）+API-120
 
 1. **metric_id**：暴露全 18 指标（id + label + unit），由 `MetricRegistry` 生成 catalog，**不硬编码**；Planner 只看 id/label/unit，`metric_explain`/能力发现看 meaning/区间。
 2. **advice**：Planner 不调交易工具给建议；允许 `data_quality`/`portfolio_snapshot` 做数据/风险解释；回答层禁建议词（已有）。
-3. **能力发现**：产品决策为「对用户友好、下一次任务实现」；本期做契约前瞻设计（§6），下次任务做 API + UI。
+3. **能力发现**：产品决策为「对用户友好」；P1 做契约前瞻设计（§6），P2（2026-11-29）已交付 API-120 + 前端能力介绍弹窗/同源建议 chips。
 4. **正反例规模**：易混 5 组边界「1 正 1 反」，其余「2 正 0 反」；控制 token。
 5. **plan 协议**：用 JSON Plan（`chat.plan.v1`），不用 provider 原生 Function Calling（回放稳定 + 网关 FC 不一）。
 6. **Metric Catalog 注入时机**：理解/规划 prompt 是仅问题涉指标时注入，省token。
@@ -734,7 +759,7 @@ docs/architecture/v2/API-Catalog.md               # （P2）+API-120
 
 ### 11.2 仍需确认
 
-1. **能力发现 API 编号**：本文暂用 API-120；实现前确认 API-Catalog 当前最大编号（现到 API-119），按契约先行流程登记。
+（无。API-120 编号已按契约先行流程登记到 [API-Catalog](v2/API-Catalog.md) §1/§2/§6。）
 
 
 ---
@@ -802,7 +827,7 @@ docs/architecture/v2/API-Catalog.md               # （P2）+API-120
 ## 附录 E：本次评审修正记录（v1.0 → v1.1）
 
 1. **修正 metric_id 口径**：v1.0 把 `win_rate`/`max_drawdown`/`sharpe`/`twr` 当 metric_id 是错的；实际是点分 id（`perf.win_rate` 等 18 个，4 domain），`twr`/`max_drawdown` 是 nav/portfolio 字段。改为由 `MetricRegistry` 生成 catalog，不硬编码。
-2. **新增 §6 用户能力发现**：按产品决策补「对用户友好」的能力发现前瞻设计（复用契约、API-120、交互形态、友好原则），标注为下一次任务实现。
+2. **新增 §6 用户能力发现**：按产品决策补「对用户友好」的能力发现设计（复用契约、API-120、交互形态、友好原则）；P2 已实现（2026-11-29）。
 3. **决议 5 项待确认**：metric_id 暴露方式、advice 处理、能力发现时机、正反例规模、plan 协议（JSON vs FC），见 §11.1。
 4. **补 domain 字段**：IntentSpec 加 `domain`，供能力发现分组导航。
 5. **补 ToolDataContract.user_examples**：给能力发现的示例问法来源。
