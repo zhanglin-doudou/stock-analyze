@@ -173,7 +173,9 @@ SYSTEM_TEMPLATES: tuple[SystemTemplate, ...] = (
 )
 
 
-def find_system_template(*, key: str | None = None, signature: str | None = None) -> SystemTemplate | None:
+def find_system_template(
+    *, key: str | None = None, signature: str | None = None
+) -> SystemTemplate | None:
     """按 key 或文件签名查系统模板；两者都不命中返回 None。"""
     for template in SYSTEM_TEMPLATES:
         if key is not None and template.key == key:

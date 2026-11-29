@@ -51,6 +51,8 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
       return "正在理解用户意图";
     case "understanding.completed":
       return payload.period ? `已理解：${payload.period}` : "已理解用户意图";
+    case "understanding.fallback":
+      return "意图理解降级为规则匹配";
     case "plan.started":
       return "正在规划查询";
     case "plan.created":
@@ -90,7 +92,13 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
 
 function statusOf(event: ChatTimelineEventOut, isLast: boolean): "ok" | "warn" | "error" | "run" {
   if (event.kind === "tool.call.failed" || event.kind === "turn.failed") return "error";
-  if (event.kind === "validation.failed" || event.kind === "fallback.triggered") return "warn";
+  if (
+    event.kind === "validation.failed" ||
+    event.kind === "fallback.triggered" ||
+    event.kind === "understanding.fallback"
+  ) {
+    return "warn";
+  }
   if (isLast && event.kind !== "turn.completed" && event.kind !== "turn.failed") return "run";
   return "ok";
 }

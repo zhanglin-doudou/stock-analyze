@@ -622,9 +622,7 @@ async def test_cross_account_returns_404(
         "preview_id": await _seed_preview(owner_engine, user_id=owner.user_id),
         "template_id": await _seed_template(owner_engine, user_id=owner.user_id),
     }
-    ids["session_id"], ids["turn_id"] = await _seed_chat(
-        owner_engine, user_id=owner.user_id
-    )
+    ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
     headers = dict(intruder.headers)
     json_body: dict[str, Any] | None = None
     if method == "patch":

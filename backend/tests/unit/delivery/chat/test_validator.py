@@ -87,3 +87,57 @@ def test_ordinals_dates_and_counts_do_not_blocks() -> None:
     result = validate(answer="第 3 笔，11 月 17 日，共 20 笔。", claims=[], citations=[])
     assert result.ok, result.errors
     assert any(item.startswith("nonfinancial_number") for item in result.warnings)
+
+
+def _ratio_citation(value: str) -> Citation:
+    return Citation(
+        citation_id="c1_10",
+        label="指标 timing.drawdown",
+        value_display=value,
+        source_endpoint="GET /api/v1/metrics",
+        number=1,
+    )
+
+
+def test_rounded_ratio_passes_with_warning() -> None:
+    """0.16164708 被模型写成 0.1616（四舍五入）不应整条 fallback。"""
+    result = validate(
+        answer="今年最大回撤为 0.1616 [[1]]",
+        claims=[],
+        citations=[_ratio_citation("0.16164708")],
+    )
+    assert result.ok, result.errors
+    assert any(item.startswith("rounded_number") for item in result.warnings)
+
+
+def test_percent_form_passes_with_warning() -> None:
+    """ratio 证据被模型换算成百分比（16.16%）应放行。"""
+    result = validate(
+        answer="今年最大回撤为 16.16% [[1]]",
+        claims=[],
+        citations=[_ratio_citation("0.16164708")],
+    )
+    assert result.ok, result.errors
+    assert any(item.startswith("unit_converted_number") for item in result.warnings)
+
+
+def test_percent_display_evidence_accepts_ratio_form() -> None:
+    """证据已是百分比展示值（16.16%），模型写回 0.1616 也应命中。"""
+    result = validate(
+        answer="今年最大回撤为 0.1616 [[1]]",
+        claims=[],
+        citations=[_ratio_citation("16.16%")],
+    )
+    assert result.ok, result.errors
+
+
+def test_rounding_does_not_admit_wrong_magnitude() -> None:
+    """放宽只针对同一个真实数字的写法：量级错误的编造值仍拒。"""
+    for answer in ("今年最大回撤为 20.00% [[1]]", "今年最大回撤为 0% [[1]]"):
+        result = validate(
+            answer=answer,
+            claims=[],
+            citations=[_ratio_citation("0.16164708")],
+        )
+        assert not result.ok, answer
+        assert any(item.startswith("unknown_number") for item in result.errors)

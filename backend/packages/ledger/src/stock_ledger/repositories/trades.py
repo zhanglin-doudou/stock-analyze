@@ -325,9 +325,7 @@ class TradeRepository:
         """
         all_batch_ids = set(
             await self._session.scalars(
-                select(Trade.id).where(
-                    Trade.user_id == user_id, Trade.batch_id == batch_id
-                )
+                select(Trade.id).where(Trade.user_id == user_id, Trade.batch_id == batch_id)
             )
         )
         if not all_batch_ids:

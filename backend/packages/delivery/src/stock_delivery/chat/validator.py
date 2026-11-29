@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from stock_contracts.chat.dto import Citation
@@ -68,6 +68,53 @@ def _is_nonfinancial_number(text: str, match: re.Match[str]) -> bool:
     return any(char in suffix for char in "年月日号条笔个次只项名家位张份")
 
 
+#: 允许的相对误差上限：覆盖模型的四舍五入（如 0.16164708 → 16.16% / 16%），
+#: 但 0.16 被写成 0 这类量级错误仍会被拒。
+_ROUND_TOLERANCE = Decimal("0.05")
+_MAX_DECIMALS = 8
+
+
+def _as_decimal(text: str) -> Decimal | None:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
+
+
+def _rounds_to(candidate: Decimal, actual: Decimal) -> bool:
+    """candidate 是否是 actual 在自身精度上的四舍五入结果，且量级不偏离。"""
+    exponent = candidate.as_tuple().exponent
+    if not isinstance(exponent, int):
+        return False
+    digits = max(0, -exponent)
+    if digits > _MAX_DECIMALS:
+        return False
+    if actual.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP) != candidate:
+        return False
+    if actual == 0:
+        return candidate == 0
+    return abs(actual - candidate) <= abs(actual) * _ROUND_TOLERANCE
+
+
+def _rounding_match(value: Decimal, allowed: Sequence[Decimal]) -> str | None:
+    """四舍五入 / ratio↔百分比命中白名单时返回告警码，否则 None。
+
+    只放宽「同一个真实数字的不同写法」，不会让凭空编造的数字通过。
+    """
+    direct = (value, abs(value))
+    if any(_rounds_to(candidate, actual) for candidate in direct for actual in allowed):
+        return "rounded_number"
+    scaled = tuple(
+        factor * coefficient
+        for factor in (Decimal(100), Decimal("0.01"))
+        for coefficient in (value, abs(value))
+    )
+    if any(_rounds_to(candidate, actual) for candidate in scaled for actual in allowed):
+        return "unit_converted_number"
+    return None
+
+
 def validate(
     *,
     answer: str,
@@ -89,6 +136,7 @@ def validate(
             allowed_abs.add(normalize_number(str(abs(Decimal(item)))))
         except InvalidOperation:
             continue
+    allowed_values = [value for item in allowed if (value := _as_decimal(item)) is not None]
     for match in _NUMBER.finditer(numeric_text):
         token = match.group(0)
         normalized = normalize_number(token)
@@ -101,6 +149,12 @@ def validate(
         if absolute in allowed_abs:
             warnings.append(f"sign_relaxed:{token}")
             continue
+        numeric = _as_decimal(normalized)
+        if numeric is not None:
+            rounded = _rounding_match(numeric, allowed_values)
+            if rounded is not None:
+                warnings.append(f"{rounded}:{token}")
+                continue
         if _is_nonfinancial_number(numeric_text, match):
             warnings.append(f"nonfinancial_number:{token}")
             continue

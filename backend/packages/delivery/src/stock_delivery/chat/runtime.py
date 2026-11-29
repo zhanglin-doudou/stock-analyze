@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
+from stock_contracts.chat.catalog import MetricCatalogEntry
 from stock_contracts.chat.dto import (
     AnswerDraft,
     Citation,
@@ -28,7 +29,7 @@ from stock_contracts.chat.ports import ChatDataPort
 from stock_contracts.chat.tools import ToolCall, ToolContext
 from stock_contracts.clock import Clock
 from stock_platform.config import Settings
-from stock_platform.obs import get_logger
+from stock_platform.obs import CHAT_PLANNER_DURATION, CHAT_PLANNER_TOTAL, get_logger
 from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
@@ -36,7 +37,15 @@ from .context import ContextBundle, ContextManager
 from .prompts import ANSWER_SYSTEM, COMPRESS_SYSTEM
 from .provider import LlmError, LlmProvider
 from .state import ChatState
-from .tools import RulePlanner, ToolExecutor, ToolRegistry, ToolTraceSink
+from .tools import (
+    LlmPlanner,
+    RulePlanner,
+    ToolCatalog,
+    ToolExecutor,
+    ToolPlan,
+    ToolRegistry,
+    ToolTraceSink,
+)
 from .understanding import UnderstandingService
 from .validator import sanitize, validate
 
@@ -76,6 +85,7 @@ class ChatRuntime:
         tool_executor: ToolExecutor | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         llm_enabled: bool | None = None,
+        metric_catalog: Sequence[MetricCatalogEntry] = (),
     ) -> None:
         self.repo = repo
         self.data_port = data_port
@@ -91,8 +101,9 @@ class ChatRuntime:
         self.question = question
         self.tool_registry = tool_registry
         self.tool_executor = tool_executor
+        self.metric_catalog = tuple(metric_catalog)
         self._on_event = on_event
-        self.context_manager = ContextManager(repo, settings)
+        self.context_manager = ContextManager(repo, settings, metric_catalog=self.metric_catalog)
         self.understanding_service = UnderstandingService(llm, clock)
         self._bundle: ContextBundle | None = None
         self._understanding: Understanding | None = None
@@ -104,6 +115,8 @@ class ChatRuntime:
         self._llm_logs: list[dict[str, Any]] = []
         self._llm_used = False
         self._degrade_reason: DegradeReason | None = None
+        self._last_plan: ToolPlan | None = None
+        self._last_planner: str | None = None
         self._started = time.monotonic()
         self.assistant_message_id: str | None = None
         self._events: list[dict[str, Any]] = []
@@ -140,12 +153,14 @@ class ChatRuntime:
                 purpose="understanding",
                 messages=messages,
                 max_tokens=self.settings.llm_understanding_max_tokens,
-                prompt_version="chat.understand.v1",
+                prompt_version="chat.understand.v2",
             )
             self._llm_used = True
             understanding = self.understanding_service.parse(
                 result.content, question=self.question, focus=self._bundle.focus
             )
+            if understanding.raw.get("fallback"):
+                self._note_understanding_fallback(understanding, "structured_failure")
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
             return {"understanding": to_jsonable(understanding)}
@@ -154,6 +169,7 @@ class ChatRuntime:
             understanding = self.understanding_service.fallback_understanding(
                 self.question, self._bundle.focus
             )
+            self._note_understanding_fallback(understanding, "llm_error")
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
             return {
@@ -171,12 +187,27 @@ class ChatRuntime:
             understanding = self.understanding_service.fallback_understanding(
                 self.question, self._bundle.focus
             )
+            self._note_understanding_fallback(understanding, "bad_response")
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
             return {
                 "understanding": to_jsonable(understanding),
                 "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
             }
+
+    def _note_understanding_fallback(self, understanding: Understanding, reason: str) -> None:
+        """理解阶段回退规则兜底时留痕：日志 + 时间线事件（原先静默，排查困难）。"""
+        log.warning(
+            "chat.understanding.fallback",
+            reason=reason,
+            confidence=understanding.confidence,
+            intents=[item.value for item in understanding.intents],
+        )
+        self._emit(
+            "understanding.fallback",
+            "understand",
+            {"reason": reason, "confidence": understanding.confidence},
+        )
 
     def route_after_understand(self, state: ChatState) -> str:
         understanding = self._understanding
@@ -199,6 +230,9 @@ class ChatRuntime:
                     [citation for result in platform_results for citation in result.citations]
                 )
                 return {"results": [to_jsonable(result) for result in platform_results]}
+            # 设计 §5.6：planner 明确决定不调工具（answer/clarify）时不回落 legacy 工具链。
+            if self._last_plan is not None and self._last_plan.action != "call":
+                return {"results": []}
         tools = _tools_for(self._understanding)
         self._emit(
             "plan.created",
@@ -277,15 +311,19 @@ class ChatRuntime:
             deadline=time.monotonic() + self.settings.chat_turn_deadline_seconds,
         )
         catalog = await self.tool_registry.snapshot(ctx, include_external=False)
-        # P0 只接规则 Planner；CHAT_PLANNER_MODE=auto 的 LLM Planner 在 P1 接入。
-        plan = RulePlanner().plan(self._understanding, catalog)
-        if plan.action != "call" or not plan.calls:
-            return []
+        plan, planner_name, meta = await self._select_and_plan(catalog)
+        self._last_plan = plan
+        self._last_planner = planner_name
+        self._record_plan_metric(planner_name, meta)
         self._emit(
             "plan.created",
             "plan",
             {
-                "planner": "rules",
+                "planner": planner_name,
+                "action": plan.action,
+                "reason": plan.reason,
+                "repairs": meta.get("repairs", 0),
+                "fallback": meta.get("fallback", False),
                 "calls": [
                     {
                         "tool_id": call.tool_id,
@@ -296,8 +334,69 @@ class ChatRuntime:
                 ],
             },
         )
+        if plan.action != "call" or not plan.calls:
+            return []
         trace = _RuntimeToolTrace(self)
         return await self.tool_executor.execute(plan.calls, catalog, ctx, trace=trace)
+
+    async def _select_and_plan(self, catalog: ToolCatalog) -> tuple[ToolPlan, str, dict[str, Any]]:
+        """按 CHAT_PLANNER_MODE 选择 Planner；LLM 失败时 LlmPlanner 内部回退 RulePlanner。"""
+        assert self._understanding is not None
+        mode = self.settings.chat_planner_mode
+        use_llm = (mode == "llm") or (mode == "auto" and self.llm_enabled)
+        planner_name = "llm" if use_llm else "rules"
+        meta: dict[str, Any] = {"repairs": 0, "fallback": False, "duration_s": 0.0}
+        self._emit(
+            "plan.started",
+            "plan",
+            {"planner": planner_name, "mode": mode, "tool_count": len(catalog.tools)},
+        )
+
+        def _capture(kind: str, payload: Mapping[str, Any]) -> None:
+            if kind == "plan.repair":
+                meta["repairs"] = max(meta["repairs"], int(payload.get("attempt", 0)))
+            elif kind == "plan.fallback":
+                meta["fallback"] = True
+            self._emit(kind, "plan", dict(payload))
+
+        t0 = time.monotonic()
+        try:
+            if use_llm:
+                planner = LlmPlanner(
+                    self._complete_with_retry,
+                    max_tokens=self.settings.chat_planner_llm_max_tokens,
+                    max_repair_attempts=self.settings.chat_planner_max_repair,
+                )
+                plan = await planner.plan(
+                    self._understanding,
+                    catalog,
+                    metric_catalog=self.metric_catalog,
+                    on_event=_capture,
+                )
+                # 设计 §5.6：llm 模式失败不回落 RulePlanner，改为 clarify/降级。
+                if mode == "llm" and meta.get("fallback"):
+                    plan = ToolPlan(
+                        action="clarify",
+                        calls=(),
+                        reason=plan.reason or "规划失败，请补充更具体的信息",
+                    )
+            else:
+                plan = RulePlanner().plan(self._understanding, catalog)
+        finally:
+            meta["duration_s"] = round(time.monotonic() - t0, 4)
+        return plan, planner_name, meta
+
+    def _record_plan_metric(self, planner_name: str, meta: dict[str, Any]) -> None:
+        if planner_name == "rules":
+            result = "rules"
+        elif meta.get("fallback"):
+            result = "fallback"
+        elif meta.get("repairs", 0) > 0:
+            result = "repaired"
+        else:
+            result = "success"
+        CHAT_PLANNER_TOTAL.labels(mode=planner_name, result=result).inc()
+        CHAT_PLANNER_DURATION.labels(mode=planner_name).observe(float(meta.get("duration_s", 0.0)))
 
     async def compose(self, state: ChatState) -> dict[str, Any]:
         assert self._understanding is not None and self._bundle is not None
@@ -650,6 +749,8 @@ class ChatRuntime:
             resolved_query=self._understanding.resolved_query if self._understanding else None,
             understanding=to_jsonable(self._understanding) if self._understanding else None,
             context_manifest=to_jsonable(self._bundle.usage) if self._bundle else None,
+            plan=to_jsonable(self._last_plan) if self._last_plan else None,
+            planner=self._last_planner,
             status=status,
             degrade_reason=degrade,
             llm_used=bool(answer.get("llm_used") or self._llm_used),
@@ -693,6 +794,7 @@ class ChatRuntime:
                 "confidence": understanding.confidence,
                 "needs_clarification": understanding.needs_clarification,
                 "ambiguities": list(understanding.ambiguities),
+                "fallback": bool(understanding.raw.get("fallback")),
             },
         )
 

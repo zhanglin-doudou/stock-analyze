@@ -1,6 +1,37 @@
-"""提示词 v1（改内容必须升版本并跑 golden）。"""
+"""提示词（改内容必须升版本并跑 golden）。"""
 
 from __future__ import annotations
+
+from stock_contracts.chat.catalog import (
+    render_constraints_for_prompt,
+    render_intent_catalog_for_prompt,
+)
+
+#: 命中即认为问题涉指标 → 理解/规划 prompt 注入 metric catalog（设计 §4.4）。
+METRIC_QUESTION_KEYWORDS: tuple[str, ...] = (
+    "胜率",
+    "回撤",
+    "夏普",
+    "收益率",
+    "指标",
+    "口径",
+    "净值",
+    "twr",
+    "xirr",
+    "年化",
+    "归因",
+    "因子",
+    "beta",
+    "alpha",
+    "盈亏比",
+    "卡玛",
+)
+
+
+def question_mentions_metric(question: str) -> bool:
+    q = question.lower()
+    return any(kw.lower() in q for kw in METRIC_QUESTION_KEYWORDS)
+
 
 UNDERSTANDING_SYSTEM = """你是个人交易复盘助手的“查询理解器”，只输出 JSON，不回答用户。
 允许的 intents：
@@ -42,3 +73,36 @@ COMPRESS_SYSTEM = """把以下较早对话压缩成不超过 2000 token 的摘�
 删除寒暄、重复、无关内容。
 输出：{"summary":"","kept_facts":[],"dropped_turn_ids":[]}
 """
+
+
+def _build_understanding_system_v2() -> str:
+    """由 Intent/Capability/Constraints catalog 渲染的理解系统提示词（chat.understand.v2）。"""
+    return f"""你是个人交易复盘助手的“查询理解器”，只输出 JSON，不回答用户。
+按下面的意图定义选 intent，不要靠英文名猜；最多选 2 个。
+
+{render_intent_catalog_for_prompt()}
+
+{render_constraints_for_prompt()}
+
+规则：
+1. intents 最多 2 个；多意图输出数组。
+2. capability_hints 输出与所选 intents 关联的能力标签数组（如 ["rounds.read"]）；
+   来自意图目录里每个 intent 的 capabilities，不确定就留空数组。
+3. 时间必须落在 period：{{kind, value, label}}；kind ∈ month|year|range|all|relative|none。
+4. constraints 只填上面白名单里的键；不填的用工具默认。
+5. 指代（它/这个/那笔/那只）必须解析到当前焦点或最近对话；无法唯一解析时
+   needs_clarification=true，并给一个 clarification 问题。
+6. resolved_query 必须是脱离上下文也能独立理解的完整问题，不能残留指代。
+7. 不编造证券代码、回合 ID、指标名、日期；metric_id 必须取 catalog 里的点分 id。
+8. confidence 0~1；低于 0.6 时 needs_clarification=true。
+输出 JSON 字段：
+{{"intents":[],"capability_hints":[],"confidence":0.0,
+ "period":{{"kind":"month","value":null,"label":null}},
+ "entities":[{{"mention":"","type":"security|round|metric|sector|flag",
+ "resolved_id":"","resolved_name":null,"source":"focus|recent_tool|db_match|user_explicit",
+ "confidence":0.0}}],"constraints":{{}},"resolved_query":"",
+ "needs_clarification":false,"clarification":null}}
+"""
+
+
+UNDERSTANDING_SYSTEM_V2 = _build_understanding_system_v2()

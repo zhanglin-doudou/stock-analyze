@@ -11,6 +11,7 @@ from typing import Any
 
 from json_repair import repair_json
 from pydantic import BaseModel, Field, ValidationError
+from stock_contracts.chat.catalog import get_capability, intent_capabilities, normalize_constraints
 from stock_contracts.chat.dto import PeriodSpec, ResolvedEntity, Understanding
 from stock_contracts.chat.enums import Intent
 from stock_contracts.clock import Clock
@@ -38,6 +39,7 @@ class _EntityIn(BaseModel):
 
 class _UnderstandingIn(BaseModel):
     intents: list[str] = Field(default_factory=list)
+    capability_hints: list[str] = Field(default_factory=list)
     confidence: float = 0.0
     period: _PeriodIn | None = None
     entities: list[_EntityIn] = Field(default_factory=list)
@@ -161,6 +163,12 @@ class UnderstandingService:
         # glm-4-flash 等小模型会返回 confidence=0、resolved_query="" 但 intents 正确；
         # 这种“结构化失败”不能直接当成低置信度澄清，否则每个问题都只回“请补充”。
         if raw.confidence <= 0.0 or not raw.resolved_query.strip():
+            log.warning(
+                "chat.understanding.structured_fallback",
+                reason="empty_confidence_or_query",
+                confidence=raw.confidence,
+                intents=raw.intents[:2],
+            )
             return self._fallback(question, focus)
         intents = (
             _explicit_intents(question)
@@ -169,14 +177,10 @@ class UnderstandingService:
         )
         entities = tuple(_entity(item) for item in raw.entities)
         needs_clarification = raw.needs_clarification or raw.confidence < 0.6
-        constraints = {
-            **_rule_constraints(question),
-            **{
-                key: value
-                for key, value in raw.constraints.items()
-                if key in _CONSTRAINT_KEYS and value not in (None, "")
-            },
-        }
+        # 规则补空 → 模型覆盖 → 白名单净化（catalog CONSTRAINTS_SCHEMA 防注入/越界）
+        constraints = normalize_constraints({**_rule_constraints(question), **raw.constraints})
+        # capability_hints 由意图确定性派生为主，模型输出为辅（白名单过滤）
+        capability_hints = _derive_capability_hints(intents, raw.capability_hints)
         resolved_query = raw.resolved_query.strip() or question
         # 指代只允许从 focus 解析；没有唯一焦点就要求澄清。
         if any(token in resolved_query for token in _PRONOUNS) and not entities:
@@ -203,6 +207,7 @@ class UnderstandingService:
             clarification=raw.clarification,
             raw=raw.model_dump(),
             constraints=constraints,
+            capability_hints=capability_hints,
         )
 
     def _fallback(self, question: str, focus: Mapping[str, Any]) -> Understanding:
@@ -227,11 +232,23 @@ class UnderstandingService:
             needs_clarification=needs,
             clarification="你问的是哪只证券/哪个回合？" if needs else None,
             raw={"fallback": True},
-            constraints=_rule_constraints(question),
+            constraints=normalize_constraints(_rule_constraints(question)),
+            capability_hints=_derive_capability_hints(intents[:2], ()),
         )
 
 
-_CONSTRAINT_KEYS = {"sort", "sort_dir", "limit", "taxonomy", "metric_id", "flag"}
+def _derive_capability_hints(
+    intents: Sequence[Intent], model_hints: Sequence[str] | None
+) -> tuple[str, ...]:
+    """能力提示：意图→能力的确定性派生为主，模型输出经白名单过滤后并入。"""
+    hints: set[str] = set()
+    for intent in intents:
+        hints.update(intent_capabilities(intent.value))
+    if model_hints:
+        for code in model_hints:
+            if get_capability(code) is not None:
+                hints.add(code)
+    return tuple(hints)
 
 
 def _rule_constraints(question: str) -> dict[str, Any]:

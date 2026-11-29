@@ -64,9 +64,7 @@ class ToolExecutor:
             spec = registered.spec
             errors = validate_args(spec.input_schema, call.args)
             if errors:
-                results.append(
-                    _error(spec, call, "TOOL_ARGUMENT_INVALID", "; ".join(errors[:5]))
-                )
+                results.append(_error(spec, call, "TOOL_ARGUMENT_INVALID", "; ".join(errors[:5])))
                 continue
             if spec.side_effect != "read":
                 results.append(_error(spec, call, "TOOL_NOT_ALLOWED", "只允许只读工具"))
@@ -108,7 +106,9 @@ class ToolExecutor:
                 latency_ms=latency,
             )
             if result.error_code is None and result.status is ChatStatus.ERROR:
-                result = replace(result, error_code="TOOL_UNAVAILABLE", error_message="工具执行失败")
+                result = replace(
+                    result, error_code="TOOL_UNAVAILABLE", error_message="工具执行失败"
+                )
             seen[key] = result
             results.append(result)
             if trace is not None:

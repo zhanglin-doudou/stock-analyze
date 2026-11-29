@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from stock_contracts.chat.catalog import attach_contracts
 from stock_contracts.chat.dto import ToolResult
 from stock_contracts.chat.enums import ChatStatus, ToolName, ToolSource, ToolTrust
 from stock_contracts.chat.ports import ChatDataPort
@@ -211,6 +212,9 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         max_calls_per_turn=2,
     ),
 )
+
+# P1：挂上 Tool Data Contract（§4），让 Planner/能力发现看到工具输入输出语义。
+BUILTIN_SPECS = attach_contracts(BUILTIN_SPECS)
 
 _BY_NAME = {spec.name: spec for spec in BUILTIN_SPECS}
 _BY_ID = {spec.id: spec for spec in BUILTIN_SPECS}

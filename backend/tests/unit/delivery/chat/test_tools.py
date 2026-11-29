@@ -62,9 +62,7 @@ class _Sink:
         self.records: list[tuple[ToolCall, ToolResult]] = []
         self.events: list[Mapping[str, object]] = []
 
-    async def record_tool_call(
-        self, call: ToolCall, result: ToolResult, ctx: ToolContext
-    ) -> None:
+    async def record_tool_call(self, call: ToolCall, result: ToolResult, ctx: ToolContext) -> None:
         self.records.append((call, result))
 
     async def emit(self, event: Mapping[str, object]) -> None:

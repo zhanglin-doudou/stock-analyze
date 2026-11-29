@@ -7,11 +7,27 @@ from typing import Any
 
 from stock_contracts.chat.dto import MissingEntry, ToolResult
 from stock_contracts.chat.enums import ToolName
+from stock_core.values import Ratio
 
 from stock_review.application.metrics import batch_metrics, explain_metric
 from stock_review.metrics.base import format_units
+from stock_review.metrics.presentation import SEMANTICS
 
 from ._common import ToolContext, iso, make_citation, ok
+
+
+def _display(metric_id: str, units: int | None, unit: str, precision: int) -> str | None:
+    """证据展示值：百分比语义的 ratio 指标渲染成 `16.16%`，其余保持定点小数。
+
+    参考区间/前端指标卡仍用 `format_units` 原始口径；这里只影响助手证据与 citation，
+    避免模型把 `0.16164708` 自动改写为 `16.16%` 后过不了数字白名单。
+    """
+    if units is None:
+        return None
+    sem = SEMANTICS.get(metric_id)
+    if sem is not None and sem.percent and unit == "ratio":
+        return Ratio(units).as_pct(2)
+    return format_units(units, unit, precision)
 
 
 def _ids(args: Mapping[str, Any]) -> list[str] | None:
@@ -43,7 +59,7 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     citations = []
     items = []
     for index, item in enumerate(result.items, start=1):
-        value = format_units(item.value_units, item.unit, item.precision)
+        value = _display(item.metric_id, item.value_units, item.unit, item.precision)
         items.append(
             {
                 "metric_id": item.metric_id,
@@ -55,8 +71,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
                 "unit": item.unit,
                 "n": item.n,
                 "n_pending": item.n_pending,
-                "ci_low": format_units(item.ci_low_units, item.unit, item.precision),
-                "ci_high": format_units(item.ci_high_units, item.unit, item.precision),
+                "ci_low": _display(item.metric_id, item.ci_low_units, item.unit, item.precision),
+                "ci_high": _display(item.metric_id, item.ci_high_units, item.unit, item.precision),
                 "reason": item.reason,
                 "definition_version": item.definition_version,
                 "data_as_of": iso(item.data_as_of),

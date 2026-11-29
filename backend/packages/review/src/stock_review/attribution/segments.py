@@ -331,9 +331,7 @@ def _plan_for_symbol(
     trades_amount = sum(t.amount_units for t in trades_sym)
     closed_fills = [f for f in fills_sym if t0 <= f.close_date <= t1]
     open_lots = list(open_sym)
-    holding_rows = [
-        t for t in trades_sym if rights.category(t) in _COST_ADD | {"sell", "bonus"}
-    ]
+    holding_rows = [t for t in trades_sym if rights.category(t) in _COST_ADD | {"sell", "bonus"}]
     # 候选集来自**全历史** FIFO（长期持有/已清仓标的都会生成 plan），但只有在本期仍有
     # 未平仓 lot、区间内平仓、或区间内有持仓类流水时才算「参与本期」。
     participating = bool(closed_fills or open_lots or holding_rows)

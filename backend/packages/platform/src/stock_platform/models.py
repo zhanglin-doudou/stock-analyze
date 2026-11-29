@@ -494,6 +494,9 @@ class ChatTurn(Base):
     resolved_query: Mapped[str | None] = mapped_column(Text)
     understanding: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     context_manifest: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # 2026-11-29 P1 LLM Planner：规划结果与所用 Planner（rules/llm），用于回放与观测。
+    plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    planner: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok")
     degrade_reason: Mapped[str | None] = mapped_column(String(40))
     llm_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

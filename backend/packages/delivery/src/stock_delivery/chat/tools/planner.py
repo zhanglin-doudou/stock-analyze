@@ -1,16 +1,33 @@
-"""运行内存中的规则 Planner（LLM 不可用/离线/测试兜底）。"""
+"""Planner：规则兜底（RulePlanner）+ LLM 规划（LlmPlanner）。
+
+设计 2026-11-25 LLM Planner §5/§6：默认由 LLM Planner 选工具；LLM 不可用/失败时回退
+RulePlanner。两者产出统一的 ToolPlan，交给 ToolExecutor 执行。
+"""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from stock_contracts.chat.dto import Understanding
+import json_repair
+from pydantic import BaseModel, Field, ValidationError
+from stock_contracts.chat.catalog import (
+    MetricCatalogEntry,
+    get_tool_contract,
+    render_metric_catalog,
+)
+from stock_contracts.chat.dto import LlmResult, Understanding
 from stock_contracts.chat.enums import Intent
 from stock_contracts.chat.tools import ToolCall
 
+from ..prompts import question_mentions_metric
+from ..provider import LlmError
 from .registry import RegisteredTool, ToolCatalog
+
+#: 单轮最多工具调用数，且同一 tool_id 不重复（设计 §5.2）。
+MAX_PLAN_CALLS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,3 +197,268 @@ def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
         return dict(args)
     allowed = set(properties)
     return {key: value for key, value in args.items() if key in allowed}
+
+
+# ── LLM Planner（chat.plan.v1）────────────────────────────────────
+
+
+class _CallIn(BaseModel):
+    tool_id: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class _PlanIn(BaseModel):
+    tool_calls: list[_CallIn] = Field(default_factory=list)
+    action: str | None = None
+    reason: str | None = None
+    needs_clarification: bool = False
+    clarification: str | None = None
+
+
+def _render_param_line(param: Any) -> str:
+    bits = [f"{param.name}({param.type})"]
+    if param.enum:
+        bits.append("枚举:" + "/".join(param.enum))
+    if param.default is not None:
+        bits.append(f"默认:{param.default}")
+    if param.required:
+        bits.append("必填")
+    return " ".join(bits)
+
+
+def render_plan_system(catalog: ToolCatalog) -> str:
+    """把工具目录渲染成规划系统提示词（每个工具：能力/能回答/参数/关键字段）。"""
+    lines = [
+        "你是个人交易复盘助手的“工具规划器”。根据用户问题和下面的工具目录，决定调用哪些只读工具，只输出 JSON。",
+        "工具目录（全部只读；最多选 3 个，同一工具不重复）：",
+    ]
+    for tool in catalog.tools:
+        spec = tool.spec
+        contract = spec.contract or get_tool_contract(spec.id)
+        cap = ",".join(spec.capabilities) if spec.capabilities else "-"
+        lines.append(f"- {spec.id}【{spec.title}】能力={cap}")
+        if contract is not None:
+            lines.append(f"  能回答：{contract.answers}")
+            if contract.excludes:
+                lines.append(f"  不回答：{contract.excludes}")
+            if contract.params:
+                lines.append("  参数：" + "；".join(_render_param_line(p) for p in contract.params))
+            if contract.key_fields:
+                lines.append("  关键字段：" + ",".join(contract.key_fields))
+        elif spec.when_to_use:
+            lines.append(f"  用途：{spec.when_to_use}")
+    lines.extend(
+        [
+            "",
+            "硬约束：",
+            "1. 只能选目录里的工具，tool_id 必须与上面完全一致。",
+            "2. 参数必须符合每个工具的参数定义（枚举取值、类型）；非必填参数可省略。",
+            "3. 不编造证券代码、回合 ID、指标名；security/round_id 只能用用户给的或上下文焦点里的。",
+            "4. 不需要数据时不要调用工具。",
+            "5. 问题不明确（如问“这个回合”但没有 round_id/唯一焦点）时输出澄清。",
+            "输出 JSON 二选一：",
+            '  调用工具：{"tool_calls":[{"tool_id":"","args":{}}],"needs_clarification":false,"clarification":null}',
+            '  不调用/澄清：{"action":"answer|clarify","reason":""}（或 tool_calls 为空数组）',
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_plan_user(
+    understanding: Understanding, metric_catalog: Sequence[MetricCatalogEntry]
+) -> str:
+    parts = [f"用户问题：{understanding.resolved_query or understanding.raw}"]
+    intents = ",".join(intent.value for intent in understanding.intents)
+    parts.append(f"意图：{intents}")
+    if understanding.capability_hints:
+        parts.append(
+            "能力提示：" + ",".join(understanding.capability_hints) + "（优先从这些能力选工具）"
+        )
+    if understanding.period and understanding.period.value:
+        parts.append(f"期间：{understanding.period.value}（{understanding.period.label or ''}）")
+    if understanding.constraints:
+        parts.append(
+            "约束：" + json.dumps(understanding.constraints, ensure_ascii=False, sort_keys=True)
+        )
+    if understanding.entities:
+        ent = ";".join(
+            f"{e.mention}={e.type}:{e.resolved_id}" for e in understanding.entities if e.resolved_id
+        )
+        if ent:
+            parts.append(f"已解析实体：{ent}")
+    if metric_catalog and question_mentions_metric(understanding.resolved_query or ""):
+        block = render_metric_catalog(metric_catalog)
+        if block:
+            parts.append(block)
+    return "\n".join(parts)
+
+
+def _validate_args(schema: Mapping[str, Any], args: Mapping[str, Any]) -> str | None:
+    """轻量 input_schema 校验：required / 已知参数 / 类型 / 枚举。
+
+    完整 Draft 2020-12 校验在下游 ToolExecutor；这里给 Planner 修复提供明确错误。
+    """
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return None
+    required = schema.get("required") or []
+    if isinstance(required, list):
+        for key in required:
+            if key not in args:
+                return f"缺少必需参数 {key}"
+    for key, value in args.items():
+        prop = properties.get(key)
+        if not isinstance(prop, Mapping):
+            return f"未知参数 {key}"
+        ptype = prop.get("type")
+        if ptype == "integer" and not isinstance(value, int):
+            return f"参数 {key} 应为 integer"
+        if ptype == "string" and not isinstance(value, str):
+            return f"参数 {key} 应为 string"
+        if ptype == "number" and not isinstance(value, (int, float)):
+            return f"参数 {key} 应为 number"
+        enum = prop.get("enum")
+        if isinstance(enum, list) and value not in enum:
+            return f"参数 {key} 取值 {value!r} 不在允许范围 {enum}"
+    return None
+
+
+def _normalize_plan(
+    raw: _PlanIn, catalog: ToolCatalog, *, calls_provided: bool
+) -> tuple[ToolPlan | None, str | None]:
+    """把 LLM 输出规范化为 ToolPlan；返回 (plan, error)，error 非空表示需修复。"""
+    action = (raw.action or "").lower()
+    if action == "answer":
+        return ToolPlan(action="answer", reason=raw.reason or "无需调用工具"), None
+    if action == "clarify" or raw.needs_clarification:
+        return ToolPlan(
+            action="clarify",
+            reason=raw.clarification or raw.reason or "需要澄清",
+        ), None
+    calls_in = raw.tool_calls or []
+    if not calls_in:
+        if calls_provided:
+            # prompt 允许显式空数组表示不调用
+            return ToolPlan(action="answer", reason=raw.reason or "无需调用工具"), None
+        return None, "缺少 action（answer/clarify）或 tool_calls"
+    if len(calls_in) > MAX_PLAN_CALLS:
+        return None, f"工具调用数 {len(calls_in)} 超过上限 {MAX_PLAN_CALLS}"
+    seen: set[str] = set()
+    calls: list[ToolCall] = []
+    for idx, item in enumerate(calls_in, start=1):
+        tool = catalog.get(item.tool_id)
+        if tool is None:
+            return None, f"未知工具 tool_id={item.tool_id!r}（不在目录中）"
+        if item.tool_id in seen:
+            return None, f"工具 {item.tool_id} 重复调用"
+        err = _validate_args(tool.spec.input_schema, item.args)
+        if err is not None:
+            return None, f"{item.tool_id}: {err}"
+        seen.add(item.tool_id)
+        calls.append(
+            ToolCall(
+                call_id=f"call_{idx}",
+                tool_id=item.tool_id,
+                args=dict(item.args),
+                step=1,
+                reason="llm_plan",
+            )
+        )
+    return ToolPlan(action="call", calls=tuple(calls), reason="llm_plan"), None
+
+
+def _parse_plan(content: str, catalog: ToolCatalog) -> tuple[ToolPlan | None, str | None]:
+    try:
+        raw_dict = json.loads(content)
+    except json.JSONDecodeError:
+        try:
+            raw_dict = json.loads(json_repair.repair_json(content))
+        except (json.JSONDecodeError, ValueError):
+            return None, "输出不是合法 JSON"
+    if not isinstance(raw_dict, dict):
+        return None, "输出不是 JSON object"
+    try:
+        raw = _PlanIn.model_validate(raw_dict)
+    except ValidationError as exc:
+        return None, f"JSON 结构不符：{exc.errors()[0].get('msg') if exc.errors() else exc}"
+    return _normalize_plan(raw, catalog, calls_provided="tool_calls" in raw_dict)
+
+
+#: 规划阶段 LLM 调用的可注入签名（运行时传 _complete_with_retry，自带重试+落库）。
+LlmCallable = Callable[..., Any]
+
+
+class LlmPlanner:
+    """LLM 工具规划器：渲染目录 → 调 LLM → 校验 → 修复重试 → 失败回退 RulePlanner。"""
+
+    def __init__(
+        self,
+        llm_call: LlmCallable,
+        *,
+        max_tokens: int = 1024,
+        max_repair_attempts: int = 1,
+        fallback: RulePlanner | None = None,
+    ) -> None:
+        self._llm_call = llm_call
+        self._max_tokens = max_tokens
+        self._max_repair = max(0, max_repair_attempts)
+        self._fallback = fallback or RulePlanner()
+
+    async def plan(
+        self,
+        understanding: Understanding,
+        catalog: ToolCatalog,
+        *,
+        metric_catalog: Sequence[MetricCatalogEntry] = (),
+        on_event: Callable[[str, Mapping[str, Any]], None] | None = None,
+    ) -> ToolPlan:
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": render_plan_system(catalog)},
+            {"role": "user", "content": render_plan_user(understanding, metric_catalog)},
+        ]
+        last_error: str | None = None
+        for attempt in range(self._max_repair + 1):
+            try:
+                result: LlmResult = await self._llm_call(
+                    purpose="planning",
+                    messages=messages,
+                    max_tokens=self._max_tokens,
+                    prompt_version="chat.plan.v1",
+                )
+            except LlmError as exc:
+                last_error = f"llm_error:{getattr(exc, 'reason', 'unknown')}"
+                break
+            plan, error = _parse_plan(result.content, catalog)
+            if error is None and plan is not None:
+                # 最终 plan.created 由 runtime 统一发出（带 calls 明细）；这里只回传 plan。
+                return plan
+            last_error = error or "unknown"
+            # 只在还会重试时发 repair（最后一次失败直接走 fallback，不发误导性 repair）。
+            if attempt < self._max_repair:
+                if on_event:
+                    on_event("plan.repair", {"attempt": attempt + 1, "error": last_error})
+                messages.append({"role": "assistant", "content": result.content})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "上次输出校验失败："
+                            f"{last_error}。请按系统提示的工具目录与参数约束修正，只输出 JSON。"
+                        ),
+                    }
+                )
+        if on_event:
+            on_event("plan.fallback", {"from": "llm", "to": "rules", "reason": last_error})
+        return self._fallback.plan(understanding, catalog)
+
+
+__all__ = [
+    "INTENT_ROUTES",
+    "MAX_PLAN_CALLS",
+    "CapabilityRoute",
+    "LlmPlanner",
+    "RulePlanner",
+    "ToolPlan",
+    "render_plan_system",
+    "render_plan_user",
+]

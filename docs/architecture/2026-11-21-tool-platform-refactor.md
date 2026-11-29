@@ -1081,6 +1081,8 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
 
 ### 7.6 LLM Planner（默认 `auto`）
 
+> **细化设计**：Intent Catalog / Capability Catalog / Constraints Schema / Tool Data Contract / 选择策略见 [LLM Planner 开发设计](2026-11-25-llm-planner-design.md)；本节只保留骨架，语义与选择策略以新设计为准。
+
 **模式**
 
 | 模式 | 行为 |

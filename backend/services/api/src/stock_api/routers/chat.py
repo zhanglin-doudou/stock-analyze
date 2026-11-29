@@ -25,6 +25,7 @@ from stock_platform.repositories.chat import ChatRepository
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
 from stock_review.application.chat.facade import ChatQueryFacade
+from stock_review.application.chat.metric_catalog import build_metric_catalog
 from stock_review.application.chat.provider import BuiltinToolProvider
 
 from stock_api.deps import get_state, get_tenant
@@ -507,6 +508,7 @@ async def _make_runtime(
         tool_registry=registry,
         tool_executor=executor,
         on_event=on_event,
+        metric_catalog=build_metric_catalog(),
     )
 
 

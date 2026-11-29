@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import pytest
+from stock_contracts.chat.catalog import (
+    CAPABILITY_CATALOG,
+    CONSTRAINT_KEYS,
+    CONSTRAINTS_SCHEMA,
+    DOMAIN_CATALOG,
+    INTENT_CATALOG,
+    TOOL_CONTRACTS,
+    MetricCatalogEntry,
+    attach_contracts,
+    get_capability,
+    get_constraint,
+    get_intent,
+    get_tool_contract,
+    intent_capabilities,
+    normalize_constraints,
+    render_constraints_for_prompt,
+    render_intent_catalog_for_prompt,
+    render_metric_catalog,
+)
+from stock_contracts.chat.enums import ToolSource
+from stock_contracts.chat.tools import ToolSpec
+
+pytestmark = pytest.mark.no_db
+
+
+def test_catalog_cardinalities() -> None:
+    """设计 §1/§2/§3/§4：13 意图 / 12 能力 / 14 约束 / 11 工具契约。"""
+    assert len(INTENT_CATALOG) == 13
+    assert len(CAPABILITY_CATALOG) == 12
+    assert len(CONSTRAINTS_SCHEMA) == 14
+    assert len(CONSTRAINT_KEYS) == 14
+    assert len(TOOL_CONTRACTS) == 11
+    # 编码唯一
+    assert len({s.code for s in INTENT_CATALOG}) == 13
+    assert len({s.code for s in CAPABILITY_CATALOG}) == 12
+    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 14
+
+
+def test_intent_catalog_invariants() -> None:
+    capability_codes = {s.code for s in CAPABILITY_CATALOG}
+    domain_codes = {s.code for s in DOMAIN_CATALOG}
+    intent_codes = {s.code for s in INTENT_CATALOG}
+    for spec in INTENT_CATALOG:
+        assert spec.label and spec.definition and spec.when_to_use
+        assert set(spec.capabilities) <= capability_codes, spec.code
+        assert spec.domain in domain_codes, spec.code
+        # 易混问题的目标意图必须存在
+        for _question, target in spec.counter_examples:
+            assert target in intent_codes, (spec.code, target)
+
+
+def test_capability_catalog_invariants() -> None:
+    capability_codes = {s.code for s in CAPABILITY_CATALOG}
+    tool_ids = set(TOOL_CONTRACTS)
+    for spec in CAPABILITY_CATALOG:
+        assert spec.label and spec.definition and spec.unit_of_data
+        for provider in spec.providers:
+            # 内置能力的提供方必须有数据契约；外部（空 providers，如行情）由 MCP 提供
+            assert provider in tool_ids, (spec.code, provider)
+        if spec.fallback is not None:
+            assert spec.fallback in capability_codes, (spec.code, spec.fallback)
+
+
+def test_render_helpers_emit_expected_tokens() -> None:
+    intent_text = render_intent_catalog_for_prompt()
+    assert "portfolio" in intent_text
+    assert "胜率怎么算" in intent_text  # metric_explain 正例
+    assert "易混" in intent_text
+
+    constraint_text = render_constraints_for_prompt()
+    assert "sort" in constraint_text
+    assert "limit" in constraint_text
+    assert "taxonomy" in constraint_text
+
+
+def test_normalize_constraints_whitelist_and_value_range() -> None:
+    raw = {
+        "sort": "pnl",  # 合法枚举
+        "sort_dir": "sideways",  # 非法枚举 → 丢弃
+        "limit": 5,  # 合法整数
+        "taxonomy": "industry",  # 合法
+        "evil_key": "injected",  # 非白名单 → 丢弃
+        "empty": "",  # 空值 → 丢弃
+        "none": None,  # None → 丢弃
+        "metric_id": "perf.win_rate",  # 自由字符串，保留
+    }
+    out = normalize_constraints(raw)
+    assert out == {
+        "sort": "pnl",
+        "limit": 5,
+        "taxonomy": "industry",
+        "metric_id": "perf.win_rate",
+    }
+
+
+def test_normalize_constraints_integer_coercion_and_bounds() -> None:
+    out = normalize_constraints({"limit": "50"})  # 字符串数字 → 转 int
+    assert out == {"limit": 50}
+    assert normalize_constraints({"limit": 0}) == {}  # < minimum 1 → 丢弃
+    assert normalize_constraints({"limit": 9999}) == {}  # > maximum 1000 → 丢弃
+    assert normalize_constraints({"limit": "not-a-number"}) == {}  # 无法转换 → 丢弃
+
+
+def test_getters() -> None:
+    assert get_intent("portfolio") is not None
+    assert get_intent("nope") is None
+    assert get_capability("metrics.read") is not None
+    assert get_constraint("limit") is not None and get_constraint("limit").minimum == 1
+    assert get_tool_contract("builtin.portfolio_snapshot") is not None
+    assert get_tool_contract("builtin.does_not_exist") is None
+    assert "portfolio.read" in intent_capabilities("portfolio")
+    assert intent_capabilities("unknown_intent") == ()
+
+
+def test_attach_contracts_mounts_by_id() -> None:
+    def _spec(tool_id: str) -> ToolSpec:
+        return ToolSpec(
+            id=tool_id,
+            name=tool_id.removeprefix("builtin."),
+            title=tool_id,
+            description=tool_id,
+            when_to_use=tool_id,
+            input_schema={"type": "object"},
+            capabilities=("portfolio.read",),
+            source=ToolSource.BUILTIN,
+        )
+
+    matched = _spec("builtin.portfolio_snapshot")
+    unmatched = _spec("builtin.unknown_tool")
+    attached = attach_contracts((matched, unmatched))
+    assert attached[0].contract is get_tool_contract("builtin.portfolio_snapshot")
+    assert attached[1].contract is None  # 无契约的 spec 原样保留
+
+
+def test_render_metric_catalog() -> None:
+    assert render_metric_catalog(()) == ""
+    entries = (
+        MetricCatalogEntry(
+            id="perf.win_rate", label="胜率", unit="pct", domain="perf", meaning="盈利回合占比"
+        ),
+        MetricCatalogEntry(id="perf.max_drawdown", label="最大回撤", unit="pct", domain="perf"),
+    )
+    text = render_metric_catalog(entries)
+    assert "perf.win_rate" in text
+    assert "盈利回合占比" in text  # meaning 渲染
+    assert "## 可选指标 id" in text

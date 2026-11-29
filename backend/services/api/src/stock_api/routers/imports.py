@@ -239,9 +239,7 @@ def _raw_out(raw: dict[str, Any], columns: dict[str, Any]) -> QuarantineRaw:
     return QuarantineRaw(**values)
 
 
-async def _template_out(
-    session: Any, user_id: Any, template: Any
-) -> PreviewTemplateOut:
+async def _template_out(session: Any, user_id: Any, template: Any) -> PreviewTemplateOut:
     payload = await user_template_payload(session, user_id, template)
     return PreviewTemplateOut(**payload)
 
@@ -608,8 +606,7 @@ async def list_import_templates(
         next_cursor=next_cursor,
         has_more=next_cursor is not None,
         system=[
-            PreviewTemplateOut(**system_template_payload(template))
-            for template in SYSTEM_TEMPLATES
+            PreviewTemplateOut(**system_template_payload(template)) for template in SYSTEM_TEMPLATES
         ],
     )
 
