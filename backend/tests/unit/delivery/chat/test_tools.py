@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 from stock_contracts.chat.dto import Citation, PeriodSpec, ResolvedEntity, ToolResult, Understanding
-from stock_contracts.chat.enums import ChatStatus, Intent, ToolSource
+from stock_contracts.chat.enums import ChatStatus, Intent, ToolName, ToolSource
 from stock_contracts.chat.tools import ProviderHealth, ToolCall, ToolContext, ToolSpec
 from stock_delivery.chat.runtime import _tools_for
 from stock_delivery.chat.tools import RulePlanner, ToolExecutor, ToolRegistry
@@ -226,3 +226,26 @@ async def test_rule_planner_matches_legacy_tool_sets() -> None:
         planned = {call.tool_id for call in plan.calls}
         legacy = {f"builtin.{tool.value}" for tool, _ in _tools_for(understanding)}
         assert planned == legacy, understanding.resolved_query
+
+
+async def test_rule_planner_passes_category_to_trades() -> None:
+    """语义识别的买入/卖出/利息/分红要作为 trades_query 的 category 参数下发。"""
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    understanding = Understanding(
+        intents=(Intent.TRADES,),
+        confidence=0.9,
+        period=None,
+        entities=(),
+        resolved_query="本月分红",
+        constraints={"category": "dividend"},
+    )
+    plan = RulePlanner().plan(understanding, catalog)
+    trades = next(call for call in plan.calls if call.tool_id == "builtin.trades_query")
+    assert trades.args["category"] == "dividend"
+    # legacy 路径也必须带同一个 category，避免两条路径口径漂移。
+    legacy = dict(_tools_for(understanding))
+    assert legacy[ToolName.TRADES_QUERY]["category"] == "dividend"

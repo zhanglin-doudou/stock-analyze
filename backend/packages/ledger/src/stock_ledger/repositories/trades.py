@@ -21,7 +21,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.constants import CURSOR_MAX_LIMIT
-from stock_contracts.enums import Side
+from stock_contracts.enums import Side, expand_bill_category
 from stock_contracts.errors import ApiError, ErrorCode, NotFoundError
 from stock_platform.ids import trade_id as new_trade_id
 
@@ -417,7 +417,8 @@ class TradeRepository:
         if side is not None:
             stmt = stmt.where(Trade.side == side)
         if category is not None:
-            stmt = stmt.where(Trade.category == category)
+            # 语义分组：category=buy 同时命中打新中签 new_stock。
+            stmt = stmt.where(Trade.category.in_(expand_bill_category(category)))
         if date_from is not None:
             stmt = stmt.where(Trade.trade_date >= date_from)
         if date_to is not None:
@@ -680,7 +681,7 @@ class TradeRepository:
         if side is not None:
             stmt = stmt.where(Trade.side == side)
         if category is not None:
-            stmt = stmt.where(Trade.category == category)
+            stmt = stmt.where(Trade.category.in_(expand_bill_category(category)))
         if date_from is not None:
             stmt = stmt.where(Trade.trade_date >= date_from)
         if date_to is not None:

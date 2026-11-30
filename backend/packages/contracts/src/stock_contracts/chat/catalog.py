@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from stock_contracts.chat.tools import FieldSpec, ParamSpec, ToolDataContract, ToolSpec
+from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES, BILL_CATEGORY_LABELS
 
 # ── Domain（能力发现分组）─────────────────────────────────────────
 
@@ -452,6 +453,13 @@ CONSTRAINTS_SCHEMA: tuple[ConstraintSpec, ...] = (
         enum_labels={"buy": "买入", "sell": "卖出"},
     ),
     ConstraintSpec(
+        key="category",
+        type="string",
+        description="流水类别（买入含打新中签 new_stock；利息/分红等按账单分类）",
+        enum=BILL_CATEGORY_FILTER_VALUES,
+        enum_labels=BILL_CATEGORY_LABELS,
+    ),
+    ConstraintSpec(
         key="benchmark",
         type="string",
         description="基准（如 hs300_tr / zz500_tr）",
@@ -603,7 +611,13 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
                 enum=("buy", "sell"),
                 enum_labels={"buy": "买入", "sell": "卖出"},
             ),
-            ParamSpec("category", "string", "流水类别"),
+            ParamSpec(
+                "category",
+                "string",
+                "流水类别（买入含打新中签 new_stock）",
+                enum=BILL_CATEGORY_FILTER_VALUES,
+                enum_labels=BILL_CATEGORY_LABELS,
+            ),
             ParamSpec("limit", "integer", "返回条数（1~1000）", default=20),
         ),
         outputs=(

@@ -157,7 +157,16 @@ def _base_args(understanding: Understanding) -> dict[str, Any]:
         args["round_id"] = round_id
     if metric:
         args["metric_id"] = metric
-    for key in ("sort", "sort_dir", "limit", "taxonomy", "metric_id", "flag"):
+    for key in (
+        "sort",
+        "sort_dir",
+        "limit",
+        "taxonomy",
+        "metric_id",
+        "flag",
+        "side",
+        "category",
+    ):
         value = understanding.constraints.get(key)
         if value not in (None, ""):
             args[key] = value

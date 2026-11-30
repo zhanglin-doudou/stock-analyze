@@ -20,6 +20,7 @@ from stock_contracts.chat.tools import (
     ToolContext,
     ToolSpec,
 )
+from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES
 
 
 def _schema(
@@ -100,7 +101,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "period": _PERIOD,
                 "security": _SECURITY,
                 "side": {"type": "string", "enum": ["buy", "sell"]},
-                "category": {"type": "string"},
+                "category": {"type": "string", "enum": list(BILL_CATEGORY_FILTER_VALUES)},
                 "limit": _LIMIT,
                 "cursor": {"type": "string"},
             }

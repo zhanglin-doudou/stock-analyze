@@ -1036,6 +1036,10 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
     )
     if security:
         args["security"] = security
+    for key in ("side", "category"):
+        value = understanding.constraints.get(key)
+        if isinstance(value, str) and value:
+            args[key] = value
     tools: list[tuple[ToolName, dict[str, Any]]] = []
     for intent in understanding.intents[:2]:
         if intent in {Intent.ASSETS, Intent.PORTFOLIO}:

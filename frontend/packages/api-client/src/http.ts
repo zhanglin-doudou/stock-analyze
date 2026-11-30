@@ -169,6 +169,8 @@ export interface ListTradesQuery {
   to?: string;
   code?: string;
   side?: string;
+  /** 账单分类：`buy` 含打新中签 `new_stock`，`sell`/`interest`/`dividend` 等按分类过滤。 */
+  category?: string;
   batch_id?: string;
   include_deleted?: boolean;
   fields?: string;
@@ -802,6 +804,7 @@ export function createClient(options: ClientOptions) {
           trade_date_to: query.to,
           security_code: query.code,
           side: query.side,
+          category: query.category,
           batch_id: query.batch_id,
           include_deleted: query.include_deleted,
           fields: query.fields,

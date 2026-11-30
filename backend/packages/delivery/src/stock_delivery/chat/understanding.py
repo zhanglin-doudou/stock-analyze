@@ -54,7 +54,21 @@ _FIXED: tuple[tuple[tuple[str, ...], Intent], ...] = (
     (("胜率", "盈亏比", "回撤", "持有", "夏普", "收益", "赚", "亏", "费用"), Intent.PERFORMANCE),
     (("最赚", "最亏", "回合", "交易次数"), Intent.ROUNDS),
     (
-        ("流水", "交易明细", "交易", "操作", "买卖", "成交", "旗标", "追涨", "卖飞", "抄底"),
+        (
+            "流水",
+            "交易明细",
+            "交易",
+            "操作",
+            "买卖",
+            "成交",
+            "旗标",
+            "追涨",
+            "卖飞",
+            "抄底",
+            "分红",
+            "股息",
+            "利息",
+        ),
         Intent.TRADES,
     ),
     (("资产", "现金", "仓位", "持仓"), Intent.ASSETS),
@@ -251,8 +265,32 @@ def _derive_capability_hints(
     return tuple(hints)
 
 
+# 中文说法 → 账单分类；特定类别优先于买卖方向，避免“分红/利息”被误判为普通买卖。
+_CATEGORY_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("分红", "股息", "红利"), "dividend"),
+    (("利息",), "interest"),
+    (("送转", "送股", "转增"), "bonus"),
+    (("配股",), "rights"),
+    (("新股", "打新", "中签"), "new_stock"),
+    (("手续费", "佣金", "印花税"), "fee"),
+    (("银证转账", "转账", "划转", "转入", "转出"), "transfer"),
+    (("卖出", "卖出方向"), "sell"),
+    (("买入",), "buy"),
+)
+
+
+def _category_constraint(question: str) -> str | None:
+    for words, category in _CATEGORY_KEYWORDS:
+        if any(word in question for word in words):
+            return category
+    return None
+
+
 def _rule_constraints(question: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    category = _category_constraint(question)
+    if category is not None:
+        out["category"] = category
     if any(word in question for word in ("亏损最多", "亏得最多", "最亏")):
         out.update({"sort": "pnl", "sort_dir": "asc"})
     elif any(word in question for word in ("盈利最多", "赚得最多", "最赚")):

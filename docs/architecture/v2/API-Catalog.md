@@ -294,10 +294,10 @@
 - 验收断言：① 与保存后返回的 mapping_version/stage 一致；② 用户 B 访问 → 404。
 #### API-017 GET /trades
 - 用途：交易流水查询（完整 REST）；FR-L8/L4；认证：read；同步；游标分页。
-- 请求：query `limit`(1~200) / `cursor` / `sort`(白名单 trade_date,-trade_date,amount,-amount,created_at) / `trade_date_from`、`trade_date_to` / `security_code` / `side`(∈{buy,sell,unknown,missing}) / `batch_id` / `include_deleted`(默认 false) / `fields` / `include_total`。
+- 请求：query `limit`(1~200) / `cursor` / `sort`(白名单 trade_date,-trade_date,amount,-amount,created_at) / `trade_date_from`、`trade_date_to` / `security_code` / `side`(∈{buy,sell,unknown,missing}) / `category`(账单分类；`buy` 同时命中打新中签 `new_stock`，`sell` 命中卖出，其余按分类精确匹配，非法值 422) / `batch_id` / `include_deleted`(默认 false) / `fields` / `include_total`。
 - 响应 200：`items[]{trade_id,trade_date,security_code,security_name,side,quantity,price,amount,commission,stamp_tax,other_fee,cash_balance,cash_balance_available,account_masked,dedupe_key,version,source,deleted_at}` / `next_cursor` / `has_more`；响应头 `ETag`。
 - 错误码：INVALID_SORT_FIELD(400)、INVALID_CURSOR(400)、INVALID_FIELD_SELECTION(400)、UNKNOWN_QUERY_PARAM(400)、VALIDATION_ERROR(422)。
-- 验收断言：① limit=100 时 next_cursor 非空，游标翻全集无重复无遗漏（trade_id 集合与服务端总数一致）；② sort=foo → 400 INVALID_SORT_FIELD；③ fields=id,trade_date → 响应键集合恰为这两个；④ 带上次 ETag 的 If-None-Match → 304 且空 body；⑤ 用户 B 的结果集为 0 条；⑥ `side=missing` → 仅返回对账补差行，且每项 `source=="system"`、`batch_id==null`、`summary=="对账自动补差"`。
+- 验收断言：① limit=100 时 next_cursor 非空，游标翻全集无重复无遗漏（trade_id 集合与服务端总数一致）；② sort=foo → 400 INVALID_SORT_FIELD；③ fields=id,trade_date → 响应键集合恰为这两个；④ 带上次 ETag 的 If-None-Match → 304 且空 body；⑤ 用户 B 的结果集为 0 条；⑥ `side=missing` → 仅返回对账补差行，且每项 `source=="system"`、`batch_id==null`、`summary=="对账自动补差"`；⑦ `category=buy` 同时返回 `buy` 与 `new_stock`，`category=sell` 仅返回卖出，`category=foo` → 422 VALIDATION_ERROR。
 #### API-018 PATCH /trades/{trade_id}
 - 用途：单行修正（乐观并发）；FR-L4；认证：write；幂等：支持；同步。
 - 请求：path `trade_id`；头 `If-Match`(**必填** `"<version>"`)；body 可改 `summary_code/trade_date/quantity/price/commission/stamp_tax/other_fee/amount/cash_balance/note`，禁改 `trade_id/dedupe_key`。

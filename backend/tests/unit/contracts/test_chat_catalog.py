@@ -29,16 +29,16 @@ pytestmark = pytest.mark.no_db
 
 
 def test_catalog_cardinalities() -> None:
-    """设计 §1/§2/§3/§4：13 意图 / 12 能力 / 14 约束 / 11 工具契约。"""
+    """设计 §1/§2/§3/§4：13 意图 / 12 能力 / 15 约束 / 11 工具契约。"""
     assert len(INTENT_CATALOG) == 13
     assert len(CAPABILITY_CATALOG) == 12
-    assert len(CONSTRAINTS_SCHEMA) == 14
-    assert len(CONSTRAINT_KEYS) == 14
+    assert len(CONSTRAINTS_SCHEMA) == 15
+    assert len(CONSTRAINT_KEYS) == 15
     assert len(TOOL_CONTRACTS) == 11
     # 编码唯一
     assert len({s.code for s in INTENT_CATALOG}) == 13
     assert len({s.code for s in CAPABILITY_CATALOG}) == 12
-    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 14
+    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 15
 
 
 def test_intent_catalog_invariants() -> None:

@@ -113,3 +113,19 @@ def test_rule_constraints_are_exposed_for_planner() -> None:
     assert result.constraints["sort"] == "pnl"
     assert result.constraints["sort_dir"] == "asc"
     assert result.constraints["limit"] == 5
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    (
+        ("本月买入的流水", "buy"),
+        ("这个月卖出方向的操作", "sell"),
+        ("本月利息有多少", "interest"),
+        ("今年分红到账多少", "dividend"),
+    ),
+)
+def test_category_keywords_map_to_bill_category(question: str, expected: str) -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.fallback_understanding(question, {})
+    assert result.constraints["category"] == expected
+    assert any(intent.value == "trades" for intent in result.intents)
