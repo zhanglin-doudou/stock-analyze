@@ -961,9 +961,13 @@ async def test_api_017_category_filter_groups(client, api_prefix, user, owner_en
     assert await ids("sell") == {seeded["sell"]}
     assert await ids("dividend") == {seeded["dividend"]}
     assert await ids("interest") == {seeded["interest"]}
+    # 多选：逗号分隔，分组展开后取并集。
+    assert await ids("buy,sell") == {seeded["buy"], seeded["new_stock"], seeded["sell"]}
 
     invalid = await client.get(f"{api_prefix}/trades?category=foo", headers=user.headers)
     assert invalid.status_code == 422, invalid.text
+    mixed = await client.get(f"{api_prefix}/trades?category=buy,foo", headers=user.headers)
+    assert mixed.status_code == 422, mixed.text
 
 
 async def test_api_017_same_day_rows_follow_line_no(client, api_prefix, user, owner_engine) -> None:

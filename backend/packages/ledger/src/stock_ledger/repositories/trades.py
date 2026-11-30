@@ -21,7 +21,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.constants import CURSOR_MAX_LIMIT
-from stock_contracts.enums import Side, expand_bill_category
+from stock_contracts.enums import Side, expand_bill_categories, expand_bill_category
 from stock_contracts.errors import ApiError, ErrorCode, NotFoundError
 from stock_platform.ids import trade_id as new_trade_id
 
@@ -399,6 +399,7 @@ class TradeRepository:
         date_from: date | None = None,
         date_to: date | None = None,
         category: str | None = None,
+        categories: Sequence[str] | None = None,
         include_deleted: bool = False,
         dedupe_keys: Sequence[str] | None = None,
         exclude_dedupe_keys: Sequence[str] | None = None,
@@ -416,7 +417,10 @@ class TradeRepository:
             stmt = stmt.where(Trade.security_code == security_code)
         if side is not None:
             stmt = stmt.where(Trade.side == side)
-        if category is not None:
+        if categories:
+            # 多选：逐个展开语义分组（buy 含打新中签 new_stock）后并集过滤。
+            stmt = stmt.where(Trade.category.in_(expand_bill_categories(categories)))
+        elif category is not None:
             # 语义分组：category=buy 同时命中打新中签 new_stock。
             stmt = stmt.where(Trade.category.in_(expand_bill_category(category)))
         if date_from is not None:

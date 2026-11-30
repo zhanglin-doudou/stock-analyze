@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 
 
@@ -182,6 +183,16 @@ BILL_CATEGORY_FILTER_VALUES: tuple[str, ...] = tuple(item.value for item in Bill
 def expand_bill_category(value: str) -> tuple[str, ...]:
     """把查询用 category 展开为实际账单分类集合；未知值原样返回。"""
     return BILL_CATEGORY_FILTER_GROUPS.get(value, (value,))
+
+
+def expand_bill_categories(values: Sequence[str]) -> tuple[str, ...]:
+    """多选 category：逐个展开分组并去重（保持传入顺序）。"""
+    out: list[str] = []
+    for value in values:
+        for item in expand_bill_category(value):
+            if item not in out:
+                out.append(item)
+    return tuple(out)
 
 
 class ImportStage(StrEnum):

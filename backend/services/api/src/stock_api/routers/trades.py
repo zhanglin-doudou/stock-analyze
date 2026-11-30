@@ -221,8 +221,14 @@ async def list_trades_endpoint(
 
     if sort is not None and sort not in _ALLOWED_SORTS:
         raise ApiError(ErrorCode.INVALID_SORT_FIELD, detail=f"不支持的排序字段: {sort}")
-    if category is not None and category not in _ALLOWED_CATEGORIES:
-        raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"不支持的 category: {category}")
+    # 多选分类：逗号分隔；任一分量非法即 422。空串按未筛选处理。
+    category_tokens = tuple(token.strip() for token in (category or "").split(",") if token.strip())
+    invalid_categories = [item for item in category_tokens if item not in _ALLOWED_CATEGORIES]
+    if invalid_categories:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            detail=f"不支持的 category: {','.join(invalid_categories)}",
+        )
 
     selected: list[tuple[str, str]] | None = None
     if fields is not None:
@@ -238,7 +244,7 @@ async def list_trades_endpoint(
     filters = TradeFilters(
         security_code=security_code,
         side=side,
-        category=category,
+        categories=category_tokens or None,
         date_from=trade_date_from,
         date_to=trade_date_to,
         include_deleted=include_deleted,

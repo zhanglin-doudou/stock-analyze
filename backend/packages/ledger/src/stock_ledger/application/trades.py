@@ -40,6 +40,8 @@ class TradeFilters:
     date_from: date | None = None
     date_to: date | None = None
     category: str | None = None
+    # 多选分类（已由 API 解析的原始 token）；非空时优先于单值 category。
+    categories: tuple[str, ...] | None = None
     include_deleted: bool = False
     # 理由过滤（API-017 additive）：逻辑键在 / 不在集合内；由上层（review）计算。
     dedupe_keys: tuple[str, ...] | None = None
@@ -207,6 +209,7 @@ async def list_trades(
         date_from=spec.date_from,
         date_to=spec.date_to,
         category=spec.category,
+        categories=spec.categories,
         include_deleted=spec.include_deleted,
         dedupe_keys=spec.dedupe_keys,
         exclude_dedupe_keys=spec.exclude_dedupe_keys,
