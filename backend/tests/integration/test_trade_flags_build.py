@@ -31,7 +31,7 @@ insert into ledger.trade (
 ) values (
     :id, :user_id, :trade_date, :security_code, '测试股', '', :side,
     :quantity_units, :price_units, :amount_units, 0, 0,
-    0, null, false, 'trade',
+    0, null, false, :category,
     :dedupe_key, 0, 'import', 1, :line_no
 )
 """
@@ -87,6 +87,7 @@ async def _seed_trade(
     quantity_units: int,
     amount_units: int,
     line_no: int,
+    category: str = "trade",
 ) -> str:
     trade_id = f"trd_{uuid.uuid4().hex[:12]}"
     async with engine.begin() as conn:
@@ -101,6 +102,7 @@ async def _seed_trade(
                 "quantity_units": quantity_units,
                 "price_units": 10_000_000,
                 "amount_units": amount_units,
+                "category": category,
                 "dedupe_key": f"{trade_id}:1",
                 "line_no": line_no,
             },
@@ -184,6 +186,77 @@ async def test_build_is_idempotent_and_hits_expected_flags(owner_engine: AsyncEn
             session, user_id, [rows[0].trade_dedupe_key], flags_hash=rows[0].flags_hash
         )
     assert flagged
+
+
+@pytest.mark.asyncio
+async def test_flag_hit_counts_respects_period_category_and_hash(
+    owner_engine: AsyncEngine,
+) -> None:
+    """抄底计数：按区间 + category=buy（含 new_stock）+ 当前 flags_hash 统计 hit。"""
+    from stock_review.trade_flags import load_flag_config, trade_flag_hit_counts
+
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 9, 10),
+        side="buy",
+        quantity_units=1000,
+        amount_units=100,
+        line_no=1,
+        category="buy",
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 9, 11),
+        side="buy",
+        quantity_units=1000,
+        amount_units=100,
+        line_no=2,
+        category="buy",
+    )
+    async with AsyncSession(owner_engine) as session:
+        await _build(session, user_id)
+        await session.commit()
+
+    async with AsyncSession(owner_engine) as session:
+        _config, flags_hash = await load_flag_config(session, user_id)
+        counts, keys = await trade_flag_hit_counts(
+            session,
+            user_id,
+            flags=("first_entry", "addon_average", "instant_bottom"),
+            date_from=date(2026, 9, 1),
+            date_to=date(2026, 9, 30),
+            flags_hash=flags_hash,
+            categories=("buy",),
+        )
+        # instant_bottom 两笔都命中；同一账单可命中多个旗标，分别计数。
+        assert counts == {"first_entry": 1, "addon_average": 1, "instant_bottom": 2}
+        assert len(keys) == 2
+
+        sell_counts, sell_keys = await trade_flag_hit_counts(
+            session,
+            user_id,
+            flags=("first_entry",),
+            date_from=date(2026, 9, 1),
+            date_to=date(2026, 9, 30),
+            flags_hash=flags_hash,
+            categories=("sell",),
+        )
+        assert sell_counts == {"first_entry": 0}
+        assert sell_keys == set()
+
+        out_of_range, out_keys = await trade_flag_hit_counts(
+            session,
+            user_id,
+            flags=("first_entry",),
+            date_from=date(2026, 8, 1),
+            date_to=date(2026, 8, 31),
+            flags_hash=flags_hash,
+        )
+        assert out_of_range == {"first_entry": 0}
+        assert out_keys == set()
 
 
 @pytest.mark.asyncio

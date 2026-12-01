@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from stock_contracts.chat.tools import FieldSpec, ParamSpec, ToolDataContract, ToolSpec
+from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES, BILL_CATEGORY_LABELS
 
 # ── Domain（能力发现分组）─────────────────────────────────────────
 
@@ -386,6 +387,54 @@ class ConstraintSpec:
     default: Any = None
 
 
+#: 账单旗标 code 全集（与 `stock_core.trade_flags.definitions.TRADE_FLAG_DEFINITIONS`
+#: 同源；contracts 层不能依赖 core，故在此镜像，`test_chat_catalog` 断言两者一致）。
+TRADE_FLAG_FILTER_VALUES: tuple[str, ...] = (
+    "first_entry",
+    "addon_average",
+    "addon_dip",
+    "addon_chase",
+    "chase",
+    "instant_bottom",
+    "short_term_bottom",
+    "short_term_underwater",
+    "reduce_breakeven",
+    "reduce_profit",
+    "reduce_loss",
+    "full_exit",
+    "full_exit_breakeven",
+    "full_exit_profit",
+    "full_exit_loss",
+    "stop_loss",
+    "sell_drawdown",
+    "instant_top",
+    "short_term_top",
+    "short_term_sold_early",
+)
+
+TRADE_FLAG_FILTER_LABELS: Mapping[str, str] = {
+    "first_entry": "首次建仓",
+    "addon_average": "均价加仓",
+    "addon_dip": "抄底加仓",
+    "addon_chase": "追涨加仓",
+    "chase": "追涨买入",
+    "instant_bottom": "即时抄底",
+    "short_term_bottom": "短期抄底",
+    "short_term_underwater": "短期被套",
+    "reduce_breakeven": "回本减仓",
+    "reduce_profit": "止盈减仓",
+    "reduce_loss": "止损减仓",
+    "full_exit": "清仓",
+    "full_exit_breakeven": "回本清仓",
+    "full_exit_profit": "止盈清仓",
+    "full_exit_loss": "止损清仓",
+    "stop_loss": "止损卖出",
+    "sell_drawdown": "回撤卖出",
+    "instant_top": "即时逃顶",
+    "short_term_top": "短期逃顶",
+    "short_term_sold_early": "短期卖飞",
+}
+
 CONSTRAINTS_SCHEMA: tuple[ConstraintSpec, ...] = (
     ConstraintSpec(
         key="sort",
@@ -452,6 +501,20 @@ CONSTRAINTS_SCHEMA: tuple[ConstraintSpec, ...] = (
         enum_labels={"buy": "买入", "sell": "卖出"},
     ),
     ConstraintSpec(
+        key="category",
+        type="string",
+        description="流水类别（买入含打新中签 new_stock；利息/分红等按账单分类）",
+        enum=BILL_CATEGORY_FILTER_VALUES,
+        enum_labels=BILL_CATEGORY_LABELS,
+    ),
+    ConstraintSpec(
+        key="flags",
+        type="array",
+        description="账单旗标 code 列表（命中 hit 才计入次数；多个为并集）",
+        enum=TRADE_FLAG_FILTER_VALUES,
+        enum_labels=TRADE_FLAG_FILTER_LABELS,
+    ),
+    ConstraintSpec(
         key="benchmark",
         type="string",
         description="基准（如 hs300_tr / zz500_tr）",
@@ -483,6 +546,18 @@ def normalize_constraints(raw: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in raw.items():
         spec = _CONSTRAINT_BY_KEY.get(key)
         if spec is None or value in (None, ""):
+            continue
+        if spec.type == "array":
+            raw_items: list[Any] = []
+            if isinstance(value, str):
+                raw_items = [part.strip() for part in value.split(",") if part.strip()]
+            elif isinstance(value, (list, tuple)):
+                raw_items = [item for item in value if item not in (None, "")]
+            items = [str(item) for item in raw_items]
+            if spec.enum:
+                items = [item for item in items if item in spec.enum]
+            if items:
+                out[key] = items
             continue
         if spec.enum and isinstance(value, str) and value not in spec.enum:
             continue
@@ -590,9 +665,9 @@ def _contract(
 
 TOOL_CONTRACTS: dict[str, ToolDataContract] = {
     "builtin.trades_query": _contract(
-        answers="指定期间/证券的单笔交易流水与账单级旗标。",
+        answers="指定期间/证券的单笔交易流水与账单级旗标；可按 category/flags 筛选并统计旗标命中次数（flag_hit_counts，仅 hit）。",
         excludes="回合级汇总（用 rounds_query）、总资产（用 portfolio_snapshot）。",
-        user_examples=("本月有哪些操作", "买卖记录"),
+        user_examples=("本月有哪些操作", "买卖记录", "今年抄底次数"),
         params=(
             ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM", examples=("2026-11",)),
             ParamSpec("security", "string", "证券代码", examples=("600000",)),
@@ -603,7 +678,20 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
                 enum=("buy", "sell"),
                 enum_labels={"buy": "买入", "sell": "卖出"},
             ),
-            ParamSpec("category", "string", "流水类别"),
+            ParamSpec(
+                "category",
+                "string",
+                "流水类别（买入含打新中签 new_stock）",
+                enum=BILL_CATEGORY_FILTER_VALUES,
+                enum_labels=BILL_CATEGORY_LABELS,
+            ),
+            ParamSpec(
+                "flags",
+                "array",
+                "账单旗标 code 列表（命中 hit 才计入次数；多个为并集）",
+                enum=TRADE_FLAG_FILTER_VALUES,
+                enum_labels=TRADE_FLAG_FILTER_LABELS,
+            ),
             ParamSpec("limit", "integer", "返回条数（1~1000）", default=20),
         ),
         outputs=(
@@ -618,8 +706,15 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             FieldSpec("items[].commission", "currency", "佣金"),
             FieldSpec("items[].flags", "json", "账单级旗标", citable=False),
             FieldSpec("flag_summary", "json", "旗标汇总", citable=False),
+            FieldSpec("flag_hit_counts", "json", "按旗标 code 的命中次数（全区间）", citable=False),
+            FieldSpec("flag_hit_total", "count", "命中任一筛选旗标的账单数", citable=False),
         ),
-        key_fields=("items[].amount", "items[].trade_date", "flag_summary"),
+        key_fields=(
+            "items[].amount",
+            "items[].trade_date",
+            "flag_summary",
+            "flag_hit_counts",
+        ),
     ),
     "builtin.rounds_query": _contract(
         answers="一批交易回合概览、最赚最亏、回合计数。",

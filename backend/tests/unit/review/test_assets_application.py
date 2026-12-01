@@ -847,6 +847,37 @@ def test_stale_quote_on_data_as_of_day_degrades_with_code_and_name() -> None:
     assert stale["status_reason"] == f"{STALE_QUOTE_REASON_PREFIX}：600519 贵州茅台"
 
 
+def test_lagging_cache_targets_valuation_end_for_stale_pull() -> None:
+    """缓存整体落后于估值末日（as_of < end）：末日按未覆盖降级，但仍把持仓标记为陈旧，
+    用于把补拉目标推进到 end（而不是止步于行情覆盖日 as_of）。"""
+    trades = [
+        _trade(
+            trade_date=date(2026, 1, 2),
+            category="other",
+            amount_units=0,
+            cash_balance_units=cents("100000.00"),
+            line_no=1,
+        ),
+        _trade(
+            trade_date=date(2026, 1, 2),
+            category="buy",
+            security_name="贵州茅台",
+            amount_units=-cents("1000.00"),
+            quantity_units=shares("100"),
+            price_units=price("10.00"),
+            line_no=2,
+        ),
+    ]
+    ladder = _ladder(_bar("600519", date(2026, 1, 2), "10.00"))
+    # 估值末日 1/5（周一），行情只到 1/2 → 缓存落后。
+    result = _run(trades, date(2026, 1, 2), date(2026, 1, 5), ladder=ladder, as_of=date(2026, 1, 2))
+
+    # 末日持仓的最近收盘（1/2）进入补拉集合，目标是 end 而非 as_of。
+    assert result.stale_quotes == {"600519": date(2026, 1, 2)}
+    # 未覆盖日不叠加逐标的陈旧文案（避免重复提示）。
+    assert _row(result, date(2026, 1, 5))["status_reason"] == MARKET_UNCOVERED_REASON
+
+
 def test_fifo_error_only_degrades_days_with_problem_holdings() -> None:
     """FIFO 异常只影响持有问题代码的日子；纯现金日 / 未持有问题代码的其他持仓日不受影响。"""
     trades = [

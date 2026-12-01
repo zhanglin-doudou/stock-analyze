@@ -21,11 +21,11 @@
 
 ## 架构一览
 
-![stock-analyze 运行时架构](.archify/architecture-stock-analyze-runtime-20261030-120956/visual-check/stock-analyze-runtime.visual-check.2048x1320.light.png)
+![stock-analyze 运行时架构](.archify/architecture-stock-analyze-runtime-20261201-215905/visual-check/stock-analyze-runtime.visual-check.2048x1320.light.png)
 
-主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命。行情源只在 `MARKET_MODE=live` 时接入，回放模式下不依赖外部行情。
+主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命。助手对话走 API `/chat`（SSE）→ LangGraph 编排 → 智谱 / 小米 LLM（出站 HTTPS），10 个只读工具经 review 应用层查询、不直连 SQL。行情 / 板块源只在 `MARKET_MODE=live` 时经 CLI 同步进 `market.*` 缓存，API 读路径不联网。
 
-> 图由 [Archify](https://github.com/tt-a1i/archify) 依据代码生成，绑定提交 `8334d0d`（12 处源码证据）。[交互版](.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html)（明暗主题 / 查找 / 路径 / 导出）
+> 图由 [Archify](https://github.com/tt-a1i/archify) 依据代码生成，绑定提交 `7d4f567`（17 处源码证据）。[交互版](.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html)（明暗主题 / 查找 / 路径 / 导出）
 
 ## 功能特性
 
@@ -328,7 +328,7 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 
 ## 文档索引
 
-- 架构图：[运行时架构（交互版）](docs/architecture/diagrams/stock-analyze-runtime.html) · [SVG](docs/architecture/diagrams/stock-analyze-runtime.svg) · [图规格 JSON](docs/architecture/diagrams/stock-analyze-runtime.spec.json)
+- 架构图：[运行时架构（交互版）](.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html) · [图规格 JSON](.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json) · [生成回执](.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.finalize-summary.json)
 - [智能分析助手完整开发设计（2026-11-20，后端已落地）](docs/architecture/2026-11-20-intelligent-assistant-design.md) · [调研稿（已被取代）](docs/architecture/2026-11-19-intelligent-assistant-research.md)
 - [Dashboard 设计（Period2-12）](docs/architecture/2026-10-28-dashboard.md)
 - [五因子归因设计（Period2-08，已交付）](docs/architecture/2026-11-02-five-factor-attribution.md) · [交叉评审](docs/reviews/2026-11-02-DevDesign-Review-five-factor-attribution.md)

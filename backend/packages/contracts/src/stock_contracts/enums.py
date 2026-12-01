@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 
 
@@ -167,6 +168,31 @@ BILL_CATEGORY_LABELS: dict[str, str] = {
     BillCategory.BROKER_ACTION.value: "券商行为",
     BillCategory.OTHER.value: "其他",
 }
+
+#: 流水查询 `category` 的语义分组：用户选“买入”时同时覆盖打新中签（new_stock）。
+#: 未列出的值按原分类精确匹配（如 interest/dividend）。
+BILL_CATEGORY_FILTER_GROUPS: dict[str, tuple[str, ...]] = {
+    BillCategory.BUY.value: (BillCategory.BUY.value, BillCategory.NEW_STOCK.value),
+    BillCategory.SELL.value: (BillCategory.SELL.value,),
+}
+
+#: `category` 过滤允许的输入值（账单分类全集），供 API 校验与 LLM 参数枚举复用。
+BILL_CATEGORY_FILTER_VALUES: tuple[str, ...] = tuple(item.value for item in BillCategory)
+
+
+def expand_bill_category(value: str) -> tuple[str, ...]:
+    """把查询用 category 展开为实际账单分类集合；未知值原样返回。"""
+    return BILL_CATEGORY_FILTER_GROUPS.get(value, (value,))
+
+
+def expand_bill_categories(values: Sequence[str]) -> tuple[str, ...]:
+    """多选 category：逐个展开分组并去重（保持传入顺序）。"""
+    out: list[str] = []
+    for value in values:
+        for item in expand_bill_category(value):
+            if item not in out:
+                out.append(item)
+    return tuple(out)
 
 
 class ImportStage(StrEnum):

@@ -29,6 +29,7 @@
   border-bottom: 1px solid var(--line);
 }
 .guide-topbar-inner { display: flex; align-items: center; gap: var(--s5); min-height: var(--topbar-h); }
+@media (max-width: 440px) { .guide-topbar-inner{ gap: 0; justify-content: space-between; }}
 .guide-brand { display: flex; align-items: center; gap: var(--s3); font-family: var(--font-display); }
 .guide-brand-mark {
   width: 30px; height: 30px; border-radius: var(--r-md);
@@ -124,7 +125,7 @@
 @media (max-width: 1024px) { .guide-compare { grid-template-columns: 1fr; } }
 .guide-compare-col { display: flex; flex-direction: column; gap: var(--s2); }
 .guide-compare-figure { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s3); box-shadow: var(--shadow-1); }
-.guide-compare-figure img { width: 100%; height: 340px; object-fit: cover; background: var(--surface); }
+.guide-compare-figure img { width: 100%; height: 340px; object-fit: cover; object-position: 0 0; background: var(--surface); }
 .guide-compare-caption { font-size: var(--fs-xs); color: var(--muted); text-align: center; }
 .guide-compare-caption strong { color: var(--text); display: block; margin-bottom: 2px; font-size: var(--fs-sm); }
 .guide-process { display: flex; flex-direction: column; justify-content: center; gap: var(--s2); min-width: 120px; }

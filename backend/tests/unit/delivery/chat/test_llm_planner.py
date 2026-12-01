@@ -198,7 +198,7 @@ async def test_llm_planner_success_first_try() -> None:
     assert [call.tool_id for call in plan.calls] == ["builtin.portfolio_snapshot"]
     assert events == []  # 一次成功，无 repair/fallback
     assert len(fake.calls) == 1
-    assert fake.calls[0]["prompt_version"] == "chat.plan.v1"
+    assert fake.calls[0]["prompt_version"] == "chat.plan.v2"
     assert fake.calls[0]["purpose"] == "planning"
 
 

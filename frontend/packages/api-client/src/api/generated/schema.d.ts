@@ -7443,6 +7443,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -11160,6 +11169,7 @@ export interface operations {
                 trade_date_to?: string | null;
                 security_code?: string | null;
                 side?: ("buy" | "sell" | "unknown" | "missing") | null;
+                category?: string | null;
                 batch_id?: string | null;
                 include_deleted?: boolean;
                 fields?: string | null;

@@ -60,6 +60,18 @@ def test_builtin_specs_are_unique_and_read_only() -> None:
     assert all(spec.mcp_exposed for spec in BUILTIN_SPECS)
 
 
+def test_trades_query_exposes_flag_enum() -> None:
+    """LLM / 执行器都要看到旗标枚举，避免自造 flag code。"""
+    spec = next(item for item in BUILTIN_SPECS if item.name == "trades_query")
+    flags = spec.input_schema["properties"]["flags"]
+    assert flags["type"] == "array"
+    assert {"addon_dip", "instant_bottom"} <= set(flags["items"]["enum"])
+    contract = spec.contract
+    assert contract is not None
+    param = next(item for item in contract.params if item.name == "flags")
+    assert {"addon_dip", "instant_bottom"} <= set(param.enum)
+
+
 async def test_builtin_provider_invokes_facade() -> None:
     data = _Data()
     provider = BuiltinToolProvider(data)

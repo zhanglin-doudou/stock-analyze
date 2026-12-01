@@ -940,6 +940,36 @@ async def test_api_017_list_cursor_paging(client, api_prefix, user, owner_engine
     assert second.json()["has_more"] is False
 
 
+async def test_api_017_category_filter_groups(client, api_prefix, user, owner_engine) -> None:
+    """category=buy 覆盖打新中签 new_stock；sell/interest/dividend 精确匹配；非法值 422。"""
+    seeded = {
+        "buy": await _seed_trade(owner_engine, user_id=user.user_id, category="buy"),
+        "new_stock": await _seed_trade(owner_engine, user_id=user.user_id, category="new_stock"),
+        "sell": await _seed_trade(owner_engine, user_id=user.user_id, side="sell", category="sell"),
+        "dividend": await _seed_trade(owner_engine, user_id=user.user_id, category="dividend"),
+        "interest": await _seed_trade(owner_engine, user_id=user.user_id, category="interest"),
+    }
+
+    async def ids(category: str) -> set[str]:
+        resp = await client.get(
+            f"{api_prefix}/trades?limit=200&category={category}", headers=user.headers
+        )
+        assert resp.status_code == 200, resp.text
+        return {item["trade_id"] for item in resp.json()["items"]}
+
+    assert await ids("buy") == {seeded["buy"], seeded["new_stock"]}
+    assert await ids("sell") == {seeded["sell"]}
+    assert await ids("dividend") == {seeded["dividend"]}
+    assert await ids("interest") == {seeded["interest"]}
+    # 多选：逗号分隔，分组展开后取并集。
+    assert await ids("buy,sell") == {seeded["buy"], seeded["new_stock"], seeded["sell"]}
+
+    invalid = await client.get(f"{api_prefix}/trades?category=foo", headers=user.headers)
+    assert invalid.status_code == 422, invalid.text
+    mixed = await client.get(f"{api_prefix}/trades?category=buy,foo", headers=user.headers)
+    assert mixed.status_code == 422, mixed.text
+
+
 async def test_api_017_same_day_rows_follow_line_no(client, api_prefix, user, owner_engine) -> None:
     """同日必须按文件行号排序：ULID 同毫秒内随机，只按 id 排会把余额链打乱。
 

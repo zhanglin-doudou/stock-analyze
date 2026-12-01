@@ -29,16 +29,16 @@ pytestmark = pytest.mark.no_db
 
 
 def test_catalog_cardinalities() -> None:
-    """设计 §1/§2/§3/§4：13 意图 / 12 能力 / 14 约束 / 11 工具契约。"""
+    """设计 §1/§2/§3/§4：13 意图 / 12 能力 / 16 约束 / 11 工具契约。"""
     assert len(INTENT_CATALOG) == 13
     assert len(CAPABILITY_CATALOG) == 12
-    assert len(CONSTRAINTS_SCHEMA) == 14
-    assert len(CONSTRAINT_KEYS) == 14
+    assert len(CONSTRAINTS_SCHEMA) == 16
+    assert len(CONSTRAINT_KEYS) == 16
     assert len(TOOL_CONTRACTS) == 11
     # 编码唯一
     assert len({s.code for s in INTENT_CATALOG}) == 13
     assert len({s.code for s in CAPABILITY_CATALOG}) == 12
-    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 14
+    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 16
 
 
 def test_intent_catalog_invariants() -> None:
@@ -76,6 +76,10 @@ def test_render_helpers_emit_expected_tokens() -> None:
     assert "sort" in constraint_text
     assert "limit" in constraint_text
     assert "taxonomy" in constraint_text
+    # 枚举必须下发具体取值，避免模型自造参数值。
+    assert "flags" in constraint_text
+    assert "addon_dip" in constraint_text
+    assert "instant_bottom" in constraint_text
 
 
 def test_normalize_constraints_whitelist_and_value_range() -> None:
@@ -96,6 +100,30 @@ def test_normalize_constraints_whitelist_and_value_range() -> None:
         "taxonomy": "industry",
         "metric_id": "perf.win_rate",
     }
+
+
+def test_normalize_constraints_flags_array() -> None:
+    # 数组 / 逗号串都接受；非法 code 丢弃；去重由调用侧决定。
+    assert normalize_constraints({"flags": ["addon_dip", "instant_bottom"]}) == {
+        "flags": ["addon_dip", "instant_bottom"]
+    }
+    assert normalize_constraints({"flags": "addon_dip,nope"}) == {"flags": ["addon_dip"]}
+    assert normalize_constraints({"flags": []}) == {}
+    assert normalize_constraints({"flags": "nope"}) == {}
+
+
+def test_trade_flag_constants_mirror_core() -> None:
+    """contracts 层不能依赖 core，故镜像一份旗标枚举；防止两处漂移。"""
+    from stock_contracts.chat.catalog import (
+        TRADE_FLAG_FILTER_LABELS,
+        TRADE_FLAG_FILTER_VALUES,
+    )
+    from stock_core.trade_flags.definitions import TRADE_FLAG_DEFINITIONS
+
+    core_codes = tuple(item.code for item in TRADE_FLAG_DEFINITIONS)
+    core_labels = {item.code: item.label_zh for item in TRADE_FLAG_DEFINITIONS}
+    assert core_codes == TRADE_FLAG_FILTER_VALUES
+    assert core_labels == TRADE_FLAG_FILTER_LABELS
 
 
 def test_normalize_constraints_integer_coercion_and_bounds() -> None:

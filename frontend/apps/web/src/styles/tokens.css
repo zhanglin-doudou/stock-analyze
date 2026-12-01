@@ -310,7 +310,7 @@
 }
 
 @media (max-width: 440px) {
-  [data-hideInMobile] {
+  [data-hideinmobile] {
     display: none !important;
   }
 }

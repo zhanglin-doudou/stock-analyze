@@ -533,15 +533,20 @@ def compute_daily_valuations(
         )
         unrealized_pnl_units = market_value_units - holding_cost_units
         uncovered = cursor_date > as_of and nonzero_holdings > 0
-        # 行情覆盖日（data_as_of）当天：个别标的当日 bar 缺失（同步失败/晚发布）时，
-        # 虽可用更早收盘估值，但必须显式降级并尝试补拉，避免「最后一个同步行情日」静默按旧价。
+        # 估值末日（end）当天：个别标的当日 bar 缺失（同步失败/晚发布）时，虽可用更早
+        # 收盘估值，但必须显式降级并尝试补拉，避免「最后一个估值日」静默按旧价。判据用
+        # 估值末日而非行情覆盖日 as_of——当整个缓存落后于 end（as_of < end）时，只有以
+        # end 为目标才能触发补拉，把行情补到最后一个需要写行的交易日。
         stale_today = (
-            _stale_quote_symbols(holdings, ladder, cursor_date) if cursor_date == as_of else {}
+            _stale_quote_symbols(holdings, ladder, cursor_date) if cursor_date == end else {}
         )
-        stale_quotes = _stale_quote_reason(stale_today, quote_names)
+        stale_quotes = _stale_quote_reason(stale_today, quote_names) if not uncovered else None
         if stale_today:
             stale_quote_map.update(stale_today)
-            stale_reason = stale_quotes
+            # 未覆盖日已由「行情未覆盖」表达；逐标的陈旧文案只在已覆盖的末日展示，
+            # 但陈旧标的一律进补拉集合（补拉成功可推进 as_of 覆盖该日）。
+            if stale_quotes:
+                stale_reason = stale_quotes
         # FIFO 异常只影响持有问题代码的那些天；对无 FIFO 问题代码持仓的其他天不降级。
         fifo_error_today = any(code in fifo_error_codes for code in holdings)
         # 超卖：当日有卖出数量超过可用持仓 → 该日降级并提示人工补录成本（修订后重算恢复）。
@@ -1197,10 +1202,13 @@ async def build_assets(
             if (
                 end == last
                 and not market_changed
+                and market_as_of >= end
                 and dirty_date is None
                 and not stale_quotes_pending
             ):
                 # no-op：只记录“本次检查”，不动数据/水位线/指纹。
+                # 条件含 `market_as_of >= end`：整个行情缓存落后于估值末日时，即使
+                # data_as_of 与上次相同也不能 no-op，否则增量模式永远不会尝试补拉末日。
                 await repo.update_state_cas(
                     user_id,
                     expected_version=state.version,
@@ -1308,10 +1316,10 @@ async def build_assets(
     # 7b) 缺行情自愈（设计 §6.5）：先按 blocked 行定位「缺的标的 + 缺失日期区间」，向
     #     可补拉的行情源（live + 本地缓存）**补拉一次**，再用补拉后的行情重算一次。
     #     只补拉一次、不循环不递归；补拉后仍缺则 blocked 行与 state 原因给出最终提示。
-    # 7c) data_as_of 当天「行情不是最新」的持仓标的（同步失败/晚发布）同样定向补拉一次，
-    #     区间为最近收盘次日 ~ as_of；放在缺行情补拉重算之后，确保本轮新出现的陈旧标的
-    #     也被覆盖；补拉成功则该日行恢复 ok，仍陈旧则由 state 原因与 `_build_state_view`
-    #     判为 stale。
+    # 7c) 估值末日 end 当天「行情不是最新」的持仓标的（同步失败/晚发布，或整个缓存落后
+    #     于 end）同样定向补拉一次，区间为最近收盘次日 ~ end；放在缺行情补拉重算之后，
+    #     确保本轮新出现的陈旧标的也被覆盖；补拉成功则该日行恢复 ok，仍陈旧则由 state
+    #     原因与 `_build_state_view` 判为 stale。
     if isinstance(market_data, SyncableMarketSource):
         if valuations.missing_quotes:
             quotes_pull_attempted = True
@@ -1330,7 +1338,7 @@ async def build_assets(
         if valuations.stale_quotes:
             quotes_pull_attempted = True
             pulled_stale, stale_failed = await _pull_stale_quotes(
-                market_data, valuations.stale_quotes, market_as_of
+                market_data, valuations.stale_quotes, end
             )
             log.info(
                 "assets.stale_quotes_pull",

@@ -54,7 +54,21 @@ _FIXED: tuple[tuple[tuple[str, ...], Intent], ...] = (
     (("胜率", "盈亏比", "回撤", "持有", "夏普", "收益", "赚", "亏", "费用"), Intent.PERFORMANCE),
     (("最赚", "最亏", "回合", "交易次数"), Intent.ROUNDS),
     (
-        ("流水", "交易明细", "交易", "操作", "买卖", "成交", "旗标", "追涨", "卖飞", "抄底"),
+        (
+            "流水",
+            "交易明细",
+            "交易",
+            "操作",
+            "买卖",
+            "成交",
+            "旗标",
+            "追涨",
+            "卖飞",
+            "抄底",
+            "分红",
+            "股息",
+            "利息",
+        ),
         Intent.TRADES,
     ),
     (("资产", "现金", "仓位", "持仓"), Intent.ASSETS),
@@ -177,8 +191,14 @@ class UnderstandingService:
         )
         entities = tuple(_entity(item) for item in raw.entities)
         needs_clarification = raw.needs_clarification or raw.confidence < 0.6
-        # 规则补空 → 模型覆盖 → 白名单净化（catalog CONSTRAINTS_SCHEMA 防注入/越界）
-        constraints = normalize_constraints({**_rule_constraints(question), **raw.constraints})
+        # 规则补空 → 模型覆盖 → 白名单净化（catalog CONSTRAINTS_SCHEMA 防注入/越界）。
+        # 例外：问题命中明确的旗标说法（如「抄底」）时以规则映射为准，避免模型把
+        # 「短期抄底」等相近语义一并塞进来，导致统计口径漂移。
+        rules = _rule_constraints(question)
+        merged = {**rules, **raw.constraints}
+        if rules.get("flags"):
+            merged["flags"] = rules["flags"]
+        constraints = normalize_constraints(merged)
         # capability_hints 由意图确定性派生为主，模型输出为辅（白名单过滤）
         capability_hints = _derive_capability_hints(intents, raw.capability_hints)
         resolved_query = raw.resolved_query.strip() or question
@@ -186,17 +206,20 @@ class UnderstandingService:
         if any(token in resolved_query for token in _PRONOUNS) and not entities:
             needs_clarification = True
         period = _period(raw.period)
-        if period is None or period.value is None:
+        if period is None or period.value is None or not _period_value_ok(period.value):
             rule_period = _rule_period(question, self.clock.today())
             if rule_period.value:
-                # 模型常返回 {"kind":"month","value":null,"label":"本月"}；用规则补全，
-                # 否则 _tools_for 不会传 period，工具会退化成默认区间。
+                # 模型常返回 {"kind":"month","value":null,"label":"本月"} 或
+                # value="this_year" 这类符号值；用规则补全/纠正，否则工具参数非法。
                 period = replace(
                     period or rule_period,
                     kind=rule_period.kind,
                     value=rule_period.value,
                     label=period.label if period and period.label else rule_period.label,
                 )
+            elif period is not None:
+                # 规则也解析不出区间：清掉非法值，让工具走默认区间。
+                period = replace(period, kind="none", value=None)
         return Understanding(
             intents=intents,
             confidence=max(0.0, min(1.0, raw.confidence)),
@@ -251,8 +274,50 @@ def _derive_capability_hints(
     return tuple(hints)
 
 
+# 中文说法 → 账单分类；特定类别优先于买卖方向，避免“分红/利息”被误判为普通买卖。
+_CATEGORY_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("分红", "股息", "红利"), "dividend"),
+    (("利息",), "interest"),
+    (("送转", "送股", "转增"), "bonus"),
+    (("配股",), "rights"),
+    (("新股", "打新", "中签"), "new_stock"),
+    (("手续费", "佣金", "印花税"), "fee"),
+    (("银证转账", "转账", "划转", "转入", "转出"), "transfer"),
+    (("卖出", "卖出方向"), "sell"),
+    (("买入",), "buy"),
+)
+
+
+def _category_constraint(question: str) -> str | None:
+    for words, category in _CATEGORY_KEYWORDS:
+        if any(word in question for word in words):
+            return category
+    return None
+
+
+#: 中文说法 → 账单旗标 code（与 contracts catalog 的 TRADE_FLAG_FILTER_VALUES 同源）。
+_FLAG_KEYWORDS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("抄底",), ("addon_dip", "instant_bottom")),
+)
+
+
+def _flag_constraint(question: str) -> tuple[str, ...]:
+    for words, flags in _FLAG_KEYWORDS:
+        if any(word in question for word in words):
+            return flags
+    return ()
+
+
 def _rule_constraints(question: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    category = _category_constraint(question)
+    if category is not None:
+        out["category"] = category
+    flags = _flag_constraint(question)
+    if flags:
+        out["flags"] = list(flags)
+        # 抄底/追涨等旗标都发生在买入侧；未显式指定类别时按买入（含打新）筛选。
+        out.setdefault("category", "buy")
     if any(word in question for word in ("亏损最多", "亏得最多", "最亏")):
         out.update({"sort": "pnl", "sort_dir": "asc"})
     elif any(word in question for word in ("盈利最多", "赚得最多", "最赚")):
@@ -297,6 +362,14 @@ def _entity(item: _EntityIn) -> ResolvedEntity:
         source=source,  # type: ignore[arg-type]
         confidence=max(0.0, min(1.0, item.confidence)),
     )
+
+
+_PERIOD_VALUE_PATTERN = re.compile(r"^\d{4}(-(0[1-9]|1[0-2]))?$")
+
+
+def _period_value_ok(value: str | None) -> bool:
+    """工具 period 只接受 YYYY / YYYY-MM；this_year/last_month 等符号值需纠正。"""
+    return value is None or bool(_PERIOD_VALUE_PATTERN.fullmatch(value))
 
 
 def _period(value: _PeriodIn | None) -> PeriodSpec | None:

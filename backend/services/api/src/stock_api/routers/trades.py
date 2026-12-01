@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
-from stock_contracts.enums import BILL_CATEGORY_LABELS
+from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES, BILL_CATEGORY_LABELS
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_core.values import Money, Price, Qty, format_quantity
 from stock_ledger.application.trades import (
@@ -71,6 +71,8 @@ _ALLOWED_FIELDS: frozenset[str] = frozenset(TradeOut.model_fields)
 _ID_ALIASES = {"id": "trade_id"}
 # 无 category / 未登记枚举值的统一展示文案（前端零口径，只渲染该字符串）。
 _UNCATEGORIZED_LABEL = "未分类"
+# category 过滤输入白名单：账单分类全集；`buy` 另含打新中签 `new_stock`（见 contracts）。
+_ALLOWED_CATEGORIES: frozenset[str] = frozenset(BILL_CATEGORY_FILTER_VALUES)
 
 
 def _reason_out(dto: ReasonDTO | None) -> TradeReasonOut | None:
@@ -204,6 +206,7 @@ async def list_trades_endpoint(
     trade_date_to: Annotated[date | None, Query()] = None,
     security_code: Annotated[str | None, Query()] = None,
     side: Annotated[Literal["buy", "sell", "unknown", "missing"] | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
     batch_id: Annotated[str | None, Query()] = None,
     include_deleted: Annotated[bool, Query()] = False,
     fields: Annotated[str | None, Query()] = None,
@@ -218,6 +221,14 @@ async def list_trades_endpoint(
 
     if sort is not None and sort not in _ALLOWED_SORTS:
         raise ApiError(ErrorCode.INVALID_SORT_FIELD, detail=f"不支持的排序字段: {sort}")
+    # 多选分类：逗号分隔；任一分量非法即 422。空串按未筛选处理。
+    category_tokens = tuple(token.strip() for token in (category or "").split(",") if token.strip())
+    invalid_categories = [item for item in category_tokens if item not in _ALLOWED_CATEGORIES]
+    if invalid_categories:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            detail=f"不支持的 category: {','.join(invalid_categories)}",
+        )
 
     selected: list[tuple[str, str]] | None = None
     if fields is not None:
@@ -233,6 +244,7 @@ async def list_trades_endpoint(
     filters = TradeFilters(
         security_code=security_code,
         side=side,
+        categories=category_tokens or None,
         date_from=trade_date_from,
         date_to=trade_date_to,
         include_deleted=include_deleted,

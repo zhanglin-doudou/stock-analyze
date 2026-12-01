@@ -4,16 +4,63 @@
   "meta": {
     "title": "stock-analyze 运行时架构",
     "locale": "zh-CN",
-    "output": ".archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+    "output": ".archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/zhanglin-doudou/stock-analyze.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "8334d0d01f298cc092ccbcb3323e662d52238cac"
+      "revision": "7d4f567012371925f1cc7f8fa3f40ff8906acb95"
     }
   },
   "components": [
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "LLM 供应商",
+      "sublabel": "OpenAI 兼容 · 智谱/小米",
+      "pos": [40, 60],
+      "size": [160, 64],
+      "sources": [
+        { "path": "config/llm_providers.json", "line": 1, "end_line": 22 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/provider.py", "line": 16 }
+      ]
+    },
+    {
+      "id": "chat",
+      "type": "backend",
+      "label": "助手编排",
+      "sublabel": "LangGraph · SSE",
+      "pos": [300, 60],
+      "size": [160, 64],
+      "sources": [
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 99, "end_line": 110 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 7 }
+      ]
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "core 纯计算",
+      "sublabel": "标度整数 · FIFO",
+      "pos": [570, 60],
+      "size": [170, 64],
+      "sources": [
+        { "path": "backend/packages/core/src/stock_core/values.py", "line": 1, "end_line": 5 }
+      ]
+    },
+    {
+      "id": "market",
+      "type": "external",
+      "label": "行情源",
+      "sublabel": "akshare · THS · 可选",
+      "pos": [850, 60],
+      "size": [160, 64],
+      "sources": [
+        { "path": "backend/packages/platform/src/stock_platform/market_live.py", "line": 1, "end_line": 20 },
+        { "path": "backend/packages/platform/src/stock_platform/sector_live.py", "line": 1, "end_line": 7 }
+      ]
+    },
     {
       "id": "browser",
       "type": "frontend",
@@ -23,7 +70,7 @@
       "size": [150, 64],
       "sources": [
         { "path": "frontend/apps/web/src/App.tsx", "line": 1 },
-        { "path": "frontend/apps/web/vite.config.ts", "line": 11, "end_line": 17 }
+        { "path": "frontend/apps/web/vite.config.ts", "line": 85, "end_line": 90 }
       ]
     },
     {
@@ -35,7 +82,7 @@
       "pos": [300, 250],
       "size": [160, 64],
       "sources": [
-        { "path": "backend/services/api/src/stock_api/app.py", "line": 116, "end_line": 140 },
+        { "path": "backend/services/api/src/stock_api/app.py", "line": 181, "end_line": 207 },
         { "path": "backend/services/api/src/stock_api/middlewares.py", "line": 34 }
       ]
     },
@@ -43,23 +90,12 @@
       "id": "app",
       "type": "backend",
       "label": "应用层",
-      "sublabel": "review / ledger 用例",
+      "sublabel": "review · ledger 用例",
       "pos": [570, 250],
       "size": [170, 64],
       "sources": [
         { "path": "backend/packages/review/src/stock_review/application/dashboard.py", "line": 1 },
         { "path": "backend/packages/review/src/stock_review/application/rebuild_period.py", "line": 1 }
-      ]
-    },
-    {
-      "id": "core",
-      "type": "backend",
-      "label": "core 纯计算",
-      "sublabel": "标度整数 · FIFO",
-      "pos": [570, 60],
-      "size": [170, 64],
-      "sources": [
-        { "path": "backend/packages/core/src/stock_core/values.py", "line": 5, "end_line": 10 }
       ]
     },
     {
@@ -81,7 +117,7 @@
       "pos": [300, 450],
       "size": [160, 64],
       "sources": [
-        { "path": "backend/packages/platform/src/stock_platform/jobs.py", "line": 203, "end_line": 235 }
+        { "path": "backend/packages/platform/src/stock_platform/jobs.py", "line": 202, "end_line": 236 }
       ]
     },
     {
@@ -95,29 +131,21 @@
         { "path": "backend/services/worker/src/stock_worker/runner.py", "line": 97, "end_line": 145 },
         { "path": "backend/services/worker/src/stock_worker/handlers.py", "line": 127, "end_line": 136 }
       ]
-    },
-    {
-      "id": "market",
-      "type": "external",
-      "label": "行情源",
-      "sublabel": "akshare · 可选",
-      "pos": [850, 60],
-      "size": [160, 64],
-      "sources": [
-        { "path": "backend/packages/platform/src/stock_platform/market_live.py", "line": 1, "end_line": 20 }
-      ]
     }
   ],
   "connections": [
     { "id": "spa-to-api", "from": "browser", "to": "api", "label": "HTTPS", "variant": "emphasis" },
     { "id": "api-to-app", "from": "api", "to": "app", "label": "调用用例" },
     { "id": "app-to-pg", "from": "app", "to": "pg", "label": "SQL / RLS" },
-    { "id": "app-to-core", "from": "app", "to": "core", "label": "纯函数", "fromSide": "top", "toSide": "bottom" },
+    { "id": "app-to-core", "from": "app", "to": "core", "label": "纯函数" },
     { "id": "api-to-queue", "from": "api", "to": "queue", "label": "入队 202", "fromSide": "bottom", "toSide": "top" },
     { "id": "queue-to-worker", "from": "queue", "to": "worker", "label": "SKIP LOCKED" },
-    { "id": "worker-to-app", "from": "worker", "to": "app", "label": "执行 handler", "fromSide": "top", "toSide": "bottom" },
-    { "id": "market-to-pg", "from": "market", "to": "pg", "label": "日线缓存", "fromSide": "bottom", "toSide": "top" },
-    { "id": "worker-to-pg", "from": "worker", "to": "pg", "label": "写回结果", "fromSide": "right", "toSide": "bottom" }
+    { "id": "worker-to-app", "from": "worker", "to": "app", "label": "执行 handler" },
+    { "id": "worker-to-pg", "from": "worker", "to": "pg", "label": "写回结果" },
+    { "id": "market-to-pg", "from": "market", "to": "pg", "label": "market.* 缓存", "fromSide": "bottom", "toSide": "top" },
+    { "id": "api-to-chat", "from": "api", "to": "chat", "label": "对话 SSE", "fromSide": "top", "toSide": "bottom" },
+    { "id": "chat-to-llm", "from": "chat", "to": "llm", "label": "HTTPS 推理", "fromSide": "left", "toSide": "right" },
+    { "id": "chat-to-app", "from": "chat", "to": "app", "label": "只读工具查询" }
   ],
   "cards": [
     {
@@ -144,7 +172,17 @@
       "items": [
         "dev 仅 PostgreSQL 进 Docker（:5433）",
         "api / worker / web 为宿主进程，Vite 把 /api 代理到 :8000",
-        "seed-demo 用 FrozenClock（2026-10-01），数据可复放"
+        "行情/板块同步只走 CLI（sync-market / sync-sector-*），API 读 market.* 缓存不联网"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "智能助手（星星助手）",
+      "items": [
+        "LangGraph 单轮编排，chat.plan.v1 规划器（auto/rules/llm）",
+        "10 个只读工具经 review 应用门面查询，不直连 SQL",
+        "SSE（meta/delta/done）+ 会话/轨迹落库 chat.*（RLS）",
+        "供应商按用户偏好 llm 组动态切换（智谱 GLM / 小米 MiMo）"
       ]
     }
   ]

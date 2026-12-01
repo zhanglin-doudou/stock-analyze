@@ -137,6 +137,58 @@ describe("Trades · 期间筛选（period 写入 URL）", () => {
   });
 });
 
+describe("Trades · 分类多选筛选", () => {
+  const allExceptSell = "buy,bonus,dividend,rights,interest,fee,transfer,broker_action,other";
+
+  it("默认全选：不带 category 参数，触发按钮显示「全部分类」", async () => {
+    renderTrades("/trades");
+    await waitFor(() => expect(tradeApi.list).toHaveBeenCalledTimes(1));
+
+    const query = tradeApi.list.mock.calls[0][0] as { category?: string };
+    expect(query.category).toBeUndefined();
+    expect(screen.getByRole("button", { name: "分类筛选" }).textContent).toContain("全部分类");
+  });
+
+  it("取消某个分类后写入 URL 并按剩余分类请求；全选后恢复无筛选", async () => {
+    renderTrades("/trades");
+    await waitFor(() => expect(tradeApi.list).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "分类筛选" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "卖出" }));
+
+    await waitFor(() => expect(searchText()).toContain("category="));
+    expect(new URLSearchParams(searchText()).get("category")).toBe(allExceptSell);
+    // URL 即时更新，但请求要等 1s debounce。
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(tradeApi.list).toHaveBeenCalledTimes(1);
+    await waitFor(
+      () =>
+        expect(tradeApi.list).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: allExceptSell }),
+        ),
+      { timeout: 2500 },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
+    await waitFor(() => expect(searchText()).not.toContain("category="));
+    await waitFor(
+      () =>
+        expect(tradeApi.list).toHaveBeenLastCalledWith(
+          expect.not.objectContaining({ category: expect.anything() }),
+        ),
+      { timeout: 2500 },
+    );
+  });
+
+  it("URL 带合法 category 时初次渲染即按多选过滤", async () => {
+    renderTrades(`/trades?category=${encodeURIComponent("buy,sell")}`);
+    await waitFor(() => expect(tradeApi.list).toHaveBeenCalledTimes(1));
+    expect(tradeApi.list).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "buy,sell" }),
+    );
+  });
+});
+
 describe("Trades · 明细类型列", () => {
   it("列表用「明细类型」替代「方向」，直接渲染后端 category_label", async () => {
     tradeApi.list.mockResolvedValue({

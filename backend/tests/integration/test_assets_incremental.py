@@ -563,6 +563,28 @@ async def test_repeated_build_is_noop(
     assert _row_snapshot(await _rows(app_db, user_id)) == _row_snapshot(rows_first)
 
 
+async def test_auto_not_noop_when_market_cache_lags_valuation_end(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """行情缓存整体落后于估值末日（as_of < end）时，auto 不得走 no-op，必须继续补拉。"""
+    from stock_review.application import assets as assets_module
+
+    async def _fixed_as_of(_session: Any, _market_data: Any, _clock: Any) -> date:
+        return date(2026, 6, 25)  # 覆盖日 06-25 < 估值末日 06-30
+
+    monkeypatch.setattr(assets_module, "_market_as_of", _fixed_as_of)
+
+    user_id = await _insert_user(owner_engine)
+    await _seed_baseline(owner_engine, user_id)
+    first = await _build(app_db, user_id, replay_market)
+    assert first.built_through == date(2026, 6, 30)
+    assert first.data_as_of == date(2026, 6, 25)
+
+    # end == last_built_through 且 data_as_of 未变；旧逻辑会 no-op（不再补拉）。
+    second = await _build(app_db, user_id, replay_market)
+    assert second.mode != "noop"
+
+
 # ── IT-04 / IT-13：version>1（修正、日期改晚）→ 全量 ─────
 
 
@@ -1021,6 +1043,64 @@ async def test_build_pulls_stale_quotes_and_recovers_current(
         )
     assert build.state == "current"
     assert build.status_reason is None
+
+
+async def test_lagging_cache_pulls_holdings_through_valuation_end(
+    owner_engine: AsyncEngine, app_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """行情缓存整体落后于估值末日（as_of < end）时，构建仍以 end 为目标补拉持仓行情。
+
+    回归：旧实现补拉上界取行情覆盖日 as_of，缓存落后时永远补不到估值末日，末日行
+    静默按更早收盘降级。
+    """
+    from stock_review.application import assets as assets_module
+
+    async def _fixed_as_of(_session: Any, _market_data: Any, _clock: Any) -> date:
+        return date(2026, 6, 25)  # 行情覆盖日 06-25 < 估值末日 06-30
+
+    monkeypatch.setattr(assets_module, "_market_as_of", _fixed_as_of)
+
+    user_id = await _insert_user(owner_engine)
+    await _seed_two_missing_symbols(owner_engine, user_id)
+    market = _PullableMarket(
+        as_of=date(2026, 6, 30),
+        upstream=[
+            Bar(
+                symbol="600519",
+                trade_date=date(2026, 6, 30),
+                close_units=price("1700.00"),
+                return_units=0,
+            ),
+            Bar(
+                symbol="000001",
+                trade_date=date(2026, 6, 30),
+                close_units=price("12.40"),
+                return_units=0,
+            ),
+        ],
+    )
+    market.cache.extend(
+        [
+            Bar(
+                symbol="600519",
+                trade_date=date(2026, 6, 24),
+                close_units=price("1700.00"),
+                return_units=0,
+            ),
+            Bar(
+                symbol="000001",
+                trade_date=date(2026, 6, 25),
+                close_units=price("12.40"),
+                return_units=0,
+            ),
+        ]
+    )
+
+    await _build(app_db, user_id, market, mode="full")
+
+    # 补拉目标应为估值末日 06-30（而非行情覆盖日 06-25）；整批调用起点取最早次日。
+    assert ("600519", date(2026, 6, 25), date(2026, 6, 30)) in market.pull_calls
+    assert ("000001", date(2026, 6, 25), date(2026, 6, 30)) in market.pull_calls
 
 
 async def test_build_shows_support_hint_when_pull_still_missing(

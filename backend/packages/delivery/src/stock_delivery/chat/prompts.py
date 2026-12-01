@@ -76,7 +76,7 @@ COMPRESS_SYSTEM = """把以下较早对话压缩成不超过 2000 token 的摘�
 
 
 def _build_understanding_system_v2() -> str:
-    """由 Intent/Capability/Constraints catalog 渲染的理解系统提示词（chat.understand.v2）。"""
+    """由 Intent/Capability/Constraints catalog 渲染的理解系统提示词（chat.understand.v3）。"""
     return f"""你是个人交易复盘助手的“查询理解器”，只输出 JSON，不回答用户。
 按下面的意图定义选 intent，不要靠英文名猜；最多选 2 个。
 

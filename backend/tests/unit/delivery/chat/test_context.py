@@ -27,9 +27,9 @@ def test_estimate_tokens_counts_cjk_and_ascii() -> None:
 
 
 async def test_build_keeps_recent_and_truncates(settings) -> None:
-    # 预算须大于 UNDERSTANDING_SYSTEM_V2（~2K token）才能让压缩收敛，同时小于初始
-    # 总量以触发压缩：window 5000 × ratio 0.5 - max_output 100 = 2400。
-    settings.llm_context_window_tokens = 5000
+    # 预算须大于理解系统提示词（含旗标枚举后 ~2.4K token）才能让压缩收敛，同时小于
+    # 初始总量以触发压缩：window 6000 × ratio 0.5 - max_output 100 = 2900。
+    settings.llm_context_window_tokens = 6000
     settings.llm_context_compress_ratio = 0.5
     settings.llm_max_output_tokens = 100
     repo = _Repo(

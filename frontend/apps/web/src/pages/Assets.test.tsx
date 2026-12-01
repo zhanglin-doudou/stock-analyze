@@ -317,7 +317,7 @@ describe("Assets 资产表页", () => {
     expect(buildAssets).not.toHaveBeenCalled();
   });
 
-  it("FT-02 构建流程：调用 build(auto, key)、展示 JobProgress、SSE 结束后重拉列表并变「更新资产表」", async () => {
+  it("FT-02 构建流程：调用 build(full, key)、展示 JobProgress、SSE 结束后重拉列表并变「更新资产表」", async () => {
     const after: AssetPage = makePage({
       items: [makePoint({ date: "2026-06-30" }), makePoint({ date: "2026-07-31" })],
       build: makeBuild({ state: "current", last_mode: "full", last_rows_written: 125 }),
@@ -330,7 +330,7 @@ describe("Assets 资产表页", () => {
     fireEvent.click(await screen.findByRole("button", { name: "构建资产表" }));
 
     await waitFor(() => expect(buildAssets).toHaveBeenCalledTimes(1));
-    expect(buildAssets.mock.calls[0][0]).toEqual({ mode: "auto" });
+    expect(buildAssets.mock.calls[0][0]).toEqual({ mode: "full" });
     expect(buildAssets.mock.calls[0][1]).toBeTruthy();
     expect(await screen.findByTestId("assets-job-progress")).toBeTruthy();
 
