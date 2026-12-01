@@ -1,0 +1,477 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "星星助手（Star Assistant）Agent 架构",
+    "locale": "zh-CN",
+    "output": ".archify/architecture-star-assistant-20261201-162121/star-assistant.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/zhanglin-doudou/stock-analyze.git",
+      "provider": "github",
+      "revision": "c8a684c4ec88d9bba1933445b32d999a19570153"
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "投资用户",
+      "sublabel": "悬浮窗提问 · 问答历史",
+      "icon": "person",
+      "pos": [60, 40],
+      "size": [150, 56]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "星星助手（前端）",
+      "sublabel": "悬浮窗 · assistant-ui",
+      "tag": "SSE 流式",
+      "pos": [60, 176],
+      "size": [170, 60],
+      "sources": [
+        { "path": "frontend/apps/web/src/assistant/StarAssistant.tsx", "line": 147 },
+        { "path": "frontend/apps/web/src/assistant/AssistantRuntime.tsx", "line": 94 },
+        { "path": "frontend/apps/web/src/assistant/sse.ts", "line": 8 }
+      ]
+    },
+    {
+      "id": "history",
+      "type": "frontend",
+      "label": "问答历史",
+      "sublabel": "/chat/history · 轨迹回放",
+      "pos": [640, 150],
+      "size": [200, 64],
+      "sources": [
+        { "path": "frontend/apps/web/src/pages/ChatHistory.tsx", "line": 138 },
+        { "path": "frontend/apps/web/src/assistant/timeline.tsx", "line": 148 }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "API 层 routers/chat",
+      "sublabel": "鉴权 · 限流 · 幂等 · SSE 编码",
+      "pos": [60, 316],
+      "size": [180, 60],
+      "sources": [
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 94 },
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 124 },
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 471 }
+      ]
+    },
+    {
+      "id": "ctx",
+      "type": "backend",
+      "label": "load_context",
+      "sublabel": "10 轮窗口 · 160K 压缩",
+      "pos": [70, 456],
+      "size": [160, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/context.py", "line": 52 }
+      ]
+    },
+    {
+      "id": "understand",
+      "type": "backend",
+      "label": "understand",
+      "sublabel": "意图/期间/指代，规则兜底",
+      "pos": [70, 592],
+      "size": [170, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/understanding.py", "line": 123 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 26 }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "execute_tools",
+      "sublabel": "Registry→Planner→Executor",
+      "pos": [340, 658],
+      "size": [180, 60],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 220 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/tools/planner.py", "line": 433 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/tools/registry.py", "line": 46 }
+      ]
+    },
+    {
+      "id": "compose",
+      "type": "backend",
+      "label": "compose",
+      "sublabel": "确定性模板答案",
+      "pos": [70, 728],
+      "size": [160, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/composer.py", "line": 30 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 32 }
+      ]
+    },
+    {
+      "id": "answer",
+      "type": "backend",
+      "label": "answer",
+      "sublabel": "LLM 措辞 · 证据取数",
+      "pos": [340, 800],
+      "size": [180, 60],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 422 }
+      ]
+    },
+    {
+      "id": "validate",
+      "type": "backend",
+      "label": "validate",
+      "sublabel": "数字白名单 · 引用校验",
+      "pos": [70, 1000],
+      "size": [160, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/validator.py", "line": 118 }
+      ]
+    },
+    {
+      "id": "fallback",
+      "type": "backend",
+      "label": "fallback",
+      "sublabel": "模板降级 · degrade_reason",
+      "pos": [340, 1110],
+      "size": [180, 60],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 645 }
+      ]
+    },
+    {
+      "id": "persist",
+      "type": "backend",
+      "label": "persist",
+      "sublabel": "5 表 + trace 留痕",
+      "pos": [70, 1160],
+      "size": [160, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 686 },
+        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 215 }
+      ]
+    },
+    {
+      "id": "facade",
+      "type": "backend",
+      "label": "ChatQueryFacade",
+      "sublabel": "唯一数据入口（ChatDataPort）",
+      "pos": [590, 745],
+      "size": [200, 64],
+      "sources": [
+        { "path": "backend/packages/review/src/stock_review/application/chat/facade.py", "line": 49 },
+        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 74 }
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "external",
+      "label": "LLM 供应商",
+      "sublabel": "智谱 GLM / 小米 MiMo",
+      "tag": "OpenAI 兼容",
+      "pos": [860, 540],
+      "size": [210, 64],
+      "sources": [
+        { "path": "config/llm_providers.json", "line": 1 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/provider.py", "line": 61 },
+        { "path": "backend/packages/platform/src/stock_platform/llm_registry.py", "line": 83 }
+      ]
+    },
+    {
+      "id": "chatdb",
+      "type": "database",
+      "label": "chat 5 表",
+      "sublabel": "会话/消息/回合/工具/LLM 留痕",
+      "tag": "tenant RLS",
+      "pos": [860, 340],
+      "size": [200, 64],
+      "sources": [
+        { "path": "backend/migrations/versions/0020_chat_assistant.py", "line": 31 },
+        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 91 }
+      ]
+    },
+    {
+      "id": "bizdb",
+      "type": "database",
+      "label": "业务数据",
+      "sublabel": "资产/流水/回合/指标/板块",
+      "pos": [880, 660],
+      "size": [200, 64],
+      "sources": [
+        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 74 },
+        { "path": "backend/packages/review/src/stock_review/application/chat/assets.py", "line": 17 }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "stock_delivery.chat · 固定 LangGraph 图（无 checkpointer）",
+      "wraps": ["ctx", "understand", "tools", "compose", "answer", "validate", "fallback", "persist"],
+      "pad": 55
+    }
+  ],
+  "connections": [
+    {
+      "id": "ask",
+      "from": "user",
+      "to": "web",
+      "label": "提问",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [135, 136]
+    },
+    {
+      "id": "send",
+      "from": "web",
+      "to": "api",
+      "label": "POST·SSE",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [147, 276]
+    },
+    {
+      "id": "run",
+      "from": "api",
+      "to": "ctx",
+      "label": "单轮编排",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [150, 416]
+    },
+    {
+      "id": "context",
+      "from": "ctx",
+      "to": "understand",
+      "label": "上下文",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [152, 552]
+    },
+    {
+      "id": "branchTools",
+      "from": "understand",
+      "to": "tools",
+      "label": "工具分支",
+      "fromSide": "right",
+      "toSide": "top",
+      "via": [[430, 620]],
+      "labelAt": [335, 620]
+    },
+    {
+      "id": "branchClarify",
+      "from": "understand",
+      "to": "compose",
+      "label": "澄清分支",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [152, 688]
+    },
+    {
+      "id": "evidence",
+      "from": "tools",
+      "to": "compose",
+      "label": "证据包",
+      "fromSide": "left",
+      "toSide": "right",
+      "labelAt": [300, 716]
+    },
+    {
+      "id": "llmWording",
+      "from": "compose",
+      "to": "answer",
+      "label": "LLM 措辞",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelAt": [285, 800]
+    },
+    {
+      "id": "template",
+      "from": "compose",
+      "to": "validate",
+      "label": "模板直通",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [150, 892]
+    },
+    {
+      "id": "answerValidate",
+      "from": "answer",
+      "to": "validate",
+      "label": "答案+引用",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "labelAt": [355, 940]
+    },
+    {
+      "id": "llmAnswer",
+      "from": "answer",
+      "to": "llm",
+      "label": "chat.answer.v1",
+      "fromSide": "right",
+      "toSide": "right",
+      "via": [[1100, 830], [1100, 572]],
+      "labelAt": [650, 830]
+    },
+    {
+      "id": "validated",
+      "from": "validate",
+      "to": "persist",
+      "label": "校验通过",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [150, 1108]
+    },
+    {
+      "id": "retry",
+      "from": "validate",
+      "to": "answer",
+      "label": "retry ≤1",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "labelAt": [315, 1080]
+    },
+    {
+      "id": "degraded",
+      "from": "validate",
+      "to": "fallback",
+      "label": "二次失败",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [[25, 1028], [25, 1140], [340, 1140]],
+      "labelAt": [25, 1085],
+      "labelDx": 16
+    },
+    {
+      "id": "fallbackPersist",
+      "from": "fallback",
+      "to": "persist",
+      "label": "降级模板",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "via": [[430, 1250], [280, 1250], [280, 1188]],
+      "labelAt": [355, 1250]
+    },
+    {
+      "id": "persistStore",
+      "from": "persist",
+      "to": "chatdb",
+      "label": "5 表落库",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "via": [[150, 1290], [1140, 1290], [1140, 372]],
+      "labelAt": [640, 1290]
+    },
+    {
+      "id": "sessionStore",
+      "from": "api",
+      "to": "chatdb",
+      "label": "会话/轨迹读写",
+      "fromSide": "right",
+      "toSide": "left",
+      "via": [[800, 346], [800, 372]],
+      "labelAt": [550, 346]
+    },
+    {
+      "id": "traceReplay",
+      "from": "history",
+      "to": "api",
+      "label": "trace · replay",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "top",
+      "via": [[300, 182], [300, 290], [150, 290]],
+      "labelAt": [470, 182]
+    },
+    {
+      "id": "invoke",
+      "from": "tools",
+      "to": "facade",
+      "label": "invoke()",
+      "fromSide": "right",
+      "toSide": "top",
+      "via": [[690, 688]],
+      "labelAt": [690, 716]
+    },
+    {
+      "id": "readOnly",
+      "from": "facade",
+      "to": "bizdb",
+      "label": "只读 SQL",
+      "fromSide": "right",
+      "toSide": "left",
+      "via": [[840, 777], [840, 692]],
+      "labelAt": [840, 755]
+    },
+    {
+      "id": "understandLlm",
+      "from": "understand",
+      "to": "llm",
+      "label": "chat.understand.v2",
+      "fromSide": "top",
+      "toSide": "left",
+      "via": [[155, 572], [860, 572]],
+      "labelAt": [540, 572]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "固定图规则",
+      "items": [
+        "8 节点固定拓扑：load_context → understand → tools → compose → answer → validate → persist",
+        "graph.compile() 不传 checkpointer；会话状态只来自 ChatRepository",
+        "LLM 无工具调用权；answer 最多重试 1 次，失败必走 fallback，请求不 500"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "工具白名单 · 11 个只读工具",
+      "items": [
+        "assets / trades / rounds / round_detail / portfolio / performance / attribution / nav / sectors / data_quality / metric_explain",
+        "TOOL_PLATFORM_ENABLED=true 时走 ToolRegistry → RulePlanner/LlmPlanner → ToolExecutor",
+        "每轮 ≤3 个工具；参数集中生成；citations / data_as_of / missing 原样透传"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "模型路由（按请求动态切换）",
+      "items": [
+        "config/llm_providers.json 目录：智谱 glm-4.7-flash / glm-4-flash、小米 mimo-v2.6-flash / pro",
+        "按用户 llm_prefs 每请求解析 provider/model，改设置后下一条消息生效",
+        "key 只读环境变量 GLM_API_KEY / MIMO_API_KEY；未配置→LLM_NOT_CONFIGURED→模板降级"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "校验与降级",
+      "items": [
+        "数字白名单 + [[n]] 引用编号 + 禁止买卖建议与 HTML 外链",
+        "首败重试 1 次，二次失败→fallback，degrade_reason 落库",
+        "模板答案恒可用，LLM 故障不产生 500"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "存证、回放与隔离",
+      "items": [
+        "chat_tool_call / chat_llm_call 保存原始 request/response",
+        "GET /chat/turns/{id}/trace 与 replay（deterministic / llm / full）",
+        "问答历史页渲染执行过程时间线；5 表均启用 tenant RLS，跨账号只返回 404"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "前端与准入",
+      "items": [
+        "悬浮窗 StarAssistant + assistant-ui；sse.ts 解析 meta→delta→done",
+        "能力介绍弹窗与空态建议同源 GET /chat/capabilities",
+        "限流 3 次/分、50 次/天（429 + Retry-After）；Idempotency-Key 幂等"
+      ]
+    }
+  ]
+}
