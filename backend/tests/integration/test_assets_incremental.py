@@ -563,6 +563,28 @@ async def test_repeated_build_is_noop(
     assert _row_snapshot(await _rows(app_db, user_id)) == _row_snapshot(rows_first)
 
 
+async def test_auto_not_noop_when_market_cache_lags_valuation_end(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """行情缓存整体落后于估值末日（as_of < end）时，auto 不得走 no-op，必须继续补拉。"""
+    from stock_review.application import assets as assets_module
+
+    async def _fixed_as_of(_session: Any, _market_data: Any, _clock: Any) -> date:
+        return date(2026, 6, 25)  # 覆盖日 06-25 < 估值末日 06-30
+
+    monkeypatch.setattr(assets_module, "_market_as_of", _fixed_as_of)
+
+    user_id = await _insert_user(owner_engine)
+    await _seed_baseline(owner_engine, user_id)
+    first = await _build(app_db, user_id, replay_market)
+    assert first.built_through == date(2026, 6, 30)
+    assert first.data_as_of == date(2026, 6, 25)
+
+    # end == last_built_through 且 data_as_of 未变；旧逻辑会 no-op（不再补拉）。
+    second = await _build(app_db, user_id, replay_market)
+    assert second.mode != "noop"
+
+
 # ── IT-04 / IT-13：version>1（修正、日期改晚）→ 全量 ─────
 
 

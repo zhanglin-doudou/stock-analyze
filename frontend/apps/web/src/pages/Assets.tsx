@@ -409,7 +409,7 @@ export function Assets() {
           aria-busy={executing}
           onClick={() => {
             setNotice("");
-            void auto.submit("auto");
+            void auto.submit("full");
           }}
         >
           {actionLabel}
@@ -493,24 +493,9 @@ export function Assets() {
       ) : null}
 
       {notice ? (
-        <div className="row-actions">
-          <p className="notice" data-testid="assets-notice">
-            {notice}
-          </p>
-          <p>不满意？或者试试:</p>
-          <button
-            className="btn btn-text"
-            type="button"
-            disabled={executing}
-            aria-busy={executing}
-            onClick={() => {
-              setNotice("");
-              void auto.submit("full");
-            }}
-          >
-            强制重新构建
-          </button>
-        </div>
+        <p className="notice" data-testid="assets-notice">
+          {notice}
+        </p>
       ) : null}
       <ProblemView error={error} onRetry={() => void load()} />
 

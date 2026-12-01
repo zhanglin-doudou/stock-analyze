@@ -1202,10 +1202,13 @@ async def build_assets(
             if (
                 end == last
                 and not market_changed
+                and market_as_of >= end
                 and dirty_date is None
                 and not stale_quotes_pending
             ):
                 # no-op：只记录“本次检查”，不动数据/水位线/指纹。
+                # 条件含 `market_as_of >= end`：整个行情缓存落后于估值末日时，即使
+                # data_as_of 与上次相同也不能 no-op，否则增量模式永远不会尝试补拉末日。
                 await repo.update_state_cas(
                     user_id,
                     expected_version=state.version,
