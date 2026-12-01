@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f37f6aa1-92b3-40a1-bf7b-9522f9e92518",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+  "output": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
+  "specification": {
+    "sha256": "7c562a2b32c983464a326027b680b387cc93bc9e0bc51648a150255891ee45de",
+    "bytes": 6847
+  },
+  "artifact": {
+    "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+    "bytes": 770456
+  }
+}

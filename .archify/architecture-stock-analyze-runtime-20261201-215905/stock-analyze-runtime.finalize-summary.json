@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+    "sha256": "7c562a2b32c983464a326027b680b387cc93bc9e0bc51648a150255891ee45de",
+    "bytes": 6847
+  },
+  "artifact": {
+    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
+    "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+    "bytes": 770456
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.finalize.json",
+    "summaryReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.finalize-summary.json",
+    "browserCheckReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.browser-check.json"
+  },
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "cache-unavailable"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3042
+}

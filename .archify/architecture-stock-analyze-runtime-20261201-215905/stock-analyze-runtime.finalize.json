@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "architecture",
   "quality": "showcase",
-  "startedAt": "2026-10-30T04:10:31.979Z",
+  "startedAt": "2026-12-01T14:00:28.612Z",
   "specification": {
-    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/candidate.json",
-    "sha256": "14f164724221a0cc7fdacb857b8f482938010e36c97cb5d3132aaa267e2adad8",
-    "bytes": 5269
+    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+    "sha256": "7c562a2b32c983464a326027b680b387cc93bc9e0bc51648a150255891ee45de",
+    "bytes": 6847
   },
   "artifact": {
-    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
-    "sha256": "91c110b821fb83dc3f6d1ffd268650d1394986e69f39bfe1cf911eb532c1b97a",
-    "bytes": 763219
+    "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
+    "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+    "bytes": 770456
   },
   "stages": {
     "validate": {
@@ -27,8 +27,8 @@
         "/Users/bean/.dsh/profiles/desktop/node_modules/@tt-a1i/archify-dsh/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/candidate.json",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "--quality",
         "showcase",
         "--repo-root",
@@ -40,8 +40,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "14f164724221a0cc7fdacb857b8f482938010e36c97cb5d3132aaa267e2adad8",
-          "bytes": 5269
+          "sha256": "7c562a2b32c983464a326027b680b387cc93bc9e0bc51648a150255891ee45de",
+          "bytes": 6847
         },
         "validation": {
           "checksPassed": 9,
@@ -56,14 +56,14 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 416,
+      "durationMs": 406,
       "command": [
         "/Users/bean/.nvm/versions/node/v24.19.0/bin/node",
         "/Users/bean/.dsh/profiles/desktop/node_modules/@tt-a1i/archify-dsh/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/candidate.json",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "--quality",
         "showcase",
         "--repo-root",
@@ -72,19 +72,19 @@
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "34ffdf72-4cba-4545-93b9-f047dccb0527",
+        "receiptId": "f37f6aa1-92b3-40a1-bf7b-9522f9e92518",
         "ok": true,
         "command": "deliver",
         "type": "architecture",
-        "input": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/candidate.json",
-        "output": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "input": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/candidate.json",
+        "output": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "specification": {
-          "sha256": "14f164724221a0cc7fdacb857b8f482938010e36c97cb5d3132aaa267e2adad8",
-          "bytes": 5269
+          "sha256": "7c562a2b32c983464a326027b680b387cc93bc9e0bc51648a150255891ee45de",
+          "bytes": 6847
         },
         "artifact": {
-          "sha256": "91c110b821fb83dc3f6d1ffd268650d1394986e69f39bfe1cf911eb532c1b97a",
-          "bytes": 763219
+          "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+          "bytes": 770456
         },
         "validation": {
           "checksPassed": 9,
@@ -97,8 +97,8 @@
         "evidence": {
           "verified": true,
           "repository": "https://github.com/zhanglin-doudou/stock-analyze",
-          "revision": "8334d0d01f298cc092ccbcb3323e662d52238cac",
-          "references": 12
+          "revision": "7d4f567012371925f1cc7f8fa3f40ff8906acb95",
+          "references": 17
         },
         "update": {
           "status": "unavailable",
@@ -116,20 +116,20 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 205,
+      "durationMs": 120,
       "command": [
         "/Users/bean/.nvm/versions/node/v24.19.0/bin/node",
         "/Users/bean/.dsh/profiles/desktop/node_modules/@tt-a1i/archify-dsh/skills/archify/bin/archify.mjs",
         "check",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "--require-provenance"
       ],
       "receipt": {
         "ok": true,
-        "file": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "file": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "artifact": {
-          "sha256": "91c110b821fb83dc3f6d1ffd268650d1394986e69f39bfe1cf911eb532c1b97a",
-          "bytes": 763219
+          "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+          "bytes": 770456
         },
         "checks": [
           {
@@ -196,16 +196,16 @@
             "containerBorderRuns": 0,
             "labelRouteClearanceIssues": 0,
             "labelCanvasOverflowIssues": 0,
-            "minLabelRouteClearance": 63.8,
+            "minLabelRouteClearance": 6.8,
             "desktopReadabilityIssues": 0,
             "viewportHeightIssues": 0,
             "minProjectedNodeTextPx": 7.5,
-            "maxBends": 1,
+            "maxBends": 2,
             "routesOverSuggestedBends": 0,
             "maxStretch": 1,
             "routesOverSuggestedStretch": 0,
-            "minSegmentPx": 110,
-            "minInteriorSegmentPx": null,
+            "minSegmentPx": 24,
+            "minInteriorSegmentPx": 183,
             "shortSegmentCount": 0,
             "shortEndpointSegmentCount": 0,
             "shortInteriorSegmentCount": 0,
@@ -252,23 +252,23 @@
             },
             "minimumSourceTextPx": 8,
             "minimumProjectedTextPx": 7.5,
-            "semanticTextCount": 25
+            "semanticTextCount": 32
           },
           "issues": []
         },
         "provenance": "current",
-        "deliveryReceiptId": "34ffdf72-4cba-4545-93b9-f047dccb0527"
+        "deliveryReceiptId": "f37f6aa1-92b3-40a1-bf7b-9522f9e92518"
       }
     },
     "browser-check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 1189,
+      "durationMs": 2314,
       "command": [
         "/Users/bean/.nvm/versions/node/v24.19.0/bin/node",
         "/Users/bean/.dsh/profiles/desktop/node_modules/@tt-a1i/archify-dsh/skills/archify/bin/archify.mjs",
         "browser-check",
-        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
+        "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
         "--json",
         "--require-provenance"
       ],
@@ -281,11 +281,11 @@
         "status": "pass",
         "visualReview": "not-requested",
         "provenance": "current",
-        "deliveryReceiptId": "34ffdf72-4cba-4545-93b9-f047dccb0527",
+        "deliveryReceiptId": "f37f6aa1-92b3-40a1-bf7b-9522f9e92518",
         "artifact": {
-          "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.html",
-          "sha256": "91c110b821fb83dc3f6d1ffd268650d1394986e69f39bfe1cf911eb532c1b97a",
-          "bytes": 763219
+          "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html",
+          "sha256": "89ffa92490f2b74d6d7d41d1f4d1d2a7da619f8e4a393bd4826776e6667f32f4",
+          "bytes": 770456
         },
         "state": {
           "detail": "read",
@@ -998,13 +998,13 @@
   },
   "diagnostics": [],
   "evidence": {
-    "receipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.finalize.json",
-    "summaryReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.finalize-summary.json",
-    "browserCheckReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261030-120956/stock-analyze-runtime.browser-check.json"
+    "receipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.finalize.json",
+    "summaryReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.finalize-summary.json",
+    "browserCheckReceipt": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.browser-check.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-10-30T04:10:33.980Z",
-  "durationMs": 2001,
+  "finishedAt": "2026-12-01T14:00:31.654Z",
+  "durationMs": 3042,
   "update": {
     "status": "unavailable",
     "installedVersion": null,
