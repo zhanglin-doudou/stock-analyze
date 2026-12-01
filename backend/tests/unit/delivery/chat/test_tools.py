@@ -249,3 +249,40 @@ async def test_rule_planner_passes_category_to_trades() -> None:
     # legacy 路径也必须带同一个 category，避免两条路径口径漂移。
     legacy = dict(_tools_for(understanding))
     assert legacy[ToolName.TRADES_QUERY]["category"] == "dividend"
+
+
+async def test_rule_planner_passes_flags_to_trades() -> None:
+    """抄底 → category=buy + flags=[addon_dip, instant_bottom] 下发到 trades_query。"""
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    understanding = Understanding(
+        intents=(Intent.TRADES,),
+        confidence=0.9,
+        period=None,
+        entities=(),
+        resolved_query="今年抄底次数",
+        constraints={"category": "buy", "flags": ["addon_dip", "instant_bottom"]},
+    )
+    plan = RulePlanner().plan(understanding, catalog)
+    trades = next(call for call in plan.calls if call.tool_id == "builtin.trades_query")
+    assert trades.args["flags"] == ["addon_dip", "instant_bottom"]
+    assert trades.args["category"] == "buy"
+    legacy = dict(_tools_for(understanding))
+    assert legacy[ToolName.TRADES_QUERY]["flags"] == ["addon_dip", "instant_bottom"]
+
+
+async def test_plan_prompt_renders_enum_values() -> None:
+    """规划提示词要带枚举取值（category / flags），否则模型会自造参数值。"""
+    from stock_delivery.chat.tools.planner import render_plan_system
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    text = render_plan_system(catalog)
+    assert "addon_dip" in text and "instant_bottom" in text
+    assert "category(string)" in text and "buy" in text
+    assert "flag_hit_counts" in text

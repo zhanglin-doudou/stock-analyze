@@ -62,6 +62,41 @@ def test_explicit_portfolio_intent_overrides_model_performance() -> None:
     assert result.intents[0].value == "portfolio"
 
 
+def test_dip_buying_question_maps_to_flags_and_buy_category() -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.fallback_understanding("今年抄底次数", {})
+    assert result.period is not None and result.period.value == "2026"
+    assert result.constraints["category"] == "buy"
+    assert result.constraints["flags"] == ["addon_dip", "instant_bottom"]
+
+
+def test_symbolic_period_value_is_replaced_by_rule() -> None:
+    """mimo 会返回 value="this_year"；必须纠正成 2026，否则工具参数校验失败。"""
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.parse(
+        '{"intents":["trades"],"confidence":0.9,'
+        '"period":{"kind":"year","value":"this_year","label":"今年"},'
+        '"entities":[],"constraints":{},"resolved_query":"今年抄底次数",'
+        '"needs_clarification":false}',
+        question="今年抄底次数",
+        focus={},
+    )
+    assert result.period is not None and result.period.value == "2026"
+
+
+def test_model_flags_constraint_is_whitelisted() -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.parse(
+        '{"intents":["trades"],"confidence":0.9,"period":{"kind":"year","value":"2026"},'
+        '"entities":[],"constraints":{"flags":["addon_dip","made_up_flag"]},'
+        '"resolved_query":"今年抄底次数","needs_clarification":false}',
+        question="今年抄底次数",
+        focus={},
+    )
+    # 命中「抄底」时以规则映射为准，模型多给的旗标被收敛。
+    assert result.constraints["flags"] == ["addon_dip", "instant_bottom"]
+
+
 def test_top_loss_question_routes_to_rounds() -> None:
     service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
     result = service.fallback_understanding("这个月亏损最多的股票是哪一个", {})

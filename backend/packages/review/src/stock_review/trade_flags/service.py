@@ -14,9 +14,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import delete, distinct, exists, func, select
+from sqlalchemy import and_, delete, distinct, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
+from stock_contracts.enums import expand_bill_categories
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_core.insights.forward import ForwardTrade, price_net
 from stock_core.metrics.portfolio_index import compound_index
@@ -368,6 +369,57 @@ async def load_trade_flags(
     for records in grouped.values():
         records.sort(key=lambda item: order[item.code])
     return grouped
+
+
+async def trade_flag_hit_counts(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    flags: Sequence[str],
+    date_from: date,
+    date_to: date,
+    flags_hash: str,
+    security_code: str | None = None,
+    side: str | None = None,
+    categories: Sequence[str] | None = None,
+) -> tuple[dict[str, int], set[str]]:
+    """统计区间内各旗标的命中账单数，并返回命中账单的逻辑键集合。
+
+    与列表页同口径：只统计当前 `definition_version` + `flags_hash` 且 `status=hit`
+    的行；同一账单命中多个旗标时分别计数，集合按 `trade_dedupe_key` 去重。
+    """
+    wanted = tuple(dict.fromkeys(flags))
+    if not wanted:
+        return {}, set()
+    stmt = (
+        select(TradeFlag.flag_code, TradeFlag.trade_dedupe_key)
+        .join(
+            Trade,
+            and_(
+                Trade.user_id == TradeFlag.user_id,
+                Trade.dedupe_key == TradeFlag.trade_dedupe_key,
+            ),
+        )
+        .where(
+            TradeFlag.user_id == user_id,
+            TradeFlag.definition_version == DEFINITION_VERSION,
+            TradeFlag.flags_hash == flags_hash,
+            TradeFlag.status == STATUS_HIT,
+            TradeFlag.flag_code.in_(wanted),
+            TradeFlag.trade_date >= date_from,
+            TradeFlag.trade_date <= date_to,
+            Trade.deleted_at.is_(None),
+        )
+    )
+    if security_code is not None:
+        stmt = stmt.where(Trade.security_code == security_code)
+    if side is not None:
+        stmt = stmt.where(Trade.side == side)
+    if categories:
+        stmt = stmt.where(Trade.category.in_(expand_bill_categories(categories)))
+    rows = (await session.execute(stmt)).all()
+    counts = Counter(str(code) for code, _key in rows)
+    return {code: counts.get(code, 0) for code in wanted}, {str(key) for _code, key in rows}
 
 
 async def has_stale_flags(

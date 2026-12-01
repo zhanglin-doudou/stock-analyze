@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from stock_contracts.chat.catalog import attach_contracts
+from stock_contracts.chat.catalog import TRADE_FLAG_FILTER_VALUES, attach_contracts
 from stock_contracts.chat.dto import ToolResult
 from stock_contracts.chat.enums import ChatStatus, ToolName, ToolSource, ToolTrust
 from stock_contracts.chat.ports import ChatDataPort
@@ -102,6 +102,10 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "security": _SECURITY,
                 "side": {"type": "string", "enum": ["buy", "sell"]},
                 "category": {"type": "string", "enum": list(BILL_CATEGORY_FILTER_VALUES)},
+                "flags": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(TRADE_FLAG_FILTER_VALUES)},
+                },
                 "limit": _LIMIT,
                 "cursor": {"type": "string"},
             }

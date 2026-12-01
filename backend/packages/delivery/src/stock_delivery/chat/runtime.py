@@ -153,7 +153,7 @@ class ChatRuntime:
                 purpose="understanding",
                 messages=messages,
                 max_tokens=self.settings.llm_understanding_max_tokens,
-                prompt_version="chat.understand.v2",
+                prompt_version="chat.understand.v3",
             )
             self._llm_used = True
             understanding = self.understanding_service.parse(
@@ -1040,6 +1040,11 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
         value = understanding.constraints.get(key)
         if isinstance(value, str) and value:
             args[key] = value
+    flags = understanding.constraints.get("flags")
+    if isinstance(flags, (list, tuple)) and flags:
+        args["flags"] = [str(item) for item in flags]
+    elif isinstance(flags, str) and flags:
+        args["flags"] = [item.strip() for item in flags.split(",") if item.strip()]
     tools: list[tuple[ToolName, dict[str, Any]]] = []
     for intent in understanding.intents[:2]:
         if intent in {Intent.ASSETS, Intent.PORTFOLIO}:

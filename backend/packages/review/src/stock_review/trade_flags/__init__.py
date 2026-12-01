@@ -23,6 +23,7 @@ from stock_review.trade_flags.service import (
     monthly_trade_flag_summary,
     pending_flag_scope,
     trade_flag_glossary,
+    trade_flag_hit_counts,
     trade_flag_rebuild_status,
     uncovered_flag_scope,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "monthly_trade_flag_summary",
     "pending_flag_scope",
     "trade_flag_glossary",
+    "trade_flag_hit_counts",
     "trade_flag_rebuild_status",
     "uncovered_flag_scope",
 ]

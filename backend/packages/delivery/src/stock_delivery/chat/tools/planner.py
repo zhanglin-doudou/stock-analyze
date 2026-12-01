@@ -164,6 +164,7 @@ def _base_args(understanding: Understanding) -> dict[str, Any]:
         "taxonomy",
         "metric_id",
         "flag",
+        "flags",
         "side",
         "category",
     ):
@@ -208,7 +209,7 @@ def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
     return {key: value for key, value in args.items() if key in allowed}
 
 
-# ── LLM Planner（chat.plan.v1）────────────────────────────────────
+# ── LLM Planner（chat.plan.v2）────────────────────────────────────
 
 
 class _CallIn(BaseModel):
@@ -224,10 +225,27 @@ class _PlanIn(BaseModel):
     clarification: str | None = None
 
 
-def _render_param_line(param: Any) -> str:
+def _schema_enum(prop: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """从 input_schema 属性提取枚举（直接 enum 或 array.items.enum）。"""
+    if not isinstance(prop, Mapping):
+        return ()
+    raw = prop.get("enum")
+    if isinstance(raw, list):
+        return tuple(str(item) for item in raw)
+    items = prop.get("items")
+    if isinstance(items, Mapping) and isinstance(items.get("enum"), list):
+        return tuple(str(item) for item in items["enum"])
+    return ()
+
+
+def _render_param_line(param: Any, schema_prop: Mapping[str, Any] | None = None) -> str:
     bits = [f"{param.name}({param.type})"]
-    if param.enum:
-        bits.append("枚举:" + "/".join(param.enum))
+    enum = tuple(param.enum) or _schema_enum(schema_prop)
+    if enum:
+        bits.append("枚举:" + "/".join(enum))
+        labels = getattr(param, "enum_labels", None) or {}
+        if labels:
+            bits.append("含义:" + "，".join(f"{key}={value}" for key, value in labels.items()))
     if param.default is not None:
         bits.append(f"默认:{param.default}")
     if param.required:
@@ -251,7 +269,12 @@ def render_plan_system(catalog: ToolCatalog) -> str:
             if contract.excludes:
                 lines.append(f"  不回答：{contract.excludes}")
             if contract.params:
-                lines.append("  参数：" + "；".join(_render_param_line(p) for p in contract.params))
+                properties = spec.input_schema.get("properties")
+                props = properties if isinstance(properties, Mapping) else {}
+                lines.append(
+                    "  参数："
+                    + "；".join(_render_param_line(p, props.get(p.name)) for p in contract.params)
+                )
             if contract.key_fields:
                 lines.append("  关键字段：" + ",".join(contract.key_fields))
         elif spec.when_to_use:
@@ -326,6 +349,16 @@ def _validate_args(schema: Mapping[str, Any], args: Mapping[str, Any]) -> str | 
             return f"参数 {key} 应为 string"
         if ptype == "number" and not isinstance(value, (int, float)):
             return f"参数 {key} 应为 number"
+        if ptype == "array":
+            if not isinstance(value, list):
+                return f"参数 {key} 应为 array"
+            items = prop.get("items")
+            item_enum = _schema_enum(items if isinstance(items, Mapping) else None)
+            if item_enum:
+                bad = [item for item in value if item not in item_enum]
+                if bad:
+                    return f"参数 {key} 取值 {bad!r} 不在允许范围 {list(item_enum)}"
+            continue
         enum = prop.get("enum")
         if isinstance(enum, list) and value not in enum:
             return f"参数 {key} 取值 {value!r} 不在允许范围 {enum}"
@@ -432,7 +465,7 @@ class LlmPlanner:
                     purpose="planning",
                     messages=messages,
                     max_tokens=self._max_tokens,
-                    prompt_version="chat.plan.v1",
+                    prompt_version="chat.plan.v2",
                 )
             except LlmError as exc:
                 last_error = f"llm_error:{getattr(exc, 'reason', 'unknown')}"
