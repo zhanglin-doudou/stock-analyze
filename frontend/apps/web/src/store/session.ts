@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { setAegisUin } from "../lib/aegis";
+
 /** access/refresh 令牌的持久化（localStorage）+ 订阅式会话状态。 */
 export interface Tokens {
   access: string | null;
@@ -42,11 +44,16 @@ export function isAuthenticated(): boolean {
   return access !== null;
 }
 
-export function saveTokens(tokens: { access_token: string; refresh_token?: string }): void {
+export function saveTokens(tokens: {
+  access_token: string;
+  refresh_token?: string;
+  user?: { id: string };
+}): void {
   access = tokens.access_token;
   if (tokens.refresh_token) refresh = tokens.refresh_token;
   writeStore(ACCESS_KEY, access);
   writeStore(REFRESH_KEY, refresh);
+  if (tokens.user) setAegisUin(tokens.user.id);
   emit();
 }
 
@@ -55,6 +62,7 @@ export function clearSession(): void {
   refresh = null;
   writeStore(ACCESS_KEY, null);
   writeStore(REFRESH_KEY, null);
+  setAegisUin(null);
   emit();
 }
 

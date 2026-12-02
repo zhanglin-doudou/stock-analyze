@@ -9,9 +9,13 @@ import "./styles/print.css";
 // 全局 Tailwind（tw- 前缀 / preflight:false）：所有页面共享，按需生成工具类。
 import "./styles/tailwind.css";
 import { initPreferences } from "./theme/theme";
+import { initAegis } from "./lib/aegis";
 
 // 启动即应用主题/密度/涨跌色偏好；tokens.css 负责视觉映射。
 initPreferences();
+
+// 腾讯云监控 Aegis（PV / 接口测速 / 静态资源测速）；失败不阻断应用。
+void initAegis();
 
 const container = document.getElementById("root");
 if (!container) throw new Error("找不到 #root 挂载点");
