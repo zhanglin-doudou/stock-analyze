@@ -36,6 +36,7 @@
 | web nginx | 其余路径 | 本机静态 | SPA 静态 + history fallback |
 | web nginx | `/metrics`、`/docs`、`/redoc` | **显式 404** | 公网不可达（避免 SPA fallback 造成“假可达”） |
 | 宿主 Caddy | `reverse_proxy` | 127.0.0.1:8002 | 只做 TLS 与入口；`flush_interval -1` 保 SSE、`X-Real-IP` 逐跳传递 |
+| 宿主机地址（可选） | `${METRICS_BIND_IP}:8000` | api:8000 | 仅运维采集：叠加 `docker-compose.metrics.yml` 才开启（缺省 127.0.0.1），且要求 api 单副本；不经过 nginx、不暴露公网 |
 
 **服务矩阵**
 
@@ -43,7 +44,7 @@
 |---|---|---|---|
 | caddy | 宿主机已有（编排外） | 1 | 80/443、TLS 自动签发/续期、入口反代到 `127.0.0.1:8002` |
 | web | `stock-analyze/web` | 1 | `vite build` 产物 + nginx（栈内唯一前端入口：静态 + /api 反代/限流/安全头） |
-| api | `stock-analyze/api` | ≥2 | 同镜像入口 `api`，无状态，可水平扩（nginx 经 Docker DNS 自动发现） |
+| api | `stock-analyze/api` | ≥2 | 同镜像入口 `api`，无状态，可水平扩（nginx 经 Docker DNS 自动发现）；默认不发布宿主端口，需要宿主抓指标时叠加 `docker-compose.metrics.yml`（限单副本） |
 | worker | `stock-analyze/api` | 1 | 同镜像入口 `worker`（JobQueue 租约天然单飞，扩容前先评估） |
 | migrate | `stock-analyze/api` | 一次性 | `alembic upgrade head`，api 依赖其成功退出 |
 | db | 云主机 PostgreSQL:16+ | — | **不在编排内**：5432 由云主机提供；角色由 `init-prod/00-bootstrap.sh` 手工初始化 |
@@ -202,8 +203,31 @@
 ### 3.3 `/metrics` 与 `/docs`
 
 - `/metrics` 在 API 层是**公开**端点（`openapi_meta` 的 public 集合），`/docs` 仅 prod 自动关闭。
-- 网关不路由 `/metrics`；web 对 `/metrics` 显式 404（避免 SPA fallback 返回 200 HTML 造成“假可达”）。
-- Prometheus 走内网 `api:8000/metrics` 或独立内网 router。
+- 公网口径不变：网关不路由 `/metrics`；web 对 `/metrics` 显式 404（避免 SPA fallback 返回 200 HTML 造成“假可达”），冒烟脚本仍校验 404。
+- 本地宿主进程（`make api`）本来就监听 `127.0.0.1:8000`，`curl http://127.0.0.1:8000/metrics` 直接可用。
+- Docker 起栈默认不发布 api 端口。需要宿主抓指标时叠加 **`infra/compose/docker-compose.metrics.yml`**，绑定地址由 `METRICS_BIND_IP` 控制（缺省 `127.0.0.1`；可填宿主机内网地址或 `0.0.0.0`）：
+
+  ```bash
+  # 本地预演：make deploy-local 已默认叠加该覆盖
+  make deploy-local
+  curl -s http://127.0.0.1:8000/metrics | head
+
+  # 宿主机有内网地址（如 192.168.1.10）：只绑该网卡
+  METRICS_BIND_IP=192.168.1.10 make deploy-local
+  curl -s http://192.168.1.10:8000/metrics | head
+  ```
+
+  ```bash
+  # 生产（单副本）：显式叠加覆盖；内网地址写进 infra/.env.prod 的 METRICS_BIND_IP
+  sudo docker compose --env-file infra/.env.prod \
+    -f infra/compose/docker-compose.prod.yml \
+    -f infra/compose/docker-compose.metrics.yml up -d --no-build --scale api=1
+  curl -s http://<宿主机内网地址>:8000/metrics | head
+  ```
+
+- **暴露面**：该端口是绕过 nginx 的独立入口。`METRICS_BIND_IP=0.0.0.0` 时云主机必须用安全组/防火墙封住 8000，否则指标会随公网网卡暴露；优先绑定具体的内网网卡地址。
+
+- **扩容约束**：固定宿主端口无法与 `--scale api=N`（N>1）共存（compose 报端口已占用）。多副本部署不要叠加该覆盖，改为让 Prometheus 接入 `sa-net` 按服务 DNS 直接抓 `api:8000/metrics`（或独立内网 router）。
 
 ### 3.4 生产数据库（云主机 5432，不在编排内）
 
@@ -453,6 +477,7 @@ sudo -u postgres pg_restore -d stock_analyze --clean --if-exists /tmp/backup-<�
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
+| 2026-12-02 | **新增可选 `infra/compose/docker-compose.metrics.yml`**：把 api:8000 绑到宿主，绑定地址由 `METRICS_BIND_IP` 控制（缺省 `127.0.0.1`，可填宿主机内网地址或 `0.0.0.0`），供 curl/Prometheus 抓 `/metrics`；`make deploy-local` 默认叠加，生产按需叠加且限单副本；公网 `/metrics` 仍由 web nginx 显式 404 | 待验收：`curl -s http://<绑定地址>:8000/metrics` 返回 `# HELP/# TYPE` 文本；`curl -s -o /dev/null -w '%{http_code}' http://localhost/metrics` 仍为 404；`docker compose ... config -q` 通过 |
 | 2026-11-27 | **云主机 Caddy 自动 SSL 落地**：`xingst.site` 与 `www.xingst.site` 均 Let's Encrypt 生产证书自动签发（tls-alpn-01，2027-02-25 到期，Caddy 自动续期）；站点段补挂 `www`（原只挂裸域致 `www` TLS 握手失败）；备案临时段 `http://<IP>` 已删（IP 直连回 `:80` 兜底默认页）；P0-2.1 转 `[x]` | 两域名 `curl` 200 + 证书链校验通过、80→443 308、HSTS/CSP 生效、`/version` 正常；此前失败系备案拦截干扰 ACME 校验（详见 §3.6 步骤 5），拦截解除后热加载即签发 |
 | 2026-11-23 | **网关口径再改：Traefik → 宿主 Caddy + web 内 nginx**（云主机已有 Caddy）；`infra/traefik/` 删除；路由/限流/安全头/gzip 迁入 `infra/nginx/default.conf`+`security-headers.conf`；web 端口收敛 `127.0.0.1:8002`、api 不发布端口；新增 `infra/caddy/Caddyfile.example`；`.env.prod.example` 去 DOMAIN/ACME_EMAIL、LLM 口径同步（JSON 目录） | `docker compose config -q` 通过；`nginx -t` 通过（见本轮提交） |
 | 2026-11-22 | 制定准入清单；D-02 由 nginx 改为 Traefik | 本文件 |

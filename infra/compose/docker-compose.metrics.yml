@@ -1,0 +1,21 @@
+# 可选覆盖：把 api:8000 绑到宿主，供宿主机 / 内网 curl、Prometheus 抓 /metrics。
+#
+#   docker compose --env-file infra/.env.prod \
+#     -f infra/compose/docker-compose.prod.yml \
+#     -f infra/compose/docker-compose.metrics.yml up -d
+#
+# `make deploy-local` 已默认叠加本文件（见 Makefile COMPOSE_LOCAL）。
+#
+# 绑定地址由 METRICS_BIND_IP 控制（shell 环境优先于 --env-file）：
+#   - 缺省 127.0.0.1       只有本机可访问（最安全）
+#   - 宿主机内网地址       如 METRICS_BIND_IP=192.168.1.10，仅该网卡可达
+#   - 0.0.0.0              所有网卡可达；云主机必须同时用安全组/防火墙封住 8000
+# 该端口是独立入口，不经过 web nginx；公网域名下的 /metrics 仍显式 404。
+#
+# 约束：
+#   - 固定宿主端口无法与 `--scale api=N`（N>1）共存；多副本时不要叠加本文件，
+#     由 Prometheus 接入 sa-net 直接抓 `api:8000/metrics`（见 docs/DEPLOYMENT.md §3.3）。
+services:
+  api:
+    ports:
+      - "${METRICS_BIND_IP:-127.0.0.1}:8000:8000"
