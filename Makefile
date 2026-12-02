@@ -8,7 +8,7 @@ ALEMBIC := $(UV) alembic -c backend/alembic.ini
 COMPOSE := docker compose -f infra/compose/docker-compose.dev.yml
 PROD_ENV_FILE ?= infra/.env.prod
 COMPOSE_PROD := docker compose --env-file $(PROD_ENV_FILE) -f infra/compose/docker-compose.prod.yml
-COMPOSE_LOCAL := $(COMPOSE_PROD) -f infra/compose/docker-compose.local.yml
+COMPOSE_LOCAL := $(COMPOSE_PROD) -f infra/compose/docker-compose.local.yml -f infra/compose/docker-compose.metrics.yml
 # deploy-prod 把替换前的 TAG 记到该文件，供 deploy-fallback-prod 回滚（gitignore）
 PROD_OLD_TAG_FILE ?= infra/.deploy-prod.old-tag
 ENV_FILE := .env
@@ -34,7 +34,7 @@ help:
 	@echo "  make deploy-config  校验生产编排（需 infra/.env.prod）"
 	@echo "  make deploy-prod    生产发布：记录旧 TAG → 按 git sha 构建 api/web → up -d --no-build"
 	@echo "  make deploy-fallback-prod  回滚到上次 deploy-prod 记录的旧 TAG（只换镜像）"
-	@echo "  make deploy-local   本地全套预演（HTTP，无 TLS）"
+	@echo "  make deploy-local   本地全套预演（HTTP，无 TLS；api 按 METRICS_BIND_IP 绑定 /metrics，默认 127.0.0.1）"
 	@echo "  make deploy-scale N=2       扩 api 副本（nginx 自动发现）"
 	@echo "  make deploy-down    停止生产编排（保留数据卷）"
 	@echo "  make deploy-logs    跟踪生产日志"
@@ -244,6 +244,7 @@ deploy-fallback-prod: deploy-env-check
 deploy-local: deploy-env-check
 	@$(COMPOSE_LOCAL) up -d --build
 	@echo "→ http://localhost （HTTP 预演；TLS 必须上云验证，见 docs/DEPLOYMENT.md §4）"
+	@echo "→ http://127.0.0.1:8000/metrics （默认回环；可用 METRICS_BIND_IP 指定内网地址；停止本机 make api 以免端口冲突）"
 
 .PHONY: deploy-scale
 deploy-scale: deploy-env-check

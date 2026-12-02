@@ -2,9 +2,11 @@
 #
 #   docker compose --env-file infra/.env.prod \
 #     -f infra/compose/docker-compose.prod.yml \
-#     -f infra/compose/docker-compose.local.yml up -d --build
+#     -f infra/compose/docker-compose.local.yml \
+#     -f infra/compose/docker-compose.metrics.yml up -d --build
 #
 # 用途：验证镜像、迁移、探针、路由、SSE；访问 http://localhost（或 http://127.0.0.1:8002）。
+# 叠加 metrics 覆盖后另可直接抓 http://127.0.0.1:8000/metrics（`make deploy-local` 已包含）。
 # TLS/证书必须在上云后验证（DEPLOYMENT.md §4）。
 services:
   web:

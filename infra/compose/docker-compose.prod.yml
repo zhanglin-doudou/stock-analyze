@@ -70,7 +70,8 @@ services:
         condition: service_completed_successfully
     mem_limit: 1g
     cpus: 2.0
-    # 不发布宿主端口：只经 web 内 nginx 反代访问（/metrics、/docs 公网不可达）
+    # 不发布宿主端口：只经 web 内 nginx 反代访问（/metrics、/docs 公网不可达）。
+    # 需要在宿主抓 /metrics：叠加 docker-compose.metrics.yml（绑定地址见 METRICS_BIND_IP、限单副本）。
     healthcheck:
       test:
         - CMD
