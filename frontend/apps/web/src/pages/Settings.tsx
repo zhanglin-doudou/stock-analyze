@@ -16,6 +16,7 @@ import { formatChatDateTime } from "../lib/datetime";
 import { clearSession, isAuthenticated } from "../store/session";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 import { ProblemView, toProblem } from "../ui/Problem";
+import { toast } from "../ui/Toast";
 import {
   loadPreferences,
   updatePreferences,
@@ -74,6 +75,13 @@ const BILL_FIELDS = [
 const BILL_PATTERN = /^\d{1,2}\.\d{2}%$/;
 
 const WINDOW_OPTIONS = ["1", "2", "3", "5", "10", "20"];
+
+const GROUP_LABELS: Record<string, string> = {
+  bill: "账单旗标阈值",
+  sessions: "行情时段",
+  concept: "概念过滤",
+  llm: "助手模型",
+};
 
 const CONCEPT_MODES: Array<{ value: "off" | "hide" | "exclude"; label: string; hint: string }> = [
   { value: "off", label: "关闭", hint: "概念板块按全量参与统计（默认）。" },
@@ -293,8 +301,10 @@ export function Settings() {
       const updated = await api.auth.updateMe({ display_name: next || null });
       setProfile(updated);
       setNickname(updated.display_name ?? "");
+      toast.success("昵称已保存。");
     } catch (err) {
       setNicknameError(err);
+      toast.error(toProblem(err).user_message);
     } finally {
       setNicknameSaving(false);
     }
@@ -393,7 +403,7 @@ export function Settings() {
       .then((saved) => {
         if (saved) setSettings(saved);
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => toast.error(toProblem(err).user_message));
   }
 
   async function submitGroup<T extends SettingsPatchIn>(
@@ -411,10 +421,12 @@ export function Settings() {
         if (group === "sessions") setSessions(sessionsFormOf(next));
         if (group === "concept") setConcept(conceptFormOf(next));
         if (group === "llm") setLlm(llmFormOf(next));
+        toast.success(`${GROUP_LABELS[group] ?? "设置"}已保存。`);
       }
       return next;
     } catch (err) {
       setSaveError(err);
+      toast.error(toProblem(err).user_message);
       return null;
     } finally {
       setSaving(null);
@@ -463,8 +475,10 @@ export function Settings() {
         newIdempotencyKey(),
       );
       setRebuildJobId(accepted.job_id);
+      toast.info("已开始重建账单旗标。");
     } catch (err) {
       setRebuildError(err);
+      toast.error(toProblem(err).user_message);
     }
   }
 
@@ -476,9 +490,11 @@ export function Settings() {
       setResetResult(result);
       setResetOpen(false);
       setResetConfirm("");
+      toast.warning("账单数据已重置。");
       await loadSettings();
     } catch (err) {
       setResetError(err);
+      toast.error(toProblem(err).user_message);
     } finally {
       setResetBusy(false);
     }

@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "react-router-dom";
 import { queryClient } from "./data/queryClient";
 import { router } from "./router";
+import { Toaster } from "./ui/Toast";
 
 /**
  * Phase 1 · 应用根：QueryClientProvider + 路由。
@@ -12,6 +13,7 @@ export function App({ client = queryClient }: { client?: QueryClient } = {}) {
   return (
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
+      <Toaster />
     </QueryClientProvider>
   );
 }

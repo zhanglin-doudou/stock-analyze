@@ -1,0 +1,123 @@
+/* 全局消息提示：顶部居中，移动端收窄并避让安全区。 */
+.toast-region {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + var(--s4));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: min(420px, calc(100vw - var(--s6)));
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+  animation: toast-in 160ms ease-out;
+}
+
+.toast-success {
+  border-left-color: var(--status-ok);
+}
+
+.toast-error {
+  border-left-color: var(--danger);
+}
+
+.toast-warning {
+  border-left-color: var(--warn);
+}
+
+.toast-info {
+  border-left-color: var(--info);
+}
+
+.toast-icon {
+  display: flex;
+  flex: none;
+  margin-top: 1px;
+}
+
+.toast-icon-success {
+  color: var(--status-ok);
+}
+
+.toast-icon-error {
+  color: var(--danger);
+}
+
+.toast-icon-warning {
+  color: var(--warn);
+}
+
+.toast-icon-info {
+  color: var(--info);
+}
+
+.toast-content {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+.toast-close {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toast-close:hover {
+  color: var(--text);
+}
+
+.toast-close:focus-visible {
+  outline: none;
+  border-radius: var(--r-sm);
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 640px) {
+  .toast-region {
+    top: calc(env(safe-area-inset-top, 0px) + var(--s2));
+    width: calc(100vw - var(--s4));
+  }
+
+  .toast {
+    padding: var(--s2) var(--s3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}

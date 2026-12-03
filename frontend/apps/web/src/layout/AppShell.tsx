@@ -4,6 +4,8 @@ import { saveSettings, syncAppearance } from "../data/settings";
 import { loadPreferences, resolveTheme, updatePreferences, type Theme } from "../theme/theme";
 import { CommandPalette } from "../ui/CommandPalette";
 import { Icon } from "../ui/icons";
+import { toProblem } from "../ui/Problem";
+import { toast } from "../ui/Toast";
 import {
   NAV_GROUPS,
   SETTINGS_ITEM,
@@ -378,7 +380,9 @@ export function AppShell() {
               });
               setTheme(next.theme);
               // 本地已生效；云端同步失败不影响当前会话。
-              void saveSettings({ appearance: { theme: next.theme } }).catch(() => undefined);
+              void saveSettings({ appearance: { theme: next.theme } }).catch((err: unknown) =>
+                toast.error(toProblem(err).user_message),
+              );
             }}
           >
             <Icon name="theme" size={16} />

@@ -4,6 +4,7 @@ import type { PatToken, SectorCatalogPage, SettingsOut } from "@sa/api-client";
 import { Settings } from "./Settings";
 import { api } from "../client";
 import { clearSession, saveTokens } from "../store/session";
+import { Toaster, toast } from "../ui/Toast";
 
 vi.mock("../client", () => ({
   api: {
@@ -250,6 +251,22 @@ describe("Settings（个人信息，API-005/121）", () => {
     await waitFor(() =>
       expect((screen.getByLabelText("昵称") as HTMLInputElement).value).toBe("复盘者"),
     );
+  });
+
+  it("昵称保存成功时给出成功 toast", async () => {
+    toast.clear();
+    render(
+      <>
+        <Settings />
+        <Toaster />
+      </>,
+    );
+    await screen.findByText("profile@example.com");
+
+    fireEvent.change(screen.getByLabelText("昵称"), { target: { value: "复盘者" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存昵称" }));
+
+    expect(await screen.findByText("昵称已保存。")).toBeTruthy();
   });
 });
 
