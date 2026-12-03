@@ -38,6 +38,8 @@ def _schema(
 _PERIOD = {"type": "string", "pattern": r"^[0-9]{4}(-[0-9]{2})?$"}
 _SECURITY = {"type": "string", "pattern": r"^[0-9A-Za-z.]{1,16}$"}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 1000}
+#: 流水明细只作证据，最多 50 行；全区间统计放 summary，不靠翻页拉全量。
+_TRADES_LIMIT = {"type": "integer", "minimum": 1, "maximum": 50}
 
 
 def _spec(
@@ -106,7 +108,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                     "type": "array",
                     "items": {"type": "string", "enum": list(TRADE_FLAG_FILTER_VALUES)},
                 },
-                "limit": _LIMIT,
+                "limit": _TRADES_LIMIT,
                 "cursor": {"type": "string"},
             }
         ),

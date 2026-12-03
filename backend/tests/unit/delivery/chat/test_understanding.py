@@ -122,6 +122,30 @@ def test_object_shaped_intents_are_repaired_and_logged() -> None:
     )
 
 
+def test_count_only_question_skips_citations() -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.fallback_understanding("今年抄底次数", {})
+    assert result.needs_citations is False
+
+
+def test_amount_question_needs_citations() -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.fallback_understanding("本月赚了多少", {})
+    assert result.needs_citations is True
+
+
+def test_model_needs_citations_hint_is_used() -> None:
+    service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
+    result = service.parse(
+        '{"intents":["trades"],"confidence":0.9,"period":{"kind":"year","value":"2026"},'
+        '"entities":[],"resolved_query":"今年抄底次数","needs_clarification":false,'
+        '"needs_citations":true}',
+        question="今年抄底次数",
+        focus={},
+    )
+    assert result.needs_citations is True
+
+
 def test_operations_question_routes_to_trades_with_period() -> None:
     service = UnderstandingService(FakeProvider(), FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)))
     result = service.fallback_understanding("我这个月有哪些操作", {})

@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.clock import FrozenClock
+from stock_ledger.repositories.trades import TradeRepository
 from stock_platform.ports import Bar, MarketCapabilities, Quote
 from stock_review.metrics.context import parse_period_label
 from stock_review.models import TradeFlag
@@ -186,6 +187,49 @@ async def test_build_is_idempotent_and_hits_expected_flags(owner_engine: AsyncEn
             session, user_id, [rows[0].trade_dedupe_key], flags_hash=rows[0].flags_hash
         )
     assert flagged
+
+
+@pytest.mark.asyncio
+async def test_trade_repository_aggregate_sums_full_range(owner_engine: AsyncEngine) -> None:
+    """全区间汇总不受分页影响：笔数 + 买卖金额（buy 取绝对值、net 带符号）。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 9, 10),
+        side="buy",
+        quantity_units=1000,
+        amount_units=-100,
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 9, 11),
+        side="buy",
+        quantity_units=1000,
+        amount_units=-120,
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 9, 15),
+        side="sell",
+        quantity_units=2000,
+        amount_units=220,
+        line_no=3,
+    )
+    async with AsyncSession(owner_engine) as session:
+        aggregate = await TradeRepository(session).aggregate(
+            user_id, date_from=date(2026, 9, 1), date_to=date(2026, 9, 30)
+        )
+    assert aggregate.count == 3
+    assert aggregate.buy_count == 2
+    assert aggregate.sell_count == 1
+    assert aggregate.buy_amount_units == 220
+    assert aggregate.sell_amount_units == 220
+    assert aggregate.net_amount_units == 0
 
 
 @pytest.mark.asyncio

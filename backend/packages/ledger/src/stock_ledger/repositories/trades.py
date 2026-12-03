@@ -100,6 +100,18 @@ class TradeRow:
     revision_of: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class TradeAggregate:
+    """全区间流水汇总（不受明细分页 limit 影响）。金额为标度整数，buy 取绝对值。"""
+
+    count: int
+    buy_count: int
+    sell_count: int
+    buy_amount_units: int
+    sell_amount_units: int
+    net_amount_units: int
+
+
 def _trade_to_row(trade: Trade) -> TradeRow:
     """ORM 行 → 输入行（供回填/测试复用）。"""
     return TradeRow(
@@ -479,6 +491,67 @@ class TradeRepository:
                 }
             )
         return rows, next_cursor
+
+    async def aggregate(
+        self,
+        user_id: uuid.UUID,
+        *,
+        security_code: str | None = None,
+        side: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        category: str | None = None,
+        categories: Sequence[str] | None = None,
+        include_deleted: bool = False,
+        dedupe_keys: Sequence[str] | None = None,
+    ) -> TradeAggregate:
+        """与 page 同过滤条件、按 side 汇总全区间笔数与金额（buy 金额取绝对值）。"""
+        stmt = (
+            select(Trade.side, func.count(), func.coalesce(func.sum(Trade.amount_units), 0))
+            .where(Trade.user_id == user_id)
+            .group_by(Trade.side)
+        )
+        if not include_deleted:
+            stmt = stmt.where(Trade.deleted_at.is_(None))
+        if dedupe_keys is not None:
+            stmt = stmt.where(Trade.dedupe_key.in_(list(dedupe_keys)))
+        if security_code is not None:
+            stmt = stmt.where(Trade.security_code == security_code)
+        if side is not None:
+            stmt = stmt.where(Trade.side == side)
+        if categories:
+            stmt = stmt.where(Trade.category.in_(expand_bill_categories(categories)))
+        elif category is not None:
+            stmt = stmt.where(Trade.category.in_(expand_bill_category(category)))
+        if date_from is not None:
+            stmt = stmt.where(Trade.trade_date >= date_from)
+        if date_to is not None:
+            stmt = stmt.where(Trade.trade_date <= date_to)
+        total = 0
+        buy_count = 0
+        sell_count = 0
+        buy_units = 0
+        sell_units = 0
+        net_units = 0
+        for row_side, row_count, row_amount in (await self._session.execute(stmt)).all():
+            count = int(row_count or 0)
+            amount = int(row_amount or 0)
+            total += count
+            net_units += amount
+            if row_side == Side.BUY.value:
+                buy_count += count
+                buy_units += amount
+            elif row_side == Side.SELL.value:
+                sell_count += count
+                sell_units += amount
+        return TradeAggregate(
+            count=total,
+            buy_count=buy_count,
+            sell_count=sell_count,
+            buy_amount_units=abs(buy_units),
+            sell_amount_units=abs(sell_units),
+            net_amount_units=net_units,
+        )
 
     async def history(self, user_id: uuid.UUID, trade_id: str) -> list[TradeHistory]:
         rows = await self._session.scalars(

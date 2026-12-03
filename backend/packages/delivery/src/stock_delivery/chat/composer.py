@@ -218,14 +218,13 @@ def _trades(
 ) -> tuple[list[str], list[Claim]]:
     block = data.get("trades_query", {})
     items = block.get("items", [])
-    lines.append(f"该区间共 {len(items)} 笔流水。")
+    summary = block.get("summary") or {}
+    lines.append(f"该区间共 {summary.get('count', len(items))} 笔流水。")
     for item in items[:8]:
         flags = "、".join(flag["code"] for flag in item.get("flags") or []) or "无旗标"
         lines.append(
             f"{item['trade_date']} {item['security_name']} {item['side']} {item['amount']}，旗标 {flags}。"
         )
-    if block.get("flag_glossary"):
-        lines.append("旗标解释见 citations/flag_glossary。")
     return lines, claims
 
 
