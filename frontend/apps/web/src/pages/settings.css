@@ -200,7 +200,7 @@
 }
 
 .settings-error {
-  margin: 0 0 var(--s4);
+  margin: var(--s4) 0;
   padding: var(--s3);
   border: 1px solid var(--status-blocked);
   border-radius: var(--r-sm);
@@ -397,7 +397,7 @@
 
 .settings-profile-value {
   font-size: var(--fs-body);
-  color: var(--text);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
