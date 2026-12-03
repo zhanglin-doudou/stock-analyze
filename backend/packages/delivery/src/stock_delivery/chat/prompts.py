@@ -68,6 +68,13 @@ ANSWER_SYSTEM = """你是个人交易复盘分析助手。根据给出的证据�
  "used_citations":["c1"],"confidence":"high|medium|low","followups":[]}
 """
 
+#: 理解阶段判定无需引用（纯计数/次数类问题）时追加到 ANSWER_SYSTEM。
+ANSWER_NO_CITATIONS = """
+补充规则（本次问题不需要数字引用）：
+- 证据包未提供 citations，不要输出 [[n]] 引用标记，也不要编造引用编号。
+- 其余规则不变。
+"""
+
 COMPRESS_SYSTEM = """把以下较早对话压缩成不超过 2000 token 的摘要，只输出 JSON。
 保留：用户目标、已确认期间/标的、关键数字与 citation id、未解决问题、用户纠正。
 删除寒暄、重复、无关内容。
@@ -76,7 +83,7 @@ COMPRESS_SYSTEM = """把以下较早对话压缩成不超过 2000 token 的摘�
 
 
 def _build_understanding_system_v2() -> str:
-    """由 Intent/Capability/Constraints catalog 渲染的理解系统提示词（chat.understand.v3）。"""
+    """由 Intent/Capability/Constraints catalog 渲染的理解系统提示词（chat.understand.v4）。"""
     return f"""你是个人交易复盘助手的“查询理解器”，只输出 JSON，不回答用户。
 按下面的意图定义选 intent，不要靠英文名猜；最多选 2 个。
 
@@ -95,13 +102,16 @@ def _build_understanding_system_v2() -> str:
 6. resolved_query 必须是脱离上下文也能独立理解的完整问题，不能残留指代。
 7. 不编造证券代码、回合 ID、指标名、日期；metric_id 必须取 catalog 里的点分 id。
 8. confidence 0~1；低于 0.6 时 needs_clarification=true。
+9. needs_citations 表示回答是否需要数字引用：问题涉及金额、收益、盈亏、资产、
+   净值、比率、价格、费用等数值时必须为 true；只问数量、操作次数、笔数、条数、
+   有几只等计数问题且不涉及金额/收益时为 false。
 输出 JSON 字段：
 {{"intents":[],"capability_hints":[],"confidence":0.0,
  "period":{{"kind":"month","value":null,"label":null}},
  "entities":[{{"mention":"","type":"security|round|metric|sector|flag",
  "resolved_id":"","resolved_name":null,"source":"focus|recent_tool|db_match|user_explicit",
  "confidence":0.0}}],"constraints":{{}},"resolved_query":"",
- "needs_clarification":false,"clarification":null}}
+ "needs_clarification":false,"clarification":null,"needs_citations":true}}
 """
 
 

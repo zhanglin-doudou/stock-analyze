@@ -59,6 +59,7 @@ from stock_api.schemas import (
     LogoutIn,
     MeOut,
     PasswordResetIn,
+    ProfilePatchIn,
     RefreshIn,
     RefreshOut,
     RegisterIn,
@@ -79,6 +80,8 @@ def _brief(user: Any) -> UserBrief:
         role=user.role,
         email_verified=user.email_verified_at is not None,
         created_at=user.created_at,
+        display_name=user.display_name,
+        last_login_at=user.last_login_at,
     )
 
 
@@ -488,6 +491,8 @@ async def login(payload: LoginIn, request: Request) -> AuthOut:
             session, email=str(payload.email), ip_hash=ip_hash, success=verified
         )
         if verified and user is not None:
+            # 先记录本次登录时间，随后 /auth/me 可回显最近一次成功登录。
+            await users.mark_login(user, now=state.clock.now())
             outcome = await _issue_session(
                 session,
                 user=user,
@@ -606,6 +611,26 @@ async def get_me(
             "version": setting.version,
         }
         return MeOut(user=_brief(user), settings=settings_payload)
+
+
+@router.patch("/auth/me", response_model=UserBrief, operation_id="updateMe")
+async def update_me(
+    payload: ProfilePatchIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> UserBrief:
+    """API-121：更新本人昵称；空白值归一为 null（清除昵称）。"""
+    user_id = ctx.require_write()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        users = UserRepository(session)
+        user = await users.by_id(user_id)
+        if user is None:
+            raise ApiError(ErrorCode.TOKEN_REVOKED)
+        normalized = payload.display_name.strip() if payload.display_name else None
+        await users.update_display_name(user, display_name=normalized or None)
+        await session.flush()
+        return _brief(user)
 
 
 @router.delete("/account", status_code=204, operation_id="deleteAccount")

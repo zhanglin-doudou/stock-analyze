@@ -62,7 +62,7 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
             fallback_args={"limit": 1000},
         ),
     ),
-    Intent.TRADES: (CapabilityRoute("trades.read", {"limit": 1000}),),
+    Intent.TRADES: (CapabilityRoute("trades.read"),),
     Intent.ASSETS: (
         CapabilityRoute("assets.read", {"limit": 1000}),
         CapabilityRoute("portfolio.read"),
@@ -198,6 +198,9 @@ def _merge_args(
         merged["metric_id"] = base.get("metric_id") or route_args.get("metric_id") or "win_rate"
     if tool.spec.id.endswith("sector_exposure"):
         merged["taxonomy"] = base.get("taxonomy") or "industry"
+    if tool.spec.id == "builtin.trades_query" and merged.get("limit") is not None:
+        # trades 明细分页上限 50（全区间统计走 summary），约束里的 limit 不能越界。
+        merged["limit"] = max(1, min(int(merged["limit"]), 50))
     return _filter_args(tool, merged)
 
 
@@ -345,6 +348,13 @@ def _validate_args(schema: Mapping[str, Any], args: Mapping[str, Any]) -> str | 
         ptype = prop.get("type")
         if ptype == "integer" and not isinstance(value, int):
             return f"参数 {key} 应为 integer"
+        if ptype == "integer" and isinstance(value, int):
+            minimum = prop.get("minimum")
+            maximum = prop.get("maximum")
+            if isinstance(minimum, int) and value < minimum:
+                return f"参数 {key} 不能小于 {minimum}"
+            if isinstance(maximum, int) and value > maximum:
+                return f"参数 {key} 不能大于 {maximum}"
         if ptype == "string" and not isinstance(value, str):
             return f"参数 {key} 应为 string"
         if ptype == "number" and not isinstance(value, (int, float)):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 from stock_contracts.chat.dto import Citation, PeriodSpec, ToolResult, Understanding
@@ -372,6 +373,150 @@ async def test_model_failure_answer_fallback_hints_switch(settings) -> None:
     assert answer["degrade_reason"] == "LLM_RATE_LIMITED"
     assert "切换到 glm-4-flash" in answer["what_to_do"]
     assert "mimo-v2.6-pro" in answer["what_to_do"]
+
+
+class _TwoCitationData:
+    """同一来源的两条引用：证据包应聚合 source，且 results 内不再重复 citations。"""
+
+    async def invoke(self, tool, args):
+        params = {"period": "2026-11"}
+        return ToolResult(
+            tool=tool,
+            status=ChatStatus.OK,
+            data={"history": {"win_ratio_pct": "55.00%"}},
+            citations=(
+                Citation(
+                    citation_id="c1_1",
+                    label="胜率",
+                    value_display="55.00%",
+                    source_endpoint="GET /api/v1/dashboard",
+                    source_params=params,
+                    data_as_of=date(2026, 11, 18),
+                ),
+                Citation(
+                    citation_id="c1_2",
+                    label="最大回撤",
+                    value_display="8.00%",
+                    source_endpoint="GET /api/v1/dashboard",
+                    source_params=params,
+                    data_as_of=date(2026, 11, 18),
+                ),
+            ),
+            data_as_of=date(2026, 11, 18),
+            row_count=1,
+        )
+
+
+class _CountData:
+    async def invoke(self, tool, args):
+        return ToolResult(
+            tool=tool,
+            status=ChatStatus.OK,
+            data={"summary": {"count": 3}, "items": []},
+            row_count=0,
+        )
+
+
+def _runtime(settings, provider, data: Any, question: str) -> ChatRuntime:
+    return ChatRuntime(
+        repo=_Repo(),  # type: ignore[arg-type]
+        data_port=data,
+        llm=provider,
+        clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        settings=settings,
+        user_id=uuid.uuid4(),
+        conversation={
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        turn_id="trn_1",
+        question=question,
+    )
+
+
+async def test_answer_evidence_aggregates_citations_and_strips_duplicates(settings) -> None:
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["performance"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月胜率多少",
+                    "needs_clarification": False,
+                    "needs_citations": True,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月胜率 55.00% [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    runtime = _runtime(settings, provider, _TwoCitationData(), "本月胜率多少")
+    final = await build_graph(runtime).ainvoke({"question": "本月胜率多少"})
+    assert final["status"] == "ok"
+    answer_call = next(call for call in provider.calls if call["purpose"] == "answer")
+    evidence = json.loads(answer_call["messages"][1]["content"])
+    # results 内不再重复 citations；顶层引用按 source 聚合。
+    assert all("citations" not in result for result in evidence["results"])
+    assert evidence["citation_sources"] == [
+        {
+            "endpoint": "GET /api/v1/dashboard",
+            "params": {"period": "2026-11"},
+            "citation_ids": ["c1_1", "c1_2"],
+        }
+    ]
+    assert "source_endpoint" not in evidence["citations"][0]
+    assert "source_params" not in evidence["citations"][0]
+    assert evidence["citations"][0]["citation_id"] == "c1_1"
+    assert evidence["citations"][0]["number"] == 1
+
+
+async def test_answer_evidence_omits_citations_for_count_only_question(settings) -> None:
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["trades"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月有多少笔操作",
+                    "needs_clarification": False,
+                    "needs_citations": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月共有 3 笔流水。",
+                    "claims": [],
+                    "used_citations": [],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    runtime = _runtime(settings, provider, _CountData(), "本月有多少笔操作")
+    final = await build_graph(runtime).ainvoke({"question": "本月有多少笔操作"})
+    assert final["status"] == "ok"
+    answer_call = next(call for call in provider.calls if call["purpose"] == "answer")
+    evidence = json.loads(answer_call["messages"][1]["content"])
+    assert "citations" not in evidence
+    assert "citation_sources" not in evidence
+    assert "不要输出 [[n]]" in answer_call["messages"][0]["content"]
 
 
 async def test_understanding_structured_failure_emits_fallback_event(settings) -> None:

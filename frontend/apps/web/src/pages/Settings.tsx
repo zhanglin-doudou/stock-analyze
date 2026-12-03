@@ -8,10 +8,12 @@ import type {
   SectorCatalogItem,
   SettingsOut,
   SettingsPatchIn,
+  UserBrief,
 } from "@sa/api-client";
 import { api } from "../client";
-import { fetchSettings, saveSettings } from "../data/settings";
-import { isAuthenticated } from "../store/session";
+import { clearSettingsCache, fetchSettings, saveSettings } from "../data/settings";
+import { formatChatDateTime } from "../lib/datetime";
+import { clearSession, isAuthenticated } from "../store/session";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 import { ProblemView, toProblem } from "../ui/Problem";
 import {
@@ -184,6 +186,14 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences());
 
+  // 个人信息（API-005/121）：邮箱、昵称、最近登录时间。
+  const [profile, setProfile] = useState<UserBrief | null>(null);
+  const [profileLoading, setProfileLoading] = useState<boolean>(() => isAuthenticated());
+  const [profileError, setProfileError] = useState<unknown>(null);
+  const [nickname, setNickname] = useState("");
+  const [nicknameSaving, setNicknameSaving] = useState(false);
+  const [nicknameError, setNicknameError] = useState<unknown>(null);
+
   const [settings, setSettings] = useState<SettingsOut | null>(null);
   const [settingsLoading, setSettingsLoading] = useState<boolean>(() => isAuthenticated());
   const [settingsError, setSettingsError] = useState<unknown>(null);
@@ -254,9 +264,55 @@ export function Settings() {
     }
   }, [hydrate]);
 
+  const loadProfile = useCallback(async () => {
+    if (!isAuthenticated()) {
+      setProfileLoading(false);
+      return;
+    }
+    setProfileLoading(true);
+    setProfileError(null);
+    try {
+      const me = await api.auth.me();
+      setProfile(me.user);
+      setNickname(me.user.display_name ?? "");
+    } catch (err) {
+      setProfileError(err);
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
+
+  async function saveNickname(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!profile) return;
+    const next = nickname.trim();
+    if (next === (profile.display_name ?? "")) return;
+    setNicknameSaving(true);
+    setNicknameError(null);
+    try {
+      const updated = await api.auth.updateMe({ display_name: next || null });
+      setProfile(updated);
+      setNickname(updated.display_name ?? "");
+    } catch (err) {
+      setNicknameError(err);
+    } finally {
+      setNicknameSaving(false);
+    }
+  }
+
+  function logout(): void {
+    clearSession();
+    clearSettingsCache();
+    window.location.replace("/login");
+  }
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     void loadSettings();
@@ -608,8 +664,70 @@ export function Settings() {
       <header className="settings-head">
         <div className="settings-eyebrow">Preferences</div>
         <h1 className="settings-title">设置</h1>
-        <p className="settings-sub">外观、账单旗标阈值、行情时段、概念过滤与助手模型；偏好同步到当前账号。</p>
+        <p className="settings-sub">
+          个人信息、外观、账单旗标阈值、行情时段、概念过滤与助手模型；偏好同步到当前账号。
+        </p>
       </header>
+
+      {profile || profileLoading || profileError ? (
+        <section className="settings-card settings-profile">
+          <div className="settings-card-head">
+            <h2>个人信息</h2>
+            <span className="settings-meta">账号资料 · 昵称保存到云端</span>
+            <div className="settings-actions settings-profile-actions">
+              <button type="button" className="settings-btn settings-btn-danger" onClick={logout}>
+                退出登录
+              </button>
+            </div>
+          </div>
+
+          {profileLoading && !profile ? <p className="settings-hint">正在加载个人信息…</p> : null}
+          {profileError ? (
+            <ProblemView error={profileError} onRetry={() => void loadProfile()} />
+          ) : null}
+
+          {profile ? (
+            <>
+              <div className="settings-profile-grid">
+                <div className="settings-profile-item">
+                  <span className="settings-label">邮箱</span>
+                  <span className="settings-profile-value">{profile.email}</span>
+                </div>
+                <div className="settings-profile-item">
+                  <span className="settings-label">上次登录时间</span>
+                  <span className="settings-profile-value">
+                    {profile.last_login_at ? formatChatDateTime(profile.last_login_at) : "—"}
+                  </span>
+                </div>
+              </div>
+
+              <form className="settings-profile-form" onSubmit={(event) => void saveNickname(event)}>
+                <label className="settings-field">
+                  昵称
+                  <input
+                    value={nickname}
+                    maxLength={40}
+                    placeholder="设置一个昵称"
+                    onChange={(event) => setNickname(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="settings-btn"
+                  disabled={nicknameSaving || nickname.trim() === (profile.display_name ?? "")}
+                >
+                  {nicknameSaving ? "保存中…" : "保存昵称"}
+                </button>
+              </form>
+              {nicknameError ? (
+                <p className="settings-error" role="alert">
+                  保存失败：{toProblem(nicknameError).user_message}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+        </section>
+      ) : null}
 
       <ProblemView error={error} onRetry={() => void load()} />
 

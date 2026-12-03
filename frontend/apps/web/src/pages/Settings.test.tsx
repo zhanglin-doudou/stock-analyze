@@ -7,6 +7,10 @@ import { clearSession, saveTokens } from "../store/session";
 
 vi.mock("../client", () => ({
   api: {
+    auth: {
+      me: vi.fn(),
+      updateMe: vi.fn(),
+    },
     tokens: {
       list: vi.fn(),
       create: vi.fn(),
@@ -28,6 +32,8 @@ vi.mock("../client", () => ({
   },
 }));
 
+const getMe = vi.mocked(api.auth.me);
+const updateMe = vi.mocked(api.auth.updateMe);
 const listTokens = vi.mocked(api.tokens.list);
 const getSettings = vi.mocked(api.settings.get);
 const patchSettings = vi.mocked(api.settings.patch);
@@ -128,6 +134,27 @@ beforeEach(() => {
   document.documentElement.removeAttribute("data-trend");
   listTokens.mockResolvedValue({ items: [makeToken()], total: 1 });
   listSectors.mockResolvedValue(emptyCatalog());
+  getMe.mockResolvedValue({
+    user: {
+      id: "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+      email: "profile@example.com",
+      role: "user",
+      email_verified: true,
+      created_at: "2026-11-01T00:00:00Z",
+      display_name: null,
+      last_login_at: "2026-12-01T08:30:00Z",
+    },
+    settings: {},
+  });
+  updateMe.mockResolvedValue({
+    id: "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+    email: "profile@example.com",
+    role: "user",
+    email_verified: true,
+    created_at: "2026-11-01T00:00:00Z",
+    display_name: "复盘者",
+    last_login_at: "2026-12-01T08:30:00Z",
+  });
 });
 
 afterEach(() => {
@@ -191,7 +218,38 @@ describe("Settings（Phase 3）", () => {
     render(<Settings />);
     await waitFor(() => expect(listTokens).toHaveBeenCalled());
     expect(getSettings).not.toHaveBeenCalled();
+    expect(getMe).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { name: "账单旗标阈值" })).toBeNull();
+  });
+});
+
+describe("Settings（个人信息，API-005/121）", () => {
+  beforeEach(() => {
+    saveTokens({ access_token: "access-token" });
+    getSettings.mockResolvedValue({ settings: makeSettings(), etag: 'W/"2"', notModified: false } as never);
+  });
+
+  it("展示邮箱与上次登录时间，并带退出登录入口", async () => {
+    render(<Settings />);
+
+    expect(await screen.findByText("profile@example.com")).toBeTruthy();
+    expect(screen.getByText(/2026-12-01/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "退出登录" })).toBeTruthy();
+  });
+
+  it("修改昵称后调用 API-121 保存并回填", async () => {
+    render(<Settings />);
+    await screen.findByText("profile@example.com");
+
+    fireEvent.change(screen.getByLabelText("昵称"), { target: { value: "复盘者" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存昵称" }));
+
+    await waitFor(() =>
+      expect(updateMe).toHaveBeenCalledWith({ display_name: "复盘者" }),
+    );
+    await waitFor(() =>
+      expect((screen.getByLabelText("昵称") as HTMLInputElement).value).toBe("复盘者"),
+    );
   });
 });
 

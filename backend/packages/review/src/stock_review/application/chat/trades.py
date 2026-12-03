@@ -69,6 +69,15 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
             categories=categories,
         )
     repo = TradeRepository(ctx.session)
+    aggregate = await repo.aggregate(
+        ctx.user_id,
+        security_code=security,
+        side=side,
+        date_from=resolved.start,
+        date_to=resolved.end,
+        categories=categories,
+        dedupe_keys=None if hit_keys is None else sorted(hit_keys),
+    )
     if hit_keys is None:
         rows, next_cursor = await repo.page(
             ctx.user_id,
@@ -113,35 +122,29 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     for index, row in enumerate(rows, start=1):
         flags = []
         for record in flag_map.get(row.dedupe_key, []):
+            if record.status != "hit":
+                continue
             definition = next((item for item in glossary if item.code == record.code), None)
             counts[record.code] += 1
             flags.append(
                 {
                     "code": record.code,
                     "label_zh": definition.label_zh if definition else record.code,
-                    "status": record.status,
-                    "reason": record.reason,
                     "lookahead": record.lookahead,
                 }
             )
         amount = str(Money(row.amount_units))
+        # items 只作证据：去掉 id/费用明细等对回答无用的字段，控制证据包体积。
         item = {
-            "trade_id": row.id,
             "trade_date": iso(row.trade_date),
             "security_code": row.security_code,
             "security_name": row.security_name,
             "side": row.side,
-            "category": row.category,
             "category_label": BILL_CATEGORY_LABELS.get(row.category or "", "未分类"),
             "quantity": format_quantity(row.quantity_units),
             "price": str(Price(row.price_units)),
             "amount": amount,
-            "commission": str(Money(row.commission_units)),
-            "stamp_tax": str(Money(row.stamp_tax_units)),
-            "other_fee": str(Money(row.other_fee_units)),
-            "summary": row.summary,
             "flags": flags,
-            "flag_stale": stale,
         }
         items.append(item)
         citation = make_citation(
@@ -168,19 +171,16 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         )
     data = {
         "period": resolved.label,
+        # 明细只给证据；全区间统计（不受 limit 影响）放 summary。
         "items": items,
-        "flag_glossary": [
-            {
-                "code": item.code,
-                "label_zh": item.label_zh,
-                "label_en": item.label_en,
-                "description_zh": item.description_zh,
-                "description_en": item.description_en,
-                "side": item.side,
-                "lookahead": item.lookahead,
-            }
-            for item in glossary
-        ],
+        "summary": {
+            "count": aggregate.count,
+            "buy_count": aggregate.buy_count,
+            "sell_count": aggregate.sell_count,
+            "buy_amount": str(Money(aggregate.buy_amount_units)),
+            "sell_amount": str(Money(aggregate.sell_amount_units)),
+            "net_amount": str(Money(aggregate.net_amount_units)),
+        },
         "flag_config": _config_dict(config, flags_hash),
         "flag_summary": dict(counts),
         "flag_hit_counts": hit_counts,

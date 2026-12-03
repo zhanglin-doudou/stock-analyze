@@ -63,6 +63,8 @@ class UserBrief(BaseModel):
     role: Literal["user", "admin"]
     email_verified: bool = False
     created_at: datetime
+    display_name: str | None = None
+    last_login_at: datetime | None = None
 
 
 class AuthOut(BaseModel):
@@ -99,6 +101,12 @@ class LogoutIn(StrictModel):
 class MeOut(BaseModel):
     user: UserBrief
     settings: dict[str, Any]
+
+
+class ProfilePatchIn(StrictModel):
+    """个人信息局部更新（API-121）：`display_name=null` 表示清除昵称。"""
+
+    display_name: str | None = Field(max_length=40)
 
 
 # ── PAT（API-007~009）───────────────────────────────────────

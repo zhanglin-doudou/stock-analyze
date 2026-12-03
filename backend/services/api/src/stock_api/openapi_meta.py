@@ -595,6 +595,19 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "VALIDATION_ERROR",
         ],
     },
+    "updateMe": {
+        "api_id": "API-121",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "VALIDATION_ERROR",
+        ],
+    },
     "getReconciliation": {
         "api_id": "API-026",
         "scope": "read",

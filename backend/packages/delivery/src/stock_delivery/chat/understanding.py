@@ -47,6 +47,7 @@ class _UnderstandingIn(BaseModel):
     resolved_query: str = ""
     needs_clarification: bool = False
     clarification: str | None = None
+    needs_citations: bool | None = None
 
 
 _FIXED: tuple[tuple[tuple[str, ...], Intent], ...] = (
@@ -102,6 +103,64 @@ _PORTFOLIO_PATTERNS = (
     "盈利多少",
     "亏损多少",
 )
+
+# 涉金额/收益的问题必须带引用；只问数量/次数的问题不必把 citations 送进证据包。
+_MONEY_PATTERNS = (
+    "金额",
+    "多少钱",
+    "收益",
+    "盈亏",
+    "赚",
+    "亏",
+    "资产",
+    "现金",
+    "市值",
+    "净值",
+    "回撤",
+    "胜率",
+    "盈亏比",
+    "夏普",
+    "年化",
+    "成本",
+    "费用",
+    "手续费",
+    "印花税",
+    "分红",
+    "股息",
+    "利息",
+    "仓位",
+    "集中度",
+    "贡献",
+    "拖累",
+    "归因",
+    "价格",
+    "均价",
+)
+_COUNT_PATTERNS = (
+    "多少次",
+    "几次",
+    "多少笔",
+    "几笔",
+    "多少条",
+    "几条",
+    "多少回",
+    "几回",
+    "几只",
+    "多少只",
+    "几个",
+    "多少个",
+    "几单",
+    "多少单",
+    "次数",
+    "笔数",
+    "数量",
+)
+
+
+def _rule_needs_citations(question: str) -> bool:
+    if any(pattern in question for pattern in _MONEY_PATTERNS):
+        return True
+    return not any(pattern in question for pattern in _COUNT_PATTERNS)
 
 
 def _explicit_intents(question: str) -> tuple[Intent, ...] | None:
@@ -220,6 +279,12 @@ class UnderstandingService:
             elif period is not None:
                 # 规则也解析不出区间：清掉非法值，让工具走默认区间。
                 period = replace(period, kind="none", value=None)
+        # 模型显式给出就以模型为准（理解阶段负责判断），缺省用确定性规则兜底。
+        needs_citations = (
+            bool(raw.needs_citations)
+            if "needs_citations" in raw.model_fields_set and raw.needs_citations is not None
+            else _rule_needs_citations(question)
+        )
         return Understanding(
             intents=intents,
             confidence=max(0.0, min(1.0, raw.confidence)),
@@ -231,6 +296,7 @@ class UnderstandingService:
             raw=raw.model_dump(),
             constraints=constraints,
             capability_hints=capability_hints,
+            needs_citations=needs_citations,
         )
 
     def _fallback(self, question: str, focus: Mapping[str, Any]) -> Understanding:
@@ -257,6 +323,7 @@ class UnderstandingService:
             raw={"fallback": True},
             constraints=normalize_constraints(_rule_constraints(question)),
             capability_hints=_derive_capability_hints(intents[:2], ()),
+            needs_citations=_rule_needs_citations(question),
         )
 
 

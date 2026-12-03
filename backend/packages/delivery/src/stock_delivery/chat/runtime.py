@@ -34,7 +34,7 @@ from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
 from .context import ContextBundle, ContextManager
-from .prompts import ANSWER_SYSTEM, COMPRESS_SYSTEM
+from .prompts import ANSWER_NO_CITATIONS, ANSWER_SYSTEM, COMPRESS_SYSTEM
 from .provider import LlmError, LlmProvider
 from .state import ChatState
 from .tools import (
@@ -421,14 +421,21 @@ class ChatRuntime:
 
     async def answer(self, state: ChatState) -> dict[str, Any]:
         assert self._understanding is not None and self._template is not None
-        evidence = {
+        evidence: dict[str, Any] = {
             "question": self.question,
             "resolved_query": self._understanding.resolved_query,
             "intents": [item.value for item in self._understanding.intents],
             "status": self._template.status.value,
             "results": _compact_results_for_llm(state.get("results") or []),
-            "citations": [to_jsonable(item) for item in self._citations],
         }
+        system_prompt = ANSWER_SYSTEM
+        if self._understanding.needs_citations:
+            citations, sources = _citations_for_llm(self._citations)
+            evidence["citations"] = citations
+            evidence["citation_sources"] = sources
+        else:
+            # 纯计数/次数类问题：引用对回答无价值，只增加 token 与歧义。
+            system_prompt += ANSWER_NO_CITATIONS
         repair = state.get("validation_errors") or []
         user = json.dumps(evidence, ensure_ascii=False)
         if repair:
@@ -437,11 +444,11 @@ class ChatRuntime:
             result = await self._complete_with_retry(
                 purpose="answer",
                 messages=[
-                    {"role": "system", "content": ANSWER_SYSTEM},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user},
                 ],
                 max_tokens=self.settings.llm_max_output_tokens,
-                prompt_version="chat.answer.v1",
+                prompt_version="chat.answer.v2",
             )
             parsed = _parse_answer(result.content)
             claims = tuple(
@@ -1071,7 +1078,7 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             else:
                 tools.append((ToolName.ROUNDS_QUERY, {**args, "limit": 1000}))
         elif intent is Intent.TRADES:
-            tools.append((ToolName.TRADES_QUERY, {**args, "limit": 1000}))
+            tools.append((ToolName.TRADES_QUERY, {**args, "limit": 50}))
         elif intent is Intent.NAV:
             tools.append((ToolName.NAV_SUMMARY, {**args}))
         elif intent is Intent.SECTORS:
@@ -1184,12 +1191,14 @@ def _parse_answer(content: str) -> dict[str, Any]:
 def _compact_results_for_llm(
     results: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """给 LLM 的证据包瘦身：保留行数据/引用，去掉长词表，最多 10 行。"""
+    """给 LLM 的证据包瘦身：去掉长词表与逐条 citations（顶层已聚合），最多 10 行。"""
     compacted: list[dict[str, Any]] = []
     for result in results:
+        # citations 统一走顶层 citations/citation_sources，避免同一批引用重复两遍。
+        slim_result = {key: value for key, value in result.items() if key != "citations"}
         data = result.get("data")
         if not isinstance(data, dict):
-            compacted.append(dict(result))
+            compacted.append(slim_result)
             continue
         slim = dict(data)
         slim.pop("flag_glossary", None)
@@ -1198,8 +1207,46 @@ def _compact_results_for_llm(
         if isinstance(items, list) and len(items) > 10:
             slim["items"] = items[:10]
             slim["items_truncated_for_llm"] = True
-        compacted.append({**result, "data": slim})
+        compacted.append({**slim_result, "data": slim})
     return compacted
+
+
+def _citations_for_llm(
+    citations: Sequence[Citation],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """引用按 (source_endpoint, source_params) 聚合后再给 LLM。
+
+    citations 每项只保留展示字段；来源放 citation_sources，避免逐条重复
+    endpoint/params。两侧通过 citation_id 关联。
+    """
+    payload: list[dict[str, Any]] = []
+    sources: dict[tuple[str, str], dict[str, Any]] = {}
+    for citation in citations:
+        params = to_jsonable(dict(citation.source_params))
+        key = (
+            citation.source_endpoint,
+            json.dumps(params, ensure_ascii=False, sort_keys=True, default=str),
+        )
+        source = sources.get(key)
+        if source is None:
+            source = {
+                "endpoint": citation.source_endpoint,
+                "params": params,
+                "citation_ids": [],
+            }
+            sources[key] = source
+        source["citation_ids"].append(citation.citation_id)
+        payload.append(
+            {
+                "citation_id": citation.citation_id,
+                "number": citation.number,
+                "label": citation.label,
+                "value_display": citation.value_display,
+                "definition_version": citation.definition_version,
+                "data_as_of": citation.data_as_of.isoformat() if citation.data_as_of else None,
+            }
+        )
+    return payload, list(sources.values())
 
 
 def _allowed_numbers(results: Sequence[Mapping[str, Any]]) -> set[str]:

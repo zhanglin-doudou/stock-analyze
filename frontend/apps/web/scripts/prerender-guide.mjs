@@ -36,6 +36,7 @@ function buildHeadMeta(base) {
   };
   const lines = [
     `    <meta name="description" content="${esc(SEO.description)}">`,
+    `    <meta name="keywords" content="${esc(SEO.keywords)}">`,
     `    <meta name="robots" content="index,follow">`,
     `    <meta property="og:type" content="website">`,
     `    <meta property="og:title" content="${esc(SEO.title)}">`,

@@ -92,6 +92,8 @@ class Understanding:
     constraints: Mapping[str, Any] = field(default_factory=dict)
     capability_hints: tuple[str, ...] = ()
     ambiguities: tuple[Mapping[str, Any], ...] = ()
+    # 是否需要在回答里带数字引用：纯计数/操作次数类问题不需要 citations 进证据包。
+    needs_citations: bool = True
 
 
 @dataclass(frozen=True, slots=True)

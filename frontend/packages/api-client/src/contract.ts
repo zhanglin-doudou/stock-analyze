@@ -59,6 +59,8 @@ export type ErrorCatalogOut = ApiSchemas["ErrorCatalogOut"];
 export type UserBrief = ApiSchemas["UserBrief"];
 export type AuthOut = ApiSchemas["AuthOut"];
 export type MeOut = ApiSchemas["MeOut"];
+/** 个人信息局部更新（API-121 PATCH /auth/me）。 */
+export type ProfilePatchIn = ApiSchemas["ProfilePatchIn"];
 /** 用户偏好（API-055 GET / API-096 PATCH，2026-11-13）：四组生效值 + 版本。 */
 export type SettingsOut = ApiSchemas["SettingsOut"];
 export type SettingsPatchIn = ApiSchemas["SettingsPatchIn"];
