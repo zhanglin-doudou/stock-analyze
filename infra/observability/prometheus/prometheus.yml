@@ -1,0 +1,60 @@
+# stock-analyze Prometheus 抓取配置
+#
+# API 的指标端点在根路径 /metrics（不是 /api/v1/metrics），见
+# backend/services/api/src/stock_api/routers/ops.py:102。
+# 该端点不经过 web nginx，公网不可达；Prometheus 必须与 api 在同一内网/容器网络。
+#
+# 使用方式：
+#   - 覆盖下面的 targets 后，挂载到 Prometheus 容器 /etc/prometheus/prometheus.yml；
+#   - 腾讯云托管 Prometheus（TMP）不支持直接下发本文件，需在控制台按同样的
+#     job_name / metrics_path / targets 新建抓取任务（见 README）。
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    env: prod
+    service: stock-analyze
+
+scrape_configs:
+  # 单实例 / docker compose（Prometheus 与 api 同在 sa-net）
+  - job_name: stock-analyze-api
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets:
+          - api:8000
+        labels:
+          component: api
+          service: stock-analyze
+    relabel_configs:
+      # 保留可读的实例名；多副本时每个容器都会有一个序列
+      - source_labels: [__address__]
+        target_label: instance
+
+  # 多副本（--scale api=N）时用 Docker DNS 发现所有 api 容器。
+  # 取消注释并删掉上面的 static_configs 段即可。
+  #
+  # - job_name: stock-analyze-api
+  #   metrics_path: /metrics
+  #   scheme: http
+  #   dns_sd_configs:
+  #     - names: ["api"]
+  #       type: A
+  #       port: 8000
+  #   relabel_configs:
+  #     - source_labels: [__meta_dns_name]
+  #       target_label: service
+  #       replacement: stock-analyze
+  #     - source_labels: [__address__]
+  #       target_label: instance
+
+  # 本地宿主进程（make api / make deploy-local 且 METRICS_BIND_IP=127.0.0.1）
+  #
+  # - job_name: stock-analyze-api-host
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["host.docker.internal:8000"]
+  #       labels:
+  #         component: api
+  #         service: stock-analyze
