@@ -47,6 +47,7 @@ import type {
   OversellRevisionMutationOut,
   OversellRevisionOut,
   PasswordResetIn,
+  ProfilePatchIn,
   PatCreateResponse,
   Preview,
   PreviewOptions,
@@ -88,6 +89,7 @@ import type {
   TradePatchIn,
   TradeReason,
   TradeReasonIn,
+  UserBrief,
   VersionOut,
 } from "./contract";
 
@@ -558,6 +560,9 @@ export function createClient(options: ClientOptions) {
     me() {
       // API-005 的路径是 /auth/me（此前误写 /account/me，由契约测试防回归）。
       return send<MeOut>({ path: "/auth/me" }).then((r) => r.data);
+    },
+    updateMe(body: ProfilePatchIn) {
+      return send<UserBrief>({ path: "/auth/me", method: "PATCH", body }).then((r) => r.data);
     },
     getVerificationPolicy() {
       return send<VerificationPolicy>({

@@ -226,6 +226,9 @@ async def test_api_005_me_happy_path(client, api_prefix, user) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["user"]["email"] == user.email
+    assert body["user"]["display_name"] is None
+    # 登录成功路径会写入最近登录时间（Clock 注入）。
+    assert body["user"]["last_login_at"] is not None
     assert "benchmark_id" in body["settings"]
 
 
@@ -236,6 +239,49 @@ async def test_api_005_me_requires_credential(client, api_prefix) -> None:
 
 async def test_api_005_me_rejects_garbage_token(client, api_prefix) -> None:
     resp = await client.get(f"{api_prefix}/auth/me", headers={"Authorization": "Bearer not-a-jwt"})
+    assert resp.status_code == 401
+
+
+# ══ API-121 更新本人昵称 ═══════════════════════════════════
+
+
+async def test_api_121_update_me_happy_path(client, api_prefix, user) -> None:
+    resp = await client.patch(
+        f"{api_prefix}/auth/me", headers=user.headers, json={"display_name": "  复盘者  "}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["display_name"] == "复盘者"
+
+    me = await client.get(f"{api_prefix}/auth/me", headers=user.headers)
+    assert me.status_code == 200
+    assert me.json()["user"]["display_name"] == "复盘者"
+
+
+async def test_api_121_update_me_blank_clears_nickname(client, api_prefix, user) -> None:
+    await client.patch(
+        f"{api_prefix}/auth/me", headers=user.headers, json={"display_name": "旧昵称"}
+    )
+    resp = await client.patch(
+        f"{api_prefix}/auth/me", headers=user.headers, json={"display_name": "   "}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["display_name"] is None
+
+
+async def test_api_121_update_me_requires_write_scope(client, api_prefix, user) -> None:
+    created = await client.post(
+        f"{api_prefix}/tokens", headers=user.headers, json={"name": "ro", "scopes": ["read"]}
+    )
+    pat = created.json()["token"]["token"]
+    resp = await client.patch(
+        f"{api_prefix}/auth/me", headers={"x-api-key": pat}, json={"display_name": "只读"}
+    )
+    assert resp.status_code == 403
+    assert resp.json()["code"] == ErrorCode.INSUFFICIENT_SCOPE.value
+
+
+async def test_api_121_update_me_requires_credential(client, api_prefix) -> None:
+    resp = await client.patch(f"{api_prefix}/auth/me", json={"display_name": "匿名"})
     assert resp.status_code == 401
 
 

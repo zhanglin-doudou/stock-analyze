@@ -1,7 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { clearSession } from "../store/session";
-import { clearSettingsCache, saveSettings, syncAppearance } from "../data/settings";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { saveSettings, syncAppearance } from "../data/settings";
 import { loadPreferences, resolveTheme, updatePreferences, type Theme } from "../theme/theme";
 import { CommandPalette } from "../ui/CommandPalette";
 import { Icon } from "../ui/icons";
@@ -168,7 +167,6 @@ function persistRailCollapsed(collapsed: boolean): void {
  */
 export function AppShell() {
   const location = useLocation();
-  const navigate = useNavigate();
   const meta = pageMeta(location.pathname);
   const wide = useMediaQuery("(min-width: 1280px)");
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readRailCollapsed());
@@ -326,23 +324,6 @@ export function AppShell() {
             </span>
             <span className="shell-sub-label">设置</span>
           </Link>
-          <button
-            type="button"
-            className="shell-sub-link shell-logout"
-            aria-label="登出"
-            title="登出"
-            data-tooltip="登出"
-            onClick={() => {
-              clearSession();
-              clearSettingsCache();
-              navigate("/login", { replace: true });
-            }}
-          >
-            <span className="shell-sub-icon" aria-hidden="true">
-              <Icon name="logout" size={16} />
-            </span>
-            <span className="shell-sub-label">登出</span>
-          </button>
         </div>
 
         {wide ? (

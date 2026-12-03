@@ -60,8 +60,13 @@ class UserRepository:
         await self._session.flush()
         return user
 
-    async def mark_login(self, user: User) -> None:  # pragma: no cover - 预留
-        user.updated_at = datetime.now(tz=UTC)
+    async def mark_login(self, user: User, *, now: datetime) -> None:
+        """记录最近一次成功登录时间（时间由调用方 Clock 注入）。"""
+        user.last_login_at = now
+
+    async def update_display_name(self, user: User, *, display_name: str | None) -> None:
+        """更新昵称；空值表示清除（列允许 NULL）。"""
+        user.display_name = display_name
 
     async def soft_delete(self, user_id: uuid.UUID) -> None:
         user = await self.by_id(user_id)

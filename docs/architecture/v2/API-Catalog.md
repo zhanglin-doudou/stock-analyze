@@ -48,14 +48,15 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（119 个；API-089 预留不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~120 均已实现；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（120 个；API-089 预留不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
 | API-002 | POST | `/auth/login` | 登录换取令牌 | L2 | 公开 | — | 同步 | P0 | 200 |
 | API-003 | POST | `/auth/refresh` | 轮换刷新 access | L2 | 公开(refresh) | — | 同步 | P0 | 200 |
 | API-004 | POST | `/auth/logout` | 登出并撤销会话 | L2 | Bearer | 支持 | 同步 | P0 | 204 |
-| API-005 | GET | `/auth/me` | 当前用户与角色 | L2/D1 | Bearer | — | 同步 | P0 | 200 |
+| API-005 | GET | `/auth/me` | 当前用户与角色（含昵称/最近登录） | L2/D1 | Bearer | — | 同步 | P0 | 200 |
+| API-121 | PATCH | `/auth/me` | 更新本人昵称（空值清除） | L2/D1 | write | — | 同步 | P0 | 200 |
 | API-006 | DELETE | `/account` | 注销并物理删除数据 | L2/L7 | write | 必需 | 同步 | P0 | 204 |
 | API-117 | POST | `/auth/email-codes` | 发送注册/找回邮箱验证码 | L2 | 公开 | — | 同步 | P0 | 200 |
 | API-118 | GET | `/auth/verification-policy` | 认证验证策略（注册/找回开关） | L2 | 公开 | — | 同步 | P0 | 200 |
@@ -872,7 +873,8 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-002 | auth_login_and_limits | 200；错 5 次→429；admin 读 trades→403 | fx_base | P0 |
 | API-003 | auth_refresh_reuse_detected | 旧 refresh→401 TOKEN_REUSED 且新令牌失效 | fx_base | P0 |
 | API-004 | auth_logout | 204；refresh 随后 401 TOKEN_REVOKED | fx_base | P0 |
-| API-005 | auth_me | 200 且 email/id/role 与登录一致 | fx_base | P0 |
+| API-005 | auth_me | 200 且 email/id/role 与登录一致，含昵称/最近登录 | fx_base | P0 |
+| API-121 | auth_update_me | 200；昵称落库并在 /auth/me 回显；null/空白清除；只读 PAT 403 | fx_base | P0 |
 | API-006 | account_delete_purge | 204；重新登录 401；业务表 0 行；审计留痕 | fx_base | P0 |
 | API-117 | auth_email_codes_send | 200/429/409/503；60s 冷却；reset 通用 200；码不可见 | fx_base | P0 |
 | API-118 | auth_verification_policy | 200 两个开关/常量；no-store | fx_base | P0 |

@@ -231,7 +231,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Me
+         * @description API-121：更新本人昵称；空白值归一为 null（清除昵称）。
+         */
+        patch: operations["updateMe"];
         trace?: never;
     };
     "/api/v1/auth/password-reset": {
@@ -4864,6 +4868,14 @@ export interface components {
             /** Row */
             row?: number | null;
         };
+        /**
+         * ProfilePatchIn
+         * @description 个人信息局部更新（API-121）：`display_name=null` 表示清除昵称。
+         */
+        ProfilePatchIn: {
+            /** Display Name */
+            display_name: string | null;
+        };
         /** QuarantineItem */
         QuarantineItem: {
             /** Created At */
@@ -6351,6 +6363,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Email
              * Format: email
@@ -6366,6 +6380,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Last Login At */
+            last_login_at?: string | null;
             /**
              * Role
              * @enum {string}
@@ -7211,6 +7227,61 @@ export interface operations {
             };
             /** @description 未认证或凭证无效 */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateMe: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserBrief"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

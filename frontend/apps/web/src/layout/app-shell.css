@@ -285,8 +285,7 @@
   border-top: 1px solid var(--line);
 }
 
-.shell-settings-link,
-.shell-logout {
+.shell-settings-link {
   width: 100%;
   min-height: 34px;
   border: 0;
@@ -387,8 +386,7 @@
   padding: 8px 8px 14px;
 }
 
-.shell-rail.is-compact .shell-settings-link,
-.shell-rail.is-compact .shell-logout {
+.shell-rail.is-compact .shell-settings-link {
   width: 48px;
   min-height: 44px;
   justify-content: center;
