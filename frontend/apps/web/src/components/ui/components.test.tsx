@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogHeader,
   DialogTitle,
   DialogTrigger,
   DropdownMenu,
@@ -91,15 +92,28 @@ describe("UI 包装组件", () => {
           <Button>打开</Button>
         </DialogTrigger>
         <DialogContent>
-          <DialogTitle>确认导入</DialogTitle>
-          <DialogDescription>导入后不可撤销。</DialogDescription>
+          <DialogHeader>
+            <DialogTitle>确认导入</DialogTitle>
+            <DialogDescription>导入后不可撤销。</DialogDescription>
+          </DialogHeader>
         </DialogContent>
       </Dialog>,
     );
     await user.click(screen.getByRole("button", { name: "打开" }));
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("tw-flex-col");
+    expect(dialog.className).toContain("tw-overflow-hidden");
     expect(screen.getByText("确认导入")).toBeTruthy();
     expect(screen.getByText("导入后不可撤销。")).toBeTruthy();
+
+    // Header 固定不滚动，内容区 flex:1 + overflow-y-auto；关闭按钮钉在右上角。
+    const header = screen.getByText("确认导入").parentElement;
+    expect(header?.className).toContain("tw-shrink-0");
+    const body = dialog.querySelector(".tw-overflow-y-auto");
+    expect(body?.className).toContain("tw-flex-1");
+    const close = screen.getByRole("button", { name: "关闭" });
+    expect(close.className).toContain("tw-absolute");
+    expect(close.className).toContain("tw-cursor-pointer");
   });
 
   it("Tabs 切换后显示对应内容", async () => {
