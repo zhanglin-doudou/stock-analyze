@@ -73,9 +73,8 @@ export type SendEmailCodeIn = ApiSchemas["SendEmailCodeIn"];
 export type SendEmailCodeOut = ApiSchemas["SendEmailCodeOut"];
 export type VerificationPolicy = ApiSchemas["VerificationPolicyOut"];
 export type PasswordResetIn = ApiSchemas["PasswordResetIn"];
-export type RefreshIn = ApiSchemas["RefreshIn"];
+/** API-003 无请求体（refresh 走 HttpOnly cookie），故不再有 RefreshIn/LogoutIn。 */
 export type RefreshOut = ApiSchemas["RefreshOut"];
-export type LogoutIn = ApiSchemas["LogoutIn"];
 
 export type PatIn = ApiSchemas["PatIn"];
 export type PatMeta = ApiSchemas["PatMeta"];

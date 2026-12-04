@@ -2,34 +2,28 @@ import { useSyncExternalStore } from "react";
 
 import { setAegisUin } from "../lib/aegis";
 
-/** access/refresh 令牌的持久化（localStorage）+ 订阅式会话状态。 */
+/**
+ * 会话状态：access token 只存内存，refresh token 由后端 HttpOnly cookie 承载。
+ * 页面刷新后 access 丢失，由 `api.session.restore()` 用 cookie 静默换回。
+ */
 export interface Tokens {
   access: string | null;
-  refresh: string | null;
 }
 
-const ACCESS_KEY = "sa.access_token";
-const REFRESH_KEY = "sa.refresh_token";
+const LEGACY_KEYS = ["sa.access_token", "sa.refresh_token"];
 
-function readStore(key: string): string | null {
+/** 清理旧版本落在 localStorage 的令牌，避免升级后继续残留。 */
+function purgeLegacyTokens(): void {
   try {
-    return window.localStorage.getItem(key);
+    for (const key of LEGACY_KEYS) window.localStorage.removeItem(key);
   } catch {
-    return null;
+    /* 隐私模式等场景忽略 */
   }
 }
 
-function writeStore(key: string, value: string | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    /* 隐私模式等场景忽略写入失败 */
-  }
-}
+purgeLegacyTokens();
 
-let access: string | null = readStore(ACCESS_KEY);
-let refresh: string | null = readStore(REFRESH_KEY);
+let access: string | null = null;
 
 const listeners = new Set<() => void>();
 function emit(): void {
@@ -37,7 +31,7 @@ function emit(): void {
 }
 
 export function getTokens(): Tokens {
-  return { access, refresh };
+  return { access };
 }
 
 export function isAuthenticated(): boolean {
@@ -46,22 +40,16 @@ export function isAuthenticated(): boolean {
 
 export function saveTokens(tokens: {
   access_token: string;
-  refresh_token?: string;
   user?: { id: string };
 }): void {
   access = tokens.access_token;
-  if (tokens.refresh_token) refresh = tokens.refresh_token;
-  writeStore(ACCESS_KEY, access);
-  writeStore(REFRESH_KEY, refresh);
   if (tokens.user) setAegisUin(tokens.user.id);
   emit();
 }
 
 export function clearSession(): void {
   access = null;
-  refresh = null;
-  writeStore(ACCESS_KEY, null);
-  writeStore(REFRESH_KEY, null);
+  purgeLegacyTokens();
   setAegisUin(null);
   emit();
 }

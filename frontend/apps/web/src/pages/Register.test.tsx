@@ -47,7 +47,6 @@ beforeEach(() => {
       created_at: "2026-11-22T04:00:00Z",
     },
     access_token: "access",
-    refresh_token: "refresh",
     token_type: "Bearer",
     expires_in: 900,
   });

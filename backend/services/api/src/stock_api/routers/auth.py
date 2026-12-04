@@ -56,11 +56,9 @@ from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
     AuthOut,
     LoginIn,
-    LogoutIn,
     MeOut,
     PasswordResetIn,
     ProfilePatchIn,
-    RefreshIn,
     RefreshOut,
     RegisterIn,
     SendEmailCodeIn,
@@ -71,6 +69,11 @@ from stock_api.schemas import (
 
 log = get_logger("stock_api.auth")
 router = APIRouter(tags=["auth"], route_class=StrictQueryRoute)
+
+# refresh token 的唯一载体：HttpOnly cookie（2026-12-04 安全收口，P1-13）。
+# access token 由前端仅存内存；refresh 不进响应体、不落 localStorage。
+REFRESH_COOKIE_NAME = "sa_refresh"
+REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
 def _brief(user: Any) -> UserBrief:
@@ -85,6 +88,23 @@ def _brief(user: Any) -> UserBrief:
     )
 
 
+def _set_refresh_cookie(response: Response, raw_refresh: str, settings: Any) -> None:
+    """下发 refresh cookie：HttpOnly + SameSite=Lax，生产强制 Secure。"""
+    response.set_cookie(
+        REFRESH_COOKIE_NAME,
+        raw_refresh,
+        max_age=settings.refresh_ttl_seconds,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(REFRESH_COOKIE_NAME, path=REFRESH_COOKIE_PATH)
+
+
 async def _issue_session(
     session: AsyncSession,
     *,
@@ -94,7 +114,7 @@ async def _issue_session(
     device_name: str | None,
     request: Request,
     action: str,
-) -> AuthOut:
+) -> tuple[AuthOut, str]:
     access, _expires = _token_service(request).issue_access(user.id, user.role, now=clock.now())
     raw_refresh, refresh_hash = generate_refresh_token()
     await RefreshTokenRepository(session).issue(
@@ -114,12 +134,12 @@ async def _issue_session(
         request_id=request.headers.get("x-request-id"),
         source="api",
     )
-    return AuthOut(
+    out = AuthOut(
         user=_brief(user),
         access_token=access,
-        refresh_token=raw_refresh,
         expires_in=settings.access_ttl_seconds,
     )
+    return out, raw_refresh
 
 
 def _token_service(request: Request) -> Any:
@@ -333,7 +353,7 @@ async def send_email_code(payload: SendEmailCodeIn, request: Request) -> SendEma
     response_model=AuthOut,
     operation_id="registerAccount",
 )
-async def register(payload: RegisterIn, request: Request) -> AuthOut:
+async def register(payload: RegisterIn, request: Request, response: Response) -> AuthOut:
     state = get_state(request)
     settings = state.settings
     if not payload.accept_tos:
@@ -381,7 +401,7 @@ async def register(payload: RegisterIn, request: Request) -> AuthOut:
         # G7：user_setting 已启 RLS，系统 session 必须先注入新用户租户再读写默认设置。
         await set_tenant(session, user.id)
         await UserSettingRepository(session).get(user.id)
-        return await _issue_session(
+        out, raw_refresh = await _issue_session(
             session,
             user=user,
             settings=settings,
@@ -390,6 +410,8 @@ async def register(payload: RegisterIn, request: Request) -> AuthOut:
             request=request,
             action="auth.register",
         )
+    _set_refresh_cookie(response, raw_refresh, settings)
+    return out
 
 
 @router.post(
@@ -470,11 +492,12 @@ async def reset_password(payload: PasswordResetIn, request: Request) -> Response
 
 
 @router.post("/auth/login", response_model=AuthOut, operation_id="login")
-async def login(payload: LoginIn, request: Request) -> AuthOut:
+async def login(payload: LoginIn, request: Request, response: Response) -> AuthOut:
     """错密码累计到阈值 → 429（API-002 断言②）。"""
     state = get_state(request)
     ip_hash = client_ip_hash(request, state.settings)
     outcome: AuthOut | None = None
+    raw_refresh: str | None = None
     failures = 0
 
     async with state.db.session(begin=True) as session:
@@ -493,7 +516,7 @@ async def login(payload: LoginIn, request: Request) -> AuthOut:
         if verified and user is not None:
             # 先记录本次登录时间，随后 /auth/me 可回显最近一次成功登录。
             await users.mark_login(user, now=state.clock.now())
-            outcome = await _issue_session(
+            outcome, raw_refresh = await _issue_session(
                 session,
                 user=user,
                 settings=state.settings,
@@ -503,7 +526,7 @@ async def login(payload: LoginIn, request: Request) -> AuthOut:
                 action="auth.login",
             )
 
-    if outcome is None:
+    if outcome is None or raw_refresh is None:
         if failures >= LOGIN_FAILURE_MAX_ATTEMPTS:
             raise ApiError(
                 ErrorCode.LOGIN_RATE_LIMITED,
@@ -511,19 +534,22 @@ async def login(payload: LoginIn, request: Request) -> AuthOut:
                 detail="尝试次数过多，请稍后再试。",
             )
         raise ApiError(ErrorCode.INVALID_CREDENTIALS)
+    _set_refresh_cookie(response, raw_refresh, state.settings)
     return outcome
 
 
 @router.post("/auth/refresh", response_model=RefreshOut, operation_id="refreshToken")
-async def refresh(payload: RefreshIn, request: Request) -> RefreshOut:
-    """轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。"""
+async def refresh(request: Request, response: Response) -> RefreshOut:
+    """Cookie 轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。"""
     state = get_state(request)
     outcome: RefreshOut | None = None
+    raw_refresh: str | None = None
     failure: ErrorCode | None = None
+    presented = request.cookies.get(REFRESH_COOKIE_NAME)
 
     async with state.db.session(begin=True) as session:
         repo = RefreshTokenRepository(session)
-        record = await repo.by_hash(hash_token(payload.refresh_token))
+        record = await repo.by_hash(hash_token(presented)) if presented else None
         now = state.clock.now()
         if record is None:
             failure = ErrorCode.TOKEN_REVOKED
@@ -549,35 +575,30 @@ async def refresh(payload: RefreshIn, request: Request) -> RefreshOut:
                 )
                 await repo.revoke(record, now=now)
                 record.replaced_by = new_record.id
+                raw_refresh = raw
                 outcome = RefreshOut(
                     access_token=access,
-                    refresh_token=raw,
                     expires_in=state.settings.access_ttl_seconds,
                 )
     if failure is not None:
         raise ApiError(failure)
-    assert outcome is not None
+    assert outcome is not None and raw_refresh is not None
+    _set_refresh_cookie(response, raw_refresh, state.settings)
     return outcome
 
 
 @router.post("/auth/logout", status_code=204, operation_id="logout")
 async def logout(
     request: Request,
-    payload: LogoutIn | None = None,
+    response: Response,
     ctx: Annotated[TenantContext, Depends(get_tenant)] = None,  # type: ignore[assignment]
 ) -> Response:
-    """撤销全部会话（API-004：refresh 随后 401 TOKEN_REVOKED）。"""
+    """撤销全部会话并清除 refresh cookie（API-004：refresh 随后 401 TOKEN_REVOKED）。"""
     assert ctx is not None
     user_id = ctx.require_user()
     state = get_state(request)
     async with state.db.session(begin=True) as session:
-        repo = RefreshTokenRepository(session)
-        if payload is not None and payload.refresh_token:
-            record = await repo.by_hash(hash_token(payload.refresh_token))
-            if record is not None and record.user_id == user_id:
-                await repo.revoke_family(record.family_id, now=state.clock.now())
-        else:
-            await repo.revoke_all_for_user(user_id, now=state.clock.now())
+        await RefreshTokenRepository(session).revoke_all_for_user(user_id, now=state.clock.now())
         await audit.record(
             session,
             action="auth.logout",
@@ -587,7 +608,9 @@ async def logout(
             request_id=request.headers.get("x-request-id"),
             source="api",
         )
-    return Response(status_code=204)
+    _clear_refresh_cookie(response)
+    response.status_code = 204
+    return response
 
 
 @router.get("/auth/me", response_model=MeOut, operation_id="getMe")

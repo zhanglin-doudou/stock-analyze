@@ -391,12 +391,13 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/imports/templates"),
 ]
 
-#: 无凭证 → 401：覆盖全部受保护端点（gate_tenant_coverage.py 校验 23/23 完整）。
+#: 无凭证 → 401：覆盖全部受保护端点（gate_tenant_coverage.py 逐端点校验完整性）。
 #: 少数端点 body/header 校验先于认证依赖执行，测试侧用 `_unauth_kwargs` 补最小合法载荷，
 #: 保证断言的是「认证层」而不是 422。
 UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/auth/logout"),
     ("get", "/auth/me"),
+    ("patch", "/auth/me"),
     ("delete", "/account"),
     ("post", "/tokens"),
     ("get", "/tokens"),
@@ -554,6 +555,8 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/summary-rules/{rule_id}" and method == "patch":
         kwargs["headers"] = {"If-Match": 'W/"1"'}
         kwargs["json"] = {"name": "probe"}
+    elif template == "/auth/me" and method == "patch":
+        kwargs["json"] = {"display_name": "probe"}
     elif template == "/settings" and method == "patch":
         kwargs["headers"] = {"If-Match": 'W/"1"'}
         kwargs["json"] = {"appearance": {"theme": "dark"}}

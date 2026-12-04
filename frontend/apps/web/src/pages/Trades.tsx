@@ -9,7 +9,8 @@ import { isValidPeriod, periodToDateRange } from "../lib/date";
 import { Cursor } from "../ui/Cursor";
 import { FilterBar, FilterField } from "../ui/FilterBar";
 import { PeriodInput } from "../ui/PeriodInput";
-import { ProblemView } from "../ui/Problem";
+import { ProblemView, toProblem } from "../ui/Problem";
+import { toast } from "../ui/Toast";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 
 // 分类筛选选项：`buy` 在后端口径里已含打新中签 `new_stock`，故不单列 new_stock。
@@ -166,11 +167,12 @@ export function Trades() {
         { version: trade.version, idempotencyKey: newIdempotencyKey() },
       );
       setEdit(null);
-      setNotice("已保存修改。");
+      toast.success("已保存修改。");
       await load();
     } catch (err) {
       // 409 VERSION_CONFLICT / 幂等冲突等都会落到这里，由 ProblemView 渲染人话
       setError(err);
+      toast.error(toProblem(err).user_message);
     }
   }
 

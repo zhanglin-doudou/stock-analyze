@@ -745,7 +745,7 @@ def demo_steps(base: str, bill: Path) -> list[tuple[str, str, str]]:
             f"curl -s -X POST {base}{API_PREFIX}/auth/login "
             "-H 'Content-Type: application/json' "
             f"""-d '{{"email":"{DEMO_EMAIL}","password":"{DEFAULT_PASSWORD}"}}'""",
-            "200 + access_token / refresh_token / expires_in=900",
+            "200 + access_token / expires_in=900（refresh 走 HttpOnly cookie）",
         ),
         (
             "4) 上传预览（同步）",

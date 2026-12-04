@@ -70,7 +70,13 @@ async def test_api_001_register_happy_path(client, api_prefix) -> None:
     assert body["expires_in"] == 900
     assert body["user"]["email"] == "alice@example.com"
     assert body["user"]["role"] == "user"
-    assert body["access_token"] and body["refresh_token"]
+    assert body["access_token"]
+    # refresh token 只走 HttpOnly cookie，绝不进响应体（P1-13 收口）。
+    assert "refresh_token" not in body
+    set_cookie = resp.headers["set-cookie"]
+    assert set_cookie.startswith("sa_refresh=")
+    assert "HttpOnly" in set_cookie
+    assert "Path=/api/v1/auth" in set_cookie
 
 
 async def test_api_001_register_must_accept_tos(client, api_prefix) -> None:
@@ -158,35 +164,47 @@ async def test_api_002_login_rate_limited(client, api_prefix, account_factory) -
 
 
 async def test_api_003_refresh_rotates(client, api_prefix, account_factory) -> None:
-    acc = await account_factory()
-    resp = await client.post(
-        f"{api_prefix}/auth/refresh", json={"refresh_token": acc.refresh_token}
-    )
+    await account_factory()
+    first = client.cookies.get("sa_refresh")
+    assert first, "登录后应下发 sa_refresh cookie"
+    resp = await client.post(f"{api_prefix}/auth/refresh")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["refresh_token"] != acc.refresh_token
-    assert resp.json()["access_token"]
+    body = resp.json()
+    assert body["access_token"]
+    assert "refresh_token" not in body
+    rotated = client.cookies.get("sa_refresh")
+    assert rotated and rotated != first
+    set_cookie = resp.headers["set-cookie"]
+    assert set_cookie.startswith("sa_refresh=")
+    assert "HttpOnly" in set_cookie
 
 
 async def test_api_003_refresh_reuse_revokes_family(client, api_prefix, account_factory) -> None:
-    acc = await account_factory()
-    rotated = await client.post(
-        f"{api_prefix}/auth/refresh", json={"refresh_token": acc.refresh_token}
-    )
-    new_refresh = rotated.json()["refresh_token"]
-    # 复用旧令牌 → 401 TOKEN_REUSED 并整族撤销
-    reuse = await client.post(
-        f"{api_prefix}/auth/refresh", json={"refresh_token": acc.refresh_token}
-    )
+    await account_factory()
+    old_refresh = client.cookies.get("sa_refresh")
+    assert old_refresh
+    rotated = await client.post(f"{api_prefix}/auth/refresh")
+    assert rotated.status_code == 200, rotated.text
+    new_refresh = client.cookies.get("sa_refresh")
+    assert new_refresh and new_refresh != old_refresh
+    # 复用旧 cookie → 401 TOKEN_REUSED 并整族撤销
+    reuse = await client.post(f"{api_prefix}/auth/refresh", cookies={"sa_refresh": old_refresh})
     assert reuse.status_code == 401
     assert reuse.json()["code"] == ErrorCode.TOKEN_REUSED.value
     # 轮换出的新令牌同族 → 也已被撤销
-    after = await client.post(f"{api_prefix}/auth/refresh", json={"refresh_token": new_refresh})
+    after = await client.post(f"{api_prefix}/auth/refresh", cookies={"sa_refresh": new_refresh})
     assert after.status_code == 401
     assert after.json()["code"] == ErrorCode.TOKEN_REUSED.value
 
 
 async def test_api_003_refresh_unknown_token(client, api_prefix) -> None:
-    resp = await client.post(f"{api_prefix}/auth/refresh", json={"refresh_token": "x" * 32})
+    resp = await client.post(f"{api_prefix}/auth/refresh", cookies={"sa_refresh": "x" * 32})
+    assert resp.status_code == 401
+    assert resp.json()["code"] == ErrorCode.TOKEN_REVOKED.value
+
+
+async def test_api_003_refresh_without_cookie(client, api_prefix) -> None:
+    resp = await client.post(f"{api_prefix}/auth/refresh")
     assert resp.status_code == 401
     assert resp.json()["code"] == ErrorCode.TOKEN_REVOKED.value
 
@@ -196,11 +214,12 @@ async def test_api_003_refresh_unknown_token(client, api_prefix) -> None:
 
 async def test_api_004_logout_revokes_sessions(client, api_prefix, account_factory) -> None:
     acc = await account_factory()
+    refresh_cookie = client.cookies.get("sa_refresh")
+    assert refresh_cookie
     resp = await client.post(f"{api_prefix}/auth/logout", headers=acc.headers)
     assert resp.status_code == 204
-    after = await client.post(
-        f"{api_prefix}/auth/refresh", json={"refresh_token": acc.refresh_token}
-    )
+    # 服务端整族撤销：拿着登出前的 cookie 再刷新 → TOKEN_REUSED
+    after = await client.post(f"{api_prefix}/auth/refresh", cookies={"sa_refresh": refresh_cookie})
     assert after.status_code == 401
     assert after.json()["code"] == ErrorCode.TOKEN_REUSED.value
 
@@ -210,12 +229,13 @@ async def test_api_004_logout_requires_credential(client, api_prefix) -> None:
     assert resp.status_code == 401
 
 
-async def test_api_004_logout_unknown_refresh_is_noop(client, api_prefix, account_factory) -> None:
+async def test_api_004_logout_clears_refresh_cookie(client, api_prefix, account_factory) -> None:
     acc = await account_factory()
-    resp = await client.post(
-        f"{api_prefix}/auth/logout", headers=acc.headers, json={"refresh_token": "y" * 32}
-    )
+    resp = await client.post(f"{api_prefix}/auth/logout", headers=acc.headers)
     assert resp.status_code == 204
+    set_cookie = resp.headers["set-cookie"]
+    assert set_cookie.startswith("sa_refresh=")
+    assert "Max-Age=0" in set_cookie or "max-age=0" in set_cookie
 
 
 # ══ API-005 /api/v1/auth/me ═════════════════════════════════

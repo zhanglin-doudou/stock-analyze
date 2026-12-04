@@ -302,6 +302,26 @@
   box-shadow: none;
 }
 
+/* 关于作者：与设置按钮同型，仅去掉 is-active 高亮（不是站内路由）。 */
+.shell-author-link {
+  width: 100%;
+  min-height: 34px;
+}
+
+.shell-external-badge {
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
+.shell-author-link:hover .shell-external-badge,
+.shell-author-link:focus-visible .shell-external-badge {
+  opacity: 1;
+}
+
 /* ── 紧凑模式：仅一级图标 + hover 文字 + 点击 flyout ── */
 .shell-rail.is-compact {
   width: var(--rail-width-compact);

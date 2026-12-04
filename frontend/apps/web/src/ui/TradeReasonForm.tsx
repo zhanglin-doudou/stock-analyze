@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { TradeReason, TradeReasonIn } from "@sa/api-client";
 import { api } from "../client";
-import { ProblemView } from "./Problem";
+import { ProblemView, toProblem } from "./Problem";
+import { toast } from "./Toast";
 
 /** 理由码中文标签（设计 §4.2 静态枚举；前端只做文案映射，不参与任何计算）。 */
 const CODE_LABELS: Record<string, string> = {
@@ -104,8 +105,10 @@ export function TradeReasonForm({
       const result = await api.trades.putReason(tradeId, body, initial?.version);
       onSaved(result.reason);
       setOpen(false);
+      toast.success("理由已保存。");
     } catch (err) {
       setError(err);
+      toast.error(toProblem(err).user_message);
     } finally {
       setBusy(false);
     }
@@ -119,8 +122,10 @@ export function TradeReasonForm({
       setConfirmingDelete(false);
       setOpen(false);
       onDeleted();
+      toast.success("理由已删除。");
     } catch (err) {
       setError(err);
+      toast.error(toProblem(err).user_message);
     } finally {
       setBusy(false);
     }

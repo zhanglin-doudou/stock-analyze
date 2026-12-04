@@ -68,11 +68,13 @@ class UserBrief(BaseModel):
 
 
 class AuthOut(BaseModel):
-    """注册/登录统一返回体（API-001 201 / API-002 200）。"""
+    """注册/登录统一返回体（API-001 201 / API-002 200）。
+
+    refresh token 通过 `Set-Cookie: sa_refresh`（HttpOnly/SameSite=Lax）下发，不进响应体。
+    """
 
     user: UserBrief
     access_token: str
-    refresh_token: str
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
 
@@ -83,19 +85,12 @@ class LoginIn(StrictModel):
     device_name: str | None = Field(default=None, max_length=64)
 
 
-class RefreshIn(StrictModel):
-    refresh_token: str = Field(min_length=16, max_length=256)
-
-
 class RefreshOut(BaseModel):
+    """API-003：refresh 走 cookie，响应只回新 access（新 refresh 经 Set-Cookie 轮换）。"""
+
     access_token: str
-    refresh_token: str
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
-
-
-class LogoutIn(StrictModel):
-    refresh_token: str | None = Field(default=None, max_length=256)
 
 
 class MeOut(BaseModel):

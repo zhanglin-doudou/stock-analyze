@@ -48,7 +48,7 @@ describe("router / Layout（FT-09 导航与登录保护）", () => {
   });
 
   it("/rounds/insights 命中静态路由（不被 rounds/:roundId 吃掉）", async () => {
-    saveTokens({ access_token: "access-token", refresh_token: "refresh-token" });
+    saveTokens({ access_token: "access-token" });
     // 页面挂载后会把默认期间写回 `?period=`（replace 导航）。数据路由在 jsdom 下会
     // 用 jsdom 的 AbortSignal 构造 node 的 Request 而抛未处理拒绝，这里用 MemoryRouter
     // 渲染同一份 appRoutes，路由表与导航高亮的断言等价。
@@ -123,7 +123,7 @@ describe("router / Layout（FT-09 导航与登录保护）", () => {
   });
 
   it("已登录时 RequireAuth 放行", () => {
-    saveTokens({ access_token: "access-token", refresh_token: "refresh-token" });
+    saveTokens({ access_token: "access-token" });
     render(
       <MemoryRouter initialEntries={["/assets"]}>
         <Routes>

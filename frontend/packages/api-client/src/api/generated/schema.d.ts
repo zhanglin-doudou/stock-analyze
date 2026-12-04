@@ -208,7 +208,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description 撤销全部会话（API-004：refresh 随后 401 TOKEN_REVOKED）。
+         * @description 撤销全部会话并清除 refresh cookie（API-004：refresh 随后 401 TOKEN_REVOKED）。
          */
         post: operations["logout"];
         delete?: never;
@@ -269,7 +269,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh
-         * @description 轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。
+         * @description Cookie 轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。
          */
         post: operations["refreshToken"];
         delete?: never;
@@ -2134,14 +2134,14 @@ export interface components {
         /**
          * AuthOut
          * @description 注册/登录统一返回体（API-001 201 / API-002 200）。
+         *
+         *     refresh token 通过 `Set-Cookie: sa_refresh`（HttpOnly/SameSite=Lax）下发，不进响应体。
          */
         AuthOut: {
             /** Access Token */
             access_token: string;
             /** Expires In */
             expires_in: number;
-            /** Refresh Token */
-            refresh_token: string;
             /**
              * Token Type
              * @default Bearer
@@ -3923,11 +3923,6 @@ export interface components {
             /** Password */
             password: string;
         };
-        /** LogoutIn */
-        LogoutIn: {
-            /** Refresh Token */
-            refresh_token?: string | null;
-        };
         /** MappingRevoked */
         MappingRevoked: {
             /**
@@ -5047,19 +5042,15 @@ export interface components {
              */
             status: "ok" | "degraded" | "blocked";
         };
-        /** RefreshIn */
-        RefreshIn: {
-            /** Refresh Token */
-            refresh_token: string;
-        };
-        /** RefreshOut */
+        /**
+         * RefreshOut
+         * @description API-003：refresh 走 cookie，响应只回新 access（新 refresh 经 Set-Cookie 轮换）。
+         */
         RefreshOut: {
             /** Access Token */
             access_token: string;
             /** Expires In */
             expires_in: number;
-            /** Refresh Token */
-            refresh_token: string;
             /**
              * Token Type
              * @default Bearer
@@ -7170,11 +7161,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["LogoutIn"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {
@@ -7358,11 +7345,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshIn"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -7379,16 +7362,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };

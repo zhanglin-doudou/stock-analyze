@@ -13,7 +13,8 @@ import {
 } from "@sa/api-client";
 import { api } from "../client";
 import { JobProgress } from "../ui/JobProgress";
-import { ProblemView } from "../ui/Problem";
+import { ProblemView, toProblem } from "../ui/Problem";
+import { toast } from "../ui/Toast";
 import { RevokeBatchButton } from "../ui/RevokeBatch";
 import { Uploader } from "../ui/Uploader";
 import {
@@ -509,8 +510,10 @@ export function Import() {
         String(preview.mapping_version),
       );
       applyPreview(dto);
+      toast.success("列映射已保存。");
     } catch (err) {
       setError(err);
+      toast.error(toProblem(err).user_message);
       if (preview) void refreshPreview(preview.preview_id);
     } finally {
       setBusy(false);
@@ -544,8 +547,10 @@ export function Import() {
         String(preview.mapping_version),
       );
       applyPreview(dto);
+      toast.success("类型确认已保存。");
     } catch (err) {
       setError(err);
+      toast.error(toProblem(err).user_message);
       if (preview) void refreshPreview(preview.preview_id);
     } finally {
       setBusy(false);

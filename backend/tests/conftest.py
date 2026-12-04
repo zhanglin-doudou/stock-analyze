@@ -129,6 +129,8 @@ def settings() -> Settings:
             "email_verification_enabled": False,
             "password_reset_enabled": False,
             "email_provider": "none",
+            # 进程内 ASGI 走 http://testserver，Secure cookie 不会被回送。
+            "auth_cookie_secure": False,
         }
     )
 
@@ -212,7 +214,6 @@ class TestAccount:
     email: str
     password: str
     access_token: str
-    refresh_token: str
     role: str
     headers: dict[str, str] = field(default_factory=dict)
 
@@ -271,7 +272,6 @@ async def account_factory(
             email=resolved_email,
             password=password,
             access_token=body["access_token"],
-            refresh_token=body["refresh_token"],
             role=role,
             headers=_auth(body["access_token"]),
         )

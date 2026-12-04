@@ -1367,7 +1367,7 @@
         "type": "object"
       },
       "AuthOut": {
-        "description": "注册/登录统一返回体（API-001 201 / API-002 200）。",
+        "description": "注册/登录统一返回体（API-001 201 / API-002 200）。\n\nrefresh token 通过 `Set-Cookie: sa_refresh`（HttpOnly/SameSite=Lax）下发，不进响应体。",
         "properties": {
           "access_token": {
             "title": "Access Token",
@@ -1376,10 +1376,6 @@
           "expires_in": {
             "title": "Expires In",
             "type": "integer"
-          },
-          "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
           },
           "token_type": {
             "const": "Bearer",
@@ -1394,7 +1390,6 @@
         "required": [
           "user",
           "access_token",
-          "refresh_token",
           "expires_in"
         ],
         "title": "AuthOut",
@@ -6195,25 +6190,6 @@
         "title": "LoginIn",
         "type": "object"
       },
-      "LogoutIn": {
-        "additionalProperties": false,
-        "properties": {
-          "refresh_token": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Refresh Token"
-          }
-        },
-        "title": "LogoutIn",
-        "type": "object"
-      },
       "MappingRevoked": {
         "properties": {
           "mapping_deleted": {
@@ -9221,23 +9197,8 @@
         "title": "ReconciliationOut",
         "type": "object"
       },
-      "RefreshIn": {
-        "additionalProperties": false,
-        "properties": {
-          "refresh_token": {
-            "maxLength": 256,
-            "minLength": 16,
-            "title": "Refresh Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "refresh_token"
-        ],
-        "title": "RefreshIn",
-        "type": "object"
-      },
       "RefreshOut": {
+        "description": "API-003：refresh 走 cookie，响应只回新 access（新 refresh 经 Set-Cookie 轮换）。",
         "properties": {
           "access_token": {
             "title": "Access Token",
@@ -9246,10 +9207,6 @@
           "expires_in": {
             "title": "Expires In",
             "type": "integer"
-          },
-          "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
           },
           "token_type": {
             "const": "Bearer",
@@ -9260,7 +9217,6 @@
         },
         "required": [
           "access_token",
-          "refresh_token",
           "expires_in"
         ],
         "title": "RefreshOut",
@@ -15545,7 +15501,6 @@
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJl",
                   "expires_in": 900,
-                  "refresh_token": "rt_01J9Z6ABCDEFGHJKMNPQRSTVWX",
                   "token_type": "Bearer",
                   "user": {
                     "created_at": "2026-09-30T09:30:00Z",
@@ -15654,7 +15609,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "撤销全部会话（API-004：refresh 随后 401 TOKEN_REVOKED）。",
+        "description": "撤销全部会话并清除 refresh cookie（API-004：refresh 随后 401 TOKEN_REVOKED）。",
         "operationId": "logout",
         "parameters": [
           {
@@ -15690,23 +15645,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/LogoutIn"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -16184,18 +16122,8 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。",
+        "description": "Cookie 轮换 + 复用检测（API-003 断言②）：旧令牌再用 → 整族撤销。",
         "operationId": "refreshToken",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefreshIn"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -16203,7 +16131,6 @@
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJl",
                   "expires_in": 900,
-                  "refresh_token": "rt_01J9Z6ABCDEFGHJKMNPQRSTVWX",
                   "token_type": "Bearer"
                 },
                 "schema": {
@@ -16233,39 +16160,6 @@
               }
             },
             "description": "未认证或凭证无效"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              },
-              "application/problem+json": {
-                "example": {
-                  "code": "VALIDATION_ERROR",
-                  "detail": "请求参数有问题。",
-                  "errors": [
-                    {
-                      "code": "invalid",
-                      "field": "body.email",
-                      "message": "邮箱格式不正确。"
-                    }
-                  ],
-                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
-                  "retryable": false,
-                  "status": 422,
-                  "title": "VALIDATION_ERROR",
-                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
-                  "user_message": "请求参数有问题。",
-                  "what_to_do": "按 errors[] 修正字段后重试。"
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Refresh",
@@ -16276,8 +16170,7 @@
         "x-error-codes": [
           "TOKEN_EXPIRED",
           "TOKEN_REVOKED",
-          "TOKEN_REUSED",
-          "VALIDATION_ERROR"
+          "TOKEN_REUSED"
         ],
         "x-idempotent": false,
         "x-required-scope": "public"
@@ -16303,7 +16196,6 @@
                 "example": {
                   "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJl",
                   "expires_in": 900,
-                  "refresh_token": "rt_01J9Z6ABCDEFGHJKMNPQRSTVWX",
                   "token_type": "Bearer",
                   "user": {
                     "created_at": "2026-09-30T09:30:00Z",
