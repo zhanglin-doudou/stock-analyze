@@ -55,7 +55,7 @@
 | P1-14/P1-06 SDK 未接入、tools/ci 缺位 | 35 端点契约/越权无法机器保证 | **G6 待做（Period2-05 前）** |
 | P1-5 RLS 仅覆盖 ledger | review 新表容易漏策略 | **G7 待做（Period2-02 前）** |
 | P1-11 `sort`/`batch_id`/`include_total` 空转 | 前端筛选/排序错误 | 二期前端 Sprint 修 |
-| P1-13 token localStorage | XSS 风险 | Period2-12 前修 |
+| P1-13 token localStorage | XSS 风险 | **已修（2026-12-04，ADR-0027）**：access 仅内存 + refresh HttpOnly cookie |
 | P1-15 无 eslint | Period2-15 零口径无挂载基础 | Period2-15 前建 |
 | P1-16 SSE 无轮询兜底 / 角色 403 页 | 进度/权限体验 | 二期前端修 |
 | P1-17 上传体积/解压炸弹 | 认证用户内存 DoS | 二期安全收口 |

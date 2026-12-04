@@ -310,7 +310,13 @@ export function Settings() {
     }
   }
 
-  function logout(): void {
+  async function logout(): Promise<void> {
+    // 先让后端撤销 refresh 并清 HttpOnly cookie，失败也继续清本地内存态。
+    try {
+      await api.auth.logout();
+    } catch {
+      /* 网络异常不阻断登出 */
+    }
     clearSession();
     clearSettingsCache();
     window.location.replace("/login");
@@ -691,7 +697,11 @@ export function Settings() {
             <h2>个人信息</h2>
             <span className="settings-meta">账号资料 · 昵称保存到云端</span>
             <div className="settings-actions settings-profile-actions">
-              <button type="button" className="settings-btn settings-btn-danger" onClick={logout}>
+              <button
+                type="button"
+                className="settings-btn settings-btn-danger"
+                onClick={() => void logout()}
+              >
                 退出登录
               </button>
             </div>

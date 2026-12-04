@@ -226,6 +226,8 @@ async def test_api_119_password_reset_revokes_credentials(
     email_client: httpx.AsyncClient, email_harness: EmailHarness, account_factory, client
 ) -> None:
     acc = await account_factory()
+    refresh_cookie = client.cookies.get("sa_refresh")
+    assert refresh_cookie, "登录后应下发 sa_refresh HttpOnly cookie"
     pat_resp = await client.post(
         f"{API}/tokens", headers=acc.headers, json={"name": "script", "scopes": ["read"]}
     )
@@ -260,7 +262,7 @@ async def test_api_119_password_reset_revokes_credentials(
     assert new_login.status_code == 200, new_login.text
 
     old_refresh = await email_client.post(
-        f"{API}/auth/refresh", json={"refresh_token": acc.refresh_token}
+        f"{API}/auth/refresh", cookies={"sa_refresh": refresh_cookie}
     )
     assert old_refresh.status_code == 401
     old_pat = await email_client.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {pat}"})

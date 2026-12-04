@@ -57,7 +57,6 @@ import type {
   ReadyOut,
   RebuildPeriodBody,
   RebuildRoundsBody,
-  RefreshIn,
   RefreshOut,
   RegisterIn,
   RegisterResponse,
@@ -132,8 +131,8 @@ export function isApiProblemError(value: unknown): value is ApiProblemError {
 }
 
 export interface Tokens {
+  /** access 仅存内存；refresh 由后端 HttpOnly cookie 承载，JS 不可见。 */
   access: string | null;
-  refresh: string | null;
 }
 
 export type JobEventName = "progress" | "done" | "error" | "reconnect";
@@ -297,12 +296,14 @@ export type Query = Record<string, QueryValue>;
 
 export interface ClientOptions {
   baseUrl: string;
-  /** 返回当前 access/refresh；由宿主（localStorage）提供。 */
+  /** 返回当前 access（内存）；refresh 走 HttpOnly cookie，JS 不可读。 */
   getToken?: () => Tokens;
-  /** refresh 轮换成功后回写新令牌（可选）。 */
+  /** refresh 轮换成功后回写新 access（可选）。 */
   onTokens?: (tokens: AuthTokens) => void;
   /** 无法刷新（或刷新失败）时触发，宿主应清会话并跳登录。 */
   onUnauthorized?: () => void;
+  /** 跨源部署（如 Electron）可设 "include"；同源默认 "same-origin" 即会带 cookie。 */
+  credentials?: RequestCredentials;
   /** 便于测试注入。 */
   fetchImpl?: typeof fetch;
 }
@@ -393,7 +394,8 @@ export function newIdempotencyKey(): string {
 export function createClient(options: ClientOptions) {
   const baseUrl = options.baseUrl;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const getToken = options.getToken ?? ((): Tokens => ({ access: null, refresh: null }));
+  const getToken = options.getToken ?? ((): Tokens => ({ access: null }));
+  const credentials = options.credentials ?? "same-origin";
 
   function rootBase(): string {
     try {
@@ -405,16 +407,15 @@ export function createClient(options: ClientOptions) {
 
   let refreshInFlight: Promise<AuthTokens | null> | null = null;
 
+  /** 用 HttpOnly cookie 换新 access；失败返回 null（不触发 onUnauthorized）。 */
   async function doRefresh(): Promise<AuthTokens | null> {
-    const { refresh } = getToken();
-    if (!refresh) return null;
     if (!refreshInFlight) {
       refreshInFlight = (async (): Promise<AuthTokens | null> => {
         try {
           const res = await fetchImpl(buildUrl(baseUrl, "/auth/refresh"), {
             method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ refresh_token: refresh }),
+            headers: { Accept: "application/json" },
+            credentials,
           });
           if (!res.ok) return null;
           const tokens = await parseJson<RefreshOut>(res);
@@ -492,7 +493,13 @@ export function createClient(options: ClientOptions) {
   ): Promise<{ data: T; headers: Headers }> {
     let res: Response;
     try {
-      res = await fetchImpl(url, { method: req.method ?? "GET", headers, body, signal: req.signal });
+      res = await fetchImpl(url, {
+        method: req.method ?? "GET",
+        headers,
+        body,
+        signal: req.signal,
+        credentials,
+      });
     } catch (err) {
       throw new ApiProblemError(networkProblem(err instanceof Error ? err.message : String(err)));
     }
@@ -528,7 +535,13 @@ export function createClient(options: ClientOptions) {
 
     let res: Response;
     try {
-      res = await fetchImpl(url, { method: req.method ?? "GET", headers, body, signal: req.signal });
+      res = await fetchImpl(url, {
+        method: req.method ?? "GET",
+        headers,
+        body,
+        signal: req.signal,
+        credentials,
+      });
     } catch (err) {
       throw new ApiProblemError(networkProblem(err instanceof Error ? err.message : String(err)));
     }
@@ -550,9 +563,9 @@ export function createClient(options: ClientOptions) {
     login(body: LoginIn) {
       return send<LoginResponse>({ path: "/auth/login", method: "POST", body, omitAuth: true }).then((r) => r.data);
     },
-    refresh(refreshToken: string) {
-      const body = { refresh_token: refreshToken } satisfies RefreshIn;
-      return send<RefreshOut>({ path: "/auth/refresh", method: "POST", body, omitAuth: true }).then((r) => r.data);
+    /** API-003：refresh 只走 HttpOnly cookie，前端不持有也不传递 refresh token。 */
+    refresh() {
+      return doRefresh();
     },
     logout() {
       return send<void>({ path: "/auth/logout", method: "POST" }).then(() => undefined);
@@ -586,6 +599,15 @@ export function createClient(options: ClientOptions) {
         body,
         omitAuth: true,
       }).then(() => undefined);
+    },
+  };
+
+  // 会话恢复：页面刷新后内存 access 丢失，用 HttpOnly cookie 静默换回。
+  const session = {
+    async restore(): Promise<boolean> {
+      if (getToken().access) return true;
+      const renewed = await doRefresh();
+      return renewed !== null && Boolean(renewed.access_token);
     },
   };
 
@@ -1199,7 +1221,7 @@ export function createClient(options: ClientOptions) {
     },
   };
 
-  return { auth, tokens, settings, imports, jobs, trades, rounds, nav, assets, dashboard, sectors, attribution, chat, metrics: metricsApi, ops, request: send };
+  return { auth, session, tokens, settings, imports, jobs, trades, rounds, nav, assets, dashboard, sectors, attribution, chat, metrics: metricsApi, ops, request: send };
 }
 
 export type ApiClient = ReturnType<typeof createClient>;

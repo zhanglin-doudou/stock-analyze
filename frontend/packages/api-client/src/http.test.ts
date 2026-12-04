@@ -37,7 +37,6 @@ describe("createClient", () => {
       if (url.includes("/auth/refresh")) {
         return jsonResponse(200, {
           access_token: "new-access",
-          refresh_token: "new-refresh",
           expires_in: 900,
           token_type: "Bearer",
         });
@@ -49,7 +48,7 @@ describe("createClient", () => {
 
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: refreshed ? "new-access" : "old-access", refresh: "old-refresh" }),
+      getToken: () => ({ access: refreshed ? "new-access" : "old-access" }),
       onTokens: (t) => {
         captured.tokens = t;
         refreshed = true;
@@ -76,7 +75,7 @@ describe("createClient", () => {
 
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -97,13 +96,17 @@ describe("createClient", () => {
     expect(problem.errors?.[0]?.field).toBe("version");
   });
 
-  it("未带 refresh 时 401 直接触发 onUnauthorized 并抛错", async () => {
-    const fetchImpl = vi.fn(async (): Promise<Response> => jsonResponse(401, problemBody("TOKEN_REVOKED", 401)));
+  it("cookie 刷新失败时触发 onUnauthorized 并抛错", async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      calls.push(String(input));
+      return jsonResponse(401, problemBody("TOKEN_REVOKED", 401));
+    });
     let unauthorizedCalled = false;
 
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       onUnauthorized: () => {
         unauthorizedCalled = true;
       },
@@ -112,7 +115,9 @@ describe("createClient", () => {
 
     await expect(client.ops.errors()).rejects.toBeInstanceOf(ApiProblemError);
     expect(unauthorizedCalled).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    // 原请求 + 一次 cookie 刷新（刷新失败后不再重放）
+    expect(calls.filter((u) => u.includes("/auth/refresh"))).toHaveLength(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it("网络失败也包装为 7807 形状的 ApiProblemError", async () => {
@@ -122,7 +127,7 @@ describe("createClient", () => {
 
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -167,7 +172,7 @@ describe("createClient", () => {
 
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -211,7 +216,7 @@ describe("createClient", () => {
     );
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -233,7 +238,7 @@ describe("createClient", () => {
     );
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -302,7 +307,7 @@ describe("createClient", () => {
     );
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -360,7 +365,7 @@ describe("在途 GET 合并", () => {
     const { fetchImpl, release } = deferredFetch();
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -379,7 +384,7 @@ describe("在途 GET 合并", () => {
     const { fetchImpl, release } = deferredFetch();
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -395,7 +400,7 @@ describe("在途 GET 合并", () => {
     const fetchImpl = vi.fn(async (): Promise<Response> => jsonResponse(200, { items: [], next_cursor: null }));
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -409,7 +414,7 @@ describe("在途 GET 合并", () => {
     const { fetchImpl, release } = deferredFetch();
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -430,7 +435,7 @@ describe("用户偏好（API-055/096）", () => {
     );
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 
@@ -450,7 +455,7 @@ describe("用户偏好（API-055/096）", () => {
     );
     const client = createClient({
       baseUrl: "/api/v1",
-      getToken: () => ({ access: "token", refresh: null }),
+      getToken: () => ({ access: "token" }),
       fetchImpl: fetchImpl as typeof fetch,
     });
 

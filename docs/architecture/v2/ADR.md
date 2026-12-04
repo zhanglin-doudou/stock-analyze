@@ -246,6 +246,25 @@
 
 ---
 
+## ADR-0027 会话令牌存储：access 仅内存 + refresh 走 HttpOnly Cookie
+
+**状态**：采纳 ｜ 2026-12-04 ｜ 依据：P1-13（[Period1 验收](../reviews/Period1-CodeReview-and-Acceptance.md) §P1-13）、ADR-0016 同源部署前提
+**背景**：一期前端把 access/refresh 双令牌都放在 `localStorage`。refresh 有效期 30 天，任意 XSS 都能读走长期凭据，轮换与复用检测对「已泄露令牌」只能事后撤销，无法阻止离线重放。ADR-0016 选择 nginx 同源部署，本就可直接使用 httpOnly cookie。
+**决策**：
+1. **access token 只存内存**（模块变量 + `useSyncExternalStore`），不落 `localStorage`/`sessionStorage`；页面刷新后由 `POST /auth/refresh` 静默恢复。
+2. **refresh token 只走 HttpOnly cookie** `sa_refresh`：`HttpOnly` + `SameSite=Lax` + `Path=/api/v1/auth`；`Secure` 由 `STOCK_AUTH_COOKIE_SECURE` 显式配置，缺省仅 `STOCK_ENV=prod` 为 true。
+3. **契约收缩**：API-001/002 响应删除 `refresh_token`；API-003 无请求体、响应只回 `access_token`，新 refresh 经 `Set-Cookie` 轮换；API-004 保持 Bearer 认证但额外清除 cookie（失败路径由客户端清内存态，cookie 在下次登录/登出时覆盖）。
+4. **CSRF 由 SameSite=Lax 兜底**：跨站 POST 不携带 cookie；refresh 响应体只有 15 分钟 access，且无 CORS 授权时跨站读不到。
+5. **迁移清理**：前端启动即删除旧的 `sa.access_token`/`sa.refresh_token` localStorage 键。
+**理由**：① 长期凭据移出 JS 可见范围，XSS 最多拿到 15 分钟 access；② 同源部署下 cookie 无需 CORS/跨域协商；③ 仍保留轮换 + 复用检测 + 整族撤销，泄露 cookie 后可被服务端失效。
+**后果**：
+- 正面：消除 localStorage 长期凭据窃取面；刷新页面不再需要把 refresh 暴露给 JS；登出能服务端撤销并清 cookie。
+- 负面：Electron 等跨源壳需 `credentials: "include"` 且受第三方 cookie 策略影响（当前桌面端仍是设计稿）；`Secure` 在本地 http 需显式关闭。
+- 缓解：桌面端按 `persist:` 分区 + `credentials` 配置适配；生产强制 `STOCK_ENV=prod` 或显式 `STOCK_AUTH_COOKIE_SECURE=true`。
+**被否方案**：仅把双令牌移到 `sessionStorage`（XSS 仍可读，只是缩短持久期）；把 access 也放 cookie（所有请求需 CSRF 防护，且 SSE/跨源成本高）；保留 body 传 refresh 的兼容分支（扩大攻击面与契约分叉）。
+
+---
+
 ## 附：决策演进链
 
 | 主题 | v1 | v2 |

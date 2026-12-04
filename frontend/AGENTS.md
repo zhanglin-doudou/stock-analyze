@@ -63,15 +63,16 @@ try {
 ### 4. 401 自动刷新一次并重放（api-client 已内置）
 
 ```typescript
-// api-client 构造时传 getToken / onTokens / onUnauthorized
+// access 只存内存；refresh 由后端 HttpOnly cookie 承载，前端不读不传。
 const client = createClient({
   baseUrl: "/api/v1",
-  getToken: () => ({ access: localStorage.getItem("access"), refresh: localStorage.getItem("refresh") }),
-  onTokens: (t) => { /* 更新本地存储 */ },
-  onUnauthorized: () => { /* 跳登录 */ },
+  getToken: () => ({ access: getTokens().access }),
+  onTokens: saveTokens,
+  onUnauthorized: () => { /* 清会话并跳登录 */ },
 });
 ```
-刷新失败（无 refresh_token 或 refresh 401）→ 触发 `onUnauthorized` → 上层跳登录页。
+**禁止**把 access/refresh 写 `localStorage`/`sessionStorage`（`store/session.ts` 会在启动时清理旧键）。
+刷新失败（cookie 缺失或 refresh 401）→ 触发 `onUnauthorized` → 上层跳登录页；页面刷新后由 `api.session.restore()` 静默恢复。
 
 ### 5. SSE 进度流：用 `fetch` 流，不用 `EventSource`
 

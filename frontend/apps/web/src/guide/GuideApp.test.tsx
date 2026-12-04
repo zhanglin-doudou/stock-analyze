@@ -3,10 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within, act } from "@testi
 import { GuideApp } from "./GuideApp";
 import { clearSession, saveTokens } from "../store/session";
 
-const mocks = vi.hoisted(() => ({ login: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  login: vi.fn(),
+  restore: vi.fn(() => Promise.resolve(false)),
+}));
 
 vi.mock("../client", () => ({
-  api: { auth: { login: mocks.login } },
+  api: { auth: { login: mocks.login }, session: { restore: mocks.restore } },
 }));
 
 afterEach(() => {
@@ -41,7 +44,7 @@ describe("GuideApp", () => {
   });
 
   it("登录后返回工作台，并保留安全的来源路径", async () => {
-    saveTokens({ access_token: "access-token", refresh_token: "refresh-token" });
+    saveTokens({ access_token: "access-token" });
     window.history.replaceState({}, "", "/guide?next=%2Fassets%3Fperiod%3D2026-01");
     render(<GuideApp />);
 
@@ -134,7 +137,7 @@ describe("GuideApp · 看板截图轮播", () => {
 
 describe("GuideApp · demo 一键体验", () => {
   it("未登录时在「免费注册开始」下一行提供「用demo账号体验」，点击立即以 demo 账号登录", async () => {
-    mocks.login.mockResolvedValue({ access_token: "demo-access", refresh_token: "demo-refresh" });
+    mocks.login.mockResolvedValue({ access_token: "demo-access", token_type: "Bearer", expires_in: 900 });
     const assign = vi.fn();
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
@@ -151,7 +154,8 @@ describe("GuideApp · demo 一键体验", () => {
           password: "xingst666",
         }),
       );
-      expect(window.localStorage.getItem("sa.access_token")).toBe("demo-access");
+      // access 只存内存，不再落 localStorage；refresh 由 HttpOnly cookie 承载。
+      expect(window.localStorage.getItem("sa.access_token")).toBeNull();
       expect(assign).toHaveBeenCalledWith("/");
     } finally {
       Object.defineProperty(window, "location", {
@@ -172,7 +176,7 @@ describe("GuideApp · demo 一键体验", () => {
   });
 
   it("登录后不再显示 demo 入口", async () => {
-    saveTokens({ access_token: "access-token", refresh_token: "refresh-token" });
+    saveTokens({ access_token: "access-token" });
     render(<GuideApp />);
 
     await screen.findByRole("link", { name: "返回工作台" });

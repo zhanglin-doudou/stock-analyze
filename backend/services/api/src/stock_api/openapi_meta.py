@@ -952,7 +952,6 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "TOKEN_EXPIRED",
             "TOKEN_REVOKED",
             "MULTIPLE_CREDENTIALS",
-            "VALIDATION_ERROR",
         ],
     },
     "metricsText": {
@@ -1231,7 +1230,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "scope": "public",
         "idempotent": False,
         "async": False,
-        "error_codes": ["TOKEN_EXPIRED", "TOKEN_REVOKED", "TOKEN_REUSED", "VALIDATION_ERROR"],
+        "error_codes": ["TOKEN_EXPIRED", "TOKEN_REVOKED", "TOKEN_REUSED"],
     },
     "reclassifyImport": {
         "api_id": "API-016",
@@ -1926,7 +1925,6 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                 "created_at": _DATETIME,
             },
             "access_token": _STRING_EXAMPLES["access_token"],
-            "refresh_token": _STRING_EXAMPLES["refresh_token"],
             "token_type": "Bearer",
             "expires_in": 900,
         }
@@ -1941,7 +1939,6 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                 "created_at": _DATETIME,
             },
             "access_token": _STRING_EXAMPLES["access_token"],
-            "refresh_token": _STRING_EXAMPLES["refresh_token"],
             "token_type": "Bearer",
             "expires_in": 900,
         }

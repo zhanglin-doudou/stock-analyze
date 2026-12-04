@@ -13,7 +13,7 @@
 | 方式 | 凭证形态 | 传递位置 | 有效期 | 适用 |
 |---|---|---|---|---|
 | 会话 access JWT | HS256（`sub/role/aud=web/jti`） | `Authorization: Bearer <jwt>` | 15min（`exp-iat=900`） | SPA |
-| Refresh token | opaque，DB 存 SHA-256，**轮换 + 复用检测** | `POST /auth/refresh` body | 30d 滑动 | 续期 |
+| Refresh token | opaque，DB 存 SHA-256，**轮换 + 复用检测** | HttpOnly cookie `sa_refresh`（`SameSite=Lax`，prod `Secure`，`Path=/api/v1/auth`） | 30d 滑动 | 续期 |
 | PAT | `pat_` + 43 字符，仅创建时返回一次，DB 存哈希 | `Authorization: Bearer pat_...` | 默认 90d，最长 365d | 脚本/CI |
 - 同一请求只允许一种凭证，出现两种 → `401 MULTIPLE_CREDENTIALS`；所有 401 必须带 `WWW-Authenticate: Bearer realm="api"`。
 - PAT scope `read`/`write`：read 仅可 `GET/HEAD`，写端点必须 write；PAT 继承用户角色。管理端点仅 `role=admin`，且 **admin 不可读交易明细**（`403 ADMIN_CANNOT_READ_TRADES`）。
@@ -53,8 +53,8 @@
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
 | API-002 | POST | `/auth/login` | 登录换取令牌 | L2 | 公开 | — | 同步 | P0 | 200 |
-| API-003 | POST | `/auth/refresh` | 轮换刷新 access | L2 | 公开(refresh) | — | 同步 | P0 | 200 |
-| API-004 | POST | `/auth/logout` | 登出并撤销会话 | L2 | Bearer | 支持 | 同步 | P0 | 204 |
+| API-003 | POST | `/auth/refresh` | 轮换刷新 access | L2 | 公开(refresh cookie) | — | 同步 | P0 | 200 |
+| API-004 | POST | `/auth/logout` | 登出并撤销会话 + 清 refresh cookie | L2 | Bearer | 支持 | 同步 | P0 | 204 |
 | API-005 | GET | `/auth/me` | 当前用户与角色（含昵称/最近登录） | L2/D1 | Bearer | — | 同步 | P0 | 200 |
 | API-121 | PATCH | `/auth/me` | 更新本人昵称（空值清除） | L2/D1 | write | — | 同步 | P0 | 200 |
 | API-006 | DELETE | `/account` | 注销并物理删除数据 | L2/L7 | write | 必需 | 同步 | P0 | 204 |
@@ -182,7 +182,7 @@
 #### API-001 POST /auth/register
 - 用途：注册账号；FR-L2；认证：公开；幂等：支持；同步。
 - 请求：body `email`(string,必填,≤254) / `password`(string,必填,12~128,≥3 类字符) / `display_name`(可选,≤40) / `accept_tos`(bool,必填=true) / `email_code`(可选,6 位数字；`EMAIL_VERIFICATION_ENABLED=true` 时业务必填)。
-- 响应 201：`user{id,email,role:"user",email_verified,created_at}` / `access_token` / `refresh_token` / `token_type:"Bearer"` / `expires_in:900`。
+- 响应 201：`user{id,email,role:"user",email_verified,created_at}` / `access_token` / `token_type:"Bearer"` / `expires_in:900`；refresh token 仅通过 `Set-Cookie: sa_refresh`（HttpOnly/SameSite=Lax，prod Secure）下发，**不出现在响应体**。
 - 错误码：EMAIL_TAKEN(409)、WEAK_PASSWORD(422)、VALIDATION_ERROR(422)、EMAIL_CODE_INVALID(422)、EMAIL_CODE_EXPIRED(410)、RATE_LIMITED(429)。
 - 验收断言：① 201 且 user.role=="user"、expires_in==900；② 同邮箱再注册 → 409 EMAIL_TAKEN；③ password="123456" → 422 且用户未创建；④ 缺 accept_tos → 422 且 errors[0].field=="accept_tos"；⑤ 返回 access_token 调 GET /auth/me → 200 且 email 一致，且审计出现 action=="auth.register"；⑥ 验证开启时正确码 → `email_verified=true` 且码只能消费一次；⑦ 错码 1~9 次 422、第 10 次 410，前置错误（弱密码/TOS/邮箱已存在）不消耗次数。
 #### API-117 POST /auth/email-codes
@@ -205,15 +205,15 @@
 #### API-002 POST /auth/login
 - 用途：登录签发令牌；FR-L2；认证：公开；幂等：不支持；同步。
 - 请求：body `email`(必填) / `password`(必填) / `device_name`(可选,≤64)。
-- 响应 200：`access_token` / `refresh_token` / `expires_in:900` / `token_type:"Bearer"` / `user{id,email,role}`。
+- 响应 200：`access_token` / `expires_in:900` / `token_type:"Bearer"` / `user{id,email,role}`；refresh 经 `Set-Cookie: sa_refresh` 下发，不返回 `refresh_token`。
 - 错误码：INVALID_CREDENTIALS(401)、LOGIN_RATE_LIMITED(429)、VALIDATION_ERROR(422)。
 - 验收断言：① 200 且 access_token 为三段式 JWT、`exp-iat==900`；② 错密码 1~4 次 401，第 5 次 429 且 Retry-After 为正整数；③ 无 token 调 GET /trades → 401 且 WWW-Authenticate 含 Bearer；④ admin 登录后调 GET /trades → 403 ADMIN_CANNOT_READ_TRADES；⑤ user 调 GET /admin/system/status → 403。
 #### API-003 POST /auth/refresh
-- 用途：refresh 换新 access（轮换+复用检测）；FR-L2；认证：refresh token；同步。
-- 请求：body `refresh_token`(必填)；每次成功返回**新** refresh，旧值立即失效。
-- 响应 200：`access_token` / `refresh_token`(新) / `expires_in:900`。
-- 错误码：TOKEN_EXPIRED(401)、TOKEN_REVOKED(401)、TOKEN_REUSED(401)、VALIDATION_ERROR(422)。
-- 验收断言：① R0 换得 R1 且 R1≠R0；② R0 再用 → 401 TOKEN_REUSED 且 R1 同时失效（令牌族撤销）；③ 新 access 调 /auth/me → 200；④ 登出后原 refresh → 401 TOKEN_REVOKED；⑤ 响应不含密码/哈希字段。
+- 用途：refresh 换新 access（轮换+复用检测）；FR-L2；认证：`sa_refresh` HttpOnly cookie；同步。
+- 请求：无 body；每次成功通过 `Set-Cookie: sa_refresh` 轮换**新** refresh，旧值立即失效。
+- 响应 200：`access_token` / `expires_in:900`（**不含** `refresh_token`）。
+- 错误码：TOKEN_EXPIRED(401)、TOKEN_REVOKED(401)、TOKEN_REUSED(401)；失败由客户端清会话，cookie 在下次登录或登出时被覆盖/清除。
+- 验收断言：① R0 换得 R1 且 R1≠R0（cookie 值变化）；② R0 再用 → 401 TOKEN_REUSED 且 R1 同时失效（令牌族撤销）；③ 新 access 调 /auth/me → 200；④ 登出后原 refresh cookie → 401；⑤ 响应/Set-Cookie 不含密码或哈希。
 #### API-007 POST /tokens
 - 用途：创建 PAT；FR-A1；认证：会话 Bearer；幂等：**不适用**（明文只出现一次，超时用 GET /tokens 对齐）；同步。
 - 请求：body `name`(必填,1~64) / `scopes`(必填,枚举数组 ⊆["read","write"]) / `expires_at`(可选,默认 now+90d,≤365d)。
@@ -871,8 +871,8 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 |---|---|---|---|---|
 | API-001 | auth_register_ok | 201、role=user、expires_in=900；重复邮箱 409 | fx_empty | P0 |
 | API-002 | auth_login_and_limits | 200；错 5 次→429；admin 读 trades→403 | fx_base | P0 |
-| API-003 | auth_refresh_reuse_detected | 旧 refresh→401 TOKEN_REUSED 且新令牌失效 | fx_base | P0 |
-| API-004 | auth_logout | 204；refresh 随后 401 TOKEN_REVOKED | fx_base | P0 |
+| API-003 | auth_refresh_reuse_detected | 旧 cookie→401 TOKEN_REUSED 且新令牌失效；响应无 refresh_token | fx_base | P0 |
+| API-004 | auth_logout | 204 且清 sa_refresh cookie；旧 cookie 刷新 401 | fx_base | P0 |
 | API-005 | auth_me | 200 且 email/id/role 与登录一致，含昵称/最近登录 | fx_base | P0 |
 | API-121 | auth_update_me | 200；昵称落库并在 /auth/me 回显；null/空白清除；只读 PAT 403 | fx_base | P0 |
 | API-006 | account_delete_purge | 204；重新登录 401；业务表 0 行；审计留痕 | fx_base | P0 |

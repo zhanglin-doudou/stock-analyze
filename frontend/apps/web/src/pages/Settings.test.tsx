@@ -11,6 +11,7 @@ vi.mock("../client", () => ({
     auth: {
       me: vi.fn(),
       updateMe: vi.fn(),
+      logout: vi.fn(),
     },
     tokens: {
       list: vi.fn(),

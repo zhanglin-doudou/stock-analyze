@@ -314,7 +314,7 @@ uv run python tools/ci/gate_endpoint_coverage.py --ops /tmp/ops.json --collect /
 
 | # | 文件 | 路径 | 断言要点 |
 |---|---|---|---|
-| E1 | `auth.spec.ts` | 注册 → 登录 → 看板 | 空数据引导文案；token 存 `sessionStorage` 而非 `localStorage` |
+| E1 | `auth.spec.ts` | 注册 → 登录 → 看板 | 空数据引导文案；access 仅存内存，refresh 仅在 HttpOnly cookie（ADR-0027） |
 | E2 | `import.spec.ts` | 上传 → preview → commit → 轮询 → 回合列表 | 202 后显示 job 进度；终态后回合出现；用 `expect().toPass()` 不用 `waitForTimeout` |
 | E3 | `blocked.spec.ts` | 断链区间看板 | 净值卡显示"不敢给你算收益"，**DOM 无**数字收益；对账页红字 + 断点行 |
 | E4 | `report.spec.ts` | 生成月报 → 轮询 → 下载 HTML | `Content-Disposition` 触发下载；报告内 3 个数字与 API 脚本比对一致 |

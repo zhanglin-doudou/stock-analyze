@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     access_ttl_seconds: int = Field(ACCESS_TOKEN_TTL_SECONDS, alias="STOCK_ACCESS_TTL_SECONDS")
     refresh_ttl_seconds: int = Field(DEFAULT_REFRESH_TTL_SECONDS, alias="STOCK_REFRESH_TTL_SECONDS")
     argon2_time_cost: int = Field(2, alias="STOCK_ARGON2_TIME_COST")
+    # refresh token 走 HttpOnly cookie（2026-12-04）。显式配置优先；
+    # 缺省只有 prod 加 Secure，本地 http 开发与进程内测试仍能收发 cookie。
+    auth_cookie_secure: bool | None = Field(None, alias="STOCK_AUTH_COOKIE_SECURE")
 
     # ── 邮箱验证码 / 忘记密码（2026-11-22 设计）──────────────
     # 两个开关独立：注册是否要求验证码 / 是否开放邮箱找回密码。
@@ -92,6 +95,13 @@ class Settings(BaseSettings):
     @property
     def email_enabled(self) -> bool:
         return self.email_verification_enabled or self.password_reset_enabled
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cookie_secure(self) -> bool:
+        if self.auth_cookie_secure is not None:
+            return self.auth_cookie_secure
+        return self.env == "prod"
 
     # ── 外部依赖 ──────────────────────────────────────────
     market_mode: Literal["replay", "live"] = Field("replay", alias="MARKET_MODE")
