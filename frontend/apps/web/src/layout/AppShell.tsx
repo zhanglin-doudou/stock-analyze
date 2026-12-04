@@ -326,6 +326,21 @@ export function AppShell() {
             </span>
             <span className="shell-sub-label">设置</span>
           </Link>
+          <a
+            href="https://37n2y81684niivg8xio.traesite.cn/"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="shell-sub-link shell-author-link"
+            aria-label="关于作者（新窗口打开）"
+            title="关于作者（新窗口打开）"
+            data-tooltip="关于作者"
+          >
+            <span className="shell-sub-icon" aria-hidden="true">
+              <Icon name="author" size={16} />
+            </span>
+            <span className="shell-sub-label">关于作者</span>
+            <span className="shell-external-badge" aria-hidden="true">↗</span>
+          </a>
         </div>
 
         {wide ? (

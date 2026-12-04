@@ -42,7 +42,9 @@ export type IconName =
   | "star"
   | "chat"
   // 使用引导（顶栏入口，非导航项）
-  | "guide";
+  | "guide"
+  // 底部外部链接
+  | "author";
 
 const PATHS: Record<IconName, ReactNode> = {
   /* ── 一级分组 ─────────────────────────────── */
@@ -222,6 +224,22 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M12 6.5C10 5 7 4.5 4 4.5v13c3 0 6 .5 8 2 2-1.5 5-2 8-2v-13c-3 0-6 .5-8 2z" />
       <path d="M12 6.5v13" />
+    </>
+  ),
+  // 作者 / 个人主页：外链（方框 + 外伸箭头），表达「跳转到作者主页」
+  author: (
+    <>
+      <path d="M6 7.5A1.5 1.5 0 0 1 7.5 6h9A1.5 1.5 0 0 1 18 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 16.5z" />
+      <path
+        d="M14 8h2.5v2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7.5 12.5 15.5 8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </>
   ),
 };
