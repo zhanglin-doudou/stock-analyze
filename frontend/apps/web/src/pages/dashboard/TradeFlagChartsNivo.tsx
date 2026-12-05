@@ -315,7 +315,7 @@ export default function TradeFlagChartsNivo({
               {returnBasis}
             </p>
             <div className="tfc-bar-scroll">
-              <div className="tfc-chart tfc-chart-bar" style={{ minWidth: `${months * 24}px` }}>
+              <div className="tfc-chart tfc-chart-bar" style={{ minWidth: `${months * 12}px` }}>
                 <ResponsiveBar<MonthlyReturnBarDatum>
                   data={returnData}
                   keys={["value_bp"]}
@@ -389,7 +389,7 @@ export default function TradeFlagChartsNivo({
         ) : (
           <>
             <div className="tfc-bar-scroll">
-              <div className="tfc-chart tfc-chart-bar" style={{ minWidth: `${months * 24}px` }}>
+              <div className="tfc-chart tfc-chart-bar" style={{ minWidth: `${months * 12}px` }}>
                 <ResponsiveBar
                   data={barData}
                   keys={barKeys.map((item) => item.key)}

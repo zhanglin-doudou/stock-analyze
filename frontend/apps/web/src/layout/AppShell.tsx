@@ -343,23 +343,38 @@ export function AppShell() {
           </a>
         </div>
 
-        {wide ? (
-          <button
-            type="button"
-            className="shell-rail-toggle"
-            aria-label={expanded ? "收起菜单" : "展开菜单"}
-            aria-expanded={expanded}
-            title={expanded ? "收起菜单，专注右侧内容" : "展开菜单"}
-            onClick={() => {
-              const next = !railCollapsed;
-              setRailCollapsed(next);
-              persistRailCollapsed(next);
-              if (next) setFlyoutGroupId(null);
-            }}
-          >
-            <Icon name="chevron" size={12} className="icon" />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className={`shell-rail-toggle${wide ? "" : " shell-rail-toggle-focus"}`}
+          aria-label={
+            wide
+              ? expanded
+                ? "收起菜单"
+                : "展开菜单"
+              : "收起菜单，进入专注模式"
+          }
+          aria-expanded={wide ? expanded : undefined}
+          title={
+            wide
+              ? expanded
+                ? "收起菜单，专注右侧内容"
+                : "展开菜单"
+              : "收起菜单，进入专注模式"
+          }
+          onClick={() => {
+            // 窄屏（<640px）没有展开/收起态，点击直接进入专注模式。
+            if (!wide) {
+              setFocusMode(true);
+              return;
+            }
+            const next = !railCollapsed;
+            setRailCollapsed(next);
+            persistRailCollapsed(next);
+            if (next) setFlyoutGroupId(null);
+          }}
+        >
+          <Icon name="chevron" size={12} className="icon" />
+        </button>
       </aside>
 
       <div className="shell-main">
@@ -387,6 +402,16 @@ export function AppShell() {
           <button
             type="button"
             className="shell-iconbtn"
+            aria-label={focusMode ? "退出专注模式" : "进入专注模式"}
+            aria-pressed={focusMode}
+            title="专注模式"
+            onClick={() => setFocusMode((enabled) => !enabled)}
+          >
+            <Icon name="focus" size={16} />
+          </button>
+          <button
+            type="button"
+            className="shell-iconbtn"
             aria-label={nextThemeLabel}
             title={nextThemeLabel}
             onClick={() => {
@@ -401,16 +426,6 @@ export function AppShell() {
             }}
           >
             <Icon name="theme" size={16} />
-          </button>
-          <button
-            type="button"
-            className="shell-iconbtn"
-            aria-label={focusMode ? "退出专注模式" : "进入专注模式"}
-            aria-pressed={focusMode}
-            title="专注模式"
-            onClick={() => setFocusMode((enabled) => !enabled)}
-          >
-            <Icon name="focus" size={16} />
           </button>
           <a
             className="shell-iconbtn shell-guide-link"

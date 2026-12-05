@@ -714,7 +714,7 @@ a.shell-iconbtn {
     margin-left: var(--rail-width-compact);
   }
 
-  .shell-topbar {
+  .shell-topbar,.shell-brand {
     height: 58px;
     padding: 0 var(--s6);
   }
@@ -725,6 +725,22 @@ a.shell-iconbtn {
 
   .shell-command-text {
     display: none;
+  }
+}
+
+/* 窄屏（<640px）用同一个边界按钮进入专注模式：默认隐藏，仅手机显示。 */
+.shell-rail-toggle-focus {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .shell-rail-toggle.shell-rail-toggle-focus {
+    display: inline-flex;
+  }
+
+  /* 手机端的按钮只用于「收起」，chevron 固定朝左。 */
+  .shell-rail.is-compact .shell-rail-toggle.shell-rail-toggle-focus .icon {
+    transform: rotate(180deg);
   }
 }
 
