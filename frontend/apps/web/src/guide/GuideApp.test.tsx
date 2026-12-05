@@ -148,10 +148,11 @@ describe("GuideApp · demo 一键体验", () => {
     try {
       render(<GuideApp />);
       fireEvent.click(screen.getByRole("button", { name: "用demo账号体验" }));
+      // 测试环境等价 dev：一键体验走本地 seed 账号（线上构建才用 xingst01@demo.com）。
       await waitFor(() =>
         expect(mocks.login).toHaveBeenCalledWith({
-          email: "xingst01@demo.com",
-          password: "xingst666",
+          email: "1234@dev.com",
+          password: "1234",
         }),
       );
       // access 只存内存，不再落 localStorage；refresh 由 HttpOnly cookie 承载。

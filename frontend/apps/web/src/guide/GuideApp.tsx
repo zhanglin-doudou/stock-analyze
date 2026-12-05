@@ -4,9 +4,13 @@ import { api } from "../client";
 import { saveTokens } from "../store/session";
 import { useGuideAuth } from "./useGuideAuth";
 
-/** 公开 demo 体验账号（明文内置，仅供访客一键体验；该账号内勿存私密数据）。 */
-const DEMO_EMAIL = "xingst01@demo.com";
-const DEMO_PASSWORD = "xingst666";
+/**
+ * 一键体验账号（明文内置，仅供访客体验；该账号内勿存私密数据）：
+ * 本地 dev 用 seed 账号（有演示数据），线上构建保持公开 demo 账号不变。
+ */
+const DEMO_ACCOUNT = import.meta.env.DEV
+  ? { email: "1234@dev.com", password: "1234" }
+  : { email: "xingst01@demo.com", password: "xingst666" };
 
 /** 合规声明：全站统一口径，页脚与独立合规区块、FAQ 复用同一段文案。 */
 const COMPLIANCE =
@@ -543,7 +547,7 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
     setDemoPending(true);
     setDemoError(false);
     try {
-      const result = await api.auth.login({ email: DEMO_EMAIL, password: DEMO_PASSWORD });
+      const result = await api.auth.login(DEMO_ACCOUNT);
       saveTokens(result);
       window.location.assign(homeHref);
     } catch {
