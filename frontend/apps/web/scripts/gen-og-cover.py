@@ -80,15 +80,16 @@ def main() -> None:
         img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
         draw = ImageDraw.Draw(img)
 
-    f_mark = font(FONT_HEI, 58)
     f_title = font(FONT_HEI, 92)
     f_sub = font(FONT_SANS, 38)
     f_pill = font(FONT_SANS, 30)
     f_foot = font(FONT_SANS, 26)
 
-    # 品牌标（与 guide 页一致的「静」字方块）
-    rounded(draw, (100, 92, 196, 188), 20, fill=ACCENT)
-    center_text(draw, (100, 92, 196, 188), "静", f_mark, (255, 255, 255))
+    # 品牌标：直接粘贴网站 favicon（public/favicon_64.png），与浏览器标签栏图标保持一致
+    fav = Image.open(OUT.parent.parent / "favicon_64.png").convert("RGBA").resize(
+        (96, 96), Image.Resampling.LANCZOS
+    )
+    img.paste(fav, (100, 92), fav)
 
     # 标题
     draw.text((220, 100), "交易复盘", font=f_title, fill=INK)
