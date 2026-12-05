@@ -603,6 +603,15 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
         </div>
         <div className="guide-container">
           <p className="guide-footer-compliance">本系统不构成任何投资建议。投资有风险，入市需谨慎。</p>
+          <p className="guide-footer-compliance">
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              蜀ICP备2026075080号-1
+            </a>
+          </p>
         </div>
       </footer>
     </>
