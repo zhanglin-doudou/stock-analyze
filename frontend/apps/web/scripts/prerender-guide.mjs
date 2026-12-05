@@ -8,6 +8,11 @@
  *   1. renderToString 结果注入 dist/guide/index.html 的 #guide-root；
  *   2. </head> 前注入 description / OG / canonical / JSON-LD（WebSite + FAQPage）；
  *   3. 用 STOCK_PUBLIC_URL 替换 robots.txt / sitemap.xml 占位（未设置时降级，避免错误域名被索引）。
+ *
+ * SEO 守卫：STOCK_PUBLIC_URL 缺失会导致 canonical / og:url / og:image 绝对地址 / sitemap
+ * <loc> / robots Sitemap 行全部缺失，社交分享与搜索引擎归一会失效。CI / 生产（STOCK_ENV=prod）
+ * 构建时未设置则直接失败，阻止坏产物上线；本地构建（无 CI 标记）仅告警走降级。
+ * 确需在 CI 中构建无域名产物（如内网预览），显式置 STOCK_SEO_ALLOW_EMPTY=1 跳过。
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -17,6 +22,20 @@ import { render, SEO } from "../dist-ssr/server.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(__dirname, "..", "dist");
 const publicUrl = (process.env.STOCK_PUBLIC_URL || "").replace(/\/+$/, "");
+
+if (!publicUrl) {
+  const isProd = process.env.CI === "1" || process.env.STOCK_ENV === "prod";
+  const allowEmpty = process.env.STOCK_SEO_ALLOW_EMPTY === "1";
+  const msg =
+    "[prerender-guide] STOCK_PUBLIC_URL 未设置：canonical / og:url / sitemap <loc> / robots Sitemap 行将缺失，" +
+    "SEO 关键标签降级。生产构建必须在构建前设置该环境变量（域名根，无尾斜杠，如 https://xingst.site）。";
+  if (isProd && !allowEmpty) {
+    console.error(`❌ ${msg}`);
+    console.error("   若确需构建无域名产物（内网预览），显式设置 STOCK_SEO_ALLOW_EMPTY=1 跳过此守卫。");
+    process.exit(1);
+  }
+  console.warn(`⚠️  ${msg}`);
+}
 
 function esc(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

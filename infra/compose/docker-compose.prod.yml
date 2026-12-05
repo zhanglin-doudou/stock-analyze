@@ -42,6 +42,9 @@ services:
     build:
       context: ../..
       dockerfile: infra/docker/Dockerfile.web
+      args:
+        # 构建期注入 guide 页 canonical / og:url / sitemap 绝对地址；缺失则构建失败（SEO 守卫）。
+        STOCK_PUBLIC_URL: ${STOCK_PUBLIC_URL:-}
     restart: unless-stopped
     ports:
       # 只绑本机回环：宿主 Caddy 反代到 127.0.0.1:8002（见 infra/caddy/Caddyfile.example）

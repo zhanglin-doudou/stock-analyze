@@ -3,6 +3,10 @@
 # TLS/入口由宿主 Caddy 负责（infra/caddy/Caddyfile.example）；/api 在 nginx 反代到 api 容器。
 FROM node:22-alpine AS build
 ENV CI=1
+# SEO 关键域名：构建期注入 guide 页的 canonical / og:url / sitemap 绝对地址。
+# 缺失时 prerender-guide.mjs 的生产守卫会让构建失败（CI=1 已置位）。
+ARG STOCK_PUBLIC_URL
+ENV STOCK_PUBLIC_URL=${STOCK_PUBLIC_URL}
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 WORKDIR /app
 # 依赖层（lockfile 不变则不重装）
