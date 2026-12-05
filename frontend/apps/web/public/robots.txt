@@ -1,7 +1,8 @@
 User-agent: *
+# 仅引导页及其静态资源可索引：应用内页均为用户私有数据，已被 Disallow: / 屏蔽。
 Allow: /guide
-Allow: /$
-Allow: /assets/
+# 渲染 /guide 所需的带 hash 构建产物（Vite assetsDir = static）
+Allow: /static/
 Disallow: /api/
 Disallow: /
 Sitemap: __STOCK_PUBLIC_URL__/sitemap.xml

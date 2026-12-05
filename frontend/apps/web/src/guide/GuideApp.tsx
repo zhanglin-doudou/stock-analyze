@@ -4,9 +4,13 @@ import { api } from "../client";
 import { saveTokens } from "../store/session";
 import { useGuideAuth } from "./useGuideAuth";
 
-/** 公开 demo 体验账号（明文内置，仅供访客一键体验；该账号内勿存私密数据）。 */
-const DEMO_EMAIL = "xingst01@demo.com";
-const DEMO_PASSWORD = "xingst666";
+/**
+ * 一键体验账号（明文内置，仅供访客体验；该账号内勿存私密数据）：
+ * 本地 dev 用 seed 账号（有演示数据），线上构建保持公开 demo 账号不变。
+ */
+const DEMO_ACCOUNT = import.meta.env.DEV
+  ? { email: "1234@dev.com", password: "1234" }
+  : { email: "xingst01@demo.com", password: "xingst666" };
 
 /** 合规声明：全站统一口径，页脚与独立合规区块、FAQ 复用同一段文案。 */
 const COMPLIANCE =
@@ -273,7 +277,7 @@ function ImportComparison() {
             {PROCESS.map((p) => (
               <div className="guide-pcard" key={p.num}>
                 <div className="guide-pcard-num">{p.num}</div>
-                <h4>{p.title}</h4>
+                <h3>{p.title}</h3>
                 <p>{p.desc}</p>
                 <code>{p.code}</code>
               </div>
@@ -281,7 +285,7 @@ function ImportComparison() {
           </div>
 
           <div className="guide-mapping">
-            <h4>解析结果 · 字段映射一览</h4>
+            <h3>解析结果 · 字段映射一览</h3>
             <table className="guide-mtable">
               <thead>
                 <tr><th>原始对账单列</th><th>解析后字段</th><th>说明</th></tr>
@@ -433,7 +437,7 @@ function FeatureCards() {
             <div className="guide-fcard" key={f.title}>
               <ShotCarousel shots={f.shots} label={`${f.title}截图`} />
               <div className="guide-fcard-body">
-                <h4>{f.title}</h4>
+                <h3>{f.title}</h3>
                 <p>{f.desc}</p>
               </div>
             </div>
@@ -486,7 +490,7 @@ function Steps() {
           {STEPS.map((s, i) => (
             <div className="guide-step" key={s.title}>
               <span className="guide-step-index" aria-hidden="true">{i + 1}</span>
-              <h4>{s.title}</h4>
+              <h3>{s.title}</h3>
               <p>{s.desc}</p>
             </div>
           ))}
@@ -543,7 +547,7 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
     setDemoPending(true);
     setDemoError(false);
     try {
-      const result = await api.auth.login({ email: DEMO_EMAIL, password: DEMO_PASSWORD });
+      const result = await api.auth.login(DEMO_ACCOUNT);
       saveTokens(result);
       window.location.assign(homeHref);
     } catch {
@@ -599,6 +603,15 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
         </div>
         <div className="guide-container">
           <p className="guide-footer-compliance">本系统不构成任何投资建议。投资有风险，入市需谨慎。</p>
+          <p className="guide-footer-compliance">
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              蜀ICP备2026075080号-1
+            </a>
+          </p>
         </div>
       </footer>
     </>

@@ -122,6 +122,18 @@ describe("AppShell 两级菜单", () => {
     expect(screen.getByRole("region", { name: "分析菜单" })).toBeTruthy();
   });
 
+  it("窄屏边界按钮点击进入专注模式", () => {
+    mockMedia(false);
+    const { container } = renderShell("/metrics");
+    expect(screen.queryByRole("button", { name: "收起菜单" })).toBeNull();
+    const toggle = screen.getByRole("button", { name: "收起菜单，进入专注模式" });
+    expect(toggle.className).toContain("shell-rail-toggle-focus");
+
+    fireEvent.click(toggle);
+    expect(container.querySelector(".app-shell")?.getAttribute("data-focus")).toBe("true");
+    expect(screen.getByRole("button", { name: "退出专注模式" })).toBeTruthy();
+  });
+
   it("/rounds/insights 高亮「回合洞察」，不误伤「回合」", () => {
     renderShell("/rounds/insights");
     expect(screen.getByRole("link", { name: "回合洞察" }).getAttribute("aria-current")).toBe("page");

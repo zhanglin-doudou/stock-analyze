@@ -33,6 +33,10 @@ describe("GuideApp", () => {
     expect(within(compliance).getByText(/不构成任何投资建议/)).toBeTruthy();
     expect(within(compliance).getByText(/历史业绩不代表未来表现/)).toBeTruthy();
     expect(screen.getByText("本系统不构成任何投资建议。投资有风险，入市需谨慎。")).toBeTruthy();
+
+    const icp = screen.getByRole("link", { name: "蜀ICP备2026075080号-1" });
+    expect(icp.getAttribute("href")).toBe("https://beian.miit.gov.cn/");
+    expect(icp.getAttribute("target")).toBe("_blank");
   });
 
   it("未登录时提供登录与注册入口", () => {
@@ -148,10 +152,11 @@ describe("GuideApp · demo 一键体验", () => {
     try {
       render(<GuideApp />);
       fireEvent.click(screen.getByRole("button", { name: "用demo账号体验" }));
+      // 测试环境等价 dev：一键体验走本地 seed 账号（线上构建才用 xingst01@demo.com）。
       await waitFor(() =>
         expect(mocks.login).toHaveBeenCalledWith({
-          email: "xingst01@demo.com",
-          password: "xingst666",
+          email: "1234@dev.com",
+          password: "1234",
         }),
       );
       // access 只存内存，不再落 localStorage；refresh 由 HttpOnly cookie 承载。

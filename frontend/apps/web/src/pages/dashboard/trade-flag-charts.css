@@ -82,11 +82,6 @@
 .tfc-chart-block {
   min-width: 0;
 }
-.tfc-bar-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-}
 .tfc-chart-block + .tfc-chart-block {
   margin-top: var(--s5);
 }
