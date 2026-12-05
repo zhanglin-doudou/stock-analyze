@@ -140,12 +140,12 @@
 @media (max-width: 640px) { .guide-process-grid { grid-template-columns: 1fr; } }
 .guide-pcard { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s4); box-shadow: var(--shadow-1); }
 .guide-pcard-num { font-family: var(--font-display); font-size: 28px; color: var(--accent); line-height: 1; }
-.guide-pcard h4 { margin: var(--s2) 0 var(--s1); font-size: var(--fs-body); font-weight: 600; }
+.guide-pcard h3 { margin: var(--s2) 0 var(--s1); font-size: var(--fs-body); font-weight: 600; }
 .guide-pcard p { margin: 0 0 var(--s2); color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
 .guide-pcard code { font-family: var(--font-mono); font-size: 10px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; color: var(--accent); }
 
 .guide-mapping { margin-top: var(--s6); background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-1); }
-.guide-mapping h4 { margin: 0; padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
+.guide-mapping h3 { margin: 0; padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
 .guide-mtable { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .guide-mtable th, .guide-mtable td { padding: var(--s3) var(--s5); text-align: left; border-bottom: 1px solid var(--line); }
 .guide-mtable thead th { background: var(--surface-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
@@ -159,7 +159,7 @@
 .guide-fcard { background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-1); transition: transform .2s, box-shadow .2s; }
 .guide-fcard:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .guide-fcard-body { padding: var(--s4); }
-.guide-fcard-body h4 { margin: 0 0 var(--s1); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
+.guide-fcard-body h3 { margin: 0 0 var(--s1); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
 .guide-fcard-body p { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
 
 /* ── 看板截图轮播 ── */
@@ -206,7 +206,7 @@
 @media (max-width: 768px) { .guide-steps { grid-template-columns: 1fr; } }
 .guide-step { position: relative; padding: var(--s5); background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .guide-step-index { font-family: var(--font-display); font-size: 48px; color: var(--accent); line-height: 1; opacity: .25; position: absolute; top: var(--s3); right: var(--s4); }
-.guide-step h4 { margin: 0 0 var(--s2); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
+.guide-step h3 { margin: 0 0 var(--s2); font-family: var(--font-display); font-size: var(--fs-h2); font-weight: 600; }
 .guide-step p { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* ── FAQ ── */

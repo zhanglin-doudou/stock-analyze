@@ -42,17 +42,47 @@ function esc(s) {
 }
 
 function buildHeadMeta(base) {
-  const website = { "@context": "https://schema.org", "@type": "WebSite", name: "交易复盘" };
+  // OG / Twitter 分享封面：1200×630 专用图（public/guide/og-cover.png）。
+  // base 缺失时退化为相对路径 /guide/og-cover.png（仅本地降级场景）。
+  const ogImage = `${base}/guide/og-cover.png`;
+  const ogImageAlt = "交易复盘 · 把券商对账单变成看得懂的投资复盘";
+
+  const org = { "@type": "Organization", name: "交易复盘" };
+  if (base) org.url = base;
+
+  const website = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "交易复盘",
+    inLanguage: "zh-CN",
+    publisher: org,
+  };
   if (base) website.url = base;
+
+  const softwareApp = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "交易复盘",
+    applicationCategory: "FinanceApplication",
+    operatingSystem: "Web",
+    inLanguage: "zh-CN",
+    description: SEO.description,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "CNY" },
+    publisher: org,
+  };
+  if (base) softwareApp.url = `${base}/guide`;
+
   const faqPage = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
+    inLanguage: "zh-CN",
     mainEntity: SEO.faqs.map((f) => ({
       "@type": "Question",
       name: f.q,
       acceptedAnswer: { "@type": "Answer", text: f.a },
     })),
   };
+
   const lines = [
     `    <meta name="description" content="${esc(SEO.description)}">`,
     `    <meta name="keywords" content="${esc(SEO.keywords)}">`,
@@ -60,14 +90,22 @@ function buildHeadMeta(base) {
     `    <meta property="og:type" content="website">`,
     `    <meta property="og:title" content="${esc(SEO.title)}">`,
     `    <meta property="og:description" content="${esc(SEO.description)}">`,
-    `    <meta property="og:image" content="${base}/guide/bill-raw.png">`,
+    `    <meta property="og:image" content="${ogImage}">`,
+    `    <meta property="og:image:width" content="1200">`,
+    `    <meta property="og:image:height" content="630">`,
+    `    <meta property="og:image:alt" content="${esc(ogImageAlt)}">`,
     `    <meta name="twitter:card" content="summary_large_image">`,
+    `    <meta name="twitter:title" content="${esc(SEO.title)}">`,
+    `    <meta name="twitter:description" content="${esc(SEO.description)}">`,
+    `    <meta name="twitter:image" content="${ogImage}">`,
+    `    <meta name="twitter:image:alt" content="${esc(ogImageAlt)}">`,
   ];
   if (base) {
     lines.push(`    <link rel="canonical" href="${base}/guide">`);
     lines.push(`    <meta property="og:url" content="${base}/guide">`);
   }
   lines.push(`    <script type="application/ld+json">${JSON.stringify(website)}</script>`);
+  lines.push(`    <script type="application/ld+json">${JSON.stringify(softwareApp)}</script>`);
   lines.push(`    <script type="application/ld+json">${JSON.stringify(faqPage)}</script>`);
   return lines.join("\n");
 }

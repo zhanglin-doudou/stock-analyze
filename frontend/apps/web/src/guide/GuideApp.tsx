@@ -277,7 +277,7 @@ function ImportComparison() {
             {PROCESS.map((p) => (
               <div className="guide-pcard" key={p.num}>
                 <div className="guide-pcard-num">{p.num}</div>
-                <h4>{p.title}</h4>
+                <h3>{p.title}</h3>
                 <p>{p.desc}</p>
                 <code>{p.code}</code>
               </div>
@@ -285,7 +285,7 @@ function ImportComparison() {
           </div>
 
           <div className="guide-mapping">
-            <h4>解析结果 · 字段映射一览</h4>
+            <h3>解析结果 · 字段映射一览</h3>
             <table className="guide-mtable">
               <thead>
                 <tr><th>原始对账单列</th><th>解析后字段</th><th>说明</th></tr>
@@ -437,7 +437,7 @@ function FeatureCards() {
             <div className="guide-fcard" key={f.title}>
               <ShotCarousel shots={f.shots} label={`${f.title}截图`} />
               <div className="guide-fcard-body">
-                <h4>{f.title}</h4>
+                <h3>{f.title}</h3>
                 <p>{f.desc}</p>
               </div>
             </div>
@@ -490,7 +490,7 @@ function Steps() {
           {STEPS.map((s, i) => (
             <div className="guide-step" key={s.title}>
               <span className="guide-step-index" aria-hidden="true">{i + 1}</span>
-              <h4>{s.title}</h4>
+              <h3>{s.title}</h3>
               <p>{s.desc}</p>
             </div>
           ))}
