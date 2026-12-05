@@ -84,6 +84,7 @@ function buildHeadMeta(base) {
   };
 
   const lines = [
+    `    <meta name="baidu-site-verification" content="codeva-yRrYVPfYZO">`,
     `    <meta name="description" content="${esc(SEO.description)}">`,
     `    <meta name="keywords" content="${esc(SEO.keywords)}">`,
     `    <meta name="robots" content="index,follow">`,
