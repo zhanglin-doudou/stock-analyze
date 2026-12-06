@@ -442,6 +442,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/turns/{turn_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Chat Turn
+         * @description API-122 停止当前在途对话（幂等）。
+         *
+         *     不在途 / 非本人 / 不存在一律返回 ``already_terminal``，避免泄露轮次存在性。
+         *     真取消由 in-flight 注册表协作式置位 + 中断后台任务完成，落库由发送方的流负责。
+         */
+        post: operations["stopChatTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/turns/{turn_id}/trace": {
         parameters: {
             query?: never;
@@ -2747,6 +2770,22 @@ export interface components {
             title: string;
             /** Window Turns */
             window_turns: number;
+        };
+        /**
+         * ChatStopOut
+         * @description API-122 停止对话响应：cancelled=已取消本在途轮次；already_terminal=已结束/不在途（幂等）。
+         */
+        ChatStopOut: {
+            /**
+             * Already Terminal
+             * @default false
+             */
+            already_terminal: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "cancelled" | "already_terminal";
         };
         /** ChatTimelineEventOut */
         ChatTimelineEventOut: {
@@ -7900,6 +7939,59 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopChatTurn: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStopOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };

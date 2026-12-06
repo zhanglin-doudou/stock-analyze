@@ -31,6 +31,7 @@
 .chat-history-status.is-degraded { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
 .chat-history-status.is-blocked { border-color: var(--status-blocked); background: var(--status-blocked-soft); color: var(--status-blocked); }
 .chat-history-status.is-ok { border-color: var(--status-ok); background: var(--status-ok-soft); color: var(--status-ok); }
+.chat-history-status.is-cancelled { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 .chat-history-actions { display: flex; justify-content: flex-end; align-items: center; }
 .chat-history-notice {
   margin: 0;

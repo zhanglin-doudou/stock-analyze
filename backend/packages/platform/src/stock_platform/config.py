@@ -185,6 +185,7 @@ class Settings(BaseSettings):
     )
     chat_rpm: int = Field(3, alias="CHAT_RPM")
     chat_daily_turns: int = Field(50, alias="CHAT_DAILY_TURNS")
+    chat_max_inflight: int = Field(1, alias="CHAT_MAX_INFLIGHT", ge=1)
     # 2026-11-21 工具平台 P0：聊天默认永久（0）；时间线单独 180 天。
     chat_retention_days: int = Field(0, alias="CHAT_RETENTION_DAYS")
     chat_timeline_retention_days: int = Field(180, alias="CHAT_TIMELINE_RETENTION_DAYS")

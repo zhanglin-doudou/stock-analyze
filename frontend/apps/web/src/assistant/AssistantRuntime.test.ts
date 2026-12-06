@@ -133,4 +133,80 @@ describe("createChatAdapter SSE", () => {
     expect(last).toContain("切换到 glm-4-flash");
     expect(last).toContain("mimo-v2.6-pro");
   });
+
+  it("meta 事件把 turn_id 写入传入的 ref", async () => {
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([
+        'event: meta\ndata: {"turn_id":"trn_meta"}\n\n',
+        `event: done\ndata: ${JSON.stringify({ message })}\n\n`,
+      ]),
+    );
+    const turnIdRef = { current: null as string | null };
+    const adapter = createChatAdapter("cnv_1", turnIdRef);
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    } as never) as AsyncIterable<unknown>;
+    for await (const _ of generator) {
+      // 消费完流
+    }
+    expect(turnIdRef.current).toBe("trn_meta");
+  });
+
+  it("abort 时保留已收分片、输出停止说明并标记 incomplete/cancelled", async () => {
+    const encoder = new TextEncoder();
+    mocks.streamMessage.mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('event: meta\ndata: {"turn_id":"trn_abort"}\n\n'));
+            controller.enqueue(encoder.encode('event: delta\ndata: {"text":"已收到"}\n\n'));
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            // 延迟到下一个 tick，让 reader 先消费已入队的 meta/delta 再抛错。
+            setTimeout(() => controller.error(err), 0);
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    const turnIdRef = { current: null as string | null };
+    const adapter = createChatAdapter("cnv_1", turnIdRef);
+    type Result = {
+      content: Array<{ type: string; text: string }>;
+      status?: { type: string; reason?: string };
+    };
+    const results: Result[] = [];
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    } as never) as AsyncIterable<Result>;
+    for await (const result of generator) results.push(result);
+    const last = results.at(-1);
+    expect(turnIdRef.current).toBe("trn_abort");
+    expect(last?.content[0]?.text).toContain("已收到");
+    expect(last?.content[0]?.text).toContain("用户已停止对话");
+    expect(last?.status).toEqual({ type: "incomplete", reason: "cancelled" });
+  });
+
+  it("done 事件 status=abort 时输出停止说明并标记 incomplete/cancelled", async () => {
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([
+        `event: done\ndata: ${JSON.stringify({
+          message: { ...message, status: "abort", answer: "用户已停止对话" },
+        })}\n\n`,
+      ]),
+    );
+    const adapter = createChatAdapter("cnv_1");
+    type Result = {
+      content: Array<{ type: string; text: string }>;
+      status?: { type: string; reason?: string };
+    };
+    const results: Result[] = [];
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    } as never) as AsyncIterable<Result>;
+    for await (const result of generator) results.push(result);
+    const last = results.at(-1);
+    expect(last?.content[0]?.text).toBe("用户已停止对话");
+    expect(last?.status).toEqual({ type: "incomplete", reason: "cancelled" });
+  });
 });

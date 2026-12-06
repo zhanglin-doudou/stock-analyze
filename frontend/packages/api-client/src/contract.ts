@@ -51,6 +51,8 @@ export type ChatReplayOut = ApiSchemas["ChatReplayOut"];
 /** 能力发现目录（API-120）：domains/intents/tools/limits/suggestions。 */
 export type ChatCapabilitiesOut = ApiSchemas["ChatCapabilitiesOut"];
 export type ChatCapabilityToolOut = ApiSchemas["ChatCapabilityToolOut"];
+/** API-122 停止在途对话响应。 */
+export type ChatStopOut = ApiSchemas["ChatStopOut"];
 
 export type ErrorDocument = ApiSchemas["Error"];
 export type ProblemFieldError = NonNullable<ErrorDocument["errors"]>[number];

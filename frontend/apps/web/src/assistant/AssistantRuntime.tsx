@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
@@ -41,6 +50,13 @@ function messageText(message: ThreadMessageLike): string {
     .join("\n");
 }
 
+const STOPPED_TEXT = "用户已停止对话";
+
+/** 用户停止：后端 message.status 为 abort（兼容早期已落库的 cancelled）。 */
+function isStoppedStatus(status: string | undefined): boolean {
+  return status === "abort" || status === "cancelled";
+}
+
 export function toInitialMessages(conversation: ChatConversationOut): ThreadMessageLike[] {
   return [...(conversation.messages ?? [])]
     .sort((left, right) => {
@@ -54,7 +70,11 @@ export function toInitialMessages(conversation: ChatConversationOut): ThreadMess
       content: [{ type: "text", text: message.content }],
       createdAt: new Date(message.created_at),
       ...(message.role === "assistant"
-        ? { status: { type: "complete" as const, reason: "stop" as const } }
+        ? {
+            status: isStoppedStatus(message.status)
+              ? { type: "incomplete" as const, reason: "cancelled" as const }
+              : { type: "complete" as const, reason: "stop" as const },
+          }
         : {}),
     }));
 }
@@ -66,6 +86,12 @@ function renderAnswer(data: ChatMessageOut): string {
     const number = numbers.get(id);
     return number === undefined ? `[${id}]` : `[${number}]`;
   });
+
+  // 已停止：后端已落库「用户已停止对话」，直接展示，不叠加降级提示与数据来源。
+  if (isStoppedStatus(data.status)) {
+    return text.trim() ? text : STOPPED_TEXT;
+  }
+
   if (!text.trim()) text = "星星助手暂时没有拿到可回答的数据。";
 
   if (data.status !== "ok" || data.fallback || data.what_to_do) {
@@ -91,7 +117,16 @@ function renderAnswer(data: ChatMessageOut): string {
   return text;
 }
 
-export function createChatAdapter(sessionId: string): ChatModelAdapter {
+/** 当前在途回合 id：adapter 在 meta 事件写入，停止按钮读取后调 API-122。 */
+const TurnIdContext = createContext<MutableRefObject<string | null>>({ current: null });
+function useTurnIdRef(): MutableRefObject<string | null> {
+  return useContext(TurnIdContext);
+}
+
+export function createChatAdapter(
+  sessionId: string,
+  turnIdRef: MutableRefObject<string | null> = { current: null },
+): ChatModelAdapter {
   return {
     async *run({ messages, abortSignal }) {
       const lastUser = [...messages].reverse().find((message) => message.role === "user");
@@ -101,11 +136,16 @@ export function createChatAdapter(sessionId: string): ChatModelAdapter {
         return;
       }
       let timeline: ChatTimelineEventOut[] = [];
-      const update = (text: string) => ({
+      // 停止后 assistant-ui 的状态：incomplete/cancelled 即「已中止」，前端据此显示已停止。
+      const stoppedStatus = { type: "incomplete" as const, reason: "cancelled" as const };
+      const update = (text: string, stopped = false) => ({
         // step 可能先于首个 delta 到达；用零宽占位确保 assistant-ui 先建立消息气泡。
         content: [{ type: "text" as const, text: text || "\u200b" }],
         metadata: { custom: { timeline } },
+        ...(stopped ? { status: stoppedStatus } : {}),
       });
+      // text 提到 try 外：abort 时 catch 能保留已收到的分片，再追加停止说明。
+      let text = "";
       try {
         const response = await api.chat.streamMessage(
           sessionId,
@@ -120,9 +160,10 @@ export function createChatAdapter(sessionId: string): ChatModelAdapter {
           return;
         }
 
-        let text = "";
         for await (const event of parseSse(response)) {
-          if (event.event === "step") {
+          if (event.event === "meta") {
+            turnIdRef.current = (event.data as { turn_id?: string }).turn_id ?? null;
+          } else if (event.event === "step") {
             const next = event.data as ChatTimelineEventOut;
             timeline = [...timeline.filter((item) => item.seq !== next.seq), next].sort(
               (left, right) => left.seq - right.seq,
@@ -137,7 +178,7 @@ export function createChatAdapter(sessionId: string): ChatModelAdapter {
             const message = (event.data as { message?: ChatMessageOut }).message;
             if (message) {
               timeline = message.timeline ?? timeline;
-              yield update(renderAnswer(message));
+              yield update(renderAnswer(message), isStoppedStatus(message.status));
             }
             return;
           } else if (event.event === "error") {
@@ -148,6 +189,11 @@ export function createChatAdapter(sessionId: string): ChatModelAdapter {
           }
         }
       } catch (err) {
+        // 用户点「停止」→ composer.cancel() 中断 fetch：保留已收分片并追加停止说明。
+        if (err instanceof Error && err.name === "AbortError") {
+          yield update(text ? `${text}\n\n${STOPPED_TEXT}` : STOPPED_TEXT, true);
+          return;
+        }
         const message = isApiProblemError(err)
           ? `${err.user_message}${err.what_to_do ? ` ${err.what_to_do}` : ""}`
           : err instanceof Error
@@ -218,6 +264,14 @@ function MessageTimestamp() {
   return <time className="sa-message-time">{formatChatTime(createdAt)}</time>;
 }
 
+function MessageStoppedBadge() {
+  const stopped = useAuiState(
+    (state) =>
+      state.message.status?.type === "incomplete" && state.message.status.reason === "cancelled",
+  );
+  return stopped ? <span className="sa-message-stopped">已停止</span> : null;
+}
+
 function ChatMessage() {
   return (
     <MessagePrimitive.Root>
@@ -238,7 +292,10 @@ function ChatMessage() {
               <ExecutionTimeline />
               <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
             </div>
-            <MessageTimestamp />
+            <div className="sa-message-meta">
+              <MessageStoppedBadge />
+              <MessageTimestamp />
+            </div>
           </div>
         </div>
       </MessagePrimitive.If>
@@ -259,6 +316,28 @@ function PromptComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const consumedRef = useRef(onPromptConsumed);
   consumedRef.current = onPromptConsumed;
+  const turnIdRef = useTurnIdRef();
+  const [stopping, setStopping] = useState(false);
+
+  async function handleStop() {
+    const turnId = turnIdRef.current;
+    if (!turnId) {
+      // meta 还没到，拿不到 turn_id：只能本地中断，等后端断流落库。
+      aui.composer.cancel();
+      return;
+    }
+    // 不立刻中断 SSE：等后端推 done(status=abort, answer=用户已停止对话)，
+    // 由 adapter 落定消息，保证「流输出」与「历史记录」同源。
+    setStopping(true);
+    try {
+      await api.chat.stopTurn(turnId);
+    } catch {
+      // 停止请求失败：退化为本地中断，后端断流后仍会落库停止记录。
+      aui.composer.cancel();
+    } finally {
+      setStopping(false);
+    }
+  }
 
   useEffect(() => {
     if (!pendingPrompt) return;
@@ -277,7 +356,21 @@ function PromptComposer({
         rows={1}
         aria-label="向星星助手提问"
       />
-      <ComposerPrimitive.Send className="sa-send">发送</ComposerPrimitive.Send>
+      <ThreadPrimitive.If running={false}>
+        <ComposerPrimitive.Send className="sa-send">发送</ComposerPrimitive.Send>
+      </ThreadPrimitive.If>
+      <ThreadPrimitive.If running>
+        <button
+          type="button"
+          className="sa-stop"
+          onClick={() => void handleStop()}
+          disabled={stopping}
+          aria-label="停止回答"
+          aria-busy={stopping}
+        >
+          {stopping ? "停止中…" : "停止"}
+        </button>
+      </ThreadPrimitive.If>
     </ComposerPrimitive.Root>
   );
 }
@@ -337,7 +430,12 @@ export function AssistantSessionProvider({
   initialMessages: ThreadMessageLike[];
   children: ReactNode;
 }) {
-  const adapter = useMemo(() => createChatAdapter(sessionId), [sessionId]);
+  const turnIdRef = useRef<string | null>(null);
+  const adapter = useMemo(() => createChatAdapter(sessionId, turnIdRef), [sessionId, turnIdRef]);
   const runtime = useLocalRuntime(adapter, { initialMessages });
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+  return (
+    <TurnIdContext.Provider value={turnIdRef}>
+      <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+    </TurnIdContext.Provider>
+  );
 }

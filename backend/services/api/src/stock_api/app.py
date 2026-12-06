@@ -13,6 +13,7 @@ from stock_contracts.clock import Clock, SystemClock
 from stock_contracts.errors import ApiError
 from stock_delivery.chat.provider import LlmProviderFactory, build_provider
 from stock_ledger.market import create_market_source
+from stock_platform.chat_inflight import ChatInflightRegistry
 from stock_platform.config import DEFAULT_EMAIL_CODE_PEPPER, Settings, get_settings
 from stock_platform.db import Database
 from stock_platform.email_verification import EmailVerificationService
@@ -135,6 +136,7 @@ def build_state(
         clock=resolved_clock,
         queue=JobQueue(db, resolved_clock),
         limiter=RateLimiter(resolved_clock),
+        chat_inflight=ChatInflightRegistry(),
         idempotency=IdempotencyStore(resolved_clock),
         tokens=TokenService(
             settings.jwt_secret, settings.jwt_algorithm, settings.access_ttl_seconds

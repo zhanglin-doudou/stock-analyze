@@ -101,6 +101,20 @@ class _FakeSession:
     pass
 
 
+class _FakeInflight:
+    def register_task(self, turn_id: str, task: Any) -> None:
+        pass
+
+    def cancel_event(self, turn_id: str) -> None:
+        return None
+
+    async def release(self, user_id: Any, turn_id: str) -> None:
+        return None
+
+    async def request_cancel(self, turn_id: str, user_id: Any) -> bool:
+        return False
+
+
 class _FakeDb:
     @asynccontextmanager
     async def session(self, **_kwargs: Any) -> AsyncIterator[_FakeSession]:
@@ -166,6 +180,7 @@ async def test_stream_live_turn_emits_step_before_done(monkeypatch: Any) -> None
 
     class _State:
         db = _FakeDb()
+        chat_inflight = _FakeInflight()
 
     chunks = [
         chunk
@@ -177,6 +192,7 @@ async def test_stream_live_turn_emits_step_before_done(monkeypatch: Any) -> None
             user_message_id="msg_u",
             question="问题",
             idempotency_key=None,
+            cancel_event=None,
         )
     ]
     joined = "".join(chunks)

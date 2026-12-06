@@ -11,6 +11,7 @@ class ChatStatus(StrEnum):
     BLOCKED = "blocked"
     NEEDS_CLARIFICATION = "needs_clarification"
     ERROR = "error"
+    ABORT = "abort"
 
 
 class DegradeReason(StrEnum):
