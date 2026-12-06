@@ -2583,6 +2583,13 @@ class ChatCapabilitiesOut(BaseModel):
     suggestions: list[str] = Field(default_factory=list)
 
 
+class ChatStopOut(BaseModel):
+    """API-122 停止对话响应：cancelled=已取消本在途轮次；already_terminal=已结束/不在途（幂等）。"""
+
+    status: Literal["cancelled", "already_terminal"]
+    already_terminal: bool = False
+
+
 class ChatReplayIn(StrictModel):
     mode: Literal["deterministic", "llm", "full"] = "deterministic"
     persist: bool = False

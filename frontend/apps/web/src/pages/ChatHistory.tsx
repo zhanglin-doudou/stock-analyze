@@ -57,15 +57,22 @@ function buildTurns(conversation: ChatConversationOut): TurnRow[] {
   );
 }
 
+/** 用户停止：后端 status 为 abort（兼容早期已落库的 cancelled）。 */
+function isStoppedStatus(status: string): boolean {
+  return status === "abort" || status === "cancelled";
+}
+
 function statusClass(status: string): string {
   if (status === "ok") return "is-ok";
   if (status === "blocked") return "is-blocked";
+  if (isStoppedStatus(status)) return "is-cancelled";
   return "is-degraded";
 }
 
 function statusLabel(status: string): string {
   if (status === "ok") return "正常";
   if (status === "blocked") return "数据阻断";
+  if (isStoppedStatus(status)) return "已停止";
   if (status === "needs_clarification") return "待澄清";
   return "已降级";
 }

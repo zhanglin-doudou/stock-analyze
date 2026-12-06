@@ -19,9 +19,10 @@ from stock_contracts.chat.catalog import render_capability_catalog
 from stock_contracts.chat.enums import ToolName
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.graph import build_graph
-from stock_delivery.chat.runtime import ChatRuntime, to_jsonable
+from stock_delivery.chat.runtime import ChatRuntime, TurnCancelledError, to_jsonable
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
 from stock_platform import audit
+from stock_platform.ids import new_id
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
@@ -44,6 +45,7 @@ from stock_api.schemas import (
     ChatReplayIn,
     ChatReplayOut,
     ChatSessionOut,
+    ChatStopOut,
     ChatTimelineEventOut,
     ChatTimelineSummaryOut,
     ChatTraceOut,
@@ -172,20 +174,38 @@ async def send_message(
                 cached_result = ChatMessageOut.model_validate(body)
                 return _stream_or_json(cached_result, request)
 
-        turn = await repo.create_turn(
-            user_id=user_id,
-            conversation_id=str(conversation["id"]),
-            question=question,
+        # 在途并发闸门（单进程内）：先生成 turn_id 占位，建回合与执行共用同一 id，
+        # 避免 429 时留下孤儿回合。预检阶段抛错会在下面 except 里释放槽位。
+        turn_id = new_id("trn")
+        acquired = await state.chat_inflight.acquire(
+            user_id, turn_id, state.settings.chat_max_inflight
         )
-        user_message = await repo.append_message(
-            user_id=user_id,
-            conversation_id=str(conversation["id"]),
-            turn_id=str(turn["id"]),
-            role="user",
-            content=question,
-            content_json={"context": payload.context.model_dump() if payload.context else None},
-        )
-        await repo.update_turn(user_id, str(turn["id"]), user_message_id=user_message["id"])
+        if not acquired:
+            raise ApiError(
+                ErrorCode.CHAT_TURN_IN_PROGRESS,
+                detail="已有对话在进行中，请稍后再试",
+                headers={"Retry-After": "5"},
+            )
+        cancel_event = state.chat_inflight.cancel_event(turn_id)
+        try:
+            turn = await repo.create_turn(
+                user_id=user_id,
+                conversation_id=str(conversation["id"]),
+                question=question,
+                turn_id=turn_id,
+            )
+            user_message = await repo.append_message(
+                user_id=user_id,
+                conversation_id=str(conversation["id"]),
+                turn_id=str(turn["id"]),
+                role="user",
+                content=question,
+                content_json={"context": payload.context.model_dump() if payload.context else None},
+            )
+            await repo.update_turn(user_id, str(turn["id"]), user_message_id=user_message["id"])
+        except Exception:
+            await state.chat_inflight.release(user_id, turn_id)
+            raise
 
         # 预检/建回合提交后，SSE 走独立会话实时推事件；JSON 走短事务跑图。
         turn_id = str(turn["id"])
@@ -201,6 +221,7 @@ async def send_message(
                 user_message_id=user_message_id,
                 question=question,
                 idempotency_key=idempotency_key,
+                cancel_event=cancel_event,
             ),
             media_type="text/event-stream",
             headers={
@@ -217,6 +238,7 @@ async def send_message(
         turn_id=turn_id,
         user_message_id=user_message_id,
         question=question,
+        cancel_event=cancel_event,
     )
     result = _message_out(
         runtime=runtime,
@@ -235,6 +257,31 @@ async def send_message(
                 body=result.model_dump(mode="json"),
             )
     return _stream_or_json(result, request)
+
+
+@router.post(
+    "/chat/turns/{turn_id}/stop",
+    response_model=ChatStopOut,
+    operation_id="stopChatTurn",
+)
+async def stop_chat_turn(
+    turn_id: str,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> ChatStopOut:
+    """API-122 停止当前在途对话（幂等）。
+
+    不在途 / 非本人 / 不存在一律返回 ``already_terminal``，避免泄露轮次存在性。
+    真取消由 in-flight 注册表协作式置位 + 中断后台任务完成，落库由发送方的流负责。
+    """
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    state = get_state(request)
+    cancelled = await state.chat_inflight.request_cancel(turn_id, user_id)
+    return ChatStopOut(
+        status="cancelled" if cancelled else "already_terminal",
+        already_terminal=not cancelled,
+    )
 
 
 @router.get(
@@ -482,6 +529,26 @@ async def _resolve_llm(state: Any, session: Any, user_id: Any) -> tuple[Any, boo
     return (resolved or state.llm), True
 
 
+async def _cancel_persist(runtime: ChatRuntime, *, state: Any, user_id: Any) -> dict[str, Any]:
+    """在全新会话中落库「用户已停止对话」：原图会话已回滚，必须独立提交。"""
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        return await runtime.cancel_persist(ChatRepository(session))
+
+
+# 客户端断开后本协程已处于取消态，停止落库必须挂到独立任务上才能跑完。
+_ORPHAN_PERSIST_TASKS: set[asyncio.Task[dict[str, Any]]] = set()
+
+
+def _spawn_cancel_persist(
+    runtime: ChatRuntime, *, state: Any, user_id: Any
+) -> asyncio.Task[dict[str, Any]]:
+    """把停止落库放进独立任务，避免连接断开时的取消态打断数据库提交。"""
+    task = asyncio.create_task(_cancel_persist(runtime, state=state, user_id=user_id))
+    _ORPHAN_PERSIST_TASKS.add(task)
+    task.add_done_callback(_ORPHAN_PERSIST_TASKS.discard)
+    return task
+
+
 async def _make_runtime(
     *,
     session: Any,
@@ -492,6 +559,7 @@ async def _make_runtime(
     user_message_id: str,
     question: str,
     on_event: Any = None,
+    cancel_event: Any = None,
 ) -> ChatRuntime:
     facade = ChatQueryFacade(
         session,
@@ -526,6 +594,7 @@ async def _make_runtime(
         tool_executor=executor,
         on_event=on_event,
         metric_catalog=build_metric_catalog(),
+        cancel_event=cancel_event,
     )
 
 
@@ -537,29 +606,46 @@ async def _run_turn(
     turn_id: str,
     user_message_id: str,
     question: str,
+    cancel_event: Any,
 ) -> tuple[ChatRuntime, dict[str, Any]]:
-    async with state.db.session(user_id=user_id, begin=True) as session:
-        runtime = await _make_runtime(
-            session=session,
-            state=state,
-            user_id=user_id,
-            conversation=conversation,
-            turn_id=turn_id,
-            user_message_id=user_message_id,
-            question=question,
-        )
-        graph = build_graph(runtime)
-        try:
-            final = await graph.ainvoke({"question": question})
-        except Exception as exc:
-            await ChatRepository(session).update_turn(
-                user_id,
-                turn_id,
-                status="error",
-                degrade_reason="TOOL_UNAVAILABLE",
-                latency_ms=0,
+    runtime: ChatRuntime | None = None
+    final: dict[str, Any] | None = None
+    cancelled = False
+    try:
+        async with state.db.session(user_id=user_id, begin=True) as session:
+            runtime = await _make_runtime(
+                session=session,
+                state=state,
+                user_id=user_id,
+                conversation=conversation,
+                turn_id=turn_id,
+                user_message_id=user_message_id,
+                question=question,
+                cancel_event=cancel_event,
             )
-            raise ApiError(ErrorCode.LLM_UNAVAILABLE, detail=str(exc)[:200]) from exc
+            graph = build_graph(runtime)
+            try:
+                final = await graph.ainvoke({"question": question})
+            except TurnCancelledError:
+                # 让异常传出 session 块以回滚 A 会话的半写，外层捕获后走取消落库。
+                raise
+            except Exception as exc:
+                await ChatRepository(session).update_turn(
+                    user_id,
+                    turn_id,
+                    status="error",
+                    degrade_reason="TOOL_UNAVAILABLE",
+                    latency_ms=0,
+                )
+                raise ApiError(ErrorCode.LLM_UNAVAILABLE, detail=str(exc)[:200]) from exc
+    except TurnCancelledError:
+        cancelled = True
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+    if cancelled:
+        assert runtime is not None
+        final = await asyncio.shield(_spawn_cancel_persist(runtime, state=state, user_id=user_id))
+    assert runtime is not None and final is not None
     return runtime, final
 
 
@@ -572,8 +658,14 @@ async def _stream_live_turn(
     user_message_id: str,
     question: str,
     idempotency_key: str | None,
+    cancel_event: Any,
 ) -> AsyncIterator[str]:
-    """SSE 实时流：图在后台任务跑，事件一产生就推给前端。"""
+    """SSE 实时流：图在后台任务跑，事件一产生就推给前端。
+
+    停止语义：用户调 API-122 后置位 cancel_event 并 task.cancel()，协作式检查
+    抛 TurnCancelledError / 中断 await 抛 CancelledError。两者都让 A 会话回滚，
+    再在独立会话落库「用户已停止对话」说明，最后推 turn.cancelled + done（跳过 delta 切片）。
+    """
     yield _sse_event(
         "meta",
         {
@@ -592,68 +684,115 @@ async def _stream_live_turn(
     runtime: ChatRuntime | None = None
     final: dict[str, Any] | None = None
     task: asyncio.Task[dict[str, Any]] | None = None
+    cancelled = False
     try:
-        async with state.db.session(user_id=user_id, begin=True) as session:
-            repo = ChatRepository(session)
-            runtime = await _make_runtime(
-                session=session,
-                state=state,
-                user_id=user_id,
-                conversation=conversation,
-                turn_id=turn_id,
-                user_message_id=user_message_id,
-                question=question,
-                on_event=queue.put_nowait,
-            )
-            graph = build_graph(runtime)
-
-            async def _run() -> dict[str, Any]:
-                try:
-                    return cast(dict[str, Any], await graph.ainvoke({"question": question}))
-                finally:
-                    queue.put_nowait(None)
-
-            task = asyncio.create_task(_run())
-            try:
-                while True:
-                    event = await queue.get()
-                    if event is None:
-                        break
-                    yield _sse_event("step", event, event_id=int(event["seq"]))
-                final = await task
-            except Exception as exc:
-                with contextlib.suppress(Exception):
-                    await repo.update_turn(
-                        user_id,
-                        turn_id,
-                        status="error",
-                        degrade_reason="TOOL_UNAVAILABLE",
-                        latency_ms=0,
-                    )
-                yield _sse_event(
-                    "error",
-                    {
-                        "code": "LLM_UNAVAILABLE",
-                        "user_message": "智能分析服务暂时不可用",
-                        "what_to_do": "稍后重试，或缩小时间范围。",
-                        "retryable": True,
-                        "detail": str(exc)[:200],
-                    },
+        try:
+            async with state.db.session(user_id=user_id, begin=True) as session:
+                repo = ChatRepository(session)
+                runtime = await _make_runtime(
+                    session=session,
+                    state=state,
+                    user_id=user_id,
+                    conversation=conversation,
+                    turn_id=turn_id,
+                    user_message_id=user_message_id,
+                    question=question,
+                    on_event=queue.put_nowait,
+                    cancel_event=cancel_event,
                 )
-                return
-            finally:
-                if task is not None and not task.done():
-                    task.cancel()
-    except Exception as exc:
+                graph = build_graph(runtime)
+
+                async def _run() -> dict[str, Any]:
+                    try:
+                        return cast(dict[str, Any], await graph.ainvoke({"question": question}))
+                    finally:
+                        queue.put_nowait(None)
+
+                task = asyncio.create_task(_run())
+                state.chat_inflight.register_task(turn_id, task)
+                try:
+                    while True:
+                        event = await queue.get()
+                        if event is None:
+                            break
+                        yield _sse_event("step", event, event_id=int(event["seq"]))
+                    final = await task
+                except (TurnCancelledError, asyncio.CancelledError):
+                    # 让异常传出 session 块以回滚 A 会话的半写，外层走取消落库。
+                    raise
+                except Exception as exc:
+                    with contextlib.suppress(Exception):
+                        await repo.update_turn(
+                            user_id,
+                            turn_id,
+                            status="error",
+                            degrade_reason="TOOL_UNAVAILABLE",
+                            latency_ms=0,
+                        )
+                    yield _sse_event(
+                        "error",
+                        {
+                            "code": "LLM_UNAVAILABLE",
+                            "user_message": "智能分析服务暂时不可用",
+                            "what_to_do": "稍后重试，或缩小时间范围。",
+                            "retryable": True,
+                            "detail": str(exc)[:200],
+                        },
+                    )
+                    return
+                finally:
+                    if task is not None and not task.done():
+                        task.cancel()
+        except (TurnCancelledError, asyncio.CancelledError):
+            cancelled = True
+        except Exception as exc:
+            yield _sse_event(
+                "error",
+                {
+                    "code": "LLM_UNAVAILABLE",
+                    "user_message": "智能分析服务暂时不可用",
+                    "what_to_do": "稍后重试。",
+                    "retryable": True,
+                    "detail": str(exc)[:200],
+                },
+            )
+            return
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+
+    if cancelled:
+        assert runtime is not None
+        # 独立任务 + shield：客户端断开导致本协程取消时，落库仍会在后台完成。
+        persist_task = _spawn_cancel_persist(runtime, state=state, user_id=user_id)
+        try:
+            final = await asyncio.shield(persist_task)
+        except asyncio.CancelledError:
+            return
+        result = _message_out(
+            runtime=runtime,
+            conversation_id=str(conversation["id"]),
+            turn_id=turn_id,
+            final=final,
+        )
         yield _sse_event(
-            "error",
+            "step",
             {
-                "code": "LLM_UNAVAILABLE",
-                "user_message": "智能分析服务暂时不可用",
-                "what_to_do": "稍后重试。",
-                "retryable": True,
-                "detail": str(exc)[:200],
+                "kind": "turn.cancelled",
+                "phase": "done",
+                "payload": {"stopped": True},
+                "seq": (runtime._event_seq + 1) if runtime else 1,
             },
+            event_id=(result.timeline[-1].seq + 1) if result.timeline else 1,
+        )
+        yield _sse_event(
+            "done",
+            {
+                "message": result.model_dump(mode="json"),
+                "timeline": result.timeline_summary.model_dump(mode="json")
+                if result.timeline_summary
+                else None,
+            },
+            event_id=result.timeline[-1].seq if result.timeline else 0,
         )
         return
 

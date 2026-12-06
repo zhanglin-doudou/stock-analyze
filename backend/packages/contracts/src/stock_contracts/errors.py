@@ -82,6 +82,7 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "RATE_LIMITED"
     LOGIN_RATE_LIMITED = "LOGIN_RATE_LIMITED"
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+    CHAT_TURN_IN_PROGRESS = "CHAT_TURN_IN_PROGRESS"
     # ── 系统 ──────────────────────────────────────────────
     INTERNAL_ERROR = "INTERNAL_ERROR"
     DB_UNAVAILABLE = "DB_UNAVAILABLE"
@@ -301,6 +302,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.RATE_LIMITED, 429, "请求太频繁。", "按 Retry-After 等待后重试。", True),
         _p(ErrorCode.LOGIN_RATE_LIMITED, 429, "尝试次数过多。", "5 分钟后再试或重置密码。", True),
         _p(ErrorCode.QUOTA_EXCEEDED, 429, "同时运行的任务已达上限。", "等运行中的任务结束。", True),
+        _p(
+            ErrorCode.CHAT_TURN_IN_PROGRESS,
+            429,
+            "已有对话在进行中。",
+            "等待当前对话结束，或点击停止后再发。",
+            True,
+        ),
         _p(
             ErrorCode.INTERNAL_ERROR,
             500,

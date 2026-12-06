@@ -36,6 +36,7 @@ class AppState:
     clock: Clock
     queue: JobQueue
     limiter: RateLimiter
+    chat_inflight: Any
     idempotency: IdempotencyStore
     tokens: TokenService
     market_data: MarketDataSource

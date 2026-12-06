@@ -20,6 +20,7 @@ import type {
   ChatMessageOut,
   ChatReplayOut,
   ChatSessionOut,
+  ChatStopOut,
   ChatTraceOut,
   CommitImportBody,
   CreateTokenBody,
@@ -1133,6 +1134,13 @@ export function createClient(options: ClientOptions) {
         path: `/chat/turns/${encodeURIComponent(turnId)}/replay`,
         method: "POST",
         body: { mode },
+      }).then((r) => r.data);
+    },
+    /** API-122：停止在途对话（幂等；cancelled=已取消，already_terminal=已结束/不在途）。 */
+    stopTurn(turnId: string) {
+      return send<ChatStopOut>({
+        path: `/chat/turns/${encodeURIComponent(turnId)}/stop`,
+        method: "POST",
       }).then((r) => r.data);
     },
     /** API-115：清空当前单会话。 */

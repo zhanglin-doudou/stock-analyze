@@ -67,6 +67,10 @@ def to_jsonable(value: Any) -> Any:
 log = get_logger("stock_delivery.chat.runtime")
 
 
+class TurnCancelledError(Exception):
+    """用户主动停止当前轮次：在节点边界/长循环中抛出，跳过正常 persist 走取消落库。"""
+
+
 class ChatRuntime:
     def __init__(
         self,
@@ -86,6 +90,7 @@ class ChatRuntime:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         llm_enabled: bool | None = None,
         metric_catalog: Sequence[MetricCatalogEntry] = (),
+        cancel_event: asyncio.Event | None = None,
     ) -> None:
         self.repo = repo
         self.data_port = data_port
@@ -102,6 +107,7 @@ class ChatRuntime:
         self.tool_registry = tool_registry
         self.tool_executor = tool_executor
         self.metric_catalog = tuple(metric_catalog)
+        self.cancel_event = cancel_event
         self._on_event = on_event
         self.context_manager = ContextManager(repo, settings, metric_catalog=self.metric_catalog)
         self.understanding_service = UnderstandingService(llm, clock)
@@ -123,8 +129,14 @@ class ChatRuntime:
         self._event_seq = 0
         self._step = 1
 
+    def _check_cancel(self) -> None:
+        """协作式取消：节点边界与长循环中调用，命中即抛 TurnCancelledError。"""
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise TurnCancelledError()
+
     # ── nodes ──────────────────────────────────────────────
     async def load_context(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         self._emit("turn.started", "start", {"question_length": len(self.question)})
         bundle = await self.context_manager.build(
             self.user_id,
@@ -137,6 +149,7 @@ class ChatRuntime:
         return {"context": to_jsonable(bundle.usage)}
 
     async def understand(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         assert self._bundle is not None
         self._emit("understanding.started", "understand", {})
         if not self.llm_enabled:
@@ -218,6 +231,7 @@ class ChatRuntime:
         return "tools"
 
     async def execute_tools(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         assert self._understanding is not None
         if (
             self.settings.tool_platform_enabled
@@ -247,6 +261,7 @@ class ChatRuntime:
         )
         results: list[ToolResult] = []
         for tool, args in tools:
+            self._check_cancel()
             self._tool_seq += 1
             self._emit(
                 "tool.call.started",
@@ -399,6 +414,7 @@ class ChatRuntime:
         CHAT_PLANNER_DURATION.labels(mode=planner_name).observe(float(meta.get("duration_s", 0.0)))
 
     async def compose(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         assert self._understanding is not None and self._bundle is not None
         self._emit("answer.started", "answer", {"template": True})
         results = state.get("results") or []
@@ -420,6 +436,7 @@ class ChatRuntime:
         return "answer"
 
     async def answer(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         assert self._understanding is not None and self._template is not None
         evidence: dict[str, Any] = {
             "question": self.question,
@@ -532,6 +549,7 @@ class ChatRuntime:
             }
 
     async def validate(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         self._emit("validation.started", "validate", {"retry": int(state.get("retry_count") or 0)})
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
@@ -650,6 +668,7 @@ class ChatRuntime:
         )
 
     async def fallback(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         template = self._template
         reason = self._degrade_reason or DegradeReason.LLM_BAD_RESPONSE
         self._emit(
@@ -691,6 +710,7 @@ class ChatRuntime:
         }
 
     async def persist(self, state: ChatState) -> dict[str, Any]:
+        self._check_cancel()
         for log in self._tool_logs:
             await self.repo.record_tool_call(
                 user_id=self.user_id,
@@ -772,6 +792,59 @@ class ChatRuntime:
         # 回传可能补过提示的 answer，保证即时响应与落库内容一致。
         return {"status": status, "answer": answer}
 
+    async def cancel_persist(self, repo: ChatRepository) -> dict[str, Any]:
+        """用户停止后落库：已收集的日志/事件照常保存（trace 可见），回答写停止说明，turn 标 abort。
+
+        传入的 ``repo`` 应绑定到一个全新的短事务会话：原图会话在取消时已回滚，
+        这里用独立会话保证停止状态干净落库。
+        """
+        for log in self._tool_logs:
+            await repo.record_tool_call(user_id=self.user_id, turn_id=self.turn_id, **log)
+        for log in self._llm_logs:
+            await repo.record_llm_call(user_id=self.user_id, turn_id=self.turn_id, **log)
+        append_event = getattr(repo, "append_event", None)
+        if append_event is not None:
+            for event in self._events:
+                await append_event(
+                    user_id=self.user_id,
+                    turn_id=self.turn_id,
+                    seq=event["seq"],
+                    kind=event["kind"],
+                    phase=event["phase"],
+                    payload=event["payload"],
+                )
+        content = "用户已停止对话"
+        answer: dict[str, Any] = {
+            "answer_markdown": content,
+            "claims": [],
+            "status": ChatStatus.ABORT.value,
+            "stopped": True,
+        }
+        message = await repo.append_message(
+            user_id=self.user_id,
+            conversation_id=str(self.conversation["id"]),
+            turn_id=self.turn_id,
+            role="assistant",
+            content=content,
+            content_json=answer,
+            status=ChatStatus.ABORT.value,
+        )
+        self.assistant_message_id = str(message["id"])
+        latency = int((time.monotonic() - self._started) * 1000)
+        await repo.update_turn(
+            self.user_id,
+            self.turn_id,
+            assistant_message_id=message["id"],
+            resolved_query=self._understanding.resolved_query if self._understanding else None,
+            understanding=to_jsonable(self._understanding) if self._understanding else None,
+            plan=to_jsonable(self._last_plan) if self._last_plan else None,
+            planner=self._last_planner,
+            status=ChatStatus.ABORT.value,
+            latency_ms=latency,
+        )
+        await repo.increment_turn_count(user_id=self.user_id)
+        return {"status": ChatStatus.ABORT.value, "answer": answer}
+
     # ── helpers ────────────────────────────────────────────
     def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if not self.settings.chat_timeline_enabled:
@@ -843,6 +916,7 @@ class ChatRuntime:
         )
         thinking_started = time.monotonic()
         for attempt in range(max_retries + 1):
+            self._check_cancel()
             self._llm_seq += 1
             try:
                 result = await self.llm.complete_messages(

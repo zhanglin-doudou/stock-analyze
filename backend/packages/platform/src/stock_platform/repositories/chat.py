@@ -198,9 +198,10 @@ class ChatRepository:
         question: str,
         user_message_id: str | None = None,
         context_manifest: dict[str, Any] | None = None,
+        turn_id: str | None = None,
     ) -> dict[str, Any]:
         turn = ChatTurn(
-            id=new_id("trn"),
+            id=turn_id or new_id("trn"),
             conversation_id=conversation_id,
             user_id=user_id,
             user_message_id=user_message_id,
