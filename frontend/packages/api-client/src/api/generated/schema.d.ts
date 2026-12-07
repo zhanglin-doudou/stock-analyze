@@ -402,6 +402,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/turns/{turn_id}/clarify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clarify Chat Turn
+         * @description API-124 提交澄清补充，恢复挂起的澄清节点并续跑（SSE）。
+         */
+        post: operations["clarifyChatTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/turns/{turn_id}/events": {
         parameters: {
             query?: never;
@@ -442,6 +462,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/turns/{turn_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Chat Turn
+         * @description API-123 从最近 checkpoint 继续暂停的对话（SSE；from_seq 之前的 step 不重推）。
+         */
+        post: operations["resumeChatTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/turns/{turn_id}/stop": {
         parameters: {
             query?: never;
@@ -453,10 +493,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Chat Turn
-         * @description API-122 停止当前在途对话（幂等）。
-         *
-         *     不在途 / 非本人 / 不存在一律返回 ``already_terminal``，避免泄露轮次存在性。
-         *     真取消由 in-flight 注册表协作式置位 + 中断后台任务完成，落库由发送方的流负责。
+         * @description API-122 停止当前在途对话（语义=暂停，可恢复；幂等）。
          */
         post: operations["stopChatTurn"];
         delete?: never;
@@ -2560,6 +2597,14 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * ChatClarifyIn
+         * @description 澄清提交：用户补充的文本；后端以 Command(resume=...) 续跑挂起轮次。
+         */
+        ChatClarifyIn: {
+            /** Answer Text */
+            answer_text: string;
+        };
         /** ChatContextIn */
         ChatContextIn: {
             /** Period */
@@ -2607,6 +2652,7 @@ export interface components {
             messages?: components["schemas"]["ChatHistoryMessageOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
+            pending_turn?: components["schemas"]["ChatPendingTurnOut"] | null;
             /** Summary */
             summary: string;
             /** Title */
@@ -2700,6 +2746,10 @@ export interface components {
             llm_used: boolean;
             /** Message Id */
             message_id: string;
+            /** Pending Prompt */
+            pending_prompt?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Retryable
              * @default false
@@ -2722,6 +2772,25 @@ export interface components {
             };
             /** What To Do */
             what_to_do?: string | null;
+        };
+        /**
+         * ChatPendingTurnOut
+         * @description 待处理轮次（paused=暂停可恢复；awaiting_input=澄清挂起）。
+         */
+        ChatPendingTurnOut: {
+            /** Pending Prompt */
+            pending_prompt?: {
+                [key: string]: unknown;
+            } | null;
+            /** Question */
+            question: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "paused" | "awaiting_input";
+            /** Turn Id */
+            turn_id: string;
         };
         /** ChatReplayIn */
         ChatReplayIn: {
@@ -2773,7 +2842,9 @@ export interface components {
         };
         /**
          * ChatStopOut
-         * @description API-122 停止对话响应：cancelled=已取消本在途轮次；already_terminal=已结束/不在途（幂等）。
+         * @description API-122 停止/暂停响应：paused=已暂停本在途轮次（可恢复）；already_terminal=已结束/不在途（幂等）。
+         *
+         *     兼容旧客户端：`cancelled` 仍作为已暂停的别名返回。
          */
         ChatStopOut: {
             /**
@@ -2785,7 +2856,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "cancelled" | "already_terminal";
+            status: "paused" | "cancelled" | "already_terminal";
         };
         /** ChatTimelineEventOut */
         ChatTimelineEventOut: {
@@ -7804,6 +7875,92 @@ export interface operations {
             };
         };
     };
+    clarifyChatTurn: {
+        parameters: {
+            query?: {
+                from_seq?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatClarifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessageOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getChatTurnEvents: {
         parameters: {
             query?: {
@@ -7935,6 +8092,88 @@ export interface operations {
             };
             /** @description 依赖服务不可用 */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resumeChatTurn: {
+        parameters: {
+            query?: {
+                from_seq?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessageOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

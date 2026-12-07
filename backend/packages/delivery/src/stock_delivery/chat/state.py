@@ -25,3 +25,10 @@ class ChatState(TypedDict, total=False):
     llm_used: bool
     tool_logs: list[dict[str, Any]]
     llm_logs: list[dict[str, Any]]
+    # ── 暂停/恢复（2026-12-07）：事件快照随 checkpoint 落盘，恢复后不丢时间线 ──
+    events: list[dict[str, Any]]
+    event_seq: int
+    graph_version: int
+    # ── 澄清等待（Phase 3）：追问轮数与挂起提示 ──
+    clarify_count: int
+    pending_prompt: dict[str, Any] | None

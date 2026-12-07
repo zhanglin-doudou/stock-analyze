@@ -2508,6 +2508,8 @@ class ChatMessageOut(BaseModel):
     timeline: list[ChatTimelineEventOut] = Field(default_factory=list)
     timeline_summary: ChatTimelineSummaryOut | None = None
     timings: dict[str, Any] = Field(default_factory=dict)
+    # 澄清挂起提示（status=awaiting_input 时非空）。
+    pending_prompt: dict[str, Any] | None = None
 
 
 class ChatHistoryMessageOut(BaseModel):
@@ -2520,6 +2522,15 @@ class ChatHistoryMessageOut(BaseModel):
     created_at: datetime
 
 
+class ChatPendingTurnOut(BaseModel):
+    """待处理轮次（paused=暂停可恢复；awaiting_input=澄清挂起）。"""
+
+    turn_id: str
+    status: Literal["paused", "awaiting_input"]
+    question: str
+    pending_prompt: dict[str, Any] | None = None
+
+
 class ChatConversationOut(BaseModel):
     conversation_id: str
     title: str
@@ -2528,6 +2539,8 @@ class ChatConversationOut(BaseModel):
     window_turns: int
     messages: list[ChatHistoryMessageOut] = Field(default_factory=list)
     next_cursor: str | None = None
+    # 待处理轮次（paused / awaiting_input）：重开对话时用于「继续」与自动弹澄清输入框。
+    pending_turn: ChatPendingTurnOut | None = None
 
 
 class ChatTraceOut(BaseModel):
@@ -2584,10 +2597,19 @@ class ChatCapabilitiesOut(BaseModel):
 
 
 class ChatStopOut(BaseModel):
-    """API-122 停止对话响应：cancelled=已取消本在途轮次；already_terminal=已结束/不在途（幂等）。"""
+    """API-122 停止/暂停响应：paused=已暂停本在途轮次（可恢复）；already_terminal=已结束/不在途（幂等）。
 
-    status: Literal["cancelled", "already_terminal"]
+    兼容旧客户端：`cancelled` 仍作为已暂停的别名返回。
+    """
+
+    status: Literal["paused", "cancelled", "already_terminal"]
     already_terminal: bool = False
+
+
+class ChatClarifyIn(StrictModel):
+    """澄清提交：用户补充的文本；后端以 Command(resume=...) 续跑挂起轮次。"""
+
+    answer_text: str = Field(min_length=1, max_length=2000)
 
 
 class ChatReplayIn(StrictModel):

@@ -36,7 +36,7 @@
 |---|---|---|---|
 | 1 | **Graph 每次请求重建 + 闭包依赖** | `build_graph(runtime)` 每次请求新建 graph 实例，节点方法 BoundMethod 捕获了 `ChatRuntime`（含 DB session、LLM client）。checkpointer 恢复时 **graph 会重新调用节点方法，但 runtime 实例不是同一个** | 中：改成图在进程启动时一次性编译并**注入 runtime factory**，每次调用传入 thread_id 关联 checkpoint，节点内部用 factory 构造新 runtime |
 | 2 | **persist 节点非幂等** | `runtime.persist()` 每次调用都 `record_tool_call`/`record_llm_call`/`append_message`/`update_turn`（[runtime.py L712-L793](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L712-L793)）。从中间 checkpoint 恢复时 persist 不会被重跑（checkpointer 只跑未完成节点），但**设计上要明确：persist 节点跑过就永远不再跑** | 小：persist 前加一个「done 标记」写回 state 或 DB，恢复时跳过已完成节点——或者**把 persist 分成两段**：pre-persist（写 turn_event/llm_logs/tool_logs）和 final-persist（只做 append_message + update_turn），前者可重复，后者严格一次 |
-| 3 | **当前停止是 abort 语义，不是 pause 语义** | stop 端点当前行为是**立即回滚 A 会话 + shield 落库 abort**（[chat.py L763-L797](../../../backend/services/api/src/stock_api/routers/chat.py#L763-L797)）。暂停语义是**不回滚、保持 checkpoint、turn 状态标记为 paused、inflight 释放但保留 turn_id** | 中：新增 `pauseChatTurn` 端点（或给 stop 端点加 `mode=pause|abort` 参数），把当前协作式 cancel 改造成**抛 interrupt / 抛 PausedError**，让 checkpointer 在该点落 checkpoint |
+| 3 | **当前停止是 abort 语义，不是 pause 语义** | stop 端点当前行为是**立即回滚 A 会话 + shield 落库 abort**（[chat.py L763-L797](../../../backend/services/api/src/stock_api/routers/chat.py#L763-L797)）。暂停语义是**不回滚、保持 checkpoint、turn 状态标记为 paused、inflight 释放但保留 turn_id** | 中：将现有 `stopChatTurn` 改为暂停语义，把当前协作式 cancel 改造成**抛 interrupt / 抛 PausedError**，让 checkpointer 在该点落 checkpoint |
 | 4 | **SSE 事件衔接** | 当前 SSE 流是「一请求一流」，恢复时要开**新的 SSE 流**（不能在 HTTP/1.1 跨请求继续同一流）。前端要能识别「哪些 step 事件是暂停前已收过的」——需在 `step.seq` 基础上新增 `checkpoint_id` / `resumed_from` | 中：后端 `done` 事件在 paused 时携带 `checkpoint_id`；前端暂停时存 checkpoint_id；恢复请求把 checkpoint_id 传给后端，后端过滤已推过的 seq 再从恢复点继续推 |
 | 5 | **inflight 闸门** | `ChatInflightRegistry` 当前是「有 inflight → 拒绝新 turn」。暂停后要**释放 inflight**（让用户恢复时不算"新 inflight"），但要把 turn_id 登记为「paused 中」防止被 stop 误删或被新建 turn 抢占 | 小：给 inflight registry 加 `pause`/`resume` 方法，内部维护 `paused: set[turn_id]` |
 | 6 | **Replay 语义冲突** | 当前 replay 三个模式（deterministic/llm/full）都是「全新跑一遍」，与 checkpoint 恢复（跑未完成节点）是两条路径。需要明确：replay 不影响 checkpoint；checkpoint 恢复是生产路径，replay 是调试路径 | 小：文档化冲突边界，不改 replay 逻辑 |
@@ -70,7 +70,7 @@ flowchart TB
 
     subgraph AFTER["目标：checkpointer + pause/resume"]
         AFE[前端 暂停/继续 按钮]
-        AFE -->|POST /chat/turns/{id}/pause| APAUSE[router: pauseChatTurn]
+        AFE -->|POST /chat/turns/{id}/stop| APAUSE[router: stopChatTurn]
         APAUSE -->|graph.interrupt 或抛 PausedError| ACP[AsyncPostgresSaver\n写 checkpoint]
         ACP --> ARELEASE[inflight.release（标记 paused）]
         ACP --> ASSETDONE[SSE 推 step.kind=turn.paused + done.status=paused]
@@ -231,7 +231,7 @@ async def execute_tools(self, state: ChatState) -> dict[str, Any]:
 
 | 端点 | 方法 | 作用 |
 |---|---|---|
-| `/chat/turns/{turn_id}/pause` | POST | 暂停在途 turn（幂等：已暂停/已终态返回 `already_terminal`） |
+| `/chat/turns/{turn_id}/stop` | POST | 停止=暂停在途 turn（幂等：已暂停/已终态返回 `already_terminal`） |
 | `/chat/turns/{turn_id}/resume` | POST | 从上次 checkpoint 恢复执行（SSE 流） |
 
 **恢复 SSE 流的事件协议**（参考经验 1429436）：

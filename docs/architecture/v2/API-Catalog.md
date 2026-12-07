@@ -143,7 +143,9 @@
 | API-115 | DELETE | `/chat/conversation` | 用户删除单会话（硬删聊天+时间线） | D7 | write | 幂等 | 同步 | P1 | 204 |
 | API-116 | GET | `/chat/turns/{turn_id}/events` | 单轮执行过程事件（after_seq 增量） | D7 | read | — | 同步 | P1 | 200 |
 | API-120 | GET | `/chat/capabilities` | 能力目录（domains/intents/tools/limits/suggestions，能力发现与空态建议同源） | D7 | read | — | 同步 | P1 | 200 |
-| API-122 | POST | `/chat/turns/{turn_id}/stop` | 停止在途对话（幂等；协作式取消 + turn 落库 abort，释放 CHAT_MAX_INFLIGHT 槽） | D7 | write | 幂等 | 同步 | P1 | 200 |
+| API-122 | POST | `/chat/turns/{turn_id}/stop` | 停止在途对话（语义=暂停，可恢复；协作式取消 + turn 落库 paused，释放 CHAT_MAX_INFLIGHT 槽） | D7 | write | 幂等 | 同步 | P1 | 200 |
+| API-123 | POST | `/chat/turns/{turn_id}/resume` | 从最近 checkpoint 继续暂停的对话（SSE；from_seq 去重） | D7 | write | — | 同步（流） | P1 | 200 |
+| API-124 | POST | `/chat/turns/{turn_id}/clarify` | 提交澄清补充并恢复挂起的澄清节点（SSE；Command(resume)） | D7 | write | — | 同步（流） | P1 | 200 |
 | API-079 | GET | `/metrics/{metric_id}` | 指标详情（单指标完整 MetricResult） | R5/R8/D1 | read | — | 同步 | P0 | 200 |
 | API-080 | GET | `/trades/{trade_id}` | 流水详情（含血缘与版本） | L4/L8/D1 | read | — | 同步 | P0 | 200 |
 | API-081 | GET | `/assets` | 每日资产快照列表（现金/持仓市值/成本/浮盈/日收益） | D1 | read | — | 同步 | P0 | 200 |
@@ -521,12 +523,13 @@
 - 响应 200（JSON）：`conversation_id` / `turn_id` / `message_id` / `answer` / `answer_format` / `citations[]{number,citation_id,label,value,source_endpoint,source_params,definition_version,data_as_of}` / `claims[]{claim_id,text,citation_ids}` / `status` / `degrade_reason` / `degrade_message` / `what_to_do` / `retryable` / `llm_used` / `fallback` / `understanding` / `context_usage` / `timeline[]{seq,kind,phase,call_id?,step?,at,payload}` / `timeline_summary{events,steps,tool_calls,total_ms,complete}` / `timings`。
 - SSE 变体：同一路径请求头 `Accept: text/event-stream` 时返回 `text/event-stream`，事件实时依次 `meta`（turn_id/status/llm_used/degrade_reason/timeline_version）→ `step`（图运行中产生即推送，可多次）→ `delta`（`{"text": "分片"}`，可多次）→ `done`（`{"message": ChatMessageOut,"timeline":ChatTimelineSummaryOut}`）；错误发生在流建立前仍走 RFC 7807，流内异常发 `error` 事件。前端按 delta 增量渲染，done 用完整消息补充 citations/来源。
 - 错误码：NOT_FOUND(404)、MESSAGE_TOO_LONG(422)、VALIDATION_ERROR(422)、RATE_LIMITED(429)、QUOTA_EXCEEDED(429)、CHAT_TURN_IN_PROGRESS(429，+Retry-After)、LLM_UNAVAILABLE(503)、IDEMPOTENCY_*(409/422)。
-- 验收断言：① 200 且 answer 非空；② 回答中每个金额都能在 citations 找到来源，且 source_endpoint 可调用返回一致值；③ LLM 关闭（`llm_provider=none`）时金额类问题仍 200 且 answer 金额正确（fallback==true）；④ 出站守卫：测试钩子捕获的出站 payload 不含金额/股东账号；⑤ 跨用户 session → 404；⑥ 同 `Idempotency-Key` 重放返回同一 `turn_id`，不重复调用工具/LLM；⑦ LLM 故障时 `degrade_reason` 非空且模板数字仍正确；⑧ `Accept: text/event-stream` 返回 meta/step*/delta*/done，done.message.answer 与 JSON 版本一致；step.seq 单调。
+- 未完成旧轮次处置（2026-12-07 起）：开启新 turn 前，若本会话存在 `paused` / `awaiting_input` 的旧 turn，则把该旧 turn 置为 `abort`（终结态）并清空 `pending_prompt`，**不可再 resume / clarify**（恢复返回 409 `CHAT_TURN_NOT_RESUMABLE`）；仍在 running 的旧 turn 由在途闸门拦截（429），不会被静默终结。
+- 验收断言：① 200 且 answer 非空；② 回答中每个金额都能在 citations 找到来源，且 source_endpoint 可调用返回一致值；③ LLM 关闭（`llm_provider=none`）时金额类问题仍 200 且 answer 金额正确（fallback==true）；④ 出站守卫：测试钩子捕获的出站 payload 不含金额/股东账号；⑤ 跨用户 session → 404；⑥ 同 `Idempotency-Key` 重放返回同一 `turn_id`，不重复调用工具/LLM；⑦ LLM 故障时 `degrade_reason` 非空且模板数字仍正确；⑧ `Accept: text/event-stream` 返回 meta/step*/delta*/done，done.message.answer 与 JSON 版本一致；step.seq 单调；⑨ 存在 paused/awaiting_input 旧轮次时发新消息 → 旧轮次变 abort、`pending_turn` 清空，旧轮次 resume/clarify 返回 409。
 
 #### API-112 GET /chat/conversation
 - 用途：读取当前用户唯一对话与分页消息；FR-D7；认证 read；operationId `getChatConversation`。
 - 请求：query `limit`(1~100,默认 50) / `before_id`(游标)。
-- 响应 200：`{conversation_id,title,summary,turn_count,window_turns,messages[]{message_id,turn_id,role,content,content_json,status,created_at},next_cursor}`。
+- 响应 200：`{conversation_id,title,summary,turn_count,window_turns,messages[]{message_id,turn_id,role,content,content_json,status,created_at},next_cursor,pending_turn?}`；`pending_turn` 为本会话最新一条 `paused` / `awaiting_input` 轮次（含 `turn_id,status,question,pending_prompt`），无则 `null`；开启新 turn 后旧 pending 轮次被置为 `abort`，不再出现在此字段。
 - 错误码：NOT_FOUND(404)、TOKEN_*(401)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
 
 #### API-113 GET /chat/turns/{turn_id}/trace
@@ -560,13 +563,32 @@
 - 验收断言：① 200 且 `suggestions` 非空并与零对话 chips 完全一致；② 每个 `intents[].examples` 非空且能在 catalog 找到；③ `limits.can_advice=false` 且 `advice_note` 非空；④ admin 403、无 token 401；⑤ 响应只读（无 job/写表副作用）。
 
 #### API-122 POST /chat/turns/{turn_id}/stop
-- 用途：停止用户当前在途对话；FR-D7；认证 write；幂等；同步；operationId `stopChatTurn`。
-- 口径：单进程内 `ChatInflightRegistry` 按 `user_id` 计数在途 turn（上限 `CHAT_MAX_INFLIGHT`，默认 1）。停止时协作式置位 `cancel_event` + 中断后台 `task`，发送方的流在独立会话落库回答「用户已停止对话」并将 turn 标 `abort`（`ChatStatus.ABORT`），释放槽位。多副本退化为副本内 1 在途（跨副本强一致留待后续 DB 计数表）。
+- 用途：停止用户当前在途对话（**语义=暂停**，可恢复）；FR-D7；认证 write；幂等；同步；operationId `stopChatTurn`。
+- 口径（2026-12-07 起）：`CHAT_CHECKPOINTER_ENABLED=true` 时 turn 保留 LangGraph checkpoint；停止时协作式置位 `cancel_event` + 中断后台 `task`，发送方在独立会话把 turn 置 `paused`（`ChatStatus.PAUSED`）并释放槽位，可随后 `resume` 续跑。关闭 checkpointer 时退化为暂停标记（无断点，不可续跑）。多副本退化为副本内 1 在途。
 - 请求：path `turn_id`。
-- 响应 200：`{status: cancelled|already_terminal, already_terminal: bool}`。本在途且属本人 → `cancelled`；不在途 / 非本人 / 不存在 / 已停止 → 一律 `already_terminal`（不泄露轮次存在性，符合跨账号 404 铁律的不泄露意图）。
-- SSE 流终止：取消后发送方追加 `step`（`kind=turn.cancelled`）+ `done`（`message.status=cancelled`，`answer=（已停止）`），不再发 `delta`；JSON 路径返回 `status=cancelled` 的 `ChatMessageOut`。
+- 响应 200：`{status: paused|already_terminal, already_terminal: bool}`。本在途且属本人 → `paused`；不在途 / 非本人 / 不存在 / 已结束 → 一律 `already_terminal`（不泄露轮次存在性）。兼容旧客户端：`cancelled` 为 `paused` 的别名。
+- SSE 流终止：暂停后发送方追加 `step`（`kind=turn.paused`）+ `done`（`message.status=paused`），不再发 `delta`；JSON 路径返回 `status=paused` 的 `ChatMessageOut`。暂停不写 assistant 终结消息（避免恢复后重复）。
 - 错误码：TOKEN_*(401)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
-- 验收断言：① 运行中调 stop → 200 `cancelled`，随后 GET /chat/conversation 该轮 `status=cancelled` 且有 assistant 消息「（已停止）」，槽位释放（再发不 429）；② 停止已结束/不存在/他人 turn → 200 `already_terminal`，不泄露存在性；③ 并发第二条 send（首条在途）→ 429 `CHAT_TURN_IN_PROGRESS` + `Retry-After`；④ 轮次执行异常也释放槽位（不锁死）；⑤ 停止后 trace 仍含已产生的工具/LLM/事件日志（取消前 trace 可见）。
+- 验收断言：① 运行中 stop → 200 `paused`，流以 `turn.paused`+`done(paused)` 收尾，`GET /chat/conversation` 的 `pending_turn.status=paused` 且无 assistant 终结消息，槽位释放（再发不 429）；② 停止已结束/不存在/他人 turn → 200 `already_terminal`；③ 并发第二条 send（首条在途）→ 429 `CHAT_TURN_IN_PROGRESS` + `Retry-After`；④ 轮次执行异常也释放槽位；⑤ 停止后 trace 仍含已产生的工具/LLM/事件日志。
+- 编号说明：原独立 `/pause` 别名与 API-122 完全重复，2026-12-07 合并删除；resume / clarify 顺延编号为 API-123 / API-124。
+
+#### API-123 POST /chat/turns/{turn_id}/resume
+- 用途：从最近 checkpoint 继续暂停的对话；认证 write；同步（SSE）；operationId `resumeChatTurn`。
+- 前置：turn 属本人且 `status ∈ {paused, awaiting_input}`；否则 404 `NOT_FOUND` 或 409 `CHAT_TURN_NOT_RESUMABLE`。
+- 请求：path `turn_id`；query `from_seq`（默认 0，仅推 `seq > from_seq` 的 step，去重）。
+- 行为：`compiled_graph.aget_state(thread_id=turn_id)` 取断点 → `restore_from_state` 回灌 → `ainvoke(None, config)` 续跑未完成节点 → `persist` 幂等落库（若已落 assistant 消息则跳过）。
+- 响应 200：SSE `meta(status=resuming, from_seq)` → `step(seq>from_seq)` → `delta` → `done`；JSON 返回完整 `ChatMessageOut`。
+- 错误码：CHAT_TURN_NOT_RESUMABLE(409)、CHAT_TURN_IN_PROGRESS(429+Retry-After)、NOT_FOUND(404)。
+- 验收断言：① 暂停轮 resume → done 为 ok/degraded，assistant 消息落库，`pending_turn` 消失；② 他人/不存在 turn → 404；③ 已结束 turn → 409；④ 并发 resume → 429；⑤ 旧 `graph_version` 断点 → 409（提示重新提问）。
+
+#### API-124 POST /chat/turns/{turn_id}/clarify
+- 用途：提交澄清补充，`Command(resume={text})` 恢复挂起在 `await_clarification` 的节点并续跑；认证 write；同步（SSE）；operationId `clarifyChatTurn`。
+- 请求：path `turn_id`；body `{answer_text: str}`；query `from_seq`。
+- 前置：turn `status=awaiting_input`；否则 409 `CHAT_TURN_NOT_RESUMABLE`。
+- 澄清上限：最多追问 `CHAT_CLARIFY_MAX_ROUNDS`（默认 2）轮；超限则结束本轮（`abort`）并提示用户重新提问。
+- 响应 200：同 API-123 的 SSE/JSON 形态；`done.message.pending_prompt` 在再次挂起时回填。
+- 错误码：CHAT_TURN_NOT_RESUMABLE(409)、CHAT_TURN_IN_PROGRESS(429)、NOT_FOUND(404)。
+- 验收断言：① 触发澄清的轮次 → 流以 `done(status=awaiting_input, pending_prompt)` 收尾，`GET /chat/conversation.pending_turn.status=awaiting_input`；② clarify 提交 → 续跑至终态并落 assistant 消息；③ 超 2 轮 → abort 并提示重新提问；④ 非 awaiting_input → 409；⑤ 他人 → 404。
 
 ### 2.5 板块（2026-10-31 新增）
 #### API-087 GET /sectors/overview
@@ -782,6 +804,7 @@
 | LOGIN_RATE_LIMITED | 429 | 登录失败 5 次/5min | 尝试次数过多。 | 5 分钟后再试或重置密码。 | 是 |
 | QUOTA_EXCEEDED | 429 | 长任务并发超限 | 同时运行的任务已达上限。 | 等运行中的任务结束。 | 是 |
 | CHAT_TURN_IN_PROGRESS | 429 | 对话在途并发超限（每用户 `CHAT_MAX_INFLIGHT`） | 已有对话在进行中。 | 等待当前对话结束，或点击停止后再发。 | 是 |
+| CHAT_TURN_NOT_RESUMABLE | 409 | 回合不可恢复（非 paused/awaiting_input、无断点或 graph_version 变化） | 该对话无法继续。 | 只有暂停或等待澄清的对话可以继续；请重新提问。 | 否 |
 | INTERNAL_ERROR | 500 | 未预期异常 | 服务器出错了，已记录。 | 带 request_id 联系支持。 | 是（有限） |
 | DB_UNAVAILABLE | 503 | DB 不可连/连接池耗尽 | 服务暂时不可用。 | 等待后重试；持续则联系运维。 | 是 |
 | SCHEMA_VERSION_MISMATCH | 503 | 迁移版本不匹配 | 服务正在升级。 | 30s 后重试。 | 是 |
@@ -984,7 +1007,9 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-115 | chat_conversation_delete | 204；重复 204；聊天/时间线硬删，trace/events 404 | fx_base | P1 |
 | API-116 | chat_turn_events | 200 items/next_seq/complete；seq 单调；after_seq 增量；跨用户/删除后 404 | fx_base | P1 |
 | API-120 | chat_capabilities_get | 200 domains/intents/tools/limits/suggestions；suggestions 与空态 chips 同源；advice 不可用；admin 403、无 token 401 | fx_base | P1 |
-| API-122 | chat_turn_stop | 200；运行中 stop→cancelled 且 turn 落库 cancelled+占位回答、槽位释放再发不 429；不在途/不存在/他人→already_terminal（不泄露）；并发 send→429 CHAT_TURN_IN_PROGRESS+Retry-After；异常也释放槽位 | fx_base | P1 |
+| API-122 | chat_turn_stop | 200；运行中 stop→paused 且 turn 落库 paused（无终结消息）、槽位释放再发不 429；不在途/不存在/他人→already_terminal（不泄露）；并发 send→429 CHAT_TURN_IN_PROGRESS+Retry-After；异常也释放槽位 | fx_base | P1 |
+| API-123 | chat_turn_resume | 暂停轮 resume→SSE done ok/degraded 并落 assistant 消息、pending_turn 消失；他人/不存在 404；已结束 409 CHAT_TURN_NOT_RESUMABLE；并发 429；旧 graph_version 409 | fx_base | P1 |
+| API-124 | chat_turn_clarify | awaiting_input 轮 clarify→续跑终态并落消息；非 awaiting_input 409；超 2 轮 abort；他人 404；并发 429 | fx_base | P1 |
 | API-079 | metrics_detail_single | 200 且 definition_version/inputs_hash/data_as_of 齐全；blocked 无 value | fx_round30 | P0 |
 | API-080 | trades_detail_owner | 200 且字段与列表一致；跨用户 404 | fx_base | P0 |
 | API-081 | assets_daily_series | 200 日期倒序且 06-30 行金额==oracle（含 daily_return_pct）；未构建 items=[]+build.state=missing；blocked 行数值全 null；from/to 闭区间/status/sort/limit 校验；跨用户 0 条、admin 403 | fx_round30 | P0 |
@@ -1081,5 +1106,5 @@ grep -c '2026-09' report.html
 | D4 交易日志 | API-046~051 | 201；按 round_id 过滤；平仓后 prompts；季度 summary；跨用户不可见 |
 | D5 趋势 | API-037 | points 含 definition_version；断点 breaks 且 segment 区分 |
 | D6 行为规则与提醒 | API-052、API-053、API-057、API-058 | PUT 200；alerts 含 rule_code/payload；ack 200；无买卖建议 |
-| D7 对话 | API-077、API-078、API-112~116、API-120、API-122 | 201/200；citations 可追溯；LLM 关闭仍答金额；单会话/回放/降级可验证；能力目录与空态建议同源；可停止在途对话并落库 cancelled（CHAT_MAX_INFLIGHT 在途闸门，429 CHAT_TURN_IN_PROGRESS） |
+| D7 对话 | API-077、API-078、API-112~116、API-120、API-122/124/125 | 201/200；citations 可追溯；LLM 关闭仍答金额；单会话/回放/降级可验证；能力目录与空态建议同源；停止=暂停可 resume 续跑；澄清挂起 awaiting_input 并可 clarify 续跑；新 turn 开启即作废旧 pending turn（CHAT_MAX_INFLIGHT 在途闸门，429 CHAT_TURN_IN_PROGRESS） |
 | D8 通知与分享 | API-043~045、API-054 | 分享 201 含 url/expires_at；匿名 200 仅该报告；撤销 410；通知仅本人 |

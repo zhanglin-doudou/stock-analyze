@@ -93,7 +93,7 @@ flowchart TB
     end
 
     subgraph API["stock_api（SSE 适配 + 鉴权 + inflight）"]
-        PAUSE["POST /chat/turns/id/pause"]
+        STOP["POST /chat/turns/id/stop"]
         RESUME["POST /chat/turns/id/resume"]
         CLARIFY["POST /chat/turns/id/clarify"]
         STREAM["_stream_live_turn / resume 流"]
@@ -110,8 +110,8 @@ flowchart TB
         DB[("PostgreSQL + RLS")]
     end
 
-    UI --> PAUSE & RESUME & CLARIFY
-    PAUSE --> STREAM
+    UI --> STOP & RESUME & CLARIFY
+    STOP --> STREAM
     RESUME --> STREAM
     CLARIFY --> STREAM
     STREAM --> GRAPH
@@ -133,15 +133,15 @@ stateDiagram-v2
     running --> error: 异常
     paused --> running: resume 续跑
     awaiting_input --> running: clarify 提交用户输入 Command(resume)
-    paused --> abort: 超时 7 天
-    awaiting_input --> abort: 澄清超限或超时
+    paused --> abort: 开启新 turn 或超时 7 天
+    awaiting_input --> abort: 开启新 turn、澄清超限或超时
     ok --> [*]
     degraded --> [*]
     error --> [*]
     abort --> [*]
 ```
 
-> 语义区分（已拍板）：**用户「停止」即「暂停」**，统一走 `paused`（可恢复），不再向用户暴露"永久终止"按钮。`abort` 仅保留为**系统内部终结态**：澄清超限（§5.3）或超时（7 天）时由后端结束 turn。
+> 语义区分（已拍板）：**用户「停止」即「暂停」**，统一走 `paused`（可恢复），不再向用户暴露"永久终止"按钮。`abort` 仅保留为**系统内部终结态**：用户开启新 turn 作废旧轮次、澄清超限（§5.3）或超时（7 天）时由后端结束 turn。
 
 ### 5.3 图拓扑改造（澄清等待）
 
@@ -238,12 +238,18 @@ CREATE TABLE checkpoints (
 
 | 端点 | 方法 | 作用 |
 |---|---|---|
-| `/chat/turns/{turn_id}/pause` | POST | 暂停在途 turn（保留 checkpoint，置 `paused`，释放 inflight） |
-| `/chat/turns/{turn_id}/resume` | POST | 从最新 checkpoint 续跑（SSE） |
+| `/chat/turns/{turn_id}/stop` | POST | 停止=暂停在途 turn（保留 checkpoint，置 `paused`，释放 inflight） |
+| `/chat/turns/{turn_id}/resume` | POST | 从最新 checkpoint 续跑（SSE，`from_seq` 去重） |
 | `/chat/turns/{turn_id}/clarify` | POST | body `{answer_text}`；`Command(resume=...)` 恢复挂起的澄清 |
-| `/chat/conversations/current` | GET | 返回待处理 turn（`paused`/`awaiting_input`）+ 澄清提示 |
+| `GET /chat/conversation` | GET | **已落地口径**：在既有单会话响应上增加 `pending_turn`（`paused`/`awaiting_input` + `pending_prompt`），重开对话据此继续/弹澄清；不另建 `/conversations/current` |
 
-> **已拍板**：现有 `POST /chat/turns/{turn_id}/stop`（API-122）语义**改为暂停**（幂等，等价于 pause）；不再提供用户可触发的"永久终止"。前端「停止」按钮直接调用 pause。
+> **已拍板**：现有 `POST /chat/turns/{turn_id}/stop`（API-122）语义**改为暂停**（幂等）；不再提供用户可触发的"永久终止"。前端「停止」按钮直接调用 stop。原计划的独立 `/pause` 与 stop 完全重复，2026-12-07 合并删除；resume / clarify 顺延编号为 API-123 / API-124。
+
+### 7.3 新 turn 开启即作废旧 pending turn（2026-12-07 追加）
+
+- 发送新消息（API-078）开启新 turn 前，若本会话存在 `paused` / `awaiting_input` 的旧轮次，则把旧轮次置为 **`abort`（终结态）** 并清空 `pending_prompt`，此后旧轮次 `resume` / `clarify` 一律 409 `CHAT_TURN_NOT_RESUMABLE`，`pending_turn` 不再返回它。
+- 仍在 `running` 的旧轮次**不**被静默终结：在途闸门（`CHAT_MAX_INFLIGHT`）先返回 429 `CHAT_TURN_IN_PROGRESS`，用户需先停止或等待。
+- 旧轮次的 checkpoint 不主动删除，由 7 天 TTL 统一清理；状态已终结即不可恢复。
 
 ### 7.2 SSE 事件
 
@@ -308,11 +314,13 @@ meta(status="resuming", from_seq=N) → step(seq>N) → ... → done(status="ok"
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | **Phase 0** | 状态提升（ChatState 加字段、路由/消费者读 state、测试） | ✅ 已完成 |
-| **Phase 1** | 依赖 + AsyncPostgresSaver 单例 + `thread_id` + `restore_from_state` 回灌 + persist 幂等 | 待做 |
-| **Phase 2** | pause/resume 端点 + inflight 语义 + SSE（seq 去重） | 待做 |
-| **Phase 3** | `await_clarification` + `interrupt`/`Command(resume)` + 防死循环 | 待做 |
-| **Phase 4** | 前端暂停/继续/澄清输入 + 重开对话待办澄清 | 待做 |
-| **Phase 5** | TTL(7 天)/超时、graph_version、单进程压测 | 待做 |
+| **Phase 1** | 依赖 + AsyncPostgresSaver 单例 + `thread_id` + `restore_from_state` 回灌 + persist 幂等 | ✅ 已完成 |
+| **Phase 2** | pause/resume 端点 + inflight 语义 + SSE（seq 去重） | ✅ 已完成 |
+| **Phase 3** | `await_clarification` + `interrupt`/`Command(resume)` + 防死循环 | ✅ 已完成 |
+| **Phase 4** | 前端暂停/继续/澄清输入 + 重开对话待办澄清 | ✅ 已完成 |
+| **Phase 5** | TTL(7 天)/超时、graph_version、序列化/恢复单测 | ✅ 已完成 |
+
+> 落地口径补充（2026-12-07）：checkpoint 表由 `AsyncPostgresSaver.setup()` 自建，不新增 `checkpoint_ref`；迁移 `0027_chat_pause_resume` 仅加 `chat_turn.pending_prompt`。`events/event_seq` 进入 `ChatState`，节点出口统一写回，恢复后时间线不丢。`persist` 以 `assistant_message_id` 幂等。TTL 清理在 API 启动期 best-effort 执行（`ChatCheckpointer.gc`）。
 
 ---
 

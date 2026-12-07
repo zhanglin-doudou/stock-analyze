@@ -17,6 +17,10 @@ dependencies = [
     # 不能只挂在 live extra 下，否则 replay 模式的部署与 CI 都无法启动。
     "requests>=2.32",
     "beautifulsoup4>=4.12",
+    # 星星助手暂停/恢复：LangGraph Postgres checkpointer（与运行时 asyncpg 并行，
+    # 独立 psycopg 连接池；仅 CHAT_CHECKPOINTER_ENABLED=true 时懒加载）。
+    "langgraph-checkpoint-postgres>=3.2,<4",
+    "psycopg[binary,pool]>=3.2,<4",
 ]
 
 # ── 可选依赖：akshare 行情适配器（仅 MARKET_MODE=live 需要）────

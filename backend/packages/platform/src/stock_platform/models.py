@@ -498,6 +498,8 @@ class ChatTurn(Base):
     # 2026-11-29 P1 LLM Planner：规划结果与所用 Planner（rules/llm），用于回放与观测。
     plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     planner: Mapped[str | None] = mapped_column(String(16))
+    # 2026-12-07 暂停/恢复：澄清挂起时的提示（重开对话自动弹出澄清输入框）。
+    pending_prompt: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok")
     degrade_reason: Mapped[str | None] = mapped_column(String(40))
     llm_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

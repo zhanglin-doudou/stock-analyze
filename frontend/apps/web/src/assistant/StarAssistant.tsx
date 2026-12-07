@@ -14,7 +14,11 @@ import {
   AssistantDialogTitle,
   AssistantDialogTrigger,
 } from "@/components/ui/assistant-dialog";
-import { isApiProblemError, type ChatCapabilitiesOut } from "@sa/api-client";
+import {
+  isApiProblemError,
+  type ChatCapabilitiesOut,
+  type ChatMessageOut,
+} from "@sa/api-client";
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { api } from "../client";
 import { Icon } from "../ui/icons";
@@ -23,6 +27,7 @@ import {
   AssistantThread,
   toInitialMessages,
   type PendingPrompt,
+  type PendingTurn,
 } from "./AssistantRuntime";
 import { CapabilityDialog } from "./capabilities/CapabilityDialog";
 import { LoadingState } from "../components/ui/spinner";
@@ -154,6 +159,8 @@ export function StarAssistant() {
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  // 待处理轮次：paused 显示「继续」；awaiting_input 自动弹澄清输入框并把输入路由到 clarify。
+  const [pendingTurn, setPendingTurn] = useState<PendingTurn | null>(null);
   const dragging = useRef(false);
   const asideRef = useRef<HTMLElement>(null);
   const docked = open && canDock && mode === "docked";
@@ -191,6 +198,12 @@ export function StarAssistant() {
             initialMessages: toInitialMessages(conversation),
             nextCursor: conversation.next_cursor ?? null,
           });
+          const pending = conversation.pending_turn ?? null;
+          setPendingTurn(pending);
+          // 重开对话：有等待澄清的轮次 → 自动聚焦输入框（提示条展示澄清问题）。
+          if (pending?.status === "awaiting_input") {
+            setPendingPrompt({ text: "", nonce: Date.now() });
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -218,6 +231,30 @@ export function StarAssistant() {
     // 明确覆盖：无论输入框是否已有内容，都替换为所点击的示例问法。
     setPendingPrompt({ text, nonce: Date.now() });
     setCapabilitiesOpen(false);
+  }
+
+  function handleResumeDone(message: ChatMessageOut): void {
+    if (message.status === "awaiting_input") {
+      const prompt = (message.pending_prompt ?? {}) as { question?: string };
+      setPendingTurn({
+        turn_id: message.turn_id,
+        status: "awaiting_input",
+        question: prompt.question ?? "",
+        pending_prompt: message.pending_prompt ?? null,
+      });
+      setPendingPrompt({ text: "", nonce: Date.now() });
+      return;
+    }
+    if (message.status === "paused" || message.status === "abort" || message.status === "cancelled") {
+      setPendingTurn({
+        turn_id: message.turn_id,
+        status: "paused",
+        question: "",
+        pending_prompt: null,
+      });
+      return;
+    }
+    setPendingTurn(null);
   }
 
   function toggleMode(): void {
@@ -275,12 +312,28 @@ export function StarAssistant() {
         onSelectPrompt={fillPrompt}
       />
       {boot.status === "ready" ? (
-        <AssistantSessionProvider sessionId={boot.sessionId} initialMessages={boot.initialMessages}>
+        <AssistantSessionProvider
+          key={boot.sessionId}
+          sessionId={boot.sessionId}
+          initialMessages={boot.initialMessages}
+          pendingTurn={pendingTurn}
+          onPendingConsumed={() => setPendingTurn(null)}
+        >
           <AssistantThread
             initialCursor={boot.nextCursor}
             suggestions={capabilities?.suggestions ?? []}
             pendingPrompt={pendingPrompt}
             onPromptConsumed={() => setPendingPrompt(null)}
+            pendingTurn={pendingTurn}
+            onResumeDone={handleResumeDone}
+            onPaused={(turnId) => {
+              setPendingTurn({
+                turn_id: turnId,
+                status: "paused",
+                question: "",
+                pending_prompt: null,
+              });
+            }}
           />
         </AssistantSessionProvider>
       ) : boot.status === "error" ? (

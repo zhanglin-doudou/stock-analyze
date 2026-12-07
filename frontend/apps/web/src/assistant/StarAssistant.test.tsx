@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   ensureSession: vi.fn(),
   getConversation: vi.fn(),
   capabilities: vi.fn(),
+  resumeTurn: vi.fn(),
 }));
 
 vi.mock("../client", () => ({
@@ -15,6 +16,7 @@ vi.mock("../client", () => ({
       ensureSession: mocks.ensureSession,
       getConversation: mocks.getConversation,
       capabilities: mocks.capabilities,
+      resumeTurn: mocks.resumeTurn,
     },
   },
 }));
@@ -32,6 +34,89 @@ function historyMessage(index: number, role: "user" | "assistant") {
     content: `历史消息 ${index}`,
     status: "ok",
     created_at: `2026-11-20T10:00:${String(index).padStart(2, "0")}Z`,
+  };
+}
+
+function sseResponse(parts: string[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(encoder.encode(part));
+        controller.close();
+      },
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+function controlledSseResponse() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(current) {
+        controller = current;
+      },
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+  return {
+    response,
+    push(part: string) {
+      controller.enqueue(encoder.encode(part));
+    },
+    close() {
+      controller.close();
+    },
+  };
+}
+
+function pausedConversation() {
+  const pendingTurn = {
+    turn_id: "trn_paused",
+    status: "paused",
+    question: "今年有多少次抄底",
+    pending_prompt: null,
+  };
+  return {
+    conversation_id: "cnv_test",
+    messages: [
+      {
+        ...historyMessage(1, "user"),
+        turn_id: "trn_paused",
+        content: "今年有多少次抄底",
+      },
+      {
+        ...historyMessage(2, "assistant"),
+        turn_id: "trn_paused",
+        content: "暂停前已生成的输出",
+        status: "paused",
+      },
+    ],
+    pending_turn: pendingTurn,
+  };
+}
+
+function resumedMessage(answer: string) {
+  return {
+    conversation_id: "cnv_test",
+    turn_id: "trn_paused",
+    message_id: "msg_resumed",
+    answer,
+    answer_format: "markdown",
+    citations: [],
+    claims: [],
+    status: "ok",
+    degrade_reason: null,
+    degrade_message: null,
+    what_to_do: null,
+    retryable: false,
+    llm_used: true,
+    fallback: false,
+    understanding: {},
+    context_usage: null,
+    timings: {},
   };
 }
 
@@ -54,6 +139,7 @@ describe("StarAssistant", () => {
     mocks.ensureSession.mockClear();
     mocks.getConversation.mockClear();
     mocks.capabilities.mockClear();
+    mocks.resumeTurn.mockReset();
     mocks.ensureSession.mockResolvedValue({ conversation_id: "cnv_test" });
     mocks.capabilities.mockResolvedValue({
       domains: [
@@ -303,5 +389,114 @@ describe("StarAssistant", () => {
     expect(separator.getAttribute("aria-valuenow")).toBe("31");
     fireEvent.keyDown(separator, { key: "ArrowRight" });
     expect(separator.getAttribute("aria-valuenow")).toBe("30");
+  });
+
+  it("继续时在 assistant 气泡中增量显示 step、delta 和 done，不刷新会话", async () => {
+    mocks.getConversation.mockReset();
+    mocks.getConversation.mockResolvedValue(pausedConversation());
+    const stream = controlledSseResponse();
+    mocks.resumeTurn.mockReturnValue(Promise.resolve(stream.response));
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <StarAssistant />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+    expect(await screen.findByText("暂停前已生成的输出")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "继续" }));
+
+    await act(async () => {
+      stream.push('event: meta\ndata: {"turn_id":"trn_paused","status":"resuming"}\n\n');
+      stream.push(
+        'event: step\nid: 1\ndata: {"seq":1,"kind":"tool.call.started","phase":"execute","call_id":"call_1","at":"2026-12-07T10:00:00Z","payload":{"title":"trades_query","source":"internal"}}\n\n',
+      );
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("正在调用内部工具：流水查询")).toBeTruthy();
+
+    await act(async () => {
+      stream.push('event: delta\ndata: {"text":"恢复后的"}\n\n');
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("恢复后的")).toBeTruthy();
+    expect(screen.queryByText("恢复后的完整回答")).toBeNull();
+    expect(screen.getByRole("button", { name: "继续中…" })).toBeTruthy();
+
+    await act(async () => {
+      stream.push('event: delta\ndata: {"text":"完整回答"}\n\n');
+      stream.push(
+        `event: done\ndata: ${JSON.stringify({ message: resumedMessage("恢复后的完整回答") })}\n\n`,
+      );
+      stream.close();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("恢复后的完整回答")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "继续" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "继续中…" })).toBeNull();
+    expect(screen.getAllByText("今年有多少次抄底")).toHaveLength(1);
+    expect(mocks.getConversation).toHaveBeenCalledTimes(1);
+    expect(mocks.resumeTurn).toHaveBeenCalledWith(
+      "trn_paused",
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+  });
+
+  it("继续失败时保留当前输出、显示错误且不刷新清空会话", async () => {
+    const pendingTurn = {
+      turn_id: "trn_paused",
+      status: "paused",
+      question: "今年有多少次抄底",
+      pending_prompt: null,
+    };
+    mocks.getConversation.mockReset();
+    mocks.getConversation
+      .mockResolvedValueOnce({
+        conversation_id: "cnv_test",
+        messages: [
+          {
+            ...historyMessage(1, "user"),
+            turn_id: "trn_paused",
+            content: "今年有多少次抄底",
+          },
+          {
+            ...historyMessage(2, "assistant"),
+            turn_id: "trn_paused",
+            content: "暂停前已生成的输出",
+            status: "paused",
+          },
+        ],
+        pending_turn: pendingTurn,
+      })
+      .mockResolvedValueOnce({
+        conversation_id: "cnv_test",
+        messages: [],
+        pending_turn: pendingTurn,
+      });
+    mocks.resumeTurn.mockResolvedValue(
+      sseResponse([
+        'event: meta\ndata: {"turn_id":"trn_paused","status":"resuming"}\n\n',
+        'event: error\ndata: {"code":"CHAT_TURN_NOT_RESUMABLE","user_message":"未启用暂停/恢复能力","what_to_do":"请重新提问。"}\n\n',
+      ]),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <StarAssistant />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+    expect(await screen.findByText("暂停前已生成的输出")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "继续" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("未启用暂停/恢复能力");
+    expect(alert.textContent).toContain("请重新提问");
+    expect(screen.getByText("暂停前已生成的输出")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
+    expect(mocks.getConversation).toHaveBeenCalledTimes(1);
   });
 });

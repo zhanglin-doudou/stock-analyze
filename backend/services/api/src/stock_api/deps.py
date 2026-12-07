@@ -49,6 +49,8 @@ class AppState:
     llm_registry: Any = None
     #: 按用户选择动态构建 provider 的工厂（(provider_id, model) 缓存）。
     llm_factory: Any = None
+    #: LangGraph Postgres checkpointer（暂停/恢复）；未启用为 None。
+    chat_checkpointer: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 

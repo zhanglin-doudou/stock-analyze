@@ -198,6 +198,18 @@ class Settings(BaseSettings):
     tool_max_concurrency: int = Field(4, alias="TOOL_MAX_CONCURRENCY")
     chat_turn_deadline_seconds: float = Field(60.0, alias="CHAT_TURN_DEADLINE_SECONDS")
     chat_timeline_enabled: bool = Field(True, alias="CHAT_TIMELINE_ENABLED")
+    # ── 星星助手暂停/恢复 + 澄清等待（2026-12-07）──────────────
+    # 关闭时保持旧行为（图不带 checkpointer，澄清为一次性回答）；开启后
+    # 「停止」= 暂停（可恢复），澄清走 interrupt 挂起 + Command(resume) 续跑。
+    chat_checkpointer_enabled: bool = Field(False, alias="CHAT_CHECKPOINTER_ENABLED")
+    # psycopg 连接串（postgresql://...）；缺省用 owner 角色（checkpoint 表由库自建）。
+    chat_checkpointer_dsn: str | None = Field(None, alias="CHAT_CHECKPOINTER_DSN", repr=False)
+    # checkpoint 保留 7 天；paused/awaiting_input 超时自动结束为 abort。
+    chat_checkpoint_ttl_days: int = Field(7, alias="CHAT_CHECKPOINT_TTL_DAYS", ge=1)
+    # 拓扑版本：换图时自增，旧 checkpoint 版本不匹配拒绝恢复（防旧状态套新图）。
+    chat_graph_version: int = Field(1, alias="CHAT_GRAPH_VERSION", ge=1)
+    # 澄清最多追问轮数（超过则结束本轮，提示用户重新提问）。
+    chat_clarify_max_rounds: int = Field(2, alias="CHAT_CLARIFY_MAX_ROUNDS", ge=1)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -266,6 +278,15 @@ class Settings(BaseSettings):
     def sync_owner_dsn(self) -> str:
         """Alembic 离线/同步场景（psycopg 方言）。"""
         return self.owner_dsn().replace("+asyncpg", "")
+
+    def checkpointer_dsn(self) -> str:
+        """LangGraph checkpointer 的 psycopg 连接串。
+
+        优先用显式 `CHAT_CHECKPOINTER_DSN`；缺省用 owner 角色（checkpoint 表由
+        `AsyncPostgresSaver.setup()` 自建，不归 Alembic，与业务表物理隔离）。
+        """
+        raw = self.chat_checkpointer_dsn or self.owner_dsn()
+        return raw.replace("+asyncpg", "").replace("+psycopg", "")
 
 
 @lru_cache(maxsize=1)

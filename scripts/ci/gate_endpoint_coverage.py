@@ -25,7 +25,7 @@ TEST_DIRS = (REPO_ROOT / "backend/tests/api", REPO_ROOT / "backend/tests/isolati
 API_PREFIX = "/api/v1"
 ROOT_MARK = "（根）"
 EXPECTED_PERIOD1 = 30
-EXPECTED_ALL_ENDPOINTS = 120  # API-001~121，API-089 预留不计数（含 API-117~121）
+EXPECTED_ALL_ENDPOINTS = 123  # API-001~124（API-089 预留，不计数）
 EXPECTED_PERIOD2 = 55  # Period2-20 新增 API-098~106；Period2-21 新增 API-107~111
 
 # 07 指标端点所属任务（DEV-PLAN A.1 第 3/6 列）：Period2-06 = 指标端点，

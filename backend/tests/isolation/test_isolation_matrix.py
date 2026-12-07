@@ -307,6 +307,9 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("get", "/chat/turns/{turn_id}/trace"),
     ("get", "/chat/turns/{turn_id}/events"),
     ("post", "/chat/turns/{turn_id}/replay"),
+    # 2026-12-07（API-123/124）：恢复/澄清对他人轮次一律 404（stop 走 200 already_terminal）
+    ("post", "/chat/turns/{turn_id}/resume"),
+    ("post", "/chat/turns/{turn_id}/clarify"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -368,6 +371,10 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/chat/turns/{turn_id}/replay"),
     # 2026-11-29（API-120）：能力目录（身份越权 → 403）
     ("get", "/chat/capabilities"),
+    # 2026-12-07（API-122/124/125）：停止(=暂停)/恢复/澄清（身份越权 → 403）
+    ("post", "/chat/turns/{turn_id}/stop"),
+    ("post", "/chat/turns/{turn_id}/resume"),
+    ("post", "/chat/turns/{turn_id}/clarify"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -488,6 +495,10 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/chat/turns/{turn_id}/trace"),
     ("get", "/chat/turns/{turn_id}/events"),
     ("post", "/chat/turns/{turn_id}/replay"),
+    # 2026-12-07（API-122/124/125）
+    ("post", "/chat/turns/{turn_id}/stop"),
+    ("post", "/chat/turns/{turn_id}/resume"),
+    ("post", "/chat/turns/{turn_id}/clarify"),
     # 2026-11-29（API-120）
     ("get", "/chat/capabilities"),
 ]
@@ -590,6 +601,8 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
         kwargs["json"] = {"message": "probe"}
     elif template == "/chat/turns/{turn_id}/replay":
         kwargs["json"] = {"mode": "deterministic"}
+    elif template == "/chat/turns/{turn_id}/clarify":
+        kwargs["json"] = {"answer_text": "probe"}
     elif template == "/trades/{trade_id}/oversell-revision" and method == "put":
         kwargs["json"] = {"cost": "1.00"}
     elif template == "/settings/reset-bill-data":
@@ -649,6 +662,8 @@ async def test_cross_account_returns_404(
         json_body = {"message": "跨租户越权尝试"}
     elif template == "/chat/turns/{turn_id}/replay":
         json_body = {"mode": "deterministic"}
+    elif template == "/chat/turns/{turn_id}/clarify":
+        json_body = {"answer_text": "跨租户越权尝试"}
     elif template == "/trades/{trade_id}/oversell-revision" and method == "put":
         json_body = {"cost": "1.00"}
     elif method == "put":
@@ -791,6 +806,8 @@ async def test_admin_forbidden_on_business_data(
         json_body = {"message": "admin probe"}
     elif template == "/chat/turns/{turn_id}/replay":
         json_body = {"mode": "deterministic"}
+    elif template == "/chat/turns/{turn_id}/clarify":
+        json_body = {"answer_text": "admin probe"}
     elif template == "/trades/{trade_id}/oversell-revision" and method == "put":
         json_body = {"cost": "1.00"}
     elif template == "/settings/reset-bill-data":

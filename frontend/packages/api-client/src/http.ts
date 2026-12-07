@@ -1136,12 +1136,37 @@ export function createClient(options: ClientOptions) {
         body: { mode },
       }).then((r) => r.data);
     },
-    /** API-122：停止在途对话（幂等；cancelled=已取消，already_terminal=已结束/不在途）。 */
+    /** API-122：停止在途对话（语义=暂停，可恢复；幂等）。 */
     stopTurn(turnId: string) {
       return send<ChatStopOut>({
         path: `/chat/turns/${encodeURIComponent(turnId)}/stop`,
         method: "POST",
       }).then((r) => r.data);
+    },
+    /** API-123：从 checkpoint 继续暂停的回合（SSE）。 */
+    resumeTurn(turnId: string, opts: { fromSeq?: number; signal?: AbortSignal } = {}) {
+      return stream({
+        path: `/chat/turns/${encodeURIComponent(turnId)}/resume`,
+        method: "POST",
+        query: { from_seq: opts.fromSeq ?? 0 },
+        signal: opts.signal,
+        accept: "text/event-stream",
+      });
+    },
+    /** API-124：提交澄清补充并续跑挂起的回合（SSE）。 */
+    clarifyTurn(
+      turnId: string,
+      body: { answer_text: string },
+      opts: { fromSeq?: number; signal?: AbortSignal } = {},
+    ) {
+      return stream({
+        path: `/chat/turns/${encodeURIComponent(turnId)}/clarify`,
+        method: "POST",
+        body,
+        query: { from_seq: opts.fromSeq ?? 0 },
+        signal: opts.signal,
+        accept: "text/event-stream",
+      });
     },
     /** API-115：清空当前单会话。 */
     deleteConversation() {

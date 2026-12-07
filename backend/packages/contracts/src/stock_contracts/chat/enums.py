@@ -12,6 +12,9 @@ class ChatStatus(StrEnum):
     NEEDS_CLARIFICATION = "needs_clarification"
     ERROR = "error"
     ABORT = "abort"
+    # 暂停/恢复（2026-12-07）：paused=用户停止（可恢复）；awaiting_input=澄清挂起
+    PAUSED = "paused"
+    AWAITING_INPUT = "awaiting_input"
 
 
 class DegradeReason(StrEnum):

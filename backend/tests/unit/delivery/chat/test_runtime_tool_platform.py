@@ -30,6 +30,12 @@ class _Repo:
     async def list_messages(self, *args: Any, **kwargs: Any) -> list[Any]:
         return []
 
+    async def get_turn(self, user_id: Any, turn_id: str) -> dict[str, Any] | None:
+        return None
+
+    async def get_message(self, user_id: Any, message_id: str) -> dict[str, Any] | None:
+        return None
+
     async def update_summary(self, **kwargs: Any) -> None:
         return None
 

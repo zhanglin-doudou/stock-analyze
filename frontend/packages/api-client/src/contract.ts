@@ -43,6 +43,8 @@ type FieldsPresent<T, K extends PropertyKey> = Exclude<K, keyof T> extends never
 export type ChatSessionOut = ApiSchemas["ChatSessionOut"];
 export type ChatMessageIn = ApiSchemas["ChatMessageIn"];export type ChatMessageOut = ApiSchemas["ChatMessageOut"];
 export type ChatConversationOut = ApiSchemas["ChatConversationOut"];
+/** 待处理轮次（paused 可继续 / awaiting_input 待澄清）。 */
+export type ChatPendingTurnOut = ApiSchemas["ChatPendingTurnOut"];
 export type ChatHistoryMessageOut = ApiSchemas["ChatHistoryMessageOut"];
 export type ChatTraceOut = ApiSchemas["ChatTraceOut"];
 export type ChatEventsOut = ApiSchemas["ChatEventsOut"];
