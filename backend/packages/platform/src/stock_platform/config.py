@@ -201,7 +201,7 @@ class Settings(BaseSettings):
     # ── 星星助手暂停/恢复 + 澄清等待（2026-12-07）──────────────
     # 关闭时保持旧行为（图不带 checkpointer，澄清为一次性回答）；开启后
     # 「停止」= 暂停（可恢复），澄清走 interrupt 挂起 + Command(resume) 续跑。
-    chat_checkpointer_enabled: bool = Field(False, alias="CHAT_CHECKPOINTER_ENABLED")
+    chat_checkpointer_enabled: bool = Field(True, alias="CHAT_CHECKPOINTER_ENABLED")
     # psycopg 连接串（postgresql://...）；缺省用 owner 角色（checkpoint 表由库自建）。
     chat_checkpointer_dsn: str | None = Field(None, alias="CHAT_CHECKPOINTER_DSN", repr=False)
     # checkpoint 保留 7 天；paused/awaiting_input 超时自动结束为 abort。
