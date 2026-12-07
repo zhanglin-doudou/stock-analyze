@@ -562,3 +562,45 @@ async def test_understanding_structured_failure_emits_fallback_event(settings) -
     assert fallback["payload"]["reason"] == "structured_failure"
     completed = next(event for event in events if event["kind"] == "understanding.completed")
     assert completed["payload"]["fallback"] is True
+
+
+async def test_state_keeps_promoted_fields_for_resume(settings) -> None:
+    """状态提升：bundle/template/citations/plan/留痕 必须写回最终 state，且可 JSON 往返。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    runtime = _runtime(settings, provider, _Data(), "本月赚了多少")
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "ok"
+    # 跨节点产物已进入 state（供 persist / 恢复消费）
+    assert "window_turns" in final["bundle"]["usage"]
+    assert final["template"]["answer_markdown"]
+    assert final["citations"] and final["citations"][0]["citation_id"] == "c1_1"
+    assert final["tool_logs"] and final["tool_logs"][0]["tool_name"]
+    assert len(final["llm_logs"]) >= 2
+    assert final["llm_used"] is True
+    assert "last_planner" in final
+    # state 全量 JSON 可序列化（checkpoint 前提）
+    json.loads(json.dumps(final))

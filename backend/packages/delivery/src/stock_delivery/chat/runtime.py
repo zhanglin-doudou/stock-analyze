@@ -71,6 +71,38 @@ class TurnCancelledError(Exception):
     """用户主动停止当前轮次：在节点边界/长循环中抛出，跳过正常 persist 走取消落库。"""
 
 
+def _understanding_payload(state: ChatState) -> dict[str, Any]:
+    """state 中的 understanding 快照（dict）；缺失返回空 dict。"""
+    return dict(state.get("understanding") or {})
+
+
+def _template_markdown(state: ChatState) -> str:
+    """state 中模板答案的 markdown 文本（dict 快照）。"""
+    return str((state.get("template") or {}).get("answer_markdown") or "")
+
+
+def _citations_from_state(state: ChatState) -> list[Citation]:
+    """从 state 快照重建 Citation 列表（校验器需要对象；快照是 JSON dict）。"""
+    items = state.get("citations") or []
+    out: list[Citation] = []
+    for item in items:
+        raw_date = item.get("data_as_of")
+        data_as_of = date.fromisoformat(raw_date) if isinstance(raw_date, str) else raw_date
+        out.append(
+            Citation(
+                citation_id=str(item.get("citation_id") or ""),
+                label=str(item.get("label") or ""),
+                value_display=str(item.get("value_display") or ""),
+                source_endpoint=str(item.get("source_endpoint") or ""),
+                source_params=dict(item.get("source_params") or {}),
+                definition_version=item.get("definition_version"),
+                data_as_of=data_as_of,
+                number=item.get("number"),
+            )
+        )
+    return out
+
+
 class ChatRuntime:
     def __init__(
         self,
@@ -134,6 +166,17 @@ class ChatRuntime:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise TurnCancelledError()
 
+    def _tool_patch(self, results: Sequence[ToolResult]) -> dict[str, Any]:
+        """工具节点统一出口：把结果/引用/计划/留痕写回 state（供 persist 与恢复消费）。"""
+        return {
+            "results": [to_jsonable(result) for result in results],
+            "citations": [to_jsonable(citation) for citation in self._citations],
+            "last_plan": to_jsonable(self._last_plan) if self._last_plan is not None else None,
+            "last_planner": self._last_planner,
+            "tool_logs": list(self._tool_logs),
+            "llm_logs": list(self._llm_logs),
+        }
+
     # ── nodes ──────────────────────────────────────────────
     async def load_context(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
@@ -146,7 +189,11 @@ class ChatRuntime:
             exclude_message_id=self.user_message_id,
         )
         self._bundle = bundle
-        return {"context": to_jsonable(bundle.usage)}
+        return {
+            "context": to_jsonable(bundle.usage),
+            "bundle": to_jsonable(bundle),
+            "llm_logs": list(self._llm_logs),
+        }
 
     async def understand(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
@@ -158,7 +205,11 @@ class ChatRuntime:
             )
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
-            return {"understanding": to_jsonable(understanding)}
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
 
         messages = self.context_manager.understanding_messages(self._bundle, self.question)
         try:
@@ -176,7 +227,11 @@ class ChatRuntime:
                 self._note_understanding_fallback(understanding, "structured_failure")
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
-            return {"understanding": to_jsonable(understanding)}
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
         except LlmError as exc:
             self._degrade_reason = exc.reason
             understanding = self.understanding_service.fallback_understanding(
@@ -188,6 +243,8 @@ class ChatRuntime:
             return {
                 "understanding": to_jsonable(understanding),
                 "degrade_reason": exc.reason.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
         except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
             log.error(
@@ -206,6 +263,8 @@ class ChatRuntime:
             return {
                 "understanding": to_jsonable(understanding),
                 "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
 
     def _note_understanding_fallback(self, understanding: Understanding, reason: str) -> None:
@@ -223,11 +282,9 @@ class ChatRuntime:
         )
 
     def route_after_understand(self, state: ChatState) -> str:
-        understanding = self._understanding
-        if understanding is None or understanding.needs_clarification:
+        understanding = _understanding_payload(state)
+        if not understanding or understanding.get("needs_clarification"):
             return "clarify"
-        if not understanding.intents or understanding.intents[0] is Intent.UNKNOWN:
-            return "tools"
         return "tools"
 
     async def execute_tools(self, state: ChatState) -> dict[str, Any]:
@@ -243,10 +300,10 @@ class ChatRuntime:
                 self._citations = _number_citations(
                     [citation for result in platform_results for citation in result.citations]
                 )
-                return {"results": [to_jsonable(result) for result in platform_results]}
+                return self._tool_patch(platform_results)
             # 设计 §5.6：planner 明确决定不调工具（answer/clarify）时不回落 legacy 工具链。
             if self._last_plan is not None and self._last_plan.action != "call":
-                return {"results": []}
+                return self._tool_patch([])
         tools = _tools_for(self._understanding)
         self._emit(
             "plan.created",
@@ -312,7 +369,7 @@ class ChatRuntime:
         self._citations = _number_citations(
             [citation for result in results for citation in result.citations]
         )
-        return {"results": [to_jsonable(result) for result in results]}
+        return self._tool_patch(results)
 
     async def _execute_via_tool_platform(self) -> list[ToolResult]:
         assert self._understanding is not None
@@ -426,12 +483,17 @@ class ChatRuntime:
             context=self._bundle,
         )
         self._template = template
-        return {"answer": to_jsonable(template), "status": template.status.value}
+        return {
+            "answer": to_jsonable(template),
+            "status": template.status.value,
+            "template": to_jsonable(template),
+        }
 
     def route_after_compose(self, state: ChatState) -> str:
-        if not self.llm_enabled or self._understanding is None:
+        understanding = _understanding_payload(state)
+        if not self.llm_enabled or not understanding:
             return "validate"
-        if self._understanding.needs_clarification:
+        if understanding.get("needs_clarification"):
             return "validate"
         return "answer"
 
@@ -523,7 +585,12 @@ class ChatRuntime:
                     claims=self._template.claims + draft.claims,
                 )
             self._llm_used = True
-            return {"answer": to_jsonable(draft), "status": draft.status.value}
+            return {
+                "answer": to_jsonable(draft),
+                "status": draft.status.value,
+                "llm_used": True,
+                "llm_logs": list(self._llm_logs),
+            }
         except LlmError as exc:
             self._degrade_reason = exc.reason
             draft = self._fallback_draft(exc.reason)
@@ -531,6 +598,8 @@ class ChatRuntime:
                 "answer": to_jsonable(draft),
                 "degrade_reason": exc.reason.value,
                 "status": ChatStatus.DEGRADED.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
         except (json.JSONDecodeError, ValueError) as exc:
             log.error(
@@ -546,6 +615,8 @@ class ChatRuntime:
                 "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
                 "validation_errors": [str(exc)[:200]],
                 "status": ChatStatus.DEGRADED.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
 
     async def validate(self, state: ChatState) -> dict[str, Any]:
@@ -554,16 +625,18 @@ class ChatRuntime:
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
         allowed = _allowed_numbers(state.get("results") or [])
-        if self._understanding and self._understanding.period and self._understanding.period.value:
-            allowed.add(self._understanding.period.value)
+        understanding = _understanding_payload(state)
+        period = understanding.get("period") or {}
+        if period.get("value"):
+            allowed.add(str(period["value"]))
         claims = answer.get("claims") or []
         result = validate(
             answer=text,
             claims=claims,
-            citations=self._citations,
+            citations=_citations_from_state(state) or self._citations,
             allow_tokens=allowed,
         )
-        template_text = str(self._template.answer_markdown) if self._template else ""
+        template_text = _template_markdown(state)
         numeric_answer = re.sub(r"\[\[[^\]]+\]\]", "", text)
         warnings = list(result.warnings)
         if re.search(r"\d", template_text) and not re.search(r"\d", numeric_answer):
@@ -581,8 +654,8 @@ class ChatRuntime:
         can_retry = (
             retries == 0
             and self.llm_enabled
-            and self._understanding is not None
-            and not self._understanding.needs_clarification
+            and bool(understanding)
+            and not understanding.get("needs_clarification")
         )
         if can_retry:
             self._emit(
@@ -670,7 +743,14 @@ class ChatRuntime:
     async def fallback(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         template = self._template
-        reason = self._degrade_reason or DegradeReason.LLM_BAD_RESPONSE
+        reason = self._degrade_reason
+        if reason is None:
+            raw_reason = state.get("degrade_reason")
+            reason = (
+                DegradeReason(raw_reason)
+                if raw_reason in {item.value for item in DegradeReason}
+                else DegradeReason.LLM_BAD_RESPONSE
+            )
         self._emit(
             "fallback.triggered",
             "validate",
@@ -707,22 +787,36 @@ class ChatRuntime:
             "answer": to_jsonable(draft),
             "status": draft.status.value,
             "degrade_reason": reason.value,
+            "llm_used": bool(draft.llm_used),
         }
 
     async def persist(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
-        for log in self._tool_logs:
+        tool_logs = state.get("tool_logs") or self._tool_logs
+        llm_logs = state.get("llm_logs") or self._llm_logs
+        for log in tool_logs:
             await self.repo.record_tool_call(
                 user_id=self.user_id,
                 turn_id=self.turn_id,
                 **log,
             )
-        for log in self._llm_logs:
+        for log in llm_logs:
             await self.repo.record_llm_call(
                 user_id=self.user_id,
                 turn_id=self.turn_id,
                 **log,
             )
+        understanding_payload = (
+            state.get("understanding")
+            or (to_jsonable(self._understanding) if self._understanding else None)
+        )
+        bundle_payload = state.get("bundle") or (
+            to_jsonable(self._bundle) if self._bundle else None
+        )
+        plan_payload = state.get("last_plan") or (
+            to_jsonable(self._last_plan) if self._last_plan else None
+        )
+        planner_payload = state.get("last_planner") or self._last_planner
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
         status = str(answer.get("status") or state.get("status") or ChatStatus.OK.value)
@@ -744,8 +838,8 @@ class ChatRuntime:
                 "status": status,
                 "total_ms": latency,
                 "steps": self._step,
-                "tool_calls": len(self._tool_logs),
-                "llm_calls": len(self._llm_logs),
+                "tool_calls": len(tool_logs),
+                "llm_calls": len(llm_logs),
             },
         )
         append_event = getattr(self.repo, "append_event", None)
@@ -773,14 +867,14 @@ class ChatRuntime:
             self.user_id,
             self.turn_id,
             assistant_message_id=message["id"],
-            resolved_query=self._understanding.resolved_query if self._understanding else None,
-            understanding=to_jsonable(self._understanding) if self._understanding else None,
-            context_manifest=to_jsonable(self._bundle.usage) if self._bundle else None,
-            plan=to_jsonable(self._last_plan) if self._last_plan else None,
-            planner=self._last_planner,
+            resolved_query=(understanding_payload or {}).get("resolved_query"),
+            understanding=understanding_payload,
+            context_manifest=(bundle_payload or {}).get("usage"),
+            plan=plan_payload,
+            planner=planner_payload,
             status=status,
             degrade_reason=degrade,
-            llm_used=bool(answer.get("llm_used") or self._llm_used),
+            llm_used=bool(answer.get("llm_used") or state.get("llm_used") or self._llm_used),
             fallback=bool(answer.get("fallback")),
             latency_ms=latency,
         )
@@ -792,16 +886,30 @@ class ChatRuntime:
         # 回传可能补过提示的 answer，保证即时响应与落库内容一致。
         return {"status": status, "answer": answer}
 
-    async def cancel_persist(self, repo: ChatRepository) -> dict[str, Any]:
+    async def cancel_persist(
+        self, repo: ChatRepository, state: ChatState | None = None
+    ) -> dict[str, Any]:
         """用户停止后落库：已收集的日志/事件照常保存（trace 可见），回答写停止说明，turn 标 abort。
 
         传入的 ``repo`` 应绑定到一个全新的短事务会话：原图会话在取消时已回滚，
-        这里用独立会话保证停止状态干净落库。
+        这里用独立会话保证停止状态干净落库。``state`` 为可选的状态快照，优先据此
+        读取留痕/理解（恢复场景）；缺省时回落到实例内存。
         """
-        for log in self._tool_logs:
+        snapshot: ChatState = state or {}
+        tool_logs = snapshot.get("tool_logs") or self._tool_logs
+        llm_logs = snapshot.get("llm_logs") or self._llm_logs
+        for log in tool_logs:
             await repo.record_tool_call(user_id=self.user_id, turn_id=self.turn_id, **log)
-        for log in self._llm_logs:
+        for log in llm_logs:
             await repo.record_llm_call(user_id=self.user_id, turn_id=self.turn_id, **log)
+        understanding_payload = (
+            snapshot.get("understanding")
+            or (to_jsonable(self._understanding) if self._understanding else None)
+        )
+        plan_payload = snapshot.get("last_plan") or (
+            to_jsonable(self._last_plan) if self._last_plan else None
+        )
+        planner_payload = snapshot.get("last_planner") or self._last_planner
         append_event = getattr(repo, "append_event", None)
         if append_event is not None:
             for event in self._events:
@@ -835,10 +943,10 @@ class ChatRuntime:
             self.user_id,
             self.turn_id,
             assistant_message_id=message["id"],
-            resolved_query=self._understanding.resolved_query if self._understanding else None,
-            understanding=to_jsonable(self._understanding) if self._understanding else None,
-            plan=to_jsonable(self._last_plan) if self._last_plan else None,
-            planner=self._last_planner,
+            resolved_query=(understanding_payload or {}).get("resolved_query"),
+            understanding=understanding_payload,
+            plan=plan_payload,
+            planner=planner_payload,
             status=ChatStatus.ABORT.value,
             latency_ms=latency,
         )

@@ -16,3 +16,12 @@ class ChatState(TypedDict, total=False):
     degrade_reason: str | None
     validation_errors: list[str]
     retry_count: int
+    # ── 状态提升：跨节点共享的运行时产物（JSON 快照；state 是唯一真相来源）──
+    bundle: dict[str, Any]
+    citations: list[dict[str, Any]]
+    template: dict[str, Any]
+    last_plan: dict[str, Any]
+    last_planner: str | None
+    llm_used: bool
+    tool_logs: list[dict[str, Any]]
+    llm_logs: list[dict[str, Any]]
