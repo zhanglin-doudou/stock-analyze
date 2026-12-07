@@ -2317,6 +2317,23 @@
         "title": "ChatClaimOut",
         "type": "object"
       },
+      "ChatClarifyIn": {
+        "additionalProperties": false,
+        "description": "澄清提交：用户补充的文本；后端以 Command(resume=...) 续跑挂起轮次。",
+        "properties": {
+          "answer_text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Answer Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer_text"
+        ],
+        "title": "ChatClarifyIn",
+        "type": "object"
+      },
       "ChatContextIn": {
         "additionalProperties": false,
         "properties": {
@@ -2450,6 +2467,16 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "pending_turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatPendingTurnOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary": {
             "title": "Summary",
@@ -2672,6 +2699,18 @@
             "title": "Message Id",
             "type": "string"
           },
+          "pending_prompt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Prompt"
+          },
           "retryable": {
             "default": false,
             "title": "Retryable",
@@ -2732,6 +2771,46 @@
           "status"
         ],
         "title": "ChatMessageOut",
+        "type": "object"
+      },
+      "ChatPendingTurnOut": {
+        "description": "待处理轮次（paused=暂停可恢复；awaiting_input=澄清挂起）。",
+        "properties": {
+          "pending_prompt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Prompt"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "paused",
+              "awaiting_input"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "status",
+          "question"
+        ],
+        "title": "ChatPendingTurnOut",
         "type": "object"
       },
       "ChatReplayIn": {
@@ -2836,7 +2915,7 @@
         "type": "object"
       },
       "ChatStopOut": {
-        "description": "API-122 停止对话响应：cancelled=已取消本在途轮次；already_terminal=已结束/不在途（幂等）。",
+        "description": "API-122 停止/暂停响应：paused=已暂停本在途轮次（可恢复）；already_terminal=已结束/不在途（幂等）。\n\n兼容旧客户端：`cancelled` 仍作为已暂停的别名返回。",
         "properties": {
           "already_terminal": {
             "default": false,
@@ -2845,6 +2924,7 @@
           },
           "status": {
             "enum": [
+              "paused",
               "cancelled",
               "already_terminal"
             ],
@@ -17398,6 +17478,313 @@
         "x-required-scope": "write"
       }
     },
+    "/api/v1/chat/turns/{turn_id}/clarify": {
+      "post": {
+        "description": "API-124 提交澄清补充，恢复挂起的澄清节点并续跑（SSE）。",
+        "operationId": "clarifyChatTurn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "From Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatClarifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "answer": "示例",
+                  "answer_format": "markdown",
+                  "citations": [
+                    {
+                      "citation_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "data_as_of": "2026-09-30T09:30:00Z",
+                      "definition_version": "1.0",
+                      "label": "示例",
+                      "number": 1,
+                      "source_endpoint": "示例",
+                      "source_params": {},
+                      "value": "示例"
+                    }
+                  ],
+                  "claims": [
+                    {
+                      "citation_ids": [
+                        "示例"
+                      ],
+                      "claim_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "text": "示例"
+                    }
+                  ],
+                  "context_usage": {
+                    "actual_completion_tokens": 1,
+                    "actual_prompt_tokens": 1,
+                    "compressed": false,
+                    "compression_steps": [
+                      "示例"
+                    ],
+                    "context_truncated": false,
+                    "estimated_input_tokens": 1,
+                    "included_turns": 1,
+                    "summary_version": 0,
+                    "window_turns": 1
+                  },
+                  "conversation_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "degrade_message": "示例",
+                  "degrade_reason": "示例",
+                  "fallback": false,
+                  "llm_used": false,
+                  "message_id": "msg_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "pending_prompt": {},
+                  "retryable": false,
+                  "status": "ok",
+                  "timeline": [
+                    {
+                      "at": "2026-09-30T09:30:00Z",
+                      "call_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "kind": "示例",
+                      "payload": {},
+                      "phase": "示例",
+                      "seq": 1,
+                      "step": 1
+                    }
+                  ],
+                  "timeline_summary": {
+                    "complete": true,
+                    "events": 1,
+                    "steps": 1,
+                    "tool_calls": 1,
+                    "total_ms": 1
+                  },
+                  "timings": {},
+                  "turn_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "understanding": {},
+                  "what_to_do": "示例"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "detail": "找不到该资源。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "NOT_FOUND",
+                  "type": "https://stock-analyze.local/errors/NOT_FOUND",
+                  "user_message": "找不到该资源。",
+                  "what_to_do": "确认 ID；跨账号资源按不存在处理。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源不存在"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "CHAT_TURN_NOT_RESUMABLE",
+                  "detail": "该对话无法继续。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 409,
+                  "title": "CHAT_TURN_NOT_RESUMABLE",
+                  "type": "https://stock-analyze.local/errors/CHAT_TURN_NOT_RESUMABLE",
+                  "user_message": "该对话无法继续。",
+                  "what_to_do": "只有暂停或等待澄清的对话可以继续；请重新提问。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源状态冲突"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "CHAT_TURN_IN_PROGRESS",
+                  "detail": "已有对话在进行中。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "CHAT_TURN_IN_PROGRESS",
+                  "type": "https://stock-analyze.local/errors/CHAT_TURN_IN_PROGRESS",
+                  "user_message": "已有对话在进行中。",
+                  "what_to_do": "等待当前对话结束，或点击停止后再发。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求过于频繁"
+          }
+        },
+        "summary": "Clarify Chat Turn",
+        "tags": [
+          "chat"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "NOT_FOUND",
+          "CHAT_TURN_NOT_RESUMABLE",
+          "CHAT_TURN_IN_PROGRESS",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES",
+          "VALIDATION_ERROR"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "write"
+      }
+    },
     "/api/v1/chat/turns/{turn_id}/events": {
       "get": {
         "description": "API-116：单轮执行过程事件（owner；after_seq 增量补齐）。",
@@ -17823,9 +18210,306 @@
         "x-required-scope": "write"
       }
     },
+    "/api/v1/chat/turns/{turn_id}/resume": {
+      "post": {
+        "description": "API-123 从最近 checkpoint 继续暂停的对话（SSE；from_seq 之前的 step 不重推）。",
+        "operationId": "resumeChatTurn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "From Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "answer": "示例",
+                  "answer_format": "markdown",
+                  "citations": [
+                    {
+                      "citation_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "data_as_of": "2026-09-30T09:30:00Z",
+                      "definition_version": "1.0",
+                      "label": "示例",
+                      "number": 1,
+                      "source_endpoint": "示例",
+                      "source_params": {},
+                      "value": "示例"
+                    }
+                  ],
+                  "claims": [
+                    {
+                      "citation_ids": [
+                        "示例"
+                      ],
+                      "claim_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "text": "示例"
+                    }
+                  ],
+                  "context_usage": {
+                    "actual_completion_tokens": 1,
+                    "actual_prompt_tokens": 1,
+                    "compressed": false,
+                    "compression_steps": [
+                      "示例"
+                    ],
+                    "context_truncated": false,
+                    "estimated_input_tokens": 1,
+                    "included_turns": 1,
+                    "summary_version": 0,
+                    "window_turns": 1
+                  },
+                  "conversation_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "degrade_message": "示例",
+                  "degrade_reason": "示例",
+                  "fallback": false,
+                  "llm_used": false,
+                  "message_id": "msg_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "pending_prompt": {},
+                  "retryable": false,
+                  "status": "ok",
+                  "timeline": [
+                    {
+                      "at": "2026-09-30T09:30:00Z",
+                      "call_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "kind": "示例",
+                      "payload": {},
+                      "phase": "示例",
+                      "seq": 1,
+                      "step": 1
+                    }
+                  ],
+                  "timeline_summary": {
+                    "complete": true,
+                    "events": 1,
+                    "steps": 1,
+                    "tool_calls": 1,
+                    "total_ms": 1
+                  },
+                  "timings": {},
+                  "turn_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "understanding": {},
+                  "what_to_do": "示例"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "detail": "找不到该资源。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "NOT_FOUND",
+                  "type": "https://stock-analyze.local/errors/NOT_FOUND",
+                  "user_message": "找不到该资源。",
+                  "what_to_do": "确认 ID；跨账号资源按不存在处理。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源不存在"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "CHAT_TURN_NOT_RESUMABLE",
+                  "detail": "该对话无法继续。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 409,
+                  "title": "CHAT_TURN_NOT_RESUMABLE",
+                  "type": "https://stock-analyze.local/errors/CHAT_TURN_NOT_RESUMABLE",
+                  "user_message": "该对话无法继续。",
+                  "what_to_do": "只有暂停或等待澄清的对话可以继续；请重新提问。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源状态冲突"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "CHAT_TURN_IN_PROGRESS",
+                  "detail": "已有对话在进行中。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "CHAT_TURN_IN_PROGRESS",
+                  "type": "https://stock-analyze.local/errors/CHAT_TURN_IN_PROGRESS",
+                  "user_message": "已有对话在进行中。",
+                  "what_to_do": "等待当前对话结束，或点击停止后再发。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求过于频繁"
+          }
+        },
+        "summary": "Resume Chat Turn",
+        "tags": [
+          "chat"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "NOT_FOUND",
+          "CHAT_TURN_NOT_RESUMABLE",
+          "CHAT_TURN_IN_PROGRESS",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES",
+          "VALIDATION_ERROR"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "write"
+      }
+    },
     "/api/v1/chat/turns/{turn_id}/stop": {
       "post": {
-        "description": "API-122 停止当前在途对话（幂等）。\n\n不在途 / 非本人 / 不存在一律返回 ``already_terminal``，避免泄露轮次存在性。\n真取消由 in-flight 注册表协作式置位 + 中断后台任务完成，落库由发送方的流负责。",
+        "description": "API-122 停止当前在途对话（语义=暂停，可恢复；幂等）。",
         "operationId": "stopChatTurn",
         "parameters": [
           {
@@ -17876,7 +18560,7 @@
               "application/json": {
                 "example": {
                   "already_terminal": false,
-                  "status": "cancelled"
+                  "status": "paused"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChatStopOut"
@@ -17971,9 +18655,10 @@
           "TOKEN_REVOKED",
           "MULTIPLE_CREDENTIALS",
           "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES",
           "VALIDATION_ERROR"
         ],
-        "x-idempotent": false,
+        "x-idempotent": true,
         "x-required-scope": "write"
       }
     },

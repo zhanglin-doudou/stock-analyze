@@ -16,7 +16,7 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from stock_contracts.chat.catalog import render_capability_catalog
-from stock_contracts.chat.enums import ToolName
+from stock_contracts.chat.enums import ChatStatus, ToolName
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.graph import build_graph
 from stock_delivery.chat.runtime import ChatRuntime, TurnCancelledError, to_jsonable
@@ -36,12 +36,14 @@ from stock_api.schemas import (
     ChatCapabilitiesOut,
     ChatCitationOut,
     ChatClaimOut,
+    ChatClarifyIn,
     ChatContextUsageOut,
     ChatConversationOut,
     ChatEventsOut,
     ChatHistoryMessageOut,
     ChatMessageIn,
     ChatMessageOut,
+    ChatPendingTurnOut,
     ChatReplayIn,
     ChatReplayOut,
     ChatSessionOut,
@@ -188,6 +190,17 @@ async def send_message(
             )
         cancel_event = state.chat_inflight.cancel_event(turn_id)
         try:
+            # 规则（2026-12-07）：开启新 turn 即放弃未完成的旧 turn。
+            # 旧 turn 处于 paused / awaiting_input 时置为 abort（终结态），不可再
+            # resume / clarify；仍在 running 的旧 turn 已被上面的在途闸门拦截（429）。
+            previous = await repo.latest_pending_turn(user_id, str(conversation["id"]))
+            if previous is not None:
+                await repo.update_turn(
+                    user_id,
+                    str(previous["id"]),
+                    status=ChatStatus.ABORT.value,
+                    pending_prompt=None,
+                )
             turn = await repo.create_turn(
                 user_id=user_id,
                 conversation_id=str(conversation["id"]),
@@ -259,6 +272,20 @@ async def send_message(
     return _stream_or_json(result, request)
 
 
+async def _request_pause(state: Any, turn_id: str, user_id: Any) -> ChatStopOut:
+    """把在途 turn 置为暂停：协作式取消 + 释放在途槽（幂等）。
+
+    用户「停止」即「暂停」：turn 保留 checkpoint，可稍后 resume；不再写「用户已停止」
+    的终结消息。不在途/非本人/不存在一律 already_terminal（不泄露存在性）。
+    """
+    paused = await state.chat_inflight.request_cancel(turn_id, user_id)
+    if paused:
+        await state.chat_inflight.mark_paused(user_id, turn_id)
+    return ChatStopOut(
+        status="paused" if paused else "already_terminal", already_terminal=not paused
+    )
+
+
 @router.post(
     "/chat/turns/{turn_id}/stop",
     response_model=ChatStopOut,
@@ -269,18 +296,145 @@ async def stop_chat_turn(
     request: Request,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
 ) -> ChatStopOut:
-    """API-122 停止当前在途对话（幂等）。
+    """API-122 停止当前在途对话（语义=暂停，可恢复；幂等）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    return await _request_pause(get_state(request), turn_id, user_id)
 
-    不在途 / 非本人 / 不存在一律返回 ``already_terminal``，避免泄露轮次存在性。
-    真取消由 in-flight 注册表协作式置位 + 中断后台任务完成，落库由发送方的流负责。
-    """
+
+@router.post(
+    "/chat/turns/{turn_id}/resume",
+    response_model=ChatMessageOut,
+    operation_id="resumeChatTurn",
+)
+async def resume_chat_turn(
+    turn_id: str,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    from_seq: Annotated[int, Query(ge=0)] = 0,
+) -> ChatMessageOut | StreamingResponse:
+    """API-123 从最近 checkpoint 继续暂停的对话（SSE；from_seq 之前的 step 不重推）。"""
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()
     state = get_state(request)
-    cancelled = await state.chat_inflight.request_cancel(turn_id, user_id)
-    return ChatStopOut(
-        status="cancelled" if cancelled else "already_terminal",
-        already_terminal=not cancelled,
+    conversation, turn = await _load_resumable_turn(state, user_id, turn_id)
+    acquired = await state.chat_inflight.acquire(user_id, turn_id, state.settings.chat_max_inflight)
+    if not acquired:
+        raise ApiError(
+            ErrorCode.CHAT_TURN_IN_PROGRESS,
+            detail="已有对话在进行中，请稍后再试",
+            headers={"Retry-After": "5"},
+        )
+    cancel_event = state.chat_inflight.cancel_event(turn_id)
+    if _wants_sse(request):
+        return StreamingResponse(
+            _stream_resume_turn(
+                state=state,
+                user_id=user_id,
+                conversation=conversation,
+                turn_id=turn_id,
+                question=str(turn["question"]),
+                user_message_id=str(turn.get("user_message_id") or ""),
+                graph_input=None,
+                from_seq=from_seq,
+                cancel_event=cancel_event,
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+    try:
+        runtime, final = await _run_resume_turn(
+            state=state,
+            user_id=user_id,
+            conversation=conversation,
+            turn_id=turn_id,
+            question=str(turn["question"]),
+            user_message_id=str(turn.get("user_message_id") or ""),
+            graph_input=None,
+            cancel_event=cancel_event,
+        )
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+    return _message_out(
+        runtime=runtime,
+        conversation_id=str(conversation["id"]),
+        turn_id=turn_id,
+        final=final,
+        pending_prompt=_interrupt_payload(final),
+    )
+
+
+@router.post(
+    "/chat/turns/{turn_id}/clarify",
+    response_model=ChatMessageOut,
+    operation_id="clarifyChatTurn",
+)
+async def clarify_chat_turn(
+    turn_id: str,
+    payload: ChatClarifyIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    from_seq: Annotated[int, Query(ge=0)] = 0,
+) -> ChatMessageOut | StreamingResponse:
+    """API-124 提交澄清补充，恢复挂起的澄清节点并续跑（SSE）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    state = get_state(request)
+    conversation, turn = await _load_resumable_turn(state, user_id, turn_id)
+    if turn.get("status") != "awaiting_input":
+        raise ApiError(ErrorCode.CHAT_TURN_NOT_RESUMABLE, detail="该回合不在等待澄清状态")
+    acquired = await state.chat_inflight.acquire(user_id, turn_id, state.settings.chat_max_inflight)
+    if not acquired:
+        raise ApiError(
+            ErrorCode.CHAT_TURN_IN_PROGRESS,
+            detail="已有对话在进行中，请稍后再试",
+            headers={"Retry-After": "5"},
+        )
+    cancel_event = state.chat_inflight.cancel_event(turn_id)
+    graph_input = _clarify_command(payload.answer_text)
+    if _wants_sse(request):
+        return StreamingResponse(
+            _stream_resume_turn(
+                state=state,
+                user_id=user_id,
+                conversation=conversation,
+                turn_id=turn_id,
+                question=str(turn["question"]),
+                user_message_id=str(turn.get("user_message_id") or ""),
+                graph_input=graph_input,
+                from_seq=from_seq,
+                cancel_event=cancel_event,
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+    try:
+        runtime, final = await _run_resume_turn(
+            state=state,
+            user_id=user_id,
+            conversation=conversation,
+            turn_id=turn_id,
+            question=str(turn["question"]),
+            user_message_id=str(turn.get("user_message_id") or ""),
+            graph_input=graph_input,
+            cancel_event=cancel_event,
+        )
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+    return _message_out(
+        runtime=runtime,
+        conversation_id=str(conversation["id"]),
+        turn_id=turn_id,
+        final=final,
+        pending_prompt=_interrupt_payload(final),
     )
 
 
@@ -305,10 +459,19 @@ async def get_conversation(
         messages = await repo.list_messages(
             user_id, str(conversation["id"]), limit=limit + 1, before_id=before_id
         )
+        pending = await repo.latest_pending_turn(user_id, str(conversation["id"]))
     has_more = len(messages) > limit
     if has_more:
         messages = messages[-limit:]
     next_cursor = str(messages[0]["id"]) if has_more else None
+    pending_turn = None
+    if pending is not None:
+        pending_turn = ChatPendingTurnOut(
+            turn_id=str(pending["id"]),
+            status=cast(Any, pending["status"]),
+            question=str(pending["question"]),
+            pending_prompt=pending.get("pending_prompt"),
+        )
     return ChatConversationOut(
         conversation_id=str(conversation["id"]),
         title=str(conversation["title"]),
@@ -316,6 +479,7 @@ async def get_conversation(
         turn_count=int(conversation["turn_count"]),
         window_turns=int(conversation["window_turns"]),
         next_cursor=next_cursor,
+        pending_turn=pending_turn,
         messages=[
             ChatHistoryMessageOut(
                 message_id=str(item["id"]),
@@ -535,6 +699,59 @@ async def _cancel_persist(runtime: ChatRuntime, *, state: Any, user_id: Any) -> 
         return await runtime.cancel_persist(ChatRepository(session))
 
 
+async def _pause_persist(runtime: ChatRuntime, *, state: Any, user_id: Any) -> dict[str, Any]:
+    """暂停落库：独立会话把 turn 置 paused（不写终结消息，可恢复）。"""
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        return await runtime.pause_persist(ChatRepository(session))
+
+
+async def _mark_awaiting_input(
+    state: Any, user_id: Any, turn_id: str, prompt: dict[str, Any] | None
+) -> None:
+    """澄清挂起落库：turn → awaiting_input，保存 pending_prompt 供重开对话弹窗。"""
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        await ChatRepository(session).update_turn(
+            user_id,
+            turn_id,
+            status="awaiting_input",
+            pending_prompt=prompt,
+        )
+
+
+def _interrupt_payload(final: dict[str, Any] | None) -> dict[str, Any] | None:
+    """从 ``graph.ainvoke`` 结果里提取 interrupt 载荷（无则 None）。"""
+    if not final:
+        return None
+    interrupts = final.get("__interrupt__")
+    if not interrupts:
+        return None
+    first = interrupts[0] if isinstance(interrupts, (list, tuple)) else interrupts
+    value = getattr(first, "value", first)
+    return dict(value) if isinstance(value, dict) else {"question": str(value)}
+
+
+def _clarify_command(answer_text: str) -> Any:
+    """构造 ``Command(resume=...)`` 载荷（恢复挂起的澄清节点）。"""
+    from langgraph.types import Command
+
+    return Command(resume={"text": answer_text})
+
+
+async def _load_resumable_turn(
+    state: Any, user_id: Any, turn_id: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """加载本人可恢复轮次（paused / awaiting_input）；不存在一律 404。"""
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        repo = ChatRepository(session)
+        conversation = await repo.get_conversation(user_id)
+        turn = await repo.get_turn(user_id, turn_id)
+    if conversation is None or turn is None:
+        raise ApiError(ErrorCode.NOT_FOUND, detail="回合不存在")
+    if turn.get("status") not in {"paused", "awaiting_input"}:
+        raise ApiError(ErrorCode.CHAT_TURN_NOT_RESUMABLE, detail="该回合当前不可继续")
+    return conversation, turn
+
+
 # 客户端断开后本协程已处于取消态，停止落库必须挂到独立任务上才能跑完。
 _ORPHAN_PERSIST_TASKS: set[asyncio.Task[dict[str, Any]]] = set()
 
@@ -544,6 +761,16 @@ def _spawn_cancel_persist(
 ) -> asyncio.Task[dict[str, Any]]:
     """把停止落库放进独立任务，避免连接断开时的取消态打断数据库提交。"""
     task = asyncio.create_task(_cancel_persist(runtime, state=state, user_id=user_id))
+    _ORPHAN_PERSIST_TASKS.add(task)
+    task.add_done_callback(_ORPHAN_PERSIST_TASKS.discard)
+    return task
+
+
+def _spawn_pause_persist(
+    runtime: ChatRuntime, *, state: Any, user_id: Any
+) -> asyncio.Task[dict[str, Any]]:
+    """暂停落库独立任务（同停止：避免取消态打断提交）。"""
+    task = asyncio.create_task(_pause_persist(runtime, state=state, user_id=user_id))
     _ORPHAN_PERSIST_TASKS.add(task)
     task.add_done_callback(_ORPHAN_PERSIST_TASKS.discard)
     return task
@@ -560,6 +787,7 @@ async def _make_runtime(
     question: str,
     on_event: Any = None,
     cancel_event: Any = None,
+    checkpointer_enabled: bool = False,
 ) -> ChatRuntime:
     facade = ChatQueryFacade(
         session,
@@ -595,7 +823,22 @@ async def _make_runtime(
         on_event=on_event,
         metric_catalog=build_metric_catalog(),
         cancel_event=cancel_event,
+        checkpointer_enabled=checkpointer_enabled,
     )
+
+
+async def _resolve_checkpointer(state: Any) -> Any | None:
+    """取已启动的 checkpointer；未启用返回 None（保持旧行为）。"""
+    checkpointer = getattr(state, "chat_checkpointer", None)
+    if checkpointer is None:
+        return None
+    return await checkpointer.ensure_started()
+
+
+def _graph_config(turn_id: str, saver: Any | None) -> dict[str, Any] | None:
+    if saver is None:
+        return None
+    return {"configurable": {"thread_id": turn_id}}
 
 
 async def _run_turn(
@@ -612,6 +855,7 @@ async def _run_turn(
     final: dict[str, Any] | None = None
     cancelled = False
     try:
+        saver = await _resolve_checkpointer(state)
         async with state.db.session(user_id=user_id, begin=True) as session:
             runtime = await _make_runtime(
                 session=session,
@@ -622,10 +866,13 @@ async def _run_turn(
                 user_message_id=user_message_id,
                 question=question,
                 cancel_event=cancel_event,
+                checkpointer_enabled=saver is not None,
             )
-            graph = build_graph(runtime)
+            graph = build_graph(runtime, checkpointer=saver)
             try:
-                final = await graph.ainvoke({"question": question})
+                final = await graph.ainvoke(
+                    {"question": question}, config=_graph_config(turn_id, saver)
+                )
             except TurnCancelledError:
                 # 让异常传出 session 块以回滚 A 会话的半写，外层捕获后走取消落库。
                 raise
@@ -644,8 +891,12 @@ async def _run_turn(
         await state.chat_inflight.release(user_id, turn_id)
     if cancelled:
         assert runtime is not None
-        final = await asyncio.shield(_spawn_cancel_persist(runtime, state=state, user_id=user_id))
+        final = await asyncio.shield(_spawn_pause_persist(runtime, state=state, user_id=user_id))
     assert runtime is not None and final is not None
+    prompt = _interrupt_payload(final)
+    if prompt is not None:
+        await _mark_awaiting_input(state, user_id, turn_id, prompt)
+        final = {**final, "status": "awaiting_input"}
     return runtime, final
 
 
@@ -662,9 +913,10 @@ async def _stream_live_turn(
 ) -> AsyncIterator[str]:
     """SSE 实时流：图在后台任务跑，事件一产生就推给前端。
 
-    停止语义：用户调 API-122 后置位 cancel_event 并 task.cancel()，协作式检查
-    抛 TurnCancelledError / 中断 await 抛 CancelledError。两者都让 A 会话回滚，
-    再在独立会话落库「用户已停止对话」说明，最后推 turn.cancelled + done（跳过 delta 切片）。
+    停止语义（2026-12-07 起=暂停）：用户调 stop 后置位 cancel_event 并
+    task.cancel()，协作式检查抛 TurnCancelledError / 中断 await 抛 CancelledError。
+    两者都让 A 会话回滚，再在独立会话把 turn 置 ``paused``，最后推 turn.paused +
+    done（保留 checkpoint，可 resume 续跑）。澄清挂起则落 ``awaiting_input``。
     """
     yield _sse_event(
         "meta",
@@ -687,6 +939,7 @@ async def _stream_live_turn(
     cancelled = False
     try:
         try:
+            saver = await _resolve_checkpointer(state)
             async with state.db.session(user_id=user_id, begin=True) as session:
                 repo = ChatRepository(session)
                 runtime = await _make_runtime(
@@ -699,12 +952,17 @@ async def _stream_live_turn(
                     question=question,
                     on_event=queue.put_nowait,
                     cancel_event=cancel_event,
+                    checkpointer_enabled=saver is not None,
                 )
-                graph = build_graph(runtime)
+                graph = build_graph(runtime, checkpointer=saver)
+                config = _graph_config(turn_id, saver)
 
                 async def _run() -> dict[str, Any]:
                     try:
-                        return cast(dict[str, Any], await graph.ainvoke({"question": question}))
+                        return cast(
+                            dict[str, Any],
+                            await graph.ainvoke({"question": question}, config=config),
+                        )
                     finally:
                         queue.put_nowait(None)
 
@@ -763,7 +1021,7 @@ async def _stream_live_turn(
     if cancelled:
         assert runtime is not None
         # 独立任务 + shield：客户端断开导致本协程取消时，落库仍会在后台完成。
-        persist_task = _spawn_cancel_persist(runtime, state=state, user_id=user_id)
+        persist_task = _spawn_pause_persist(runtime, state=state, user_id=user_id)
         try:
             final = await asyncio.shield(persist_task)
         except asyncio.CancelledError:
@@ -777,9 +1035,9 @@ async def _stream_live_turn(
         yield _sse_event(
             "step",
             {
-                "kind": "turn.cancelled",
+                "kind": "turn.paused",
                 "phase": "done",
-                "payload": {"stopped": True},
+                "payload": {"paused": True, "turn_id": turn_id},
                 "seq": (runtime._event_seq + 1) if runtime else 1,
             },
             event_id=(result.timeline[-1].seq + 1) if result.timeline else 1,
@@ -797,6 +1055,28 @@ async def _stream_live_turn(
         return
 
     assert runtime is not None and final is not None
+    prompt = _interrupt_payload(final)
+    if prompt is not None:
+        await _mark_awaiting_input(state, user_id, turn_id, prompt)
+        result = _message_out(
+            runtime=runtime,
+            conversation_id=str(conversation["id"]),
+            turn_id=turn_id,
+            final={**final, "status": "awaiting_input"},
+            pending_prompt=prompt,
+        )
+        yield _sse_event(
+            "done",
+            {
+                "message": result.model_dump(mode="json"),
+                "timeline": result.timeline_summary.model_dump(mode="json")
+                if result.timeline_summary
+                else None,
+            },
+            event_id=result.timeline[-1].seq if result.timeline else 0,
+        )
+        return
+
     result = _message_out(
         runtime=runtime,
         conversation_id=str(conversation["id"]),
@@ -817,6 +1097,290 @@ async def _stream_live_turn(
         except Exception:
             # 时间线已经流出，幂等落库失败不阻断 done；下次同 key 仍会重新执行。
             pass
+    text = result.answer or ""
+    for offset in range(0, len(text), 48):
+        yield _sse_event("delta", {"text": text[offset : offset + 48]})
+        await asyncio.sleep(0.02)
+    yield _sse_event(
+        "done",
+        {
+            "message": result.model_dump(mode="json"),
+            "timeline": result.timeline_summary.model_dump(mode="json")
+            if result.timeline_summary
+            else None,
+        },
+        event_id=result.timeline[-1].seq if result.timeline else 0,
+    )
+
+
+async def _run_resume_turn(
+    *,
+    state: Any,
+    user_id: Any,
+    conversation: dict[str, Any],
+    turn_id: str,
+    question: str,
+    user_message_id: str,
+    graph_input: Any,
+    cancel_event: Any,
+) -> tuple[ChatRuntime, dict[str, Any]]:
+    """非 SSE 恢复：从 checkpoint 回灌 runtime 后续跑（resume/clarify 共用）。"""
+    saver = await _resolve_checkpointer(state)
+    if saver is None:
+        raise ApiError(ErrorCode.CHAT_TURN_NOT_RESUMABLE, detail="未启用暂停/恢复能力")
+    config = _graph_config(turn_id, saver)
+    runtime: ChatRuntime | None = None
+    final: dict[str, Any] | None = None
+    cancelled = False
+    try:
+        async with state.db.session(user_id=user_id, begin=True) as session:
+            runtime = await _make_runtime(
+                session=session,
+                state=state,
+                user_id=user_id,
+                conversation=conversation,
+                turn_id=turn_id,
+                user_message_id=user_message_id,
+                question=question,
+                cancel_event=cancel_event,
+                checkpointer_enabled=True,
+            )
+            graph = build_graph(runtime, checkpointer=saver)
+            snapshot = await graph.aget_state(config)
+            if snapshot is None or not getattr(snapshot, "values", None):
+                raise ApiError(ErrorCode.CHAT_TURN_NOT_RESUMABLE, detail="没有可恢复的断点")
+            if int(snapshot.values.get("graph_version") or 1) != state.settings.chat_graph_version:
+                raise ApiError(
+                    ErrorCode.CHAT_TURN_NOT_RESUMABLE,
+                    detail="对话结构已升级，旧断点不可恢复，请重新提问",
+                )
+            runtime.restore_from_state(snapshot.values)
+            try:
+                final = await graph.ainvoke(graph_input, config=config)
+            except TurnCancelledError:
+                raise
+            except Exception as exc:
+                await ChatRepository(session).update_turn(
+                    user_id,
+                    turn_id,
+                    status="error",
+                    degrade_reason="TOOL_UNAVAILABLE",
+                    latency_ms=0,
+                )
+                raise ApiError(ErrorCode.LLM_UNAVAILABLE, detail=str(exc)[:200]) from exc
+    except TurnCancelledError:
+        cancelled = True
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+    if cancelled:
+        assert runtime is not None
+        final = await asyncio.shield(_spawn_pause_persist(runtime, state=state, user_id=user_id))
+    assert runtime is not None and final is not None
+    prompt = _interrupt_payload(final)
+    if prompt is not None:
+        await _mark_awaiting_input(state, user_id, turn_id, prompt)
+        final = {**final, "status": "awaiting_input"}
+    return runtime, final
+
+
+async def _stream_resume_turn(
+    *,
+    state: Any,
+    user_id: Any,
+    conversation: dict[str, Any],
+    turn_id: str,
+    question: str,
+    user_message_id: str,
+    graph_input: Any,
+    from_seq: int,
+    cancel_event: Any,
+) -> AsyncIterator[str]:
+    """SSE 恢复流：从 checkpoint 续跑，只推 ``seq > from_seq`` 的 step（去重）。"""
+    yield _sse_event(
+        "meta",
+        {
+            "turn_id": turn_id,
+            "conversation_id": str(conversation["id"]),
+            "status": "resuming",
+            "from_seq": from_seq,
+            "llm_used": False,
+            "fallback": False,
+            "degrade_reason": None,
+            "degrade_message": None,
+            "timeline_version": 1,
+        },
+        event_id=0,
+    )
+    saver = await _resolve_checkpointer(state)
+    if saver is None:
+        yield _sse_event(
+            "error",
+            {
+                "code": "CHAT_TURN_NOT_RESUMABLE",
+                "user_message": "未启用暂停/恢复能力",
+                "what_to_do": "请重新提问。",
+                "retryable": False,
+            },
+        )
+        await state.chat_inflight.release(user_id, turn_id)
+        return
+    config = _graph_config(turn_id, saver)
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    runtime: ChatRuntime | None = None
+    final: dict[str, Any] | None = None
+    task: asyncio.Task[dict[str, Any]] | None = None
+    cancelled = False
+    try:
+        try:
+            async with state.db.session(user_id=user_id, begin=True) as session:
+                repo = ChatRepository(session)
+                runtime = await _make_runtime(
+                    session=session,
+                    state=state,
+                    user_id=user_id,
+                    conversation=conversation,
+                    turn_id=turn_id,
+                    user_message_id=user_message_id,
+                    question=question,
+                    on_event=queue.put_nowait,
+                    cancel_event=cancel_event,
+                    checkpointer_enabled=True,
+                )
+                graph = build_graph(runtime, checkpointer=saver)
+                snapshot = await graph.aget_state(config)
+                if snapshot is None or not getattr(snapshot, "values", None):
+                    yield _sse_event(
+                        "error",
+                        {
+                            "code": "CHAT_TURN_NOT_RESUMABLE",
+                            "user_message": "没有可恢复的断点",
+                            "what_to_do": "请重新提问。",
+                            "retryable": False,
+                        },
+                    )
+                    return
+                if int(snapshot.values.get("graph_version") or 1) != (
+                    state.settings.chat_graph_version
+                ):
+                    yield _sse_event(
+                        "error",
+                        {
+                            "code": "CHAT_TURN_NOT_RESUMABLE",
+                            "user_message": "对话结构已升级，旧断点不可恢复",
+                            "what_to_do": "请重新提问。",
+                            "retryable": False,
+                        },
+                    )
+                    return
+                runtime.restore_from_state(snapshot.values)
+
+                async def _run() -> dict[str, Any]:
+                    try:
+                        return cast(
+                            dict[str, Any],
+                            await graph.ainvoke(graph_input, config=config),
+                        )
+                    finally:
+                        queue.put_nowait(None)
+
+                task = asyncio.create_task(_run())
+                state.chat_inflight.register_task(turn_id, task)
+                try:
+                    while True:
+                        event = await queue.get()
+                        if event is None:
+                            break
+                        # 去重：暂停前已推过的 seq 不重推。
+                        if int(event.get("seq", 0)) > from_seq:
+                            yield _sse_event("step", event, event_id=int(event["seq"]))
+                    final = await task
+                except (TurnCancelledError, asyncio.CancelledError):
+                    raise
+                except Exception as exc:
+                    with contextlib.suppress(Exception):
+                        await repo.update_turn(
+                            user_id,
+                            turn_id,
+                            status="error",
+                            degrade_reason="TOOL_UNAVAILABLE",
+                            latency_ms=0,
+                        )
+                    yield _sse_event(
+                        "error",
+                        {
+                            "code": "LLM_UNAVAILABLE",
+                            "user_message": "智能分析服务暂时不可用",
+                            "what_to_do": "稍后重试，或缩小时间范围。",
+                            "retryable": True,
+                            "detail": str(exc)[:200],
+                        },
+                    )
+                    return
+                finally:
+                    if task is not None and not task.done():
+                        task.cancel()
+        except (TurnCancelledError, asyncio.CancelledError):
+            cancelled = True
+    finally:
+        await state.chat_inflight.release(user_id, turn_id)
+
+    if cancelled:
+        assert runtime is not None
+        persist_task = _spawn_pause_persist(runtime, state=state, user_id=user_id)
+        try:
+            final = await asyncio.shield(persist_task)
+        except asyncio.CancelledError:
+            return
+        result = _message_out(
+            runtime=runtime,
+            conversation_id=str(conversation["id"]),
+            turn_id=turn_id,
+            final=final,
+        )
+        yield _sse_event(
+            "step",
+            {
+                "kind": "turn.paused",
+                "phase": "done",
+                "payload": {"paused": True, "turn_id": turn_id},
+                "seq": (runtime._event_seq + 1) if runtime else 1,
+            },
+        )
+        yield _sse_event(
+            "done",
+            {"message": result.model_dump(mode="json"), "timeline": None},
+        )
+        return
+
+    assert runtime is not None and final is not None
+    prompt = _interrupt_payload(final)
+    if prompt is not None:
+        await _mark_awaiting_input(state, user_id, turn_id, prompt)
+        result = _message_out(
+            runtime=runtime,
+            conversation_id=str(conversation["id"]),
+            turn_id=turn_id,
+            final={**final, "status": "awaiting_input"},
+            pending_prompt=prompt,
+        )
+        yield _sse_event(
+            "done",
+            {
+                "message": result.model_dump(mode="json"),
+                "timeline": result.timeline_summary.model_dump(mode="json")
+                if result.timeline_summary
+                else None,
+            },
+            event_id=result.timeline[-1].seq if result.timeline else 0,
+        )
+        return
+
+    result = _message_out(
+        runtime=runtime,
+        conversation_id=str(conversation["id"]),
+        turn_id=turn_id,
+        final=final,
+    )
     text = result.answer or ""
     for offset in range(0, len(text), 48):
         yield _sse_event("delta", {"text": text[offset : offset + 48]})
@@ -971,6 +1535,7 @@ def _message_out(
     conversation_id: str,
     turn_id: str,
     final: dict[str, Any],
+    pending_prompt: dict[str, Any] | None = None,
 ) -> ChatMessageOut:
     answer = final.get("answer") or {}
     citations = [
@@ -1018,4 +1583,5 @@ def _message_out(
         context_usage=ChatContextUsageOut(**usage) if isinstance(usage, dict) else None,
         timeline=timeline,
         timeline_summary=ChatTimelineSummaryOut(**summary),
+        pending_prompt=pending_prompt,
     )

@@ -79,6 +79,7 @@ def _turn_dict(row: ChatTurn) -> dict[str, Any]:
         "context_manifest": row.context_manifest,
         "plan": row.plan,
         "planner": row.planner,
+        "pending_prompt": row.pending_prompt,
         "status": row.status,
         "degrade_reason": row.degrade_reason,
         "llm_used": row.llm_used,
@@ -174,6 +175,12 @@ class ChatRepository:
         )
         return None if row is None else _message_dict(row)
 
+    async def get_turn(self, user_id: uuid.UUID, turn_id: str) -> dict[str, Any] | None:
+        row = await self.session.scalar(
+            select(ChatTurn).where(ChatTurn.user_id == user_id, ChatTurn.id == turn_id)
+        )
+        return None if row is None else _turn_dict(row)
+
     async def recent_turns(
         self, user_id: uuid.UUID, conversation_id: str, *, limit: int = 10
     ) -> list[dict[str, Any]]:
@@ -189,6 +196,22 @@ class ChatRepository:
             )
         )
         return [_turn_dict(row) for row in reversed(rows)]
+
+    async def latest_pending_turn(
+        self, user_id: uuid.UUID, conversation_id: str
+    ) -> dict[str, Any] | None:
+        """最近一条可恢复轮次（paused / awaiting_input），供重开对话续跑/弹澄清。"""
+        row = await self.session.scalar(
+            select(ChatTurn)
+            .where(
+                ChatTurn.user_id == user_id,
+                ChatTurn.conversation_id == conversation_id,
+                ChatTurn.status.in_(["paused", "awaiting_input"]),
+            )
+            .order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc())
+            .limit(1)
+        )
+        return None if row is None else _turn_dict(row)
 
     async def create_turn(
         self,
@@ -252,6 +275,7 @@ class ChatRepository:
             "context_manifest",
             "plan",
             "planner",
+            "pending_prompt",
             "status",
             "degrade_reason",
             "llm_used",

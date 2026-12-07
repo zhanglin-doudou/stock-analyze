@@ -35,7 +35,8 @@
 - ❌ `import stock_review.*`（业务数据必须从 `ChatDataPort.invoke()` 进入）
 - ❌ `import stock_api.*`（delivery 不得反向依赖 HTTP 层）
 - ❌ 在 delivery 内直接 `select/update` 数据库、创建 `AsyncSession`
-- ❌ 使用 `AgentExecutor`、Memory、VectorStore、RAG、checkpointer
+- ❌ 使用 `AgentExecutor`、Memory、VectorStore、RAG
+- ❌ 在 delivery 内创建/管理 checkpointer 连接池或建表（统一在 `stock_platform.chat_checkpointer`，由 API 装配注入 `build_graph`）
 - ❌ 把 API key、完整 prompt/密钥写日志或普通 print
 
 ## 1. 固定图，不做 Agent Loop
@@ -44,7 +45,7 @@
 
 ```text
 START → load_context → understand
-                         ├─ clarify → compose
+                         ├─ clarify → await_clarification →（interrupt 挂起）→ understand
                          └─ tools   → execute_tools → compose
 compose → (answer | validate)
 answer  → validate
@@ -55,7 +56,13 @@ fallback → persist → END
 规则：
 
 - 只允许一个 `answer` 重试（`retry_count == 1`），禁止无限自循环。
-- `graph.compile()` **不传 checkpointer**；会话状态只来自 `ChatRepository`。
+- `build_graph(runtime, checkpointer=None)`：未开 `CHAT_CHECKPOINTER_ENABLED` 时澄清仍走旧的
+  `clarify → compose`（一次性回答）；开启后澄清走 `await_clarification` + `interrupt`，
+  「停止」= 暂停（`paused`，可 resume 续跑）。checkpointer 由 API 层注入，delivery 不建连接池。
+- `ChatState` 必须保持 JSON 可序列化；节点出口统一把事件快照（`events/event_seq`）与
+  `graph_version` 写回 state，恢复后时间线不丢。所有跨节点共享产物必须落在 state（禁止只放
+  `self._xxx`，否则恢复的新实例读不到）。`restore_from_state()` 负责把快照反序列化为 frozen
+  dataclass 并回灌实例字段。
 - 新增/删除节点必须同步更新本文件、`graph.py` 与 `test_runtime.py`。
 - `TOOL_PLATFORM_ENABLED=false`（默认）时工具选择由 `runtime._tools_for()` 决定；`true` 时走 `ToolRegistry + RulePlanner + ToolExecutor`。两种路径都**不允许 LLM 直接调用任意工具**。
 
@@ -120,7 +127,7 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 
 - 默认窗口：`LLM_HISTORY_TURNS=10` 轮。
 - 触发压缩：`LLM_CONTEXT_WINDOW_TOKENS * LLM_CONTEXT_COMPRESS_RATIO`（默认 200K × 0.8 = 160K）。
-- 压缩输出写回 `chat_conversation.summary`；不新增会话/checkpoint 表。
+- 压缩输出写回 `chat_conversation.summary`；会话历史仍只落业务表，checkpoint 表仅存执行断点。
 - `build(..., exclude_message_id=...)` 必须排除当前已落库的用户消息，避免当前问题在上下文里出现两次。
 - 历史消息按 `created_at + id` 稳定排序；同一轮 user/assistant 的 `created_at` 可能完全相同，不能只按时间排序。
 - 不做 RAG/向量检索；工具结果只以摘要/瘦身形式进上下文。
@@ -196,7 +203,10 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 
 `runtime.persist()` 负责：
 
+- 恢复可能重跑节点：先查 `chat_turn.assistant_message_id`，已存在则整轮幂等跳过（不重复写留痕/消息）。
 - 先写 `chat_tool_call` / `chat_llm_call`，再写 assistant `chat_message`，最后 update `chat_turn`。
+- 暂停（`pause_persist`）只把 turn 置 `paused`，**不落 assistant 消息/留痕/事件**（避免恢复后重复写）；澄清挂起只置 `awaiting_input` + `pending_prompt`。
+- 开启新 turn（`send_message`）时，若本会话存在 `paused` / `awaiting_input` 旧轮次，先置 `abort` 并清 `pending_prompt`，旧轮次不可再 resume/clarify；仍在 running 的旧轮次由在途闸门 429 拦截，不会被静默终结。
 - 任何一条写入失败都必须让请求失败，不能留下半轮。
 - `request`/`response` 原样保存（敏感 key 除外），供 `GET /chat/turns/{id}/trace` 与 replay。
 - 不在 delivery 内做软删/清空；清空由 API-115 的 `ChatRepository.reset_conversation()` 负责。
@@ -209,6 +219,9 @@ SSE 编码在 `stock_api.routers.chat`，不在本模块：
 
 - `POST /chat/sessions/{session_id}/messages` 带 `Accept: text/event-stream` 时返回 SSE；
 - 事件顺序：`meta` → `delta`（可多次）→ `done`；
+- 暂停收尾：`step(kind=turn.paused)` → `done(status=paused)`；澄清挂起：`step(kind=turn.needs_clarification)`
+  → `done(status=awaiting_input, pending_prompt=...)`；
+- 恢复（resume/clarify）流：`meta(status=resuming, from_seq=N)` → 仅 `seq > N` 的 `step` → `done`；
 - 默认 `Accept: application/json` 仍返回完整 `ChatMessageOut`；
 - delivery 只负责生成最终 `ChatMessageOut`，不要在这里拼 SSE 字符串或写 HTTP header。
 
@@ -268,9 +281,9 @@ make sdk
 
 | 文件 | 职责 |
 |---|---|
-| `graph.py` | 固定 LangGraph 拓扑；无 checkpointer |
-| `state.py` | `ChatState` TypedDict |
-| `runtime.py` | 节点实现、工具选择、答案/校验/降级/持久化 |
+| `graph.py` | 固定 LangGraph 拓扑；可选注入 checkpointer，启用时含 `await_clarification` |
+| `state.py` | `ChatState` TypedDict（含事件快照/graph_version/clarify_count） |
+| `runtime.py` | 节点实现、恢复回灌、工具选择、答案/校验/降级/持久化 |
 | `tools/` | `ToolRegistry`/`ToolCatalog`/`ToolExecutor`/`RulePlanner`（P0 工具平台） |
 | `context.py` | 10 轮窗口、160K 压缩、understanding messages |
 | `understanding.py` | 意图/期间/实体/指代与规则回落 |

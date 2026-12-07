@@ -83,6 +83,7 @@ class ErrorCode(StrEnum):
     LOGIN_RATE_LIMITED = "LOGIN_RATE_LIMITED"
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
     CHAT_TURN_IN_PROGRESS = "CHAT_TURN_IN_PROGRESS"
+    CHAT_TURN_NOT_RESUMABLE = "CHAT_TURN_NOT_RESUMABLE"
     # ── 系统 ──────────────────────────────────────────────
     INTERNAL_ERROR = "INTERNAL_ERROR"
     DB_UNAVAILABLE = "DB_UNAVAILABLE"
@@ -308,6 +309,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             "已有对话在进行中。",
             "等待当前对话结束，或点击停止后再发。",
             True,
+        ),
+        _p(
+            ErrorCode.CHAT_TURN_NOT_RESUMABLE,
+            409,
+            "该对话无法继续。",
+            "只有暂停或等待澄清的对话可以继续；请重新提问。",
+            False,
         ),
         _p(
             ErrorCode.INTERNAL_ERROR,

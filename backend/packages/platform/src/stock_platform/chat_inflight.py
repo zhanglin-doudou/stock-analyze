@@ -76,3 +76,11 @@ class ChatInflightRegistry:
                 cur.discard(turn_id)
                 if not cur:
                     self._by_user.pop(user_id, None)
+
+    async def mark_paused(self, user_id: uuid.UUID, turn_id: str) -> None:
+        """暂停：释放该轮的在途配额（paused 不占 CHAT_MAX_INFLIGHT）；幂等。
+
+        恢复时调用方需重新 ``acquire``。真正的取消由 ``request_cancel`` 完成，
+        本方法只保证配额不被暂停轮次长期占用。
+        """
+        await self.release(user_id, turn_id)

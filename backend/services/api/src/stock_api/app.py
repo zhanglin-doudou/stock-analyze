@@ -13,6 +13,7 @@ from stock_contracts.clock import Clock, SystemClock
 from stock_contracts.errors import ApiError
 from stock_delivery.chat.provider import LlmProviderFactory, build_provider
 from stock_ledger.market import create_market_source
+from stock_platform.chat_checkpointer import create_chat_checkpointer
 from stock_platform.chat_inflight import ChatInflightRegistry
 from stock_platform.config import DEFAULT_EMAIL_CODE_PEPPER, Settings, get_settings
 from stock_platform.db import Database
@@ -149,6 +150,7 @@ def build_state(
         llm=build_provider(settings, llm_registry),
         llm_registry=llm_registry,
         llm_factory=LlmProviderFactory(settings, llm_registry),
+        chat_checkpointer=create_chat_checkpointer(settings),
     )
 
 
@@ -164,9 +166,17 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _check_schema_version(app.state.sa)
+        sa = app.state.sa
+        # checkpointer 开启时启动期建表（fail-fast），并 best-effort 清理过期 checkpoint。
+        if sa.chat_checkpointer is not None:
+            await sa.chat_checkpointer.ensure_started()
+            with contextlib.suppress(Exception):
+                await sa.chat_checkpointer.gc(resolved.chat_checkpoint_ttl_days)
         log.info("app.start", env=resolved.env, version=APP_VERSION)
         yield
-        await app.state.sa.db.dispose()
+        if sa.chat_checkpointer is not None:
+            await sa.chat_checkpointer.stop()
+        await sa.db.dispose()
         log.info("app.stop")
 
     app = FastAPI(

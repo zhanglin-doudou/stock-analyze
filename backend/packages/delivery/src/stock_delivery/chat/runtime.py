@@ -21,6 +21,8 @@ from stock_contracts.chat.dto import (
     Claim,
     ContextUsage,
     LlmResult,
+    PeriodSpec,
+    ResolvedEntity,
     ToolResult,
     Understanding,
 )
@@ -71,6 +73,201 @@ class TurnCancelledError(Exception):
     """用户主动停止当前轮次：在节点边界/长循环中抛出，跳过正常 persist 走取消落库。"""
 
 
+def _understanding_payload(state: ChatState) -> dict[str, Any]:
+    """state 中的 understanding 快照（dict）；缺失返回空 dict。"""
+    return dict(state.get("understanding") or {})
+
+
+def _template_markdown(state: ChatState) -> str:
+    """state 中模板答案的 markdown 文本（dict 快照）。"""
+    return str((state.get("template") or {}).get("answer_markdown") or "")
+
+
+def _citations_from_state(state: ChatState) -> list[Citation]:
+    """从 state 快照重建 Citation 列表（校验器需要对象；快照是 JSON dict）。"""
+    items = state.get("citations") or []
+    out: list[Citation] = []
+    for item in items:
+        raw_date = item.get("data_as_of")
+        data_as_of = date.fromisoformat(raw_date) if isinstance(raw_date, str) else raw_date
+        out.append(
+            Citation(
+                citation_id=str(item.get("citation_id") or ""),
+                label=str(item.get("label") or ""),
+                value_display=str(item.get("value_display") or ""),
+                source_endpoint=str(item.get("source_endpoint") or ""),
+                source_params=dict(item.get("source_params") or {}),
+                definition_version=item.get("definition_version"),
+                data_as_of=data_as_of,
+                number=item.get("number"),
+            )
+        )
+    return out
+
+
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _context_usage_from_dict(data: Mapping[str, Any] | None) -> ContextUsage | None:
+    if not data:
+        return None
+    return ContextUsage(
+        window_turns=int(data.get("window_turns") or 0),
+        included_turns=int(data.get("included_turns") or 0),
+        estimated_input_tokens=int(data.get("estimated_input_tokens") or 0),
+        actual_prompt_tokens=data.get("actual_prompt_tokens"),
+        actual_completion_tokens=data.get("actual_completion_tokens"),
+        compressed=bool(data.get("compressed")),
+        context_truncated=bool(data.get("context_truncated")),
+        summary_version=int(data.get("summary_version") or 0),
+        compression_steps=tuple(data.get("compression_steps") or ()),
+    )
+
+
+def _bundle_from_state(state: ChatState) -> ContextBundle | None:
+    data = state.get("bundle")
+    if not isinstance(data, Mapping) or not data:
+        return None
+    usage = _context_usage_from_dict(data.get("usage"))
+    if usage is None:
+        usage = ContextUsage(window_turns=0, included_turns=0, estimated_input_tokens=0)
+    history = [dict(item) for item in data.get("history") or [] if isinstance(item, Mapping)]
+    return ContextBundle(
+        summary=str(data.get("summary") or ""),
+        focus=dict(data.get("focus") or {}),
+        history=history,
+        usage=usage,
+    )
+
+
+def _understanding_from_state(state: ChatState) -> Understanding | None:
+    data = state.get("understanding")
+    if not isinstance(data, Mapping) or not data:
+        return None
+    intents: list[Intent] = []
+    for item in data.get("intents") or []:
+        try:
+            intents.append(Intent(item))
+        except ValueError:
+            continue
+    raw_period = data.get("period")
+    period: PeriodSpec | None = None
+    if isinstance(raw_period, Mapping) and raw_period:
+        period = PeriodSpec(
+            kind=cast(Any, raw_period.get("kind") or "none"),
+            value=raw_period.get("value"),
+            start=_as_date(raw_period.get("start")),
+            end=_as_date(raw_period.get("end")),
+            label=raw_period.get("label"),
+        )
+    entities = tuple(
+        ResolvedEntity(
+            mention=str(item.get("mention") or ""),
+            type=cast(Any, item.get("type") or "security"),
+            resolved_id=str(item.get("resolved_id") or ""),
+            resolved_name=item.get("resolved_name"),
+            source=cast(Any, item.get("source") or "focus"),
+            confidence=float(item.get("confidence") or 0.0),
+        )
+        for item in data.get("entities") or []
+        if isinstance(item, Mapping)
+    )
+    return Understanding(
+        intents=tuple(intents),
+        confidence=float(data.get("confidence") or 0.0),
+        period=period,
+        entities=entities,
+        resolved_query=str(data.get("resolved_query") or ""),
+        needs_clarification=bool(data.get("needs_clarification")),
+        clarification=data.get("clarification"),
+        raw=dict(data.get("raw") or {}),
+        constraints=dict(data.get("constraints") or {}),
+        capability_hints=tuple(data.get("capability_hints") or ()),
+        ambiguities=tuple(
+            dict(item) for item in data.get("ambiguities") or [] if isinstance(item, Mapping)
+        ),
+        needs_citations=bool(data.get("needs_citations", True)),
+    )
+
+
+def _template_from_state(state: ChatState) -> AnswerDraft | None:
+    data = state.get("template")
+    if not isinstance(data, Mapping) or not data:
+        return None
+    claims = tuple(
+        Claim(
+            claim_id=str(item.get("claim_id") or ""),
+            text=str(item.get("text") or ""),
+            citation_ids=tuple(item.get("citation_ids") or ()),
+        )
+        for item in data.get("claims") or []
+        if isinstance(item, Mapping)
+    )
+    raw_degrade = data.get("degrade_reason")
+    try:
+        status = ChatStatus(data.get("status") or "ok")
+    except ValueError:
+        status = ChatStatus.OK
+    return AnswerDraft(
+        answer_markdown=str(data.get("answer_markdown") or ""),
+        claims=claims,
+        used_citations=tuple(data.get("used_citations") or ()),
+        confidence=cast(Any, data.get("confidence") or "medium"),
+        followups=tuple(data.get("followups") or ()),
+        status=status,
+        degrade_reason=DegradeReason(raw_degrade) if raw_degrade else None,
+        degrade_message=data.get("degrade_message"),
+        what_to_do=data.get("what_to_do"),
+        retryable=bool(data.get("retryable")),
+        fallback=bool(data.get("fallback")),
+        llm_used=bool(data.get("llm_used")),
+        context_usage=_context_usage_from_dict(data.get("context_usage")),
+    )
+
+
+def _plan_from_state(state: ChatState) -> ToolPlan | None:
+    data = state.get("last_plan")
+    if not isinstance(data, Mapping) or not data:
+        return None
+    calls = tuple(
+        ToolCall(
+            call_id=str(item.get("call_id") or ""),
+            tool_id=str(item.get("tool_id") or ""),
+            args=dict(item.get("args") or {}),
+            step=int(item.get("step") or 1),
+            reason=item.get("reason"),
+            depends_on=tuple(item.get("depends_on") or ()),
+        )
+        for item in data.get("calls") or []
+        if isinstance(item, Mapping)
+    )
+    return ToolPlan(
+        action=cast(Any, data.get("action") or "answer"),
+        calls=calls,
+        reason=data.get("reason"),
+    )
+
+
+def _resume_text(value: Any) -> str:
+    """从 ``Command(resume=...)`` 的载荷里取出用户输入文本。"""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, Mapping):
+        for key in ("text", "answer_text", "answer", "message"):
+            item = value.get(key)
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    return ""
+
+
 class ChatRuntime:
     def __init__(
         self,
@@ -91,6 +288,7 @@ class ChatRuntime:
         llm_enabled: bool | None = None,
         metric_catalog: Sequence[MetricCatalogEntry] = (),
         cancel_event: asyncio.Event | None = None,
+        checkpointer_enabled: bool = False,
     ) -> None:
         self.repo = repo
         self.data_port = data_port
@@ -108,6 +306,7 @@ class ChatRuntime:
         self.tool_executor = tool_executor
         self.metric_catalog = tuple(metric_catalog)
         self.cancel_event = cancel_event
+        self.checkpointer_enabled = checkpointer_enabled
         self._on_event = on_event
         self.context_manager = ContextManager(repo, settings, metric_catalog=self.metric_catalog)
         self.understanding_service = UnderstandingService(llm, clock)
@@ -134,6 +333,55 @@ class ChatRuntime:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise TurnCancelledError()
 
+    def _tool_patch(self, results: Sequence[ToolResult]) -> dict[str, Any]:
+        """工具节点统一出口：把结果/引用/计划/留痕写回 state（供 persist 与恢复消费）。"""
+        return {
+            "results": [to_jsonable(result) for result in results],
+            "citations": [to_jsonable(citation) for citation in self._citations],
+            "last_plan": to_jsonable(self._last_plan) if self._last_plan is not None else None,
+            "last_planner": self._last_planner,
+            "tool_logs": list(self._tool_logs),
+            "llm_logs": list(self._llm_logs),
+        }
+
+    # ── 恢复：checkpoint 只含 state，新 runtime 需把 dataclass 与实例字段回灌 ──
+    def restore_from_state(self, state: ChatState) -> None:
+        """从 checkpoint 的 state 重建运行时内部对象（Phase 1 关键路径）。
+
+        LangGraph 恢复时只还原 ``ChatState``；节点内部仍读 ``self._xxx``。
+        未回灌会导致新实例的 ``_understanding`` 等为 None，节点直接崩或路由走偏。
+        """
+        self._bundle = _bundle_from_state(state)
+        self._understanding = _understanding_from_state(state)
+        self._template = _template_from_state(state)
+        self._citations = _citations_from_state(state)
+        self._last_plan = _plan_from_state(state)
+        self._last_planner = state.get("last_planner")
+        self._llm_used = bool(state.get("llm_used"))
+        self._tool_logs = [dict(log) for log in state.get("tool_logs") or []]
+        self._llm_logs = [dict(log) for log in state.get("llm_logs") or []]
+        self._tool_seq = max((int(log.get("seq", 0)) for log in self._tool_logs), default=0)
+        self._llm_seq = max((int(log.get("seq", 0)) for log in self._llm_logs), default=0)
+        self._events = [dict(event) for event in state.get("events") or []]
+        max_seq = max((int(event.get("seq", 0)) for event in self._events), default=0)
+        self._event_seq = int(state.get("event_seq") or max_seq)
+        raw_degrade = state.get("degrade_reason")
+        if raw_degrade in {item.value for item in DegradeReason}:
+            self._degrade_reason = DegradeReason(str(raw_degrade))
+        question = state.get("question")
+        if isinstance(question, str) and question:
+            self.question = question
+        # 恢复后重新计时，避免 latency 把暂停时长也算进去。
+        self._started = time.monotonic()
+
+    def events_snapshot(self) -> list[dict[str, Any]]:
+        """当前事件列表快照（graph 节点出口写回 state）。"""
+        return [dict(event) for event in self._events]
+
+    @property
+    def event_seq(self) -> int:
+        return self._event_seq
+
     # ── nodes ──────────────────────────────────────────────
     async def load_context(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
@@ -146,7 +394,11 @@ class ChatRuntime:
             exclude_message_id=self.user_message_id,
         )
         self._bundle = bundle
-        return {"context": to_jsonable(bundle.usage)}
+        return {
+            "context": to_jsonable(bundle.usage),
+            "bundle": to_jsonable(bundle),
+            "llm_logs": list(self._llm_logs),
+        }
 
     async def understand(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
@@ -158,7 +410,11 @@ class ChatRuntime:
             )
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
-            return {"understanding": to_jsonable(understanding)}
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
 
         messages = self.context_manager.understanding_messages(self._bundle, self.question)
         try:
@@ -176,7 +432,11 @@ class ChatRuntime:
                 self._note_understanding_fallback(understanding, "structured_failure")
             self._understanding = understanding
             self._emit_understanding_completed(understanding)
-            return {"understanding": to_jsonable(understanding)}
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
         except LlmError as exc:
             self._degrade_reason = exc.reason
             understanding = self.understanding_service.fallback_understanding(
@@ -188,6 +448,8 @@ class ChatRuntime:
             return {
                 "understanding": to_jsonable(understanding),
                 "degrade_reason": exc.reason.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
         except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
             log.error(
@@ -206,6 +468,8 @@ class ChatRuntime:
             return {
                 "understanding": to_jsonable(understanding),
                 "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
 
     def _note_understanding_fallback(self, understanding: Understanding, reason: str) -> None:
@@ -223,12 +487,100 @@ class ChatRuntime:
         )
 
     def route_after_understand(self, state: ChatState) -> str:
-        understanding = self._understanding
-        if understanding is None or understanding.needs_clarification:
+        understanding = _understanding_payload(state)
+        if not understanding or understanding.get("needs_clarification"):
             return "clarify"
-        if not understanding.intents or understanding.intents[0] is Intent.UNKNOWN:
-            return "tools"
         return "tools"
+
+    def route_after_clarification(self, state: ChatState) -> str:
+        """澄清节点出口：拿到补充后回 understand 重跑；超限/空输入则结束本轮。"""
+        if state.get("status") == ChatStatus.ABORT.value:
+            return "persist"
+        return "understand"
+
+    async def await_clarification(self, state: ChatState) -> dict[str, Any]:
+        """澄清等待节点（仅启用 checkpointer 时挂入图）。
+
+        - 首次进入：``interrupt(payload)`` 把提示写入 checkpoint 并挂起；
+        - 用户提交 ``Command(resume=...)``：节点重跑，``interrupt`` 返回输入；
+        - 把补充并入 ``self.question`` 并回到 ``understand`` 重跑；
+        - 追问超过 ``CHAT_CLARIFY_MAX_ROUNDS`` 轮则结束本轮（abort + 提示重新提问）。
+        """
+        self._check_cancel()
+        max_rounds = self.settings.chat_clarify_max_rounds
+        count = int(state.get("clarify_count") or 0)
+        if count >= max_rounds:
+            content = "信息仍不足，已结束本次分析；请重新提问并补充更具体的时间范围或标的。"
+            draft = AnswerDraft(
+                answer_markdown=content,
+                status=ChatStatus.ABORT,
+                fallback=True,
+                llm_used=self._llm_used,
+                context_usage=self._bundle.usage if self._bundle else None,
+            )
+            self._template = draft
+            self._emit("turn.clarification_exhausted", "clarify", {"rounds": count})
+            return {
+                "answer": to_jsonable(draft),
+                "status": ChatStatus.ABORT.value,
+                "pending_prompt": None,
+            }
+        understanding = self._understanding
+        question = (
+            understanding.clarification
+            if understanding is not None and understanding.clarification
+            else "请补充更具体的信息（例如时间范围或标的）"
+        )
+        prompt = {
+            "turn_id": self.turn_id,
+            "question": question,
+            "options": to_jsonable(list(understanding.ambiguities))
+            if understanding is not None
+            else [],
+            "round": count + 1,
+            "max_rounds": max_rounds,
+        }
+        self._emit(
+            "turn.needs_clarification",
+            "clarify",
+            {"question": question, "round": count + 1, "max_rounds": max_rounds},
+        )
+        from langgraph.types import interrupt
+
+        user_input = interrupt(prompt)
+        text = _resume_text(user_input)
+        if not text:
+            content = "未收到有效补充，已结束本次分析；请重新提问。"
+            draft = AnswerDraft(
+                answer_markdown=content,
+                status=ChatStatus.ABORT,
+                fallback=True,
+                llm_used=self._llm_used,
+                context_usage=self._bundle.usage if self._bundle else None,
+            )
+            self._template = draft
+            return {
+                "answer": to_jsonable(draft),
+                "status": ChatStatus.ABORT.value,
+                "pending_prompt": None,
+            }
+        merged = f"{self.question}（补充：{text}）"
+        self.question = merged
+        self._understanding = None
+        self._template = None
+        self._emit("turn.clarification_received", "clarify", {"round": count + 1})
+        return {
+            "question": merged,
+            "clarify_count": count + 1,
+            "pending_prompt": None,
+            "understanding": {},
+            "template": None,
+            "answer": {},
+            "status": ChatStatus.OK.value,
+            "degrade_reason": None,
+            "validation_errors": [],
+            "retry_count": 0,
+        }
 
     async def execute_tools(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
@@ -243,10 +595,10 @@ class ChatRuntime:
                 self._citations = _number_citations(
                     [citation for result in platform_results for citation in result.citations]
                 )
-                return {"results": [to_jsonable(result) for result in platform_results]}
+                return self._tool_patch(platform_results)
             # 设计 §5.6：planner 明确决定不调工具（answer/clarify）时不回落 legacy 工具链。
             if self._last_plan is not None and self._last_plan.action != "call":
-                return {"results": []}
+                return self._tool_patch([])
         tools = _tools_for(self._understanding)
         self._emit(
             "plan.created",
@@ -312,7 +664,7 @@ class ChatRuntime:
         self._citations = _number_citations(
             [citation for result in results for citation in result.citations]
         )
-        return {"results": [to_jsonable(result) for result in results]}
+        return self._tool_patch(results)
 
     async def _execute_via_tool_platform(self) -> list[ToolResult]:
         assert self._understanding is not None
@@ -426,12 +778,17 @@ class ChatRuntime:
             context=self._bundle,
         )
         self._template = template
-        return {"answer": to_jsonable(template), "status": template.status.value}
+        return {
+            "answer": to_jsonable(template),
+            "status": template.status.value,
+            "template": to_jsonable(template),
+        }
 
     def route_after_compose(self, state: ChatState) -> str:
-        if not self.llm_enabled or self._understanding is None:
+        understanding = _understanding_payload(state)
+        if not self.llm_enabled or not understanding:
             return "validate"
-        if self._understanding.needs_clarification:
+        if understanding.get("needs_clarification"):
             return "validate"
         return "answer"
 
@@ -523,7 +880,12 @@ class ChatRuntime:
                     claims=self._template.claims + draft.claims,
                 )
             self._llm_used = True
-            return {"answer": to_jsonable(draft), "status": draft.status.value}
+            return {
+                "answer": to_jsonable(draft),
+                "status": draft.status.value,
+                "llm_used": True,
+                "llm_logs": list(self._llm_logs),
+            }
         except LlmError as exc:
             self._degrade_reason = exc.reason
             draft = self._fallback_draft(exc.reason)
@@ -531,6 +893,8 @@ class ChatRuntime:
                 "answer": to_jsonable(draft),
                 "degrade_reason": exc.reason.value,
                 "status": ChatStatus.DEGRADED.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
         except (json.JSONDecodeError, ValueError) as exc:
             log.error(
@@ -546,6 +910,8 @@ class ChatRuntime:
                 "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
                 "validation_errors": [str(exc)[:200]],
                 "status": ChatStatus.DEGRADED.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
             }
 
     async def validate(self, state: ChatState) -> dict[str, Any]:
@@ -554,16 +920,18 @@ class ChatRuntime:
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
         allowed = _allowed_numbers(state.get("results") or [])
-        if self._understanding and self._understanding.period and self._understanding.period.value:
-            allowed.add(self._understanding.period.value)
+        understanding = _understanding_payload(state)
+        period = understanding.get("period") or {}
+        if period.get("value"):
+            allowed.add(str(period["value"]))
         claims = answer.get("claims") or []
         result = validate(
             answer=text,
             claims=claims,
-            citations=self._citations,
+            citations=_citations_from_state(state) or self._citations,
             allow_tokens=allowed,
         )
-        template_text = str(self._template.answer_markdown) if self._template else ""
+        template_text = _template_markdown(state)
         numeric_answer = re.sub(r"\[\[[^\]]+\]\]", "", text)
         warnings = list(result.warnings)
         if re.search(r"\d", template_text) and not re.search(r"\d", numeric_answer):
@@ -581,8 +949,8 @@ class ChatRuntime:
         can_retry = (
             retries == 0
             and self.llm_enabled
-            and self._understanding is not None
-            and not self._understanding.needs_clarification
+            and bool(understanding)
+            and not understanding.get("needs_clarification")
         )
         if can_retry:
             self._emit(
@@ -670,7 +1038,14 @@ class ChatRuntime:
     async def fallback(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         template = self._template
-        reason = self._degrade_reason or DegradeReason.LLM_BAD_RESPONSE
+        reason = self._degrade_reason
+        if reason is None:
+            raw_reason = state.get("degrade_reason")
+            reason = (
+                DegradeReason(raw_reason)
+                if raw_reason in {item.value for item in DegradeReason}
+                else DegradeReason.LLM_BAD_RESPONSE
+            )
         self._emit(
             "fallback.triggered",
             "validate",
@@ -707,22 +1082,47 @@ class ChatRuntime:
             "answer": to_jsonable(draft),
             "status": draft.status.value,
             "degrade_reason": reason.value,
+            "llm_used": bool(draft.llm_used),
         }
 
     async def persist(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
-        for log in self._tool_logs:
+        # 恢复可能重跑节点；assistant 消息已落库则整轮视为已完成（幂等）。
+        existing = await self.repo.get_turn(self.user_id, self.turn_id)
+        if existing is not None and existing.get("assistant_message_id"):
+            message = await self.repo.get_message(
+                self.user_id, str(existing["assistant_message_id"])
+            )
+            answer = (message or {}).get("content_json") or {}
+            self.assistant_message_id = str(existing["assistant_message_id"])
+            return {
+                "status": existing.get("status") or answer.get("status") or ChatStatus.OK.value,
+                "answer": answer,
+            }
+        tool_logs = state.get("tool_logs") or self._tool_logs
+        llm_logs = state.get("llm_logs") or self._llm_logs
+        for log in tool_logs:
             await self.repo.record_tool_call(
                 user_id=self.user_id,
                 turn_id=self.turn_id,
                 **log,
             )
-        for log in self._llm_logs:
+        for log in llm_logs:
             await self.repo.record_llm_call(
                 user_id=self.user_id,
                 turn_id=self.turn_id,
                 **log,
             )
+        understanding_payload = state.get("understanding") or (
+            to_jsonable(self._understanding) if self._understanding else None
+        )
+        bundle_payload = state.get("bundle") or (
+            to_jsonable(self._bundle) if self._bundle else None
+        )
+        plan_payload = state.get("last_plan") or (
+            to_jsonable(self._last_plan) if self._last_plan else None
+        )
+        planner_payload = state.get("last_planner") or self._last_planner
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
         status = str(answer.get("status") or state.get("status") or ChatStatus.OK.value)
@@ -744,8 +1144,8 @@ class ChatRuntime:
                 "status": status,
                 "total_ms": latency,
                 "steps": self._step,
-                "tool_calls": len(self._tool_logs),
-                "llm_calls": len(self._llm_logs),
+                "tool_calls": len(tool_logs),
+                "llm_calls": len(llm_logs),
             },
         )
         append_event = getattr(self.repo, "append_event", None)
@@ -773,16 +1173,17 @@ class ChatRuntime:
             self.user_id,
             self.turn_id,
             assistant_message_id=message["id"],
-            resolved_query=self._understanding.resolved_query if self._understanding else None,
-            understanding=to_jsonable(self._understanding) if self._understanding else None,
-            context_manifest=to_jsonable(self._bundle.usage) if self._bundle else None,
-            plan=to_jsonable(self._last_plan) if self._last_plan else None,
-            planner=self._last_planner,
+            resolved_query=(understanding_payload or {}).get("resolved_query"),
+            understanding=understanding_payload,
+            context_manifest=(bundle_payload or {}).get("usage"),
+            plan=plan_payload,
+            planner=planner_payload,
             status=status,
             degrade_reason=degrade,
-            llm_used=bool(answer.get("llm_used") or self._llm_used),
+            llm_used=bool(answer.get("llm_used") or state.get("llm_used") or self._llm_used),
             fallback=bool(answer.get("fallback")),
             latency_ms=latency,
+            pending_prompt=None,
         )
         await self.repo.increment_turn_count(user_id=self.user_id)
         if self._understanding:
@@ -792,16 +1193,29 @@ class ChatRuntime:
         # 回传可能补过提示的 answer，保证即时响应与落库内容一致。
         return {"status": status, "answer": answer}
 
-    async def cancel_persist(self, repo: ChatRepository) -> dict[str, Any]:
+    async def cancel_persist(
+        self, repo: ChatRepository, state: ChatState | None = None
+    ) -> dict[str, Any]:
         """用户停止后落库：已收集的日志/事件照常保存（trace 可见），回答写停止说明，turn 标 abort。
 
         传入的 ``repo`` 应绑定到一个全新的短事务会话：原图会话在取消时已回滚，
-        这里用独立会话保证停止状态干净落库。
+        这里用独立会话保证停止状态干净落库。``state`` 为可选的状态快照，优先据此
+        读取留痕/理解（恢复场景）；缺省时回落到实例内存。
         """
-        for log in self._tool_logs:
+        snapshot: ChatState = state or {}
+        tool_logs = snapshot.get("tool_logs") or self._tool_logs
+        llm_logs = snapshot.get("llm_logs") or self._llm_logs
+        for log in tool_logs:
             await repo.record_tool_call(user_id=self.user_id, turn_id=self.turn_id, **log)
-        for log in self._llm_logs:
+        for log in llm_logs:
             await repo.record_llm_call(user_id=self.user_id, turn_id=self.turn_id, **log)
+        understanding_payload = snapshot.get("understanding") or (
+            to_jsonable(self._understanding) if self._understanding else None
+        )
+        plan_payload = snapshot.get("last_plan") or (
+            to_jsonable(self._last_plan) if self._last_plan else None
+        )
+        planner_payload = snapshot.get("last_planner") or self._last_planner
         append_event = getattr(repo, "append_event", None)
         if append_event is not None:
             for event in self._events:
@@ -835,15 +1249,31 @@ class ChatRuntime:
             self.user_id,
             self.turn_id,
             assistant_message_id=message["id"],
-            resolved_query=self._understanding.resolved_query if self._understanding else None,
-            understanding=to_jsonable(self._understanding) if self._understanding else None,
-            plan=to_jsonable(self._last_plan) if self._last_plan else None,
-            planner=self._last_planner,
+            resolved_query=(understanding_payload or {}).get("resolved_query"),
+            understanding=understanding_payload,
+            plan=plan_payload,
+            planner=planner_payload,
             status=ChatStatus.ABORT.value,
             latency_ms=latency,
         )
         await repo.increment_turn_count(user_id=self.user_id)
         return {"status": ChatStatus.ABORT.value, "answer": answer}
+
+    async def pause_persist(
+        self, repo: ChatRepository, state: ChatState | None = None
+    ) -> dict[str, Any]:
+        """用户「停止」= 暂停：只把 turn 置 ``paused``，不落 assistant 消息。
+
+        与旧 ``cancel_persist`` 不同：暂停不终结本轮，恢复后从 checkpoint 续跑；
+        事件/工具/LLM 留痕统一由最终 ``persist`` 落库，避免暂停与恢复重复写。
+        """
+        await repo.update_turn(
+            self.user_id,
+            self.turn_id,
+            status=ChatStatus.PAUSED.value,
+            latency_ms=int((time.monotonic() - self._started) * 1000),
+        )
+        return {"status": ChatStatus.PAUSED.value, "answer": {}}
 
     # ── helpers ────────────────────────────────────────────
     def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> dict[str, Any]:

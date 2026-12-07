@@ -25,6 +25,9 @@ class _Repo:
     async def list_messages(self, *args, **kwargs):
         return []
 
+    async def get_turn(self, user_id, turn_id):
+        return None
+
     async def update_summary(self, **kwargs):
         return None
 
@@ -126,6 +129,73 @@ async def test_runtime_template_and_llm_path(settings) -> None:
     assert len(repo.tool_calls) >= 1
     assert len(repo.llm_calls) >= 2
     assert runtime.assistant_message_id == "msg_1"
+
+
+async def test_restore_from_state_rebuilds_runtime(settings) -> None:
+    """checkpoint 恢复只给 state：新 runtime 必须能重建 dataclass 与事件游标。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [
+                        {
+                            "claim_id": "k1",
+                            "text": "本月收益 -1,234.56 元",
+                            "citation_ids": ["c1_1"],
+                        }
+                    ],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    kwargs = {
+        "repo": _Repo(),
+        "data_port": _Data(),
+        "clock": FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        "settings": settings,
+        "user_id": uuid.uuid4(),
+        "conversation": {
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        "turn_id": "trn_1",
+        "question": "本月赚了多少",
+    }
+    first = ChatRuntime(llm=provider, **kwargs)  # type: ignore[arg-type]
+    final = await build_graph(first).ainvoke({"question": "本月赚了多少"})
+    assert final["events"], "节点出口必须把事件快照写回 state"
+
+    restored = ChatRuntime(llm=FakeProvider([]), **kwargs)  # type: ignore[arg-type]
+    restored.restore_from_state(final)  # type: ignore[arg-type]
+
+    assert restored._understanding is not None
+    assert restored._understanding.resolved_query == "本月赚了多少"
+    assert restored._template is not None
+    assert "1,234.56" in restored._template.answer_markdown
+    assert restored._citations and restored._citations[0].citation_id == "c1_1"
+    assert restored._bundle is not None
+    assert restored._bundle.usage.window_turns >= 0
+    assert restored._tool_logs and restored._tool_seq >= 1
+    assert restored.event_seq >= 1
+    assert restored.question == "本月赚了多少"
 
 
 async def test_llm_answer_without_numbers_keeps_template_numbers(settings) -> None:
@@ -562,3 +632,45 @@ async def test_understanding_structured_failure_emits_fallback_event(settings) -
     assert fallback["payload"]["reason"] == "structured_failure"
     completed = next(event for event in events if event["kind"] == "understanding.completed")
     assert completed["payload"]["fallback"] is True
+
+
+async def test_state_keeps_promoted_fields_for_resume(settings) -> None:
+    """状态提升：bundle/template/citations/plan/留痕 必须写回最终 state，且可 JSON 往返。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    runtime = _runtime(settings, provider, _Data(), "本月赚了多少")
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "ok"
+    # 跨节点产物已进入 state（供 persist / 恢复消费）
+    assert "window_turns" in final["bundle"]["usage"]
+    assert final["template"]["answer_markdown"]
+    assert final["citations"] and final["citations"][0]["citation_id"] == "c1_1"
+    assert final["tool_logs"] and final["tool_logs"][0]["tool_name"]
+    assert len(final["llm_logs"]) >= 2
+    assert final["llm_used"] is True
+    assert "last_planner" in final
+    # state 全量 JSON 可序列化（checkpoint 前提）
+    json.loads(json.dumps(final))
