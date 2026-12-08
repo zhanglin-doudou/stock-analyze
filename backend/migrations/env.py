@@ -38,12 +38,22 @@ OWNED_SCHEMAS = ("platform", "ledger", "review", "delivery", "market")
 def _include_object(
     obj: Any, name: str | None, type_: str, reflected: bool, compare_to: Any
 ) -> bool:
-    """只迁移自有 schema，忽略 public / 扩展对象与手工备份表（*_bak_*）。"""
+    """只迁移自有 schema，忽略 public / 扩展对象与手工备份表（*_bak_*）。
+
+    注意：``include_schemas=True`` 时，默认 search_path 下的表（如依赖自建的
+    LangGraph checkpoint 表）反射出来的 ``schema`` 是 ``None``，必须按 ``public``
+    处理，否则会被当成「模型里不存在、需要删除」的漂移。
+    """
     if type_ == "table":
-        schema = getattr(obj, "schema", None)
-        if schema is not None and schema not in OWNED_SCHEMAS:
+        schema = getattr(obj, "schema", None) or "public"
+        if schema not in OWNED_SCHEMAS:
             return False
         if "_bak_" in (name or getattr(obj, "name", "") or ""):
+            return False
+    elif type_ == "index":
+        table = getattr(obj, "table", None)
+        schema = getattr(table, "schema", None) or getattr(obj, "schema", None) or "public"
+        if schema not in OWNED_SCHEMAS:
             return False
     return True
 
