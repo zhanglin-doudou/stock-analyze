@@ -20,10 +20,11 @@ stock_delivery 是交付层：把下层能力**编排成「一轮对话 / 一份
 
 ![星星助手 Agent 架构](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)
 
-- **静态图**：[star-assistant-agent.png](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)（2568×3032）——前端悬浮窗 → `routers/chat` → 本包固定 LangGraph 图（`load_context → understand → execute_tools → compose → answer → validate → fallback → persist`）→ `ChatQueryFacade` / LLM 供应商 / `chat` 5 表 / 问答历史。
+- **静态图**：[star-assistant-agent.png](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)（2580×3032）——前端悬浮窗 → `routers/chat`（stop/resume/clarify）→ 本包固定 LangGraph 图（`load_context → understand →(await_clarification | execute_tools) → compose → answer → validate → fallback → persist`）→ `ChatQueryFacade` / LLM 供应商 / `chat` 5 表 + 执行事件 / 问答历史；右侧另有 `checkpoint 断点表`（`thread_id=turn_id` · TTL 7 天 · 库自建 · 无 RLS）。
 - **可交互版**：[star-assistant.html](../../../.archify/architecture-star-assistant-20261201-162121/star-assistant.html)（自包含 HTML，内联 SVG、无外链，浏览器直接打开）。
-- 图中橙色虚线框即 `stock_delivery.chat` 的边界；跨框箭头（`chat.understand.v2` / `chat.answer.v1` / `invoke()` / 5 表落库）都是**端口或注入**，不是直接 import。
-- **唯一来源**：两份资产由 archify 于 2026-12-01 生成，直接引用根目录 `.archify/architecture-star-assistant-20261201-162121/`，**不要复制第二份到包内**（避免两处维护）。archify 重新生成会新建带时间戳的目录，届时同步更新本文件里的路径。
+- 图中橙色虚线框即 `stock_delivery.chat` 的边界；跨框箭头（`chat.understand.v2` / `chat.answer.v1` / `invoke()` / 5 表落库 / 注入 saver）都是**端口或注入**，不是直接 import。
+- **唯一来源**：两份资产由 archify 于 2026-12-08 重新生成（含暂停/恢复与 checkpointer），直接引用根目录 `.archify/architecture-star-assistant-20261201-162121/`（目录名沿用首次生成时间戳），**不要复制第二份到包内**（避免两处维护）。archify 再次生成会新建带时间戳的目录，届时同步更新本文件里的路径。
+- **图已同步 2026-12-07 架构变更**：图中包含 `await_clarification`（`interrupt()` 挂起 · ≤2 轮）、`checkpoint 断点表`（`thread_id=turn_id` · TTL 7 天 · 库自建 · 无 RLS）、API 层 `stop/resume/clarify`，以及「注入 saver · 恢复读取」「恢复重跑」两条边；细节以本文件 §3、[chat/AGENTS.md](src/stock_delivery/chat/AGENTS.md) §1/§8/§9 与[设计文档](../../../docs/architecture/2026-12-07-chat-pause-resume-checkpointer-design.md)为准。
 
 ## 规则速查
 
@@ -54,16 +55,25 @@ yield f"event: step\ndata: {...}"   # 错：SSE 编码在 stock_api.routers.chat
 ```
 
 - 持久化只走注入的 `ChatRepository` / 仓储端口；方法必须显式收 `user_id`。
+- checkpoint 的读写只经 LangGraph saver（API 注入）；delivery 不直接 `select/insert` checkpoint 表，也不管理其连接池。
 - HTTP 头、事件帧、`Accept` 协商、限流/幂等都在 `stock_api`；delivery 只产出最终 `ChatMessageOut` 与事件数据。
 
-### 3. LangGraph 固定图，无 checkpointer
+### 3. LangGraph 固定图；checkpointer 由 API 注入（可选）
 
 ```python
-graph.compile()   # 不传 checkpointer —— 会话状态只来自 ChatRepository
+# DO — 本包只编译图；saver 由 stock_api 从 stock_platform.chat_checkpointer 取后注入
+graph.compile(checkpointer=saver)
+
+# DON'T — 本包自建连接池 / 建表 / 直接读写 checkpoint 表
+AsyncConnectionPool(...); await saver.setup()   # 错：checkpointer 生命周期归 platform + api
 ```
 
 - 拓扑固定；新增/删除节点必须同步 `graph.py`、`state.py`、`runtime.py`、`chat/AGENTS.md` §1 与 `test_runtime.py`。
 - `answer` 只允许重试一次（`retry_count == 1`）；禁止无限自循环。
+- **checkpoint 边界（2026-12-07）**：`build_graph(runtime, checkpointer=None)`；`CHAT_CHECKPOINTER_ENABLED=true`（默认开）时 API 注入 `AsyncPostgresSaver` 单例（`stock_platform.chat_checkpointer`，懒启动 `setup()` 建表），调用时必须带 `config={"configurable": {"thread_id": turn_id}}`。未启用时保持旧行为（无断点、澄清一次性回答）。
+- **停止 = 暂停**：`pause_persist()` 只把 turn 置 `paused`，**不落 assistant 消息/留痕/事件**；恢复由 API 的 `resume`/`clarify` 从 checkpoint 续跑，最终 `persist()` 以 `assistant_message_id` 幂等，避免重复写。
+- **澄清等待**：启用 checkpointer 时 `understand → await_clarification`，节点内 `interrupt(prompt)` 挂起；恢复用 `Command(resume={"text": ...})`；追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，超限结束为 `abort`。未启用时保持 `clarify → compose`。
+- **恢复正确性**：所有跨节点产物必须落在 `ChatState`（禁止只放 `self._xxx`）；节点出口统一写回 `events/event_seq/graph_version`；新 runtime 必须先 `restore_from_state(snapshot.values)` 回灌再 `ainvoke(None, config)`；`graph_version` 不匹配拒绝恢复。checkpoint 只存执行态，业务数据仍从 `ChatRepository` 读。
 - **双路径**：`TOOL_PLATFORM_ENABLED=false` 走 `runtime._tools_for()` legacy；`true` 走 `ToolRegistry → Planner → ToolExecutor`。两条路径都要保持可用，改工具时不能只改一条。
 
 ### 4. LLM：供应商目录化 + 按请求路由
@@ -97,6 +107,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 
 - `ChatRuntime._emit()` 是事件唯一出口：`CHAT_TIMELINE_ENABLED=false` 时直接返回，不写内存也不回调。
 - 事件通过 `on_event` 回调实时推给 API 层做 SSE `step`；完整事件在 `persist()` 落 `chat_turn_event`（180 天 TTL）。
+- 节点出口统一把 `events_snapshot()` 与 `event_seq` 写回 state（`graph.py` 的 `_node` 包装）；恢复时 `restore_from_state()` 回灌，保证暂停前后时间线连续、不丢事件。
 - 事件 payload **不放**完整问题、完整 args、完整结果、API key；`args_summary` 只留白名单键。
 
 ## 目录清单
@@ -104,8 +115,8 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | 路径 | 职责 |
 |---|---|
 | `src/stock_delivery/chat/AGENTS.md` | **chat 子模块详细约定**（本文件的下层入口） |
-| `chat/graph.py` | 固定 LangGraph 拓扑；无 checkpointer |
-| `chat/state.py` | `ChatState` TypedDict（只放 JSON 可序列化数据） |
+| `chat/graph.py` | 固定 LangGraph 拓扑；可选注入 checkpointer，启用时含 `await_clarification`（interrupt） |
+| `chat/state.py` | `ChatState` TypedDict（含 events/event_seq/graph_version/clarify_count/pending_prompt） |
 | `chat/runtime.py` | 节点实现、工具执行、答案/校验/降级/持久化、事件发射 |
 | `chat/context.py` | 10 轮窗口、160K 压缩、understanding messages |
 | `chat/understanding.py` | 意图/期间/实体/指代 + 规则回落 |
@@ -118,6 +129,8 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | `.archify/architecture-star-assistant-20261201-162121/star-assistant.html` | 同图的可交互 HTML 版（自包含，浏览器直接打开） |
 
 > 两份架构资产位于仓库根 `.archify/`，不在 `[tool.hatch.build.targets.wheel] packages = ["src/stock_delivery"]` 内，**不会打进 wheel**。
+>
+> checkpointer 单例（`AsyncPostgresSaver`）、连接池与建表在 **`stock_platform.chat_checkpointer`**（platform 层），不在本包；本包只通过 `build_graph(..., checkpointer=saver)` 接收已经启动好的 saver。
 
 ## 测试与门禁
 
@@ -143,6 +156,8 @@ make api-snapshot && make api-check
 ## 相关设计文档
 
 - [智能分析助手完整设计](../../../docs/architecture/2026-11-20-intelligent-assistant-design.md)
+- [暂停/恢复与澄清等待（checkpointer）](../../../docs/architecture/2026-12-07-chat-pause-resume-checkpointer-design.md)
+- [星星助手开发者架构说明](../../../docs/guide/star-assistant/01-developer-architecture.md)
 - [工具注册 / LLM 理解 / 工具调用重构](../../../docs/architecture/2026-11-21-tool-platform-refactor.md)
 - [LLM Planner 开发设计](../../../docs/architecture/2026-11-25-llm-planner-design.md)
 - [模型供应商切换](../../../docs/architecture/2026-11-22-llm-provider-switching.md)

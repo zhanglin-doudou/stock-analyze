@@ -4,7 +4,7 @@
 >
 > 本文所有断言均带可点击的代码锚点（项目相对路径 `../../../...#Lx-Ly`）。**现状事实**与**推断/建议**已显式分区，请勿把建议当成既有机制。
 >
-> 配图：仓库已有的 archify 静态图 / 可交互 HTML（见 §2）；本文另附 mermaid 图（GitHub / VSCode 原生渲染）。archify skill 当前会话不可用，故未重新生成，直接复用根目录 `.archify/` 既有资产。
+> 配图：archify 静态图 / 可交互 HTML（2026-12-08 重新生成，已含暂停/恢复与 checkpointer，见 §2）；本文另附 mermaid 图（GitHub / VSCode 原生渲染）。
 
 > 配套阅读：[面向 Agent 入门者的学习文档](02-agent-learning-guide.md)——由浅入深，以本系统为例讲怎么从零搭一个 Agent。
 
@@ -18,7 +18,7 @@
 
 > **编排在 delivery，业务取数在 review，协议/SSE 在 api，展示在 web。**
 
-它**故意不是**一个自由 Agent：没有 `AgentExecutor`、没有 checkpointer、没有 RAG/向量检索、没有任意工具调用（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L24-L39)）。正确性靠「固定拓扑 + 白名单 + 校验降级 + 全量留痕可回放」保证，而不是靠模型自律。
+它**故意不是**一个自由 Agent：没有 `AgentExecutor`、没有 RAG/向量检索、没有任意工具调用（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L24-L39)）。**checkpointer 只用于执行断点**（暂停/恢复/澄清挂起），不存业务事实，也不替代 `chat_*` 业务表与回放。正确性靠「固定拓扑 + 白名单 + 校验降级 + 全量留痕可回放」保证，而不是靠模型自律。
 
 ---
 
@@ -35,12 +35,12 @@ flowchart TB
     end
 
     subgraph API["应用层 stock_api（HTTP/SSE 适配）"]
-        RT["routers/chat.py\n取数鉴权 / inflight 闸门 / SSE 编码 / stop 端点 / _resolve_llm"]
+        RT["routers/chat.py\n取数鉴权 / inflight 闸门 / SSE 编码 / stop(=暂停)·resume·clarify / _resolve_llm"]
     end
 
     subgraph DL["交付层 stock_delivery.chat（确定性编排，无 DB 无 SSE）"]
-        GR["graph.py 固定 StateGraph 拓扑"]
-        RT2["runtime.py 节点实现"]
+        GR["graph.py 固定 StateGraph\n可选 checkpointer；启用时 await_clarification + interrupt"]
+        RT2["runtime.py 节点实现\nrestore_from_state 回灌"]
         UD["understanding.py 意图/期间/指代"]
         CTX["context.py 10 轮窗口 + 160K 压缩"]
         PROV["provider.py OpenAiCompat / Fake"]
@@ -56,10 +56,11 @@ flowchart TB
 
     subgraph PF["平台层 stock_platform"]
         REPO["repositories/chat ChatRepository（显式 user_id）"]
-        INFL["chat_inflight.py ChatInflightRegistry 进程内闸门"]
+        INFL["chat_inflight.py ChatInflightRegistry 进程内闸门（pause/resume）"]
+        CHK["chat_checkpointer.py\nAsyncPostgresSaver 单例（库自建表，不走 RLS）"]
         CFG["config.py Settings（LLM_*/CHAT_* 配置）"]
         REG["llm_registry 解析 config/llm_providers.json"]
-        DB[("PostgreSQL + RLS")]
+        DB[("PostgreSQL + RLS\n+ LangGraph checkpoint 表")]
     end
 
     subgraph CT["契约层 stock_contracts.chat（零依赖，唯一来源）"]
@@ -77,33 +78,39 @@ flowchart TB
     FACADE --> BUILTIN --> REPO --> DB
     PROV -->|/chat/completions| EXT[("智谱 / 小米 OpenAI-compatible")]
     RT2 -->|持久化| REPO
+    RT -->|注入 saver + thread_id=turn_id| CHK
+    CHK --> DB
     DL -.只依赖协议.-> CT
     RT -.装配实现.-> RV
 ```
 
 分层铁律 L1–L5 由 import-linter 在 `make typecheck` 强制（根 [AGENTS.md](../../../AGENTS.md)）。对星星助手最关键的一条：**`stock_delivery` 只依赖 `stock_contracts` + `stock_platform`，禁止 import `stock_review` / `stock_api` / `sqlalchemy`**（[delivery/AGENTS.md §1](../../../backend/packages/delivery/AGENTS.md)）。业务数据通过契约端口 `ChatDataPort.invoke()` 进入，实现 `ChatQueryFacade` 由 API 层构造后注入（[ports.py](../../../backend/packages/contracts/src/stock_contracts/chat/ports.py#L12-L15)，装配点 [router chat.py L564](../../../backend/services/api/src/stock_api/routers/chat.py#L564)）。
 
-### 现成架构图（archify，2026-12-01 生成）
+### 现成架构图（archify，2026-12-08 重新生成）
 
 ![星星助手架构图](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)
 
-- 静态 PNG（2568×3032）：[star-assistant-agent.png](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)
+- 静态 PNG（2580×3032）：[star-assistant-agent.png](../../../.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png)
 - 可交互 HTML：[star-assistant.html](../../../.archify/architecture-star-assistant-20261201-162121/star-assistant.html)（自包含、无外链，浏览器直接打开）
+- 2026-12-08 重新生成：已包含 `await_clarification`（`interrupt` 挂起 · ≤2 轮）、`checkpoint 断点表`（`thread_id=turn_id` · TTL 7 天 · 库自建 · 无 RLS）与 API 层 `stop/resume/clarify`，与 §3 / §5.2 一致。
 
-> 这两份资产是单一来源，位于仓库根 `.archify/`，**不要复制第二份到别处**。archify 重新生成会新建带时间戳的目录，届时需同步更新所有引用路径。
+> 这两份资产是单一来源，位于仓库根 `.archify/architecture-star-assistant-20261201-162121/`（目录名沿用首次生成时间戳），**不要复制第二份到别处**。archify 再次生成会新建带时间戳的目录，届时需同步更新所有引用路径。
 
 ---
 
 ## 3. 运行时编排：固定 LangGraph 拓扑
 
-[graph.py L13-L45](../../../backend/packages/delivery/src/stock_delivery/chat/graph.py#L13-L45) 定义了**固定**拓扑，`graph.compile()` 不传 checkpointer（会话状态只来自 `ChatRepository`）：
+[graph.py L14-L82](../../../backend/packages/delivery/src/stock_delivery/chat/graph.py#L14-L82) 定义了**固定**拓扑。`build_graph(runtime, checkpointer=None)` 支持两种模式：未启用 checkpointer 时 `graph.compile()` 无断点、澄清为一次性回答；启用时注入 `AsyncPostgresSaver`，澄清分支改为 `await_clarification`（`interrupt()` 挂起），并可按 `thread_id=turn_id` 从断点续跑。
 
 ```mermaid
 flowchart TD
     START([START]) --> load_context[load_context\n装载上下文/压缩]
     load_context --> understand[understand\nLLM 理解 + 规则回落]
     understand -->|route_after_understand| D{clarify?}
-    D -->|clarify| compose
+    D -->|clarify| AC{启用 checkpointer?}
+    AC -->|是| awaitc["await_clarification\ninterrupt() 挂起\nCommand(resume) 后回 understand"]
+    AC -->|否（旧行为）| compose
+    awaitc -.恢复后重跑.-> understand
     D -->|tools| execute_tools[execute_tools\n白名单取数 ≤预算]
     execute_tools --> compose[compose\n模板答案 + claims/citations]
     compose -->|route_after_compose| C{走 LLM 措辞?}
@@ -111,24 +118,26 @@ flowchart TD
     C -->|validate| validate
     answer --> validate[validate\n数字白名单/引用/禁建议/HTML]
     validate -->|route_after_validate| V{结果}
-    V -->|persist| persist[persist\n落 6 表]
+    V -->|persist| persist[persist\n落 6 表（幂等）]
     V -->|retry 仅 1 次| answer
     V -->|fallback| fallback[fallback\n降级模板]
     fallback --> persist
     persist --> END([END])
 ```
 
-关键约束（[chat/AGENTS.md §1](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L41-L60)）：
+关键约束（[chat/AGENTS.md §1](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L42-L67)）：
 
 - `answer` 只允许重试 **1 次**（`retry_count == 1`），禁止无限自循环。
-- 三条条件边的路由函数都在 `runtime.py`：`route_after_understand` / `route_after_compose` / `route_after_validate`。
+- 条件边路由函数都在 `runtime.py`：`route_after_understand` / `route_after_clarification` / `route_after_compose` / `route_after_validate`。
+- **状态是唯一真相**：`ChatState` 必须 JSON 可序列化；节点出口统一写回 `events/event_seq/graph_version`；跨节点产物禁止只放 `self._xxx`。恢复时新 runtime 先 `restore_from_state(snapshot.values)` 再 `ainvoke(None, config)`。
+- **checkpointer 归平台层**：saver 单例、连接池、`setup()` 建表在 `stock_platform.chat_checkpointer`，由 API 注入；delivery 不建连接池、不直接写 checkpoint 表。
 - 新增/删除节点必须同步改 `graph.py`、`state.py`、`runtime.py`、`chat/AGENTS.md §1` 与 `test_runtime.py`。
 
 ---
 
 ## 4. 数据库设计
 
-6 张表，全部带 `user_id` 外键（`ON DELETE CASCADE`），由 PostgreSQL RLS 按 `app.user_id` 租户隔离。模型定义集中在 [models.py L419-L604](../../../backend/packages/platform/src/stock_platform/models.py#L419-L604)。
+6 张**业务表**，全部带 `user_id` 外键（`ON DELETE CASCADE`），由 PostgreSQL RLS 按 `app.user_id` 租户隔离。模型定义集中在 [models.py L419-L604](../../../backend/packages/platform/src/stock_platform/models.py#L419-L604)。另有 LangGraph checkpoint 表由库自建（见本节末，不走 RLS）。
 
 ```mermaid
 erDiagram
@@ -174,6 +183,7 @@ erDiagram
         jsonb context_manifest
         jsonb plan "0025: 规划结果"
         string planner "0025: rules/llm"
+        jsonb pending_prompt "0027: 澄清挂起提示"
         string status
         string degrade_reason
         bool llm_used
@@ -265,7 +275,8 @@ erDiagram
 | `context_manifest` | JSONB | 本轮上下文清单（纳入的历史轮次 / 摘要 / 证据） |
 | `plan` | JSONB | 工具规划结果 `ToolPlan`（action / calls / reason） |
 | `planner` | String(16) | 实际使用的规划器：`rules` / `llm` |
-| `status` | String(24) | 轮次终态：`ok/degraded/blocked/needs_clarification/error/abort` |
+| `pending_prompt` | JSONB | 澄清挂起提示（问题 / 可选项 / 轮次、上限）；恢复后清空（0027） |
+| `status` | String(24) | 轮次终态：`ok/degraded/blocked/needs_clarification/error/abort`；暂停/澄清挂起为 `paused` / `awaiting_input` |
 | `degrade_reason` | String(40) | 降级原因码（`DegradeReason`） |
 | `llm_used` | Boolean | 本轮是否实际调用 LLM |
 | `fallback` | Boolean | 是否走了降级模板（校验失败兜底） |
@@ -331,12 +342,21 @@ erDiagram
 |---|---|---|---|
 | `chat_conversation` | 每用户 1 个会话（`user_id` 唯一） | `summary*` 存压缩摘要、`focus` 存指代锚点 | `0020_chat_assistant` |
 | `chat_message` | 消息（user/assistant） | `role` CHECK 约束、`status` 宽 32 | `0020` + `0021` 加宽 status |
-| `chat_turn` | 一轮问答审计主记录 | `plan`/`planner`（0025）、`degrade_reason`、`fallback`、`llm_used` | `0020` + `0025` |
+| `chat_turn` | 一轮问答审计主记录 | `plan`/`planner`（0025）、`pending_prompt`（0027）、`degrade_reason`、`fallback`、`llm_used` | `0020` + `0025` + `0027` |
 | `chat_turn_event` | 执行过程事件 append-only | `UNIQUE(turn_id, seq)`，180 天 TTL | `0022_chat_turn_event` |
 | `chat_tool_call` | 工具调用原始参数/结果（回放用） | `args`/`result` JSONB | `0020` |
 | `chat_llm_call` | LLM 原始请求/响应/usage（回放用） | **不存 API key** | `0020` |
 
-> 迁移文件：[0020](../../../backend/migrations/versions/0020_chat_assistant.py) / [0021](../../../backend/migrations/versions/0021_chat_message_status_width.py) / [0022](../../../backend/migrations/versions/0022_chat_turn_event.py) / [0024](../../../backend/migrations/versions/0024_user_llm_prefs.py) / [0025](../../../backend/migrations/versions/0025_llm_planner_plan.py)。
+> 迁移文件：[0020](../../../backend/migrations/versions/0020_chat_assistant.py) / [0021](../../../backend/migrations/versions/0021_chat_message_status_width.py) / [0022](../../../backend/migrations/versions/0022_chat_turn_event.py) / [0024](../../../backend/migrations/versions/0024_user_llm_prefs.py) / [0025](../../../backend/migrations/versions/0025_llm_planner_plan.py) / [0027](../../../backend/migrations/versions/0027_chat_pause_resume.py)。
+
+### LangGraph checkpoint 表（库自建，不归 Alembic）
+
+暂停/恢复使用 `AsyncPostgresSaver`，表由 `saver.setup()` 在启动期自建（`checkpoints` / `checkpoint_blobs` / `checkpoint_writes` 等，命名以库版本为准），**不进 Alembic、不走 RLS**：
+
+- `thread_id = turn_id`：每轮一条断点链；由 API 在鉴权后使用，天然按用户隔离。
+- 单例与连接池在 [chat_checkpointer.py](../../../backend/packages/platform/src/stock_platform/chat_checkpointer.py)：`CHAT_CHECKPOINTER_ENABLED` 控制启用，`CHAT_CHECKPOINTER_DSN` 缺省复用 owner DSN。
+- TTL `CHAT_CHECKPOINT_TTL_DAYS=7`；API 启动期 best-effort `gc()`：超时仍为 `paused`/`awaiting_input` 的 turn 置 `abort`，并删除过期 `thread_id` 断点。
+- checkpoint 只存执行态（`ChatState`），**不存业务事实**；业务数据仍以 `chat_*` 表为唯一来源。
 
 RLS 谓词统一为 `user_id = NULLIF(current_setting('app.user_id', true), '')::uuid`，由 API 层 `state.db.session(user_id=uid)` 在事务内 `SET LOCAL`（[platform/AGENTS.md §1](../../../backend/packages/platform/AGENTS.md)）。即使仓储漏过滤也不会串号，但**仓储方法仍必须显式收 `user_id`**（根 AGENTS.md 坑 3）。
 
@@ -351,16 +371,19 @@ RLS 谓词统一为 `user_id = NULLIF(current_setting('app.user_id', true), ''):
 事件顺序（`_sse_event` 帧格式见 [L855-L857](../../../backend/services/api/src/stock_api/routers/chat.py#L855-L857)）：
 
 ```
-meta  →  step(×N, 带 seq, 即执行轨迹)  →  delta(×N, 正文 48 字/片, 20ms)  →  done(完整 message + timeline)
+普通问答：meta → step(×N, 带 seq, 即执行轨迹) → delta(×N, 正文 48 字/片, 20ms) → done(完整 message + timeline)
+暂停：    meta → step(...) → step(kind=turn.paused) → done(status=paused)
+澄清挂起：meta → step(...) → step(kind=turn.needs_clarification, pending_prompt=...) → done(status=awaiting_input)
+恢复：    meta(status=resuming, from_seq=N) → step(仅 seq>N) → ... → done(status=ok)
 ```
 
-异常路径发 `error` 事件（RFC 7807 字段）；**delivery 只产出最终 `ChatMessageOut`，不拼 SSE 字符串**（[chat/AGENTS.md §9](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L206-L219)）。前端解析在 [sse.ts](../../../frontend/apps/web/src/assistant/sse.ts)，消费在 [AssistantRuntime.tsx](../../../frontend/apps/web/src/assistant/AssistantRuntime.tsx)。
+暂停/恢复端点：`POST /chat/turns/{id}/stop`（API-122，语义=暂停）、`/resume`（API-123）、`/clarify`（API-124，body `{answer_text}`）。恢复流用 `from_seq` 过滤暂停前已推过的 step，避免前端重复渲染。异常路径发 `error` 事件（RFC 7807 字段）；**delivery 只产出最终 `ChatMessageOut`，不拼 SSE 字符串**（[chat/AGENTS.md §9](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L216-L232)）。前端解析在 [sse.ts](../../../frontend/apps/web/src/assistant/sse.ts)，消费在 [AssistantRuntime.tsx](../../../frontend/apps/web/src/assistant/AssistantRuntime.tsx)。
 
-### 5.2 并发闸门与停止对话
+### 5.2 并发闸门与暂停/恢复
 
-**进程内 in-flight 闸门**：[chat_inflight.py L27-L78](../../../backend/packages/platform/src/stock_platform/chat_inflight.py#L27-L78) 的 `ChatInflightRegistry`，按用户计数，`CHAT_MAX_INFLIGHT` 默认 1（[config.py L188](../../../backend/packages/platform/src/stock_platform/config.py#L188)）。溢出 → 429 `CHAT_TURN_IN_PROGRESS` + `Retry-After: 5`（[router L185-L187](../../../backend/services/api/src/stock_api/routers/chat.py#L185-L187)）。另有限速 `CHAT_RPM=3` / `CHAT_DAILY_TURNS=50`（[config.py L186-L187](../../../backend/packages/platform/src/stock_platform/config.py#L186-L187)）。
+**进程内 in-flight 闸门**：[chat_inflight.py L30-L95](../../../backend/packages/platform/src/stock_platform/chat_inflight.py#L30-L95) 的 `ChatInflightRegistry`，按用户计数，`CHAT_MAX_INFLIGHT` 默认 1（[config.py L188](../../../backend/packages/platform/src/stock_platform/config.py#L188)）。溢出 → 429 `CHAT_TURN_IN_PROGRESS` + `Retry-After: 5`（[router L185-L187](../../../backend/services/api/src/stock_api/routers/chat.py#L185-L187)）。另有限速 `CHAT_RPM=3` / `CHAT_DAILY_TURNS=50`（[config.py L186-L187](../../../backend/packages/platform/src/stock_platform/config.py#L186-L187)）。`paused` / `awaiting_input` 不占 in-flight 配额（`mark_paused` 释放槽位）。
 
-**停止语义**（[router L663-L797](../../../backend/services/api/src/stock_api/routers/chat.py#L663-L797)）：
+**暂停语义**（[router L275-L302](../../../backend/services/api/src/stock_api/routers/chat.py#L275-L302)）：用户「停止」=「暂停」，turn 保留 checkpoint 可恢复，不再写「用户已停止对话」的终结消息。
 
 ```mermaid
 sequenceDiagram
@@ -369,17 +392,25 @@ sequenceDiagram
     participant G as LangGraph 后台 task
     participant DB as PostgreSQL
     FE->>API: POST stopTurn (API-122)
-    API->>API: cancel_event 置位 + task.cancel()
+    API->>API: cancel_event 置位 + mark_paused
     G-->>API: TurnCancelledError / CancelledError
     API->>DB: A 会话回滚半写（不污染）
-    API->>API: _spawn_cancel_persist 独立任务
-    Note over API: asyncio.shield 防客户端断开打断提交
-    API->>DB: 新会话落库 content="用户已停止对话" status=abort
-    API-->>FE: SSE step(kind=turn.cancelled)
-    API-->>FE: SSE done(status=abort)  无 delta
+    API->>API: _spawn_pause_persist 独立任务（asyncio.shield）
+    API->>DB: turn 置 paused（不落 assistant 消息）
+    API-->>FE: SSE step(kind=turn.paused) + done(status=paused)
+    FE->>API: POST resumeTurn (API-123, ?from_seq=N)
+    API->>G: ainvoke(None, thread_id=turn_id)
+    G-->>API: 从 checkpoint 续跑未完成节点
+    API-->>FE: meta(resuming) + step(seq>N) + done(ok)
 ```
 
-要点：取消落库走 `_spawn_cancel_persist`（[L542-L549](../../../backend/services/api/src/stock_api/routers/chat.py#L542-L549)）挂到 `_ORPHAN_PERSIST_TASKS`，`asyncio.shield`（[L768](../../../backend/services/api/src/stock_api/routers/chat.py#L768)）保证即使前端断连、本协程被取消，DB 提交仍完成。状态枚举 `ChatStatus.ABORT = "abort"`（[enums.py L8-L14](../../../backend/packages/contracts/src/stock_contracts/chat/enums.py#L8-L14)）。
+要点：
+
+- 暂停收尾走 `_spawn_pause_persist`（独立任务 + `asyncio.shield`），即使前端断连、本协程被取消，DB 仍完成 `paused` 落库；状态枚举 `ChatStatus.PAUSED = "paused"`（[enums.py L8-L17](../../../backend/packages/contracts/src/stock_contracts/chat/enums.py#L8-L17)）。
+- 恢复：`POST /resume` 重新构造 runtime → `restore_from_state(snapshot.values)` → `ainvoke(None, config)` 续跑；最终 `persist()` 以 `assistant_message_id` 幂等。
+- 澄清：启用 checkpointer 时 `interrupt()` 挂起，`POST /clarify` 用 `Command(resume={"text": ...})` 恢复；追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，超限结束为 `abort`。`GET /chat/conversation` 返回 `pending_turn`（`paused`/`awaiting_input` + `pending_prompt`），重开对话恢复「继续」/澄清输入。
+- 新 turn 开启即作废旧 pending turn：发送新消息时若存在 `paused`/`awaiting_input` 旧轮次，先置 `abort` 并清 `pending_prompt`，不可再恢复；仍 `running` 的旧轮次由 429 在途闸门拦截。
+- 超时：checkpoint 保留 7 天（`CHAT_CHECKPOINT_TTL_DAYS`），启动期 `gc()` 把超时仍挂起的 turn 结束为 `abort` 并删除断点。
 
 ### 5.3 上下文与压缩
 
@@ -464,7 +495,7 @@ sequenceDiagram
 
 | 层 | 选型 |
 |---|---|
-| 编排 | LangGraph `StateGraph`（固定拓扑，无 checkpointer） |
+| 编排 | LangGraph `StateGraph`（固定拓扑；可选 `AsyncPostgresSaver`，仅存执行断点） |
 | LLM SDK | langchain-openai `ChatOpenAI(max_retries=0)`（重试在 runtime 统一管） |
 | 兼容层 | `OpenAiCompatProvider`（任意 OpenAI-compatible `/chat/completions`） + `FakeProvider`（CI） |
 | HTTP | FastAPI + `StrictQueryRoute`，RFC 7807 错误中间件 |
@@ -485,7 +516,7 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | `ChatInflightRegistry` 是**单进程内存**态（[chat_inflight.py](../../../backend/packages/platform/src/stock_platform/chat_inflight.py)），部署为单进程 uvicorn | 多副本部署时每副本各自计数，`CHAT_MAX_INFLIGHT` 退化为 best-effort；停止 `task.cancel()` 也只在命中副本生效 | 若要多副本，需把 in-flight 与取消信号外移到 Redis/PG（行锁 + `SKIP LOCKED`），或前端 sticky session |
 | 2 | 工具双路径（legacy `_tools_for` + 新 ToolRegistry 平台）长期并存 | 新增工具必须两处都改 + 两套测试，易漏；行为可能漂移 | 评估是否把 `TOOL_PLATFORM_ENABLED` 永久切 true、删除 legacy 路径（需回归全部意图） |
-| 3 | 无 checkpointer、无 RAG/向量检索（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39) 明确禁止） | 长会话只能靠 10 轮窗口 + 滚动摘要；无法跨会话检索历史；无法接入外部知识库 | 当前是**有意取舍**（确定性 > 灵活性）。若要 RAG 需先过设计，且不能破坏「数字必须来自工具证据」的校验前提 |
+| 3 | checkpoint 只存**执行断点**（`thread_id=turn_id`，TTL 7 天），不存业务事实；仍**无 RAG/向量检索**（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39) 明确禁止 RAG） | 长会话仍靠 10 轮窗口 + 滚动摘要；无法跨会话检索历史或接入外部知识库 | 当前是**有意取舍**（确定性 > 灵活性）。checkpoint 解决的是暂停/恢复与澄清挂起，不是知识检索；若要 RAG 需先过设计，且不能破坏「数字必须来自工具证据」的校验前提 |
 | 4 | 供应商目录改动需重启 API；`llm_enabled` 在进程启动时解析 | 加新模型/换 key 不能热更新；用户偏好可热切但 provider 目录不行 | 目录可做配置中心热加载（注意 key 不落库、不打日志） |
 | 5 | 压缩摘要串行写回 `chat_conversation.summary`，无并发合并保护 | 同一用户并发 turn（虽被 in-flight 限到 1）写 summary 可能后写覆盖先写 | in-flight=1 已规避；若放开并发需加乐观锁 / 版本列（已有 `summary_version`） |
 | 6 | LLM 重试 `_complete_with_retry` 只在 runtime 层处理 429/超时/5xx/坏 JSON；`AUTH`/`CONTENT_FILTER`/`NOT_CONFIGURED` 不重试 | 符合预期，但 429 退避是 `LLM_RETRY_BACKOFF_SECONDS × 2^attempt`（默认 2s），高并发下可能放大流量 | 已有 `LLM_DAILY_TOKEN_BUDGET`、`CHAT_RPM` 兜底；监控 token/失败率即可 |
