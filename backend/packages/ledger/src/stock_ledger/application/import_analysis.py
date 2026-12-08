@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
@@ -23,6 +24,7 @@ from stock_core.values import Money
 from stock_ledger.application.chain import group_rows_by_account
 from stock_ledger.application.classify import category_after_amount_fallback
 from stock_ledger.models import ImportBillType, SummaryRule
+from stock_ledger.parsers.columns import SENSITIVE_ACCOUNT_ALIASES, normalize_header
 from stock_ledger.parsers.huatai import ParsedBill, ParsedRow
 from stock_ledger.parsers.mapping import (
     MappingPlan,
@@ -519,13 +521,20 @@ def suggestions_for_headers(
     for index, header in enumerate(inspection.headers):
         key = inspection.keys[index]
         item = by_key.get(key)
+        samples = inspection.samples.get(key, [])
+        if normalize_header(header) in SENSITIVE_ACCOUNT_ALIASES:
+            # 账户类列即使未映射（股东代码等）也只能回显 MD5，预览不落明文。
+            samples = [
+                hashlib.md5(value.encode("utf-8")).hexdigest() if value else value
+                for value in samples
+            ]
         detail.append(
             {
                 "index": index,
                 "key": key,
                 "name": header,
-                "sample": (inspection.samples.get(key) or [""])[0],
-                "samples": inspection.samples.get(key, []),
+                "sample": (samples or [""])[0],
+                "samples": samples,
                 "suggested_field": item.field if item else None,
                 "suggested_options": item.options if item else {},
                 "level": level_of(item.field) if item else None,

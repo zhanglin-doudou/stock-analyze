@@ -39,16 +39,13 @@ from stock_ledger.application.chain import (
     plan_chain_by_account,
 )
 from stock_ledger.application.classify import (
-    category_after_amount_fallback,
     load_rules,
     match_rule,
     side_from_category,
-    suggest_rule,
 )
 from stock_ledger.application.import_analysis import row_type_key
 from stock_ledger.application.preview import default_object_store
-from stock_ledger.models import SummaryRule
-from stock_ledger.parsers.huatai import ParsedRow, parse_bill, parse_bill_with_plan
+from stock_ledger.parsers.huatai import ParsedRow, parse_bill_with_plan
 from stock_ledger.parsers.mapping import MappingItem, MappingPlan
 from stock_ledger.repositories.import_mapping import (
     ImportBillTypeRepository,
@@ -202,26 +199,6 @@ def _discarded_quarantine_rows(
     ]
 
 
-def _unknown_summary_quarantine_rows(
-    parsed_rows: list[ParsedRow], *, batch_id: str, rules: list[SummaryRule]
-) -> list[dict[str, Any]]:
-    """分类未命中的行 → 隔离区记录（不写 trade，避免未分类数据污染统计）。"""
-    return [
-        {
-            "batch_id": batch_id,
-            "line_no": parsed.line_no,
-            "raw": {
-                **parsed.raw,
-                "summary": parsed.summary or "",
-                "line_no": parsed.line_no,
-            },
-            "reason_code": QuarantineReason.UNKNOWN_SUMMARY.value,
-            "suggested_rule_id": suggest_rule(rules, parsed.summary),
-        }
-        for parsed in parsed_rows
-    ]
-
-
 async def commit_batch(
     queue: JobQueue, session: AsyncSession, job: dict[str, Any], clock: Clock
 ) -> dict[str, Any]:
@@ -255,60 +232,35 @@ async def commit_batch(
         if adopted_id is not None and batch is None:
             raise NotFoundError(detail=f"导入批次 {adopted_id} 不存在")
 
-        # v2 的权威输入是提交时落入批次/任务的快照；preview 只提供原文件与 legacy 兼容字段。
+        # 提交的权威输入是提交时落入批次/任务的映射与类型快照。
         snapshot: Any = batch if batch is not None else params
         snapshot_stage = str(params.get("stage") or preview.stage)
-        legacy = snapshot_stage == ImportStage.LEGACY.value
-        if not legacy and snapshot_stage != ImportStage.READY.value:
+        if snapshot_stage != ImportStage.READY.value:
             raise ApiError(
                 ErrorCode.IMPORT_STAGE_CONFLICT,
                 detail="预览尚未完成列对应与类型确认，不能提交",
             )
         ignored_columns = [str(item) for item in (params.get("ignored_columns") or [])]
-        if "ignored_columns" not in params and legacy:
-            ignored_columns = list(preview.ignored_columns or [])
         snapshot_date_format = params.get("date_format")
         if snapshot_date_format is None and "date_format" not in params:
             snapshot_date_format = preview.date_format
-        plan = None if legacy else _plan_from_snapshot(snapshot, ignored_columns=ignored_columns)
+        plan = _plan_from_snapshot(snapshot, ignored_columns=ignored_columns)
         data = await default_object_store().get_bytes(preview.object_key)
-        if legacy:
-            bill = parse_bill(
-                data,
-                preview.file_name,
-                mapping=(
-                    dict(params.get("mapping") or {})
-                    if "mapping" in params
-                    else dict(preview.mapping or {})
-                )
-                or None,
-                date_format=snapshot_date_format,
-                clock=clock,
-            )
-        else:
-            assert plan is not None
-            broker = str(params.get("broker") or _snapshot_value(snapshot, "broker"))
-            bill = parse_bill_with_plan(
-                data,
-                preview.file_name,
-                plan=plan,
-                date_format=snapshot_date_format,
-                clock=clock,
-                broker=broker,
-            )
-        broker = "huatai" if legacy else broker
+        broker = str(params.get("broker") or _snapshot_value(snapshot, "broker"))
+        bill = parse_bill_with_plan(
+            data,
+            preview.file_name,
+            plan=plan,
+            date_format=snapshot_date_format,
+            clock=clock,
+            broker=broker,
+        )
         mapping_items = list(_snapshot_value(snapshot, "mapping_items", []) or [])
         type_resolutions = list(_snapshot_value(snapshot, "type_resolutions", []) or [])
-        signature = _snapshot_value(snapshot, "signature") if not legacy else None
-        template_id = _snapshot_value(snapshot, "template_id") if not legacy else None
-        mapping_source = (
-            ImportStage.LEGACY.value
-            if legacy
-            else str(
-                _snapshot_value(snapshot, "mapping_source")
-                or params.get("mapping_source")
-                or "manual"
-            )
+        signature = _snapshot_value(snapshot, "signature")
+        template_id = _snapshot_value(snapshot, "template_id")
+        mapping_source = str(
+            _snapshot_value(snapshot, "mapping_source") or params.get("mapping_source") or "manual"
         )
         # 写库前先做对账链规划：选起点、断行先隔离、覆盖区段以文件为准。
         # 导入链路不再自动补差（补差只保留给独立对账 API）。
@@ -357,12 +309,8 @@ async def commit_batch(
                 warnings=[warning.value for warning in bill.warnings],
                 template_id=template_id,
                 signature=signature,
-                header_row_index=(
-                    _snapshot_value(snapshot, "header_row_index") if not legacy else None
-                ),
-                mapping_fingerprint=(
-                    _snapshot_value(snapshot, "mapping_fingerprint") if not legacy else None
-                ),
+                header_row_index=_snapshot_value(snapshot, "header_row_index"),
+                mapping_fingerprint=_snapshot_value(snapshot, "mapping_fingerprint"),
                 mapping_items=mapping_items,
                 type_resolutions=type_resolutions,
                 mapping_source=mapping_source,
@@ -400,19 +348,26 @@ async def commit_batch(
                     account=account,
                 )
 
-        # 分类：与 preview 同一顺序（dedupe → 类型/规则），保证隔离计数一致。
-        # legacy 走摘要规则；v2 以 `type_resolutions` 快照为准（stage=ready 已保证全覆盖）。
+        # 分类：与 preview 同一顺序（dedupe → 类型），以 `type_resolutions` 快照为准
+        # （stage=ready 已保证全覆盖）。
         rules = await load_rules(session, user_id)
         rules_by_id = {rule.id: rule for rule in rules}
-        resolutions = (
-            {} if legacy else {str(item.get("type_key")): item for item in type_resolutions}
+        resolutions = {str(item.get("type_key")): item for item in type_resolutions}
+        # replace_range 会重写库内已覆盖区段：这些行在预览里可能被跳过而没进
+        # `type_resolutions`，用用户此前确认过的类型记忆兜底；无记忆才拒绝提交。
+        missing_types = {
+            row_type_key(row)[0] for row in bill.rows if row_type_key(row)[0] not in resolutions
+        }
+        memories = (
+            await ImportBillTypeRepository(session).by_keys(user_id, sorted(missing_types))
+            if missing_types
+            else {}
         )
         existing_keys = await trade_repo.existing_dedupe_keys(
             user_id, [row.dedupe_key for row in bill.rows]
         )
         seen: set[str] = set()
         to_insert: list[TradeRow] = []
-        unknown_summary_rows: list[ParsedRow] = []
         discarded_rows: list[ParsedRow] = []
         skipped = chain.skipped
         for parsed in bill.rows:
@@ -420,26 +375,30 @@ async def commit_batch(
                 skipped += 1
                 continue
             seen.add(parsed.dedupe_key)
-            if legacy:
-                rule = match_rule(rules, parsed.summary)
-                if rule is None:
-                    unknown_summary_rows.append(parsed)
-                    continue
-                trade_row = _parsed_to_trade_row(parsed, batch.id)
-                # 零金额登记动作自动降级（摘要含"新股"但 amount==0 → broker_action）
-                final_category = category_after_amount_fallback(rule.category, parsed.amount_units)
-                trade_row.category = final_category
-                trade_row.side = side_from_category(final_category)
-                trade_row.summary_code = rule_summary_code(rule)
-                to_insert.append(trade_row)
-                continue
             type_key, _ = row_type_key(parsed)
             resolution = resolutions.get(type_key)
             if resolution is None:
-                raise ApiError(
-                    ErrorCode.IMPORT_BILL_TYPES_UNRESOLVED,
-                    detail=f"账单类型 {type_key} 未确认，不能提交",
-                )
+                memory = memories.get(type_key)
+                if memory is None:
+                    raise ApiError(
+                        ErrorCode.IMPORT_BILL_TYPES_UNRESOLVED,
+                        detail=f"账单类型 {type_key} 未确认，不能提交",
+                    )
+                if memory.discarded:
+                    discarded_rows.append(parsed)
+                    continue
+                if not memory.category:
+                    raise ApiError(
+                        ErrorCode.IMPORT_BILL_TYPES_UNRESOLVED,
+                        detail=f"账单类型 {type_key} 缺少分类，不能提交",
+                    )
+                trade_row = _parsed_to_trade_row(parsed, batch.id)
+                trade_row.category = memory.category
+                trade_row.side = side_from_category(memory.category)
+                rule = match_rule(rules, parsed.summary)
+                trade_row.summary_code = rule_summary_code(rule) if rule else None
+                to_insert.append(trade_row)
+                continue
             if bool(resolution.get("discard")):
                 discarded_rows.append(parsed)
                 continue
@@ -462,16 +421,11 @@ async def commit_batch(
             fill_sell_quantity_units(trade_row)
         inserted = await trade_repo.insert_many(user_id, to_insert)
 
-        # 批次警告/假设与 preview 对齐：未知摘要也要打 UNKNOWN_SUMMARY 并留行号明细。
+        # 批次警告/假设与 preview 对齐。
         warnings = [
             warning.value for warning in bill.warnings if warning != WarningCode.UNKNOWN_SUMMARY
         ]
         assumptions: dict[str, Any] = dict(bill.assumptions)
-        if unknown_summary_rows:
-            warnings.append(WarningCode.UNKNOWN_SUMMARY.value)
-            assumptions["unknown_summary_rows"] = [
-                {"line_no": row.line_no, "summary": row.summary} for row in unknown_summary_rows
-            ]
         batch.warnings = warnings
         batch.assumptions = assumptions
 
@@ -485,9 +439,6 @@ async def commit_batch(
             }
             for item in bill.quarantined
         ]
-        quarantine_payloads.extend(
-            _unknown_summary_quarantine_rows(unknown_summary_rows, batch_id=batch.id, rules=rules)
-        )
         quarantine_payloads.extend(_discarded_quarantine_rows(discarded_rows, batch_id=batch.id))
         if quarantine_payloads:
             await QuarantineRepository(session).add_many(user_id, quarantine_payloads)
@@ -519,7 +470,7 @@ async def commit_batch(
             inserted_count=inserted,
             skipped_count=skipped,
             # 废弃类型单独计数（`discarded_count`），不并入 quarantined（设计 D-12）。
-            quarantined_count=len(bill.quarantined) + len(unknown_summary_rows),
+            quarantined_count=len(bill.quarantined),
             ranges=ranges,
             at=clock.now(),
         )
@@ -530,7 +481,7 @@ async def commit_batch(
         templates_written = 0
         types_written = 0
         types_modified_existing = 0
-        if not legacy and finished.revoked_at is None and not covered:
+        if finished.revoked_at is None and not covered:
             template_repo = ImportTemplateRepository(session)
             # 套用系统预设时复制预设的全部类型（不只是本文件出现的）：
             # 否则增量账单里首次出现的类型在下次导入时命不中已保存的模板。

@@ -13,8 +13,6 @@ from typing import Any
 from httpx import AsyncClient
 from stock_worker.runner import WorkerRunner
 
-V2 = {"X-Import-Flow": "v2"}
-
 _HEADER = (
     "成交日期,证券代码,证券名称,买卖标志,成交数量,成交价格,成交金额,"
     "佣金,印花税,其他费,资金余额,资金账号,摘要\n"
@@ -42,7 +40,7 @@ _SINGLE_BILL = (
 async def _preview(client: AsyncClient, api_prefix: str, user: Any, data: bytes) -> dict[str, Any]:
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, **V2},
+        headers=user.headers,
         files={"file": ("bill.csv", data, "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -95,7 +93,6 @@ async def _commit_and_drain(
         json={
             "preview_id": preview["preview_id"],
             "mode": "full",
-            "mapping_version": preview["mapping_version"],
         },
     )
     assert resp.status_code == 202, resp.text
@@ -171,7 +168,7 @@ async def test_append_seam_gap_raises_chain_discontinuous(
     ).encode()
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, **V2},
+        headers=user.headers,
         files={"file": ("gap.csv", gap_bill, "text/csv")},
     )
     assert resp.status_code == 422, resp.text

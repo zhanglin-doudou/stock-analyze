@@ -4,8 +4,6 @@
 1. `mapping`：识别表头、券商画像、给出映射建议（或复用模板）；
 2. `types`：解析 dry-run 后按 `type_key` 聚合，未确认类型阻塞提交；
 3. `ready`：映射与类型都齐备，可进入 commit。
-
-legacy 兼容：调用方显式传 `mapping` 时保持旧行为（stage=`legacy`），旧前端/脚本不受影响。
 """
 
 from __future__ import annotations
@@ -50,7 +48,6 @@ from stock_ledger.parsers.huatai import (
     ParsedBill,
     ParsedRow,
     QuarantineCandidate,
-    parse_bill,
     parse_bill_with_plan,
 )
 from stock_ledger.parsers.mapping import MappingPlan, validate_plan
@@ -135,8 +132,8 @@ class ImportPreviewDTO:
     estimated_skipped: int = 0
     estimated_available: bool = True
     cash_balance_available: bool = False
-    # ── v2 增量字段（legacy 预览保持默认值）────────────────────
-    stage: str = "legacy"
+    # ── v2 增量字段 ──────────────────────────────────────────
+    stage: str = "mapping"
     broker: str = "huatai"
     broker_detection: dict[str, Any] = field(default_factory=dict)
     signature: str | None = None
@@ -348,80 +345,17 @@ async def create_preview(
     user_id: uuid.UUID,
     data: bytes,
     file_name: str,
-    mapping: dict[str, str] | None = None,
     date_format: str | None = None,
     object_store: ObjectStore,
     broker: str = "auto",
     reuse_template: bool = False,
     template_id: str | None = None,
 ) -> ImportPreviewDTO:
-    """解析并落预览；v2 默认走映射/类型两段式，显式 `mapping` 保持 legacy。"""
+    """解析并落预览：始终走映射/类型两段式。"""
     sha256 = hashlib.sha256(data).hexdigest()
     object_key = f"previews/{user_id}/{sha256}/{file_name}"
     await object_store.put_bytes(object_key, data)
     expires_at = clock.now() + timedelta(hours=IMPORT_PREVIEW_TTL_HOURS)
-
-    if mapping is not None:
-        bill = parse_bill(data, file_name, mapping=mapping, date_format=date_format, clock=clock)
-        chain = await plan_chain_by_account(session, user_id=user_id, rows=bill.rows)
-        apply_multi_chain_plan(bill, chain)
-        rules = await load_rules(session, user_id)
-        existing_keys = await TradeRepository(session).existing_dedupe_keys(
-            user_id, [row.dedupe_key for row in bill.rows]
-        )
-        unknown_rows = [row for row in bill.rows if _legacy_unknown(row, rules)]
-        warnings = [warning.value for warning in bill.warnings]
-        assumptions: dict[str, Any] = dict(bill.assumptions)
-        if unknown_rows:
-            warnings.append(WarningCode.UNKNOWN_SUMMARY.value)
-            assumptions["unknown_summary_rows"] = [
-                {"line_no": row.line_no, "summary": row.summary} for row in unknown_rows
-            ]
-        inserted = 0
-        skipped = 0
-        seen: set[str] = set()
-        for row in bill.rows:
-            if row.dedupe_key in existing_keys or row.dedupe_key in seen:
-                skipped += 1
-                continue
-            seen.add(row.dedupe_key)
-            if _legacy_unknown(row, rules):
-                continue
-            inserted += 1
-        quarantine_rows = quarantine_rows_detail(bill.quarantined, bill.columns)
-        preview = await ImportPreviewRepository(session).create(
-            user_id,
-            file_name=file_name,
-            file_sha256=sha256,
-            file_bytes=len(data),
-            object_key=object_key,
-            columns=bill.columns,
-            mapping=mapping or {},
-            date_format=bill.date_format,
-            warnings=warnings,
-            sample=[row_to_sample(row) for row in bill.rows[:SAMPLE_LIMIT]],
-            row_count=bill.row_count,
-            parsed_count=len(bill.rows),
-            quarantined_count=len(bill.quarantined) + len(unknown_rows),
-            unresolved_columns=bill.unresolved,
-            expires_at=expires_at,
-            broker="huatai",
-            stage="legacy",
-            mapping_items=[],
-            mapping_version=0,
-            verification={},
-            quarantine_rows=quarantine_rows,
-        )
-        return _dto_from_preview(
-            preview,
-            bill=bill,
-            columns_detail=_legacy_columns_detail(bill),
-            estimated_inserted=inserted,
-            estimated_skipped=skipped,
-            warnings=warnings,
-            assumptions=assumptions,
-            quarantine_rows=quarantine_rows,
-        )
 
     column_rules = await _load_column_rules(session, user_id)
     inspection = inspect_table(data, file_name, rules=column_rules)
@@ -527,7 +461,6 @@ async def create_preview(
     warnings = _v2_warnings(analysis)
     if await _has_reimport_conflict(session, user_id, sha256, plan.fingerprint()):
         warnings.append(WarningCode.MAPPING_CHANGED_REIMPORT.value)
-    assumptions = _v2_assumptions(analysis, detection)
     preview = await ImportPreviewRepository(session).create(
         user_id,
         file_name=file_name,
@@ -1031,12 +964,6 @@ async def _has_reimport_conflict(
     )
 
 
-def _legacy_unknown(row: ParsedRow, rules: list[Any]) -> bool:
-    from stock_ledger.application.classify import match_rule
-
-    return match_rule(rules, row.summary) is None
-
-
 def _plan_columns(inspection: Any, plan: MappingPlan) -> dict[str, str]:
     by_key = {item.column_key: item.field for item in plan.items}
     return {
@@ -1179,67 +1106,6 @@ def _items(raw: list[dict[str, Any]]) -> tuple[Any, ...]:
     from stock_ledger.parsers.mapping import MappingItem
 
     return tuple(MappingItem.from_dict(item) for item in raw)
-
-
-def _dto_from_preview(
-    preview: ImportPreview,
-    *,
-    bill: ParsedBill,
-    columns_detail: list[dict[str, Any]],
-    estimated_inserted: int,
-    estimated_skipped: int,
-    warnings: list[str],
-    assumptions: dict[str, Any],
-    quarantine_rows: list[dict[str, Any]],
-) -> ImportPreviewDTO:
-    return ImportPreviewDTO(
-        preview_id=preview.id,
-        file_name=preview.file_name,
-        file_sha256=preview.file_sha256,
-        file_bytes=preview.file_bytes,
-        object_key=preview.object_key,
-        columns=bill.columns,
-        mapping=dict(preview.mapping or {}),
-        date_format=bill.date_format,
-        warnings=warnings,
-        assumptions=assumptions,
-        unresolved_columns=bill.unresolved,
-        row_count=bill.row_count,
-        parsed_count=len(bill.rows),
-        quarantined_count=preview.quarantined_count,
-        sample=[row_to_sample(row) for row in bill.rows[:SAMPLE_LIMIT]],
-        expires_at=preview.expires_at,
-        columns_detail=columns_detail,
-        estimated_inserted=estimated_inserted,
-        estimated_skipped=estimated_skipped,
-        cash_balance_available=any(row.cash_balance_available for row in bill.rows),
-        stage="legacy",
-        broker="huatai",
-        quarantine_rows=list(quarantine_rows),
-    )
-
-
-def _legacy_columns_detail(bill: ParsedBill) -> list[dict[str, Any]]:
-    first_raw = bill.rows[0].raw if bill.rows else {}
-    all_headers = list(first_raw.keys())
-
-    def first_non_empty(header: str) -> str:
-        for row in bill.rows:
-            value = row.raw.get(header, "")
-            if value:
-                return value
-        return first_raw.get(header, "")
-
-    return [
-        {
-            "index": index,
-            "name": header,
-            "sample": first_non_empty(header),
-            "suggested_field": bill.columns.get(header),
-            "confidence": 1.0,
-        }
-        for index, header in enumerate(all_headers)
-    ]
 
 
 __all__ = [

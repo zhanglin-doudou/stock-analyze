@@ -12,7 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from stock_contracts.clock import FrozenClock
-from stock_ledger.parsers.huatai import ParsedBill, ParsedRow, parse_bill
+from stock_ledger.parsers.huatai import ParsedBill, ParsedRow
+
+from support.import_plan import parse_file
 
 CLOCK = FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC))
 _FIXTURE_BILL = Path(__file__).parents[4] / "fixtures" / "market" / "bill_huatai.xlsx"
@@ -20,10 +22,9 @@ _EPSILON_UNITS = 1
 
 
 def _parse_fixture() -> ParsedBill:
-    return parse_bill(
+    return parse_file(
         _FIXTURE_BILL.read_bytes(),
         _FIXTURE_BILL.name,
-        mapping=None,
         date_format=None,
         clock=CLOCK,
     )

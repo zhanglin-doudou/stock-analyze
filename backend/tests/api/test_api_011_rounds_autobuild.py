@@ -18,6 +18,8 @@ import uuid
 import pytest
 from stock_worker.runner import WorkerRunner
 
+from support.import_flow import complete_preview
+
 pytestmark = pytest.mark.api
 
 _HEADER = "成交日期,证券代码,证券名称,买卖标志,成交数量,成交价格,成交金额,佣金,印花税,其他费,资金余额,摘要"
@@ -50,18 +52,19 @@ async def _drain_worker(settings) -> None:
 async def test_import_auto_builds_rounds_and_web_can_query(
     client, api_prefix, user, settings
 ) -> None:
-    preview = await client.post(
+    preview_resp = await client.post(
         f"{api_prefix}/imports/preview",
         headers=user.headers,
         files={"file": ("rounds.csv", _bill_bytes(), "text/csv")},
     )
-    assert preview.status_code == 200, preview.text
-    assert preview.json()["estimated"]["inserted"] == 3
+    assert preview_resp.status_code == 200, preview_resp.text
+    preview = await complete_preview(client, api_prefix, user.headers, preview_resp.json())
+    assert preview["estimated"]["inserted"] == 3
 
     accepted = await client.post(
         f"{api_prefix}/imports",
         headers={**user.headers, "Idempotency-Key": "rounds-" + uuid.uuid4().hex},
-        json={"preview_id": preview.json()["preview_id"], "mode": "full"},
+        json={"preview_id": preview["preview_id"], "mode": "full"},
     )
     assert accepted.status_code == 202, accepted.text
 

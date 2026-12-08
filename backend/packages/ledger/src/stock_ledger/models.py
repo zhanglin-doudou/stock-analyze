@@ -85,7 +85,7 @@ class ImportBatch(Base):
     mapping_fingerprint: Mapped[str | None] = mapped_column(String(64))
     mapping_items: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
     type_resolutions: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
-    mapping_source: Mapped[str] = mapped_column(String(16), nullable=False, default="legacy")
+    mapping_source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
     discarded_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     remap_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -129,7 +129,7 @@ class ImportPreview(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # ── 导入映射 v2 草稿（2026-11-13 设计 §5.2）──────────────────
-    # stage: mapping/types/ready/legacy；mapping_version 是 API-098/099 的乐观锁版本。
+    # stage: mapping/types/ready；mapping_version 是映射保存接口的乐观锁版本。
     broker: Mapped[str] = mapped_column(String(16), nullable=False, default="generic")
     signature: Mapped[str | None] = mapped_column(String(64))
     header_row_index: Mapped[int | None] = mapped_column(Integer)

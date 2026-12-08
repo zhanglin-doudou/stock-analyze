@@ -81,7 +81,7 @@ function makeBatch(overrides: Partial<ImportBatch> = {}): ImportBatch {
     finished_at: "2026-10-21T00:00:05Z",
     revoked_at: null,
     can_revoke: true,
-    mapping_source: "legacy",
+    mapping_source: "manual",
     ...overrides,
   };
 }
@@ -278,7 +278,6 @@ describe("Import 券商模板切换", () => {
 
     await waitFor(() =>
       expect(preview).toHaveBeenLastCalledWith(expect.any(File), {
-        flow: "v2",
         broker: "pingan",
         reuse_template: false,
         template_id: "sys:pingan",
@@ -306,7 +305,6 @@ describe("Import 券商模板切换", () => {
 
     await waitFor(() =>
       expect(preview).toHaveBeenCalledWith(expect.any(File), {
-        flow: "v2",
         broker: "pingan",
         reuse_template: true,
         template_id: undefined,

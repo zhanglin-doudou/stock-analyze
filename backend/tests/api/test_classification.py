@@ -1,10 +1,9 @@
 """G3 分类链路验收：commit 分类、未知摘要预检、预览/提交计数一致、规则词表。
 
 覆盖：
-1. 真实账单（175 行入库 + 2 行全零金额隔离）`category` 100% 非空、未知摘要 0、转账摘要命中 transfer；
-2. 未知摘要 → preview 警告 + `estimated.quarantined` == commit 实际隔离；该行不写 trade；
-3. 系统默认规则在任意入口幂等自愈（无 CLI seed 也不误隔离），旧词表系统码被同步清理；
-4. P0 行为不回退：同文件重传 inserted=0、真实账对账仍 0 断链、全零金额行隔离 INVALID_AMOUNT。
+1. 真实账单（175 行入库 + 2 行全零金额隔离）`category` 100% 非空、转账摘要命中 transfer；
+2. 系统默认规则在任意入口幂等自愈（无 CLI seed 也不误隔离），旧词表系统码被同步清理；
+3. P0 行为不回退：同文件重传 inserted=0、真实账对账仍 0 断链、全零金额行隔离 INVALID_AMOUNT。
 """
 
 from __future__ import annotations
@@ -18,6 +17,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_ledger.models import SummaryRule
 from stock_worker.runner import WorkerRunner
+
+from support.import_flow import complete_preview
 
 pytestmark = pytest.mark.api
 
@@ -63,7 +64,7 @@ async def _preview(
         files={"file": (file_name, data, content_type)},
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()
+    return await complete_preview(client, api_prefix, user.headers, resp.json())
 
 
 async def _commit(client, api_prefix, user, preview_id: str) -> dict:
@@ -315,85 +316,6 @@ async def test_real_statement_excerpt_quarantine_only_zero_amount(
         "new_stock",
         "broker_action",
     }
-
-
-async def test_unknown_summary_preview_equals_commit_quarantine(
-    client, api_prefix, user, settings
-) -> None:
-    """未知摘要：预览警告（含行号/摘要）+ 预估隔离 == 提交实际隔离；该行不写 trade。"""
-    preview = await _preview(client, api_prefix, user, _UNKNOWN_BILL)
-    assert preview["estimated"] == {
-        "parsed": 2,
-        "inserted": 1,
-        "skipped": 0,
-        "quarantined": 1,
-        "discarded": 0,
-        "estimated_available": True,
-    }
-    assert "UNKNOWN_SUMMARY" in {warning["code"] for warning in preview["warnings"]}
-    assert preview["assumptions"]["unknown_summary_rows"] == [
-        {"line_no": 3, "summary": "未知业务XYZ"}
-    ]
-
-    accepted = await _commit(client, api_prefix, user, preview["preview_id"])
-    await _drain_worker(settings)
-
-    batch = await _batch(client, api_prefix, user, accepted["batch_id"])
-    assert batch["counts"] == {
-        "parsed": 2,
-        "inserted": 1,
-        "skipped": 0,
-        "quarantined": 1,
-        "discarded": 0,
-    }
-    assert "UNKNOWN_SUMMARY" in batch["warnings"]
-    assert batch["assumptions"]["unknown_summary_rows"] == [
-        {"line_no": 3, "summary": "未知业务XYZ"}
-    ]
-
-    trades = await _trades(client, api_prefix, user)
-    assert len(trades) == 1
-    assert trades[0]["summary"] == "证券买入"
-    assert trades[0]["category"] == "buy"
-    assert trades[0]["summary_code"] == "sys_buy_stock"
-
-    items = await _quarantine(client, api_prefix, user, accepted["batch_id"])
-    assert len(items) == 1
-    item = items[0]
-    assert item["reason_code"] == "UNKNOWN_SUMMARY"
-    assert item["line_no"] == 3
-    assert item["raw"]["summary"] == "未知业务XYZ"
-    assert item["resolved"] is False
-
-
-async def test_unknown_summary_reimport_keeps_dedupe_skipped(
-    client, api_prefix, user, settings
-) -> None:
-    """重传同一文件：文件日期已被库内完全覆盖 → 整文件 covered no-op，不重复隔离。"""
-    first = await _preview(client, api_prefix, user, _UNKNOWN_BILL)
-    first_job = await _commit(client, api_prefix, user, first["preview_id"])
-    await _drain_worker(settings)
-    assert (await _batch(client, api_prefix, user, first_job["batch_id"]))["counts"] == {
-        "parsed": 2,
-        "inserted": 1,
-        "skipped": 0,
-        "quarantined": 1,
-        "discarded": 0,
-    }
-
-    second = await _preview(client, api_prefix, user, _UNKNOWN_BILL)
-    assert second["assumptions"]["coverage"]["mode"] == "covered"
-    assert second["estimated"]["inserted"] == 0
-    second_job = await _commit(client, api_prefix, user, second["preview_id"])
-    await _drain_worker(settings)
-    assert (await _batch(client, api_prefix, user, second_job["batch_id"]))["counts"] == {
-        "parsed": 2,
-        "inserted": 0,
-        "skipped": 2,
-        "quarantined": 0,
-        "discarded": 0,
-    }
-    assert len(await _trades(client, api_prefix, user)) == 1
 
 
 async def test_system_rules_seed_idempotent_and_old_vocabulary_pruned(

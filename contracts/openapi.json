@@ -1495,9 +1495,8 @@
             ]
           },
           "mapping_source": {
-            "default": "legacy",
+            "default": "manual",
             "enum": [
-              "legacy",
               "manual",
               "template"
             ],
@@ -1638,9 +1637,8 @@
             "title": "Signature"
           },
           "source": {
-            "default": "legacy",
+            "default": "manual",
             "enum": [
-              "legacy",
               "manual",
               "template"
             ],
@@ -1712,9 +1710,8 @@
             "title": "Finished At"
           },
           "mapping_source": {
-            "default": "legacy",
+            "default": "manual",
             "enum": [
-              "legacy",
               "manual",
               "template"
             ],
@@ -1964,18 +1961,6 @@
             "description": "账单文件 .xls/.xlsx/.csv",
             "title": "File",
             "type": "string"
-          },
-          "mapping": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "表头→字段 的 JSON 字符串",
-            "title": "Mapping"
           },
           "reuse_template": {
             "default": true,
@@ -4820,20 +4805,6 @@
             "default": false,
             "title": "Acknowledge Reimport",
             "type": "boolean"
-          },
-          "mapping": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mapping"
           },
           "mapping_version": {
             "anyOf": [
@@ -8367,12 +8338,11 @@
             "title": "Signature"
           },
           "stage": {
-            "default": "legacy",
+            "default": "mapping",
             "enum": [
               "mapping",
               "types",
-              "ready",
-              "legacy"
+              "ready"
             ],
             "title": "Stage",
             "type": "string"
@@ -19573,7 +19543,7 @@
                       "file_name": "huatai_2026-09.xlsx",
                       "filled_count": 0,
                       "finished_at": "2026-09-30T09:30:00Z",
-                      "mapping_source": "legacy",
+                      "mapping_source": "manual",
                       "mode": "full",
                       "revoked_at": "2026-09-30T09:30:00Z",
                       "status": "pending",
@@ -19953,25 +19923,9 @@
     },
     "/api/v1/imports/preview": {
       "post": {
-        "description": "API-010：解析账单、列映射建议、质量预检；同步 200，不写 ledger.trade。\n\n默认走 legacy（严格 422、直接可提交），保持旧客户端/脚本行为；带\n`X-Import-Flow: v2` 时进入「映射 → 类型 → 就绪」两段式，缺列不再 422。",
+        "description": "API-010：解析账单、列映射建议、质量预检；同步 200，不写 ledger.trade。\n\n进入「映射 → 类型 → 就绪」两段式：缺列不再 422，由调用方在映射草稿里确认。",
         "operationId": "previewImport",
         "parameters": [
-          {
-            "in": "header",
-            "name": "X-Import-Flow",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Import-Flow"
-            }
-          },
           {
             "in": "header",
             "name": "authorization",
@@ -20114,7 +20068,7 @@
                     }
                   ],
                   "signature": "示例",
-                  "stage": "legacy",
+                  "stage": "mapping",
                   "system_categories": [
                     "示例"
                   ],
@@ -20483,7 +20437,7 @@
                     }
                   ],
                   "signature": "示例",
-                  "stage": "legacy",
+                  "stage": "mapping",
                   "system_categories": [
                     "示例"
                   ],
@@ -20834,7 +20788,7 @@
                     }
                   ],
                   "signature": "示例",
-                  "stage": "legacy",
+                  "stage": "mapping",
                   "system_categories": [
                     "示例"
                   ],
@@ -21212,7 +21166,7 @@
                     }
                   ],
                   "signature": "示例",
-                  "stage": "legacy",
+                  "stage": "mapping",
                   "system_categories": [
                     "示例"
                   ],
@@ -21939,10 +21893,10 @@
                     "is_origin": false,
                     "remap_required": false,
                     "signature": "示例",
-                    "source": "legacy",
+                    "source": "manual",
                     "template_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX"
                   },
-                  "mapping_source": "legacy",
+                  "mapping_source": "manual",
                   "mode": "full",
                   "revoked_at": "2026-09-30T09:30:00Z",
                   "status": "pending",

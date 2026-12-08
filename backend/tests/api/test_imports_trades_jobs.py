@@ -17,9 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.clock import SystemClock
 from stock_contracts.errors import ErrorCode
 from stock_ledger.models import ImportBatch, QuarantineRow, Trade
-from stock_ledger.parsers.huatai import parse_bill
 from stock_platform.models import Job, JobEvent
 from stock_worker.runner import WorkerRunner
+
+from support.import_flow import complete_preview
+from support.import_plan import parse_file
 
 pytestmark = pytest.mark.api
 
@@ -200,13 +202,7 @@ async def _count_trades(engine: AsyncEngine) -> int:
 
 async def test_api_010_preview_writes_no_trades(client, api_prefix, user, owner_engine) -> None:
     before = await _count_trades(owner_engine)
-    resp = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
-        files={"file": ("bill.csv", _bill_bytes(), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
+    body = await _preview_body(client, api_prefix, user)
     assert body["estimated"]["parsed"] == 2
     assert body["estimated"]["quarantined"] == 0
     assert body["can_commit"] is True
@@ -225,7 +221,7 @@ async def test_api_010_preview_estimated_inserted_zero_when_all_duplicate(
 ) -> None:
     """同一份文件的所有行在库中已存在 → estimated.inserted == 0。"""
     data = _bill_bytes()
-    bill = parse_bill(data, "bill.csv", mapping=None, date_format=None, clock=SystemClock())
+    bill = parse_file(data, "bill.csv", date_format=None, clock=SystemClock())
     for row in bill.rows:
         await _seed_trade(
             owner_engine, user_id=user.user_id, code=row.security_code, dedupe_key=row.dedupe_key
@@ -264,24 +260,27 @@ async def test_api_010_preview_unsupported_file(client, api_prefix, user) -> Non
 # ══ API-011 提交 ═══════════════════════════════════════════
 
 
-async def _preview(client, api_prefix, user) -> str:
+async def _preview_body(client, api_prefix, user, *, files: dict | None = None) -> dict:
+    """上传 → 自动完成映射/类型确认，返回 `stage=ready` 的预览。"""
     resp = await client.post(
         f"{api_prefix}/imports/preview",
         headers=user.headers,
-        files={"file": ("bill.csv", _bill_bytes(), "text/csv")},
+        files=files or {"file": ("bill.csv", _bill_bytes(), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()["preview_id"]
+    return await complete_preview(client, api_prefix, user.headers, resp.json())
+
+
+async def _preview(client, api_prefix, user) -> str:
+    body = await _preview_body(client, api_prefix, user)
+    return body["preview_id"]
 
 
 async def _preview_with_rows(client, api_prefix, user, rows: list[str]) -> str:
-    resp = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
-        files={"file": ("bill.csv", _bill_bytes(rows), "text/csv")},
+    body = await _preview_body(
+        client, api_prefix, user, files={"file": ("bill.csv", _bill_bytes(rows), "text/csv")}
     )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["preview_id"]
+    return body["preview_id"]
 
 
 async def _commit_import(
@@ -370,13 +369,12 @@ async def test_api_010_preview_real_bill_resolves_side_from_summary(
 
     含非交易类业务（银行转存/转取、股息入帐、利息归本等），代码空行用 CASH 占位导入。
     """
-    resp = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
+    body = await _preview_body(
+        client,
+        api_prefix,
+        user,
         files={"file": (_MOCK_BILL.name, _MOCK_BILL.read_bytes(), _XLSX_CONTENT_TYPE)},
     )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
     assert "买卖标志" not in {col["name"] for col in body["columns"]}
     summary_col = next(col for col in body["columns"] if col["name"] == "摘要")
     assert summary_col["suggested_field"] == "summary"
@@ -411,17 +409,17 @@ async def test_api_011_commit_real_bill_worker_end_to_end(
     缺少租户上下文时 `commit_batch` 里的预览/批次查询会被 RLS 过滤成空，
     表现为 job 失败 + `IMPORT_PREVIEW_NOT_FOUND`（假 404），本用例专门守这一条。
     """
-    preview = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
+    preview = await _preview_body(
+        client,
+        api_prefix,
+        user,
         files={"file": (_MOCK_BILL.name, _MOCK_BILL.read_bytes(), _XLSX_CONTENT_TYPE)},
     )
-    assert preview.status_code == 200, preview.text
 
     accepted = await client.post(
         f"{api_prefix}/imports",
         headers={**user.headers, "Idempotency-Key": "key-" + uuid.uuid4().hex},
-        json={"preview_id": preview.json()["preview_id"], "mode": "full"},
+        json={"preview_id": preview["preview_id"], "mode": "full"},
     )
     assert accepted.status_code == 202, accepted.text
     job_id, batch_id = accepted.json()["job_id"], accepted.json()["batch_id"]
@@ -470,13 +468,10 @@ async def test_import_quarantines_break_without_autofill_and_revoke_removes_rows
         "2026-06-02,000001,平安银行,买入,200,10.00,-2000.00,95000.00,证券买入",
     ]
     data = ("\n".join([header, *rows]) + "\n").encode("utf-8")
-    preview = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
-        files={"file": ("broken.csv", data, "text/csv")},
+    preview = await _preview_body(
+        client, api_prefix, user, files={"file": ("broken.csv", data, "text/csv")}
     )
-    assert preview.status_code == 200, preview.text
-    assert preview.json()["estimated"] == {
+    assert preview["estimated"] == {
         "parsed": 1,
         "inserted": 1,
         "skipped": 0,
@@ -485,7 +480,7 @@ async def test_import_quarantines_break_without_autofill_and_revoke_removes_rows
         "estimated_available": True,
     }
 
-    accepted = await _commit_import(client, api_prefix, user, preview.json()["preview_id"])
+    accepted = await _commit_import(client, api_prefix, user, preview["preview_id"])
     await _drain_worker(settings)
     batch_id = accepted["batch_id"]
 
@@ -1433,18 +1428,18 @@ async def test_api_026_real_bill_reconciles_with_zero_breaks(
     故 checked_rows = 145（83 buy + 62 sell），break_count = 0。
     旧实现按 side 反号并再扣费用（真实账单已含费用），实测 156/175 假断链。
     """
-    preview = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=user.headers,
+    preview = await _preview_body(
+        client,
+        api_prefix,
+        user,
         files={"file": (_MOCK_BILL.name, _MOCK_BILL.read_bytes(), _XLSX_CONTENT_TYPE)},
     )
-    assert preview.status_code == 200, preview.text
-    assert preview.json()["estimated"]["parsed"] == 175
+    assert preview["estimated"]["parsed"] == 175
 
     accepted = await client.post(
         f"{api_prefix}/imports",
         headers={**user.headers, "Idempotency-Key": "key-" + uuid.uuid4().hex},
-        json={"preview_id": preview.json()["preview_id"], "mode": "full"},
+        json={"preview_id": preview["preview_id"], "mode": "full"},
     )
     assert accepted.status_code == 202, accepted.text
     await _drain_worker(settings)

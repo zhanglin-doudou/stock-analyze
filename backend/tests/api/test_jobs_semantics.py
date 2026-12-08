@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.errors import ErrorCode
 from stock_platform.models import Job, JobEvent
 
+from support.import_flow import complete_preview
+
 pytestmark = pytest.mark.api
 
 _HEADER = (
@@ -73,7 +75,9 @@ async def _preview(client, api_prefix, user) -> str:
         files={"file": ("bill.csv", _bill_bytes(), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
-    return str(resp.json()["preview_id"])
+    return str(
+        (await complete_preview(client, api_prefix, user.headers, resp.json()))["preview_id"]
+    )
 
 
 async def _commit(client, api_prefix, user, preview_id: str):
