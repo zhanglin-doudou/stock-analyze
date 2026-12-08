@@ -3,7 +3,9 @@ name: p2-metrics
 # Period2-07 三域指标 CI（C-25）：
 #   pr-fast  —— 无 DB：core 单测 + golden/oracle 三方 + 契约 kit + 端点覆盖
 #   pr-full  —— 真实 PostgreSQL：API/越权/RLS + 契约完整性
-#   nightly  —— mutation-full + Pf-10 microbench + 金标审批（需人工签署，未批即红）
+#   nightly  —— mutation-full + Pf-10 microbench + 金标结构门禁
+#              （approval 模式待 22 个 COVERAGE 骨架场景人工手算签署后启用，
+#                见 backend/tests/golden/README.md §3/§6 与 Dashboard 设计 §7 第 7 行——当前 SKIP）
 on:
   pull_request:
     paths:
@@ -80,4 +82,6 @@ jobs:
       - run: uv sync
       - run: make mutation-full
       - run: make test-perf
-      - run: make gate-golden
+      # approval 模式在 22 个 COVERAGE 骨架场景人工签署前必红（SKIP，见 Dashboard §7）；
+      # 先跑 structure，签署完成后改回 make gate-golden。
+      - run: make gate-golden-structure

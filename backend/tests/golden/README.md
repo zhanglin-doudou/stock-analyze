@@ -67,7 +67,7 @@ make gate-golden             # nightly/release：再加人工审批 + COVERAGE �
   `MANIFEST.goldens` 一致；新增/改 golden 后需更新 MANIFEST（见 §5）。
 - **approval**：25 份全部 `approved=true` 且 reviewer 非作者、`COVERAGE.json` 的 required 场景
   全部有 golden 且 `expect_status/sample_status/value_present` 断言成立，才会绿。
-- 当前 22 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（25/25）。
+- 当前 22 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（25/25）。**nightly 已改跑 `gate-golden-structure`**（approval 矩阵 SKIP，原因见 Dashboard 设计 §7 第 7 行）；待 §4 补齐并签署后，把 nightly 改回 `make gate-golden`。
 
 ## 4. 补一个缺失用例
 
