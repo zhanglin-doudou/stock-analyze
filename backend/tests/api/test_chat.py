@@ -153,10 +153,16 @@ async def test_chat_stream_sse(client: httpx.AsyncClient, user, app) -> None:
 
 
 async def test_chat_needs_clarification_persists(client: httpx.AsyncClient, user, app) -> None:
-    """状态 `needs_clarification` 必须能写入 32 宽的状态列（0021 回归）。"""
+    """状态 `needs_clarification` 必须能写入 32 宽的状态列（0021 回归）。
+
+    关闭 checkpointer 走 legacy 路径：澄清不 interrupt，composer 直接产出
+    `needs_clarification`（当前最长状态串，19 字符）并落库；若列宽回退到 16 会 500。
+    checkpointer 默认开启时澄清挂起为 `awaiting_input`，该口径由 test_chat_stop 覆盖。
+    """
     from stock_delivery.chat.provider import FakeProvider
 
     app.state.sa.settings.llm_provider = "auto"
+    app.state.sa.chat_checkpointer = None  # legacy 路径：触发 needs_clarification 落库
     app.state.sa.llm = FakeProvider(
         [
             json.dumps(
