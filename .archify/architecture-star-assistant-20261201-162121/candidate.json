@@ -9,7 +9,7 @@
     "repository": {
       "url": "https://github.com/zhanglin-doudou/stock-analyze.git",
       "provider": "github",
-      "revision": "c8a684c4ec88d9bba1933445b32d999a19570153"
+      "revision": "5bdbc188607a7d0da22574eb732cc32d49922cd6"
     }
   },
   "components": [
@@ -31,8 +31,8 @@
       "pos": [60, 176],
       "size": [170, 60],
       "sources": [
-        { "path": "frontend/apps/web/src/assistant/StarAssistant.tsx", "line": 147 },
-        { "path": "frontend/apps/web/src/assistant/AssistantRuntime.tsx", "line": 94 },
+        { "path": "frontend/apps/web/src/assistant/StarAssistant.tsx", "line": 152 },
+        { "path": "frontend/apps/web/src/assistant/AssistantRuntime.tsx", "line": 142 },
         { "path": "frontend/apps/web/src/assistant/sse.ts", "line": 8 }
       ]
     },
@@ -44,7 +44,7 @@
       "pos": [640, 150],
       "size": [200, 64],
       "sources": [
-        { "path": "frontend/apps/web/src/pages/ChatHistory.tsx", "line": 138 },
+        { "path": "frontend/apps/web/src/pages/ChatHistory.tsx", "line": 145 },
         { "path": "frontend/apps/web/src/assistant/timeline.tsx", "line": 148 }
       ]
     },
@@ -52,13 +52,13 @@
       "id": "api",
       "type": "backend",
       "label": "API 层 routers/chat",
-      "sublabel": "鉴权 · 限流 · 幂等 · SSE 编码",
+      "sublabel": "stop/resume/clarify · 鉴权限流",
       "pos": [60, 316],
       "size": [180, 60],
       "sources": [
-        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 94 },
-        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 124 },
-        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 471 }
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 98, "end_line": 103 },
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 128 },
+        { "path": "backend/services/api/src/stock_api/routers/chat.py", "line": 289, "end_line": 376, "label": "stop/resume/clarify 端点" }
       ]
     },
     {
@@ -80,8 +80,21 @@
       "pos": [70, 592],
       "size": [170, 56],
       "sources": [
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/understanding.py", "line": 123 },
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 26 }
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/understanding.py", "line": 182 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 51 }
+      ]
+    },
+    {
+      "id": "await",
+      "type": "backend",
+      "label": "await_clarification",
+      "sublabel": "interrupt 挂起 · ≤2 轮",
+      "pos": [70, 727],
+      "size": [160, 56],
+      "sources": [
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 50 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 501 },
+        { "path": "docs/architecture/2026-12-07-chat-pause-resume-checkpointer-design.md", "line": 146 }
       ]
     },
     {
@@ -92,8 +105,8 @@
       "pos": [340, 658],
       "size": [180, 60],
       "sources": [
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 220 },
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/tools/planner.py", "line": 433 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 585 },
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/tools/planner.py", "line": 443 },
         { "path": "backend/packages/delivery/src/stock_delivery/chat/tools/registry.py", "line": 46 }
       ]
     },
@@ -102,11 +115,11 @@
       "type": "backend",
       "label": "compose",
       "sublabel": "确定性模板答案",
-      "pos": [70, 728],
+      "pos": [55, 860],
       "size": [160, 56],
       "sources": [
         { "path": "backend/packages/delivery/src/stock_delivery/chat/composer.py", "line": 30 },
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 32 }
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/graph.py", "line": 69 }
       ]
     },
     {
@@ -117,7 +130,7 @@
       "pos": [340, 800],
       "size": [180, 60],
       "sources": [
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 422 }
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 795 }
       ]
     },
     {
@@ -139,7 +152,7 @@
       "pos": [340, 1110],
       "size": [180, 60],
       "sources": [
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 645 }
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 1038 }
       ]
     },
     {
@@ -150,8 +163,8 @@
       "pos": [70, 1160],
       "size": [160, 56],
       "sources": [
-        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 686 },
-        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 215 }
+        { "path": "backend/packages/delivery/src/stock_delivery/chat/runtime.py", "line": 1088 },
+        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 239 }
       ]
     },
     {
@@ -163,7 +176,7 @@
       "size": [200, 64],
       "sources": [
         { "path": "backend/packages/review/src/stock_review/application/chat/facade.py", "line": 49 },
-        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 74 }
+        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 76 }
       ]
     },
     {
@@ -190,7 +203,7 @@
       "size": [200, 64],
       "sources": [
         { "path": "backend/migrations/versions/0020_chat_assistant.py", "line": 31 },
-        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 91 }
+        { "path": "backend/packages/platform/src/stock_platform/repositories/chat.py", "line": 92 }
       ]
     },
     {
@@ -201,16 +214,30 @@
       "pos": [880, 660],
       "size": [200, 64],
       "sources": [
-        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 74 },
+        { "path": "backend/packages/review/src/stock_review/application/chat/provider.py", "line": 76 },
         { "path": "backend/packages/review/src/stock_review/application/chat/assets.py", "line": 17 }
+      ]
+    },
+    {
+      "id": "checkpoint",
+      "type": "database",
+      "label": "checkpoint 断点表",
+      "sublabel": "thread_id=turn_id · TTL 7 天",
+      "tag": "库自建 · 无 RLS",
+      "pos": [860, 240],
+      "size": [200, 64],
+      "sources": [
+        { "path": "backend/packages/platform/src/stock_platform/chat_checkpointer.py", "line": 41 },
+        { "path": "backend/packages/platform/src/stock_platform/config.py", "line": 208 },
+        { "path": "docs/architecture/2026-12-07-chat-pause-resume-checkpointer-design.md", "line": 201 }
       ]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "stock_delivery.chat · 固定 LangGraph 图（无 checkpointer）",
-      "wraps": ["ctx", "understand", "tools", "compose", "answer", "validate", "fallback", "persist"],
+      "label": "stock_delivery.chat · 固定 LangGraph 图（可注入 checkpointer）",
+      "wraps": ["ctx", "understand", "await", "tools", "compose", "answer", "validate", "fallback", "persist"],
       "pad": 55
     }
   ],
@@ -265,11 +292,32 @@
     {
       "id": "branchClarify",
       "from": "understand",
-      "to": "compose",
+      "to": "await",
       "label": "澄清分支",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [152, 688]
+      "labelAt": [150, 687]
+    },
+    {
+      "id": "resumeLoop",
+      "from": "await",
+      "to": "understand",
+      "label": "恢复重跑",
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [[40, 755], [40, 620]],
+      "labelAt": [40, 712],
+      "labelDx": 20
+    },
+    {
+      "id": "restoreRead",
+      "from": "api",
+      "to": "checkpoint",
+      "label": "注入 saver · 恢复读取",
+      "fromSide": "left",
+      "toSide": "right",
+      "via": [[40, 346], [40, 30], [1090, 30], [1090, 272]],
+      "labelAt": [1090, 200]
     },
     {
       "id": "evidence",
@@ -278,7 +326,7 @@
       "label": "证据包",
       "fromSide": "left",
       "toSide": "right",
-      "labelAt": [300, 716]
+      "labelAt": [295, 740]
     },
     {
       "id": "llmWording",
@@ -287,7 +335,7 @@
       "label": "LLM 措辞",
       "fromSide": "right",
       "toSide": "left",
-      "labelAt": [285, 800]
+      "labelAt": [255, 845]
     },
     {
       "id": "template",
@@ -296,7 +344,7 @@
       "label": "模板直通",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [150, 892]
+      "labelAt": [150, 958]
     },
     {
       "id": "answerValidate",
@@ -423,9 +471,21 @@
       "dot": "cyan",
       "title": "固定图规则",
       "items": [
-        "8 节点固定拓扑：load_context → understand → tools → compose → answer → validate → persist",
-        "graph.compile() 不传 checkpointer；会话状态只来自 ChatRepository",
-        "LLM 无工具调用权；answer 最多重试 1 次，失败必走 fallback，请求不 500"
+        "9 节点固定拓扑：load_context → understand →（clarify → await_clarification ∣ tools → execute_tools）→ compose → answer → validate → fallback → persist",
+        "build_graph(runtime, checkpointer) 可注入；CHAT_CHECKPOINTER_ENABLED 默认开，调用带 thread_id=turn_id",
+        "LLM 无工具调用权；answer 最多重试 1 次，失败必走 fallback，请求不 500",
+        "澄清追问上限 CHAT_CLARIFY_MAX_ROUNDS=2，超限结束为 abort 并提示重新提问"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "暂停 / 恢复与 checkpoint（2026-12-07）",
+      "items": [
+        "停止=暂停：API-122 stop → paused（保留断点、不落 assistant 消息）；running 旧轮由 CHAT_MAX_INFLIGHT=1 → 429 拦截",
+        "恢复：API-123 resume 从最新 checkpoint 续跑；API-124 clarify 用 Command(resume) 唤醒 interrupt，SSE 按 from_seq 去重",
+        "AsyncPostgresSaver 单例在 stock_platform.chat_checkpointer 懒启动建表；checkpoint 表库自建、不归 Alembic、不受 RLS",
+        "每轮 thread_id=turn_id，CHAT_CHECKPOINT_TTL_DAYS=7 天 GC；checkpoint 只存执行态，业务数据仍读 ChatRepository",
+        "新 turn 开启即把旧 paused/awaiting_input 轮置 abort 并清 pending_prompt；恢复前 restore_from_state 回灌 + graph_version 校验，persist 按 assistant_message_id 幂等"
       ]
     },
     {
@@ -469,6 +529,7 @@
       "title": "前端与准入",
       "items": [
         "悬浮窗 StarAssistant + assistant-ui；sse.ts 解析 meta→delta→done",
+        "停止=暂停后显示「继续」；重开对话按 pending_turn 自动 resume 或弹澄清输入框（pending_prompt，迁移 0027）",
         "能力介绍弹窗与空态建议同源 GET /chat/capabilities",
         "限流 3 次/分、50 次/天（429 + Retry-After）；Idempotency-Key 幂等"
       ]

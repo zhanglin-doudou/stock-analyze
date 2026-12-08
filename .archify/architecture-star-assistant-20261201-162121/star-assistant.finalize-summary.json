@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-star-assistant-20261201-162121/candidate.json",
-    "sha256": "31eb6bcd67cf6f462567d6aa0ad6d4e538f5b4d4ac8a69bfb11e4a6e64bdd9f4",
-    "bytes": 14063
+    "sha256": "95f8756ad8c7eacb2e852018a948a4292d5e5867d31813614523aceb9c50d4c4",
+    "bytes": 17016
   },
   "artifact": {
     "path": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-star-assistant-20261201-162121/star-assistant.html",
-    "sha256": "b63d73c08e72435abb98ddc447f721b0338286695008ac5726a225b1dce551fe",
-    "bytes": 791349
+    "sha256": "3dd3872cbde583f3977fb1ae1200dcc63173f03f84ef7e0b183cde8465b083fd",
+    "bytes": 799125
   },
   "gates": {
     "validate": "pass",
@@ -44,16 +44,40 @@
     "reason": "cache-unavailable"
   },
   "visualReview": "not-requested",
-  "durationMs": 2387,
+  "durationMs": 2856,
   "visualReviewRecommendation": {
     "action": "inspect-route-readability",
     "signals": {
-      "routesOverSuggestedBends": 8,
-      "routesOverSuggestedStretch": 5
+      "resolvedCrossovers": 1,
+      "routesOverSuggestedBends": 10,
+      "routesOverSuggestedStretch": 7
     },
     "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
     "affectedRoutes": {
-      "crossings": [],
+      "crossings": [
+        {
+          "left": {
+            "id": "evidence",
+            "from": "tools",
+            "to": "compose",
+            "label": "证据包",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "answerValidate",
+            "from": "answer",
+            "to": "validate",
+            "label": "答案+引用",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            283.47272727272303,
+            884
+          ]
+        }
+      ],
       "detours": [
         {
           "relationship": {
@@ -95,13 +119,49 @@
           "relationship": {
             "id": "branchClarify",
             "from": "understand",
-            "to": "compose",
+            "to": "await",
             "label": "澄清分支",
             "collectionIndex": 5,
             "artifactIndex": 6
           },
           "bends": 4,
-          "stretch": 1.376
+          "stretch": 1.381
+        },
+        {
+          "relationship": {
+            "id": "resumeLoop",
+            "from": "await",
+            "to": "understand",
+            "label": "恢复重跑",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "bends": 2,
+          "stretch": 1.444
+        },
+        {
+          "relationship": {
+            "id": "restoreRead",
+            "from": "api",
+            "to": "checkpoint",
+            "label": "注入 saver · 恢复读取",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 4,
+          "stretch": 1.544
+        },
+        {
+          "relationship": {
+            "id": "template",
+            "from": "compose",
+            "to": "validate",
+            "label": "模板直通",
+            "collectionIndex": 10,
+            "artifactIndex": 11
+          },
+          "bends": 4,
+          "stretch": 1.323
         },
         {
           "relationship": {
@@ -109,60 +169,24 @@
             "from": "answer",
             "to": "validate",
             "label": "答案+引用",
-            "collectionIndex": 9,
-            "artifactIndex": 10
-          },
-          "bends": 3,
-          "stretch": 1
-        },
-        {
-          "relationship": {
-            "id": "fallbackPersist",
-            "from": "fallback",
-            "to": "persist",
-            "label": "降级模板",
-            "collectionIndex": 14,
-            "artifactIndex": 15
-          },
-          "bends": 3,
-          "stretch": 1.569
-        },
-        {
-          "relationship": {
-            "id": "persistStore",
-            "from": "persist",
-            "to": "chatdb",
-            "label": "5 表落库",
-            "collectionIndex": 15,
-            "artifactIndex": 16
-          },
-          "bends": 3,
-          "stretch": 1.176
-        },
-        {
-          "relationship": {
-            "id": "traceReplay",
-            "from": "history",
-            "to": "api",
-            "label": "trace · replay",
-            "collectionIndex": 17,
-            "artifactIndex": 18
+            "collectionIndex": 11,
+            "artifactIndex": 12
           },
           "bends": 3,
           "stretch": 1
         }
       ],
-      "truncated": false
+      "truncated": true
     },
     "hints": [
       "validate has 3 relationships facing its right side, which fits 2 ports: make that side at least 60px, or move some of those neighbours so they face another side of validate.",
+      "tools → compose crosses answer → validate: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
       "user → web needs 4 bends: move node user or web so they share a row or column with matching centers, or sit diagonally with a clear corner.",
       "web → api needs 4 bends: move node web or api so they share a row or column with matching centers, or sit diagonally with a clear corner.",
       "ctx → understand needs 4 bends: move node ctx or understand so they share a row or column with matching centers, or sit diagonally with a clear corner.",
-      "understand → compose needs 4 bends: move node understand or compose so they share a row or column with matching centers, or sit diagonally with a clear corner.",
-      "answer → validate needs 3 bends: move node answer or validate so they share a row or column with matching centers, or sit diagonally with a clear corner.",
-      "fallback → persist needs 3 bends: move node fallback or persist so they share a row or column with matching centers, or sit diagonally with a clear corner.",
-      "persist → chatdb needs 3 bends: move node persist or chatdb so they share a row or column with matching centers, or sit diagonally with a clear corner."
+      "understand → await needs 4 bends: move node understand or await so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "await → understand needs 2 bends: move node await or understand so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "api → checkpoint needs 4 bends: move node api or checkpoint so they share a row or column with matching centers, or sit diagonally with a clear corner."
     ],
     "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
   }
