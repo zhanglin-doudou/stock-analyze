@@ -100,27 +100,6 @@ _QUARANTINE_FIELDS: dict[str, str] = {
 }
 
 
-def _parse_mapping(raw: str | None) -> dict[str, str] | None:
-    """multipart 里的 `mapping` 是 JSON 字符串；非法一律 422 VALIDATION_ERROR。"""
-    if raw is None or raw.strip() == "":
-        return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ApiError(
-            ErrorCode.VALIDATION_ERROR,
-            errors=[FieldError("mapping", "invalid_json", "mapping 必须是 JSON 字符串")],
-        ) from exc
-    if not isinstance(data, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in data.items()
-    ):
-        raise ApiError(
-            ErrorCode.VALIDATION_ERROR,
-            errors=[FieldError("mapping", "invalid_mapping", "mapping 必须是 字符串→字符串")],
-        )
-    return data
-
-
 def _if_match_version(raw: str | None) -> int | None:
     """解析 `If-Match: "<mapping_version>"`；缺省返回 None（调用方回退 body/无锁）。"""
     if raw is None or raw.strip() == "":
@@ -168,7 +147,7 @@ def _preview_out(dto: ImportPreviewDTO) -> PreviewOut:
         warnings=warnings,
         estimated=estimated,
         cash_balance_available=dto.cash_balance_available,
-        can_commit=dto.stage in ("ready", "legacy") and not dto.blocking,
+        can_commit=dto.stage == "ready" and not dto.blocking,
         assumptions=dto.assumptions,
         sample=dto.sample,
         expires_at=dto.expires_at,
@@ -249,19 +228,16 @@ async def preview_import(
     request: Request,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
     file: Annotated[UploadFile, File(description="账单文件 .xls/.xlsx/.csv")],
-    mapping: Annotated[str | None, Form(description="表头→字段 的 JSON 字符串")] = None,
     date_format: Annotated[str | None, Form()] = None,
     broker: Annotated[str, Form(description="auto|huatai|generic")] = "auto",
     reuse_template: Annotated[bool, Form(description="复用同签名模板")] = True,
     template_id: Annotated[
         str | None, Form(description="显式模板：sys:<key> 或本人模板 id")
     ] = None,
-    flow: Annotated[str | None, Header(alias="X-Import-Flow")] = None,
 ) -> PreviewOut:
     """API-010：解析账单、列映射建议、质量预检；同步 200，不写 ledger.trade。
 
-    默认走 legacy（严格 422、直接可提交），保持旧客户端/脚本行为；带
-    `X-Import-Flow: v2` 时进入「映射 → 类型 → 就绪」两段式，缺列不再 422。
+    进入「映射 → 类型 → 就绪」两段式：缺列不再 422，由调用方在映射草稿里确认。
     """
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()
@@ -269,8 +245,6 @@ async def preview_import(
 
     raw = await file.read()
     file_name = file.filename or "bill"
-    parsed_mapping = _parse_mapping(mapping)
-    use_v2 = (flow or "").strip().lower() == "v2" and parsed_mapping is None
 
     async with state.db.session(user_id=user_id, begin=True) as session:
         dto = await create_preview(
@@ -280,8 +254,6 @@ async def preview_import(
             user_id=user_id,
             data=raw,
             file_name=file_name,
-            # legacy 显式传 dict（空 dict 也代表 legacy，仍做严格校验）。
-            mapping=parsed_mapping if use_v2 else (parsed_mapping or {}),
             date_format=date_format,
             object_store=state.object_store,
             broker=broker,
@@ -361,8 +333,7 @@ async def commit_import(
         preview = await ImportPreviewRepository(session).by_id(
             user_id, payload.preview_id, now=state.clock.now()
         )
-        legacy = preview.stage == "legacy"
-        if not legacy and preview.stage != "ready":
+        if preview.stage != "ready":
             raise ApiError(
                 ErrorCode.IMPORT_STAGE_CONFLICT,
                 detail="预览尚未完成列对应与类型确认，不能提交",
@@ -381,15 +352,13 @@ async def commit_import(
                 ErrorCode.IMPORT_REIMPORT_CONFLICT,
                 detail="该文件此前用不同映射导入过，请改用区间替换或显式确认重导",
             )
-        if legacy and payload.mapping is not None:
-            preview.mapping = payload.mapping
-        mapping_source = "legacy" if legacy else ("template" if preview.template_id else "manual")
+        mapping_source = "template" if preview.template_id else "manual"
         batch_repo = ImportBatchRepository(session)
         batch = await batch_repo.create(
             user_id,
             preview_id=payload.preview_id,
             mode=payload.mode,
-            broker=preview.broker if not legacy else "huatai",
+            broker=preview.broker,
             file_name=preview.file_name,
             file_sha256=preview.file_sha256,
             file_bytes=preview.file_bytes,
@@ -414,22 +383,19 @@ async def commit_import(
             "date_format": preview.date_format,
             "broker": batch.broker,
         }
-        if legacy:
-            params["mapping"] = dict(preview.mapping or {})
-        else:
-            params.update(
-                {
-                    "mapping_version": preview.mapping_version,
-                    "signature": preview.signature,
-                    "header_row_index": preview.header_row_index,
-                    "mapping_fingerprint": preview.mapping_fingerprint,
-                    "mapping_items": list(preview.mapping_items or []),
-                    "type_resolutions": list(preview.type_resolutions or []),
-                    "ignored_columns": list(preview.ignored_columns or []),
-                    "template_id": preview.template_id,
-                    "mapping_source": mapping_source,
-                }
-            )
+        params.update(
+            {
+                "mapping_version": preview.mapping_version,
+                "signature": preview.signature,
+                "header_row_index": preview.header_row_index,
+                "mapping_fingerprint": preview.mapping_fingerprint,
+                "mapping_items": list(preview.mapping_items or []),
+                "type_resolutions": list(preview.type_resolutions or []),
+                "ignored_columns": list(preview.ignored_columns or []),
+                "template_id": preview.template_id,
+                "mapping_source": mapping_source,
+            }
+        )
         if payload.range is not None:
             # 区间替换必须用请求体声明的区间（不能拿账单 min/max 代替，否则会误删区间外数据）。
             params["range"] = payload.range.model_dump(by_alias=True, mode="json")

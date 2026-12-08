@@ -1,7 +1,6 @@
 """导入映射重构 v2：API-010/098/099/106/100/101 + 管理员规则 102~105 验收。
 
-覆盖 happy / 越权 / 关键错误码；v2 通过 `X-Import-Flow: v2` 显式开启，
-legacy 行为由 `test_imports_trades_jobs.py` 回归。
+覆盖 happy / 越权 / 关键错误码；导入入口只有「映射 → 类型 → 就绪」一条链路。
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ _HEADER = (
     "成交日期,证券代码,证券名称,买卖标志,成交数量,成交价格,成交金额,"
     "佣金,印花税,其他费,资金余额,摘要\n"
 )
-V2 = {"X-Import-Flow": "v2"}
 _MARKET_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "market"
 _HUATAI_FIXTURE = _MARKET_FIXTURES / "bill_huatai.xlsx"
 _HUATAI_NEWTYPE_FIXTURE = _MARKET_FIXTURES / "bill_huatai_newtype.xlsx"
@@ -116,7 +114,7 @@ async def _preview(
 ) -> dict[str, Any]:
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, **V2},
+        headers=user.headers,
         data=extra or {},
         files={"file": (filename, data or _bill(), content_type)},
     )
@@ -295,7 +293,7 @@ async def test_api_010_v2_rejects_headerless_data_layout(client, api_prefix, use
     data = _bill().decode("utf-8-sig").split("\n", 1)[1].encode()
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, **V2},
+        headers=user.headers,
         files={"file": ("headerless.csv", data, "text/csv")},
     )
     assert resp.status_code == 422
@@ -1453,7 +1451,7 @@ async def test_api_099_backfill_requires_chain_closure(client, api_prefix, user,
     # 预览阶段即按连续链预检：接不上直接 422，不进入提交。
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, "X-Import-Flow": "v2"},
+        headers=user.headers,
         files={"file": ("broken.csv", broken, "text/csv")},
     )
     assert resp.status_code == 422, resp.text
@@ -1635,62 +1633,52 @@ async def test_api_010_011_huatai_newtype_fixture_requires_step_confirmation(
     }
 
 
-async def test_legacy_and_v2_real_fixture_have_zero_downstream_diff(
+async def test_real_fixture_import_is_deterministic_across_accounts(
     client, api_prefix, user, settings, account_factory, owner_engine: AsyncEngine
 ) -> None:
-    """同一真实 fixture 走旧/新链路，流水、回合、净值与指标语义必须一致。"""
-    legacy_user = await account_factory()
+    """同一真实 fixture 在两个账号走同一链路，流水、回合、净值与指标语义必须一致。"""
+    other_user = await account_factory()
     data = _LEGACY_GOLDEN_FIXTURE.read_bytes()
-    legacy_preview = await client.post(
-        f"{api_prefix}/imports/preview",
-        headers=legacy_user.headers,
-        files={"file": (_LEGACY_GOLDEN_FIXTURE.name, data, _XLSX_CONTENT_TYPE)},
-    )
-    assert legacy_preview.status_code == 200, legacy_preview.text
-    assert legacy_preview.json()["estimated"] == {
-        "parsed": 175,
-        "inserted": 175,
-        "skipped": 0,
-        "quarantined": 2,
-        "discarded": 0,
-        "estimated_available": True,
-    }
-    legacy_accepted = await client.post(
-        f"{api_prefix}/imports",
-        headers={**legacy_user.headers, "Idempotency-Key": "key-" + uuid.uuid4().hex},
-        json={"preview_id": legacy_preview.json()["preview_id"], "mode": "full"},
-    )
-    assert legacy_accepted.status_code == 202, legacy_accepted.text
 
-    v2_preview = await _preview(
-        client,
-        api_prefix,
-        user,
-        data=data,
-        filename=_LEGACY_GOLDEN_FIXTURE.name,
-        content_type=_XLSX_CONTENT_TYPE,
-    )
-    # 股东账号不再是资金账号（不再映射），故比旧口径少一列。
-    assert len(v2_preview["mapping_items"]) == 11
-    currency_key = next(
-        column["key"] for column in v2_preview["columns"] if column["name"] == "币种"
-    )
-    mapping_payload = _mapping_payload(v2_preview)
-    mapping_payload["ignored"] = [currency_key]
-    mapping_payload["acknowledge_unmapped"] = True
-    mapped = await client.put(
-        f"{api_prefix}/imports/previews/{v2_preview['preview_id']}/mapping",
-        headers={**user.headers, "If-Match": str(v2_preview["mapping_version"])},
-        json=mapping_payload,
-    )
-    assert mapped.status_code == 200, mapped.text
-    typed = await client.put(
-        f"{api_prefix}/imports/previews/{v2_preview['preview_id']}/types",
-        headers={**user.headers, "If-Match": str(mapped.json()["mapping_version"])},
-        json=_types_payload(mapped.json()),
-    )
-    assert typed.status_code == 200, typed.text
-    v2_accepted = await _commit(client, api_prefix, user, typed.json())
+    async def _import(account: Any) -> dict[str, Any]:
+        preview = await _preview(
+            client,
+            api_prefix,
+            account,
+            data=data,
+            filename=_LEGACY_GOLDEN_FIXTURE.name,
+            content_type=_XLSX_CONTENT_TYPE,
+        )
+        assert preview["estimated"] == {
+            "parsed": 175,
+            "inserted": 175,
+            "skipped": 0,
+            "quarantined": 2,
+            "discarded": 0,
+            "estimated_available": True,
+        }
+        currency_key = next(
+            column["key"] for column in preview["columns"] if column["name"] == "币种"
+        )
+        mapping_payload = _mapping_payload(preview)
+        mapping_payload["ignored"] = [currency_key]
+        mapping_payload["acknowledge_unmapped"] = True
+        mapped = await client.put(
+            f"{api_prefix}/imports/previews/{preview['preview_id']}/mapping",
+            headers={**account.headers, "If-Match": str(preview["mapping_version"])},
+            json=mapping_payload,
+        )
+        assert mapped.status_code == 200, mapped.text
+        typed = await client.put(
+            f"{api_prefix}/imports/previews/{preview['preview_id']}/types",
+            headers={**account.headers, "If-Match": str(mapped.json()["mapping_version"])},
+            json=_types_payload(mapped.json()),
+        )
+        assert typed.status_code == 200, typed.text
+        return await _commit(client, api_prefix, account, typed.json())
+
+    other_accepted = await _import(other_user)
+    v2_accepted = await _import(user)
     await _drain_worker(settings)
 
     expected_counts = {
@@ -1700,7 +1688,7 @@ async def test_legacy_and_v2_real_fixture_have_zero_downstream_diff(
         "quarantined": 2,
         "discarded": 0,
     }
-    for account, accepted in ((legacy_user, legacy_accepted.json()), (user, v2_accepted)):
+    for account, accepted in ((other_user, other_accepted), (user, v2_accepted)):
         detail = await client.get(
             f"{api_prefix}/imports/{accepted['batch_id']}", headers=account.headers
         )
@@ -1708,7 +1696,7 @@ async def test_legacy_and_v2_real_fixture_have_zero_downstream_diff(
         assert detail.json()["counts"] == expected_counts
 
     rebuild_ids: dict[Any, str] = {}
-    for account in (legacy_user, user):
+    for account in (other_user, user):
         rebuilt = await client.post(
             f"{api_prefix}/jobs/rebuild-period",
             headers={**account.headers, "Idempotency-Key": "key-" + uuid.uuid4().hex},
@@ -1717,7 +1705,7 @@ async def test_legacy_and_v2_real_fixture_have_zero_downstream_diff(
         assert rebuilt.status_code == 202, rebuilt.text
         rebuild_ids[account.user_id] = rebuilt.json()["job_id"]
     await _drain_worker(settings)
-    for account in (legacy_user, user):
+    for account in (other_user, user):
         job = await client.get(
             f"{api_prefix}/jobs/{rebuild_ids[account.user_id]}", headers=account.headers
         )
@@ -1759,7 +1747,7 @@ async def test_legacy_and_v2_real_fixture_have_zero_downstream_diff(
             legacy_rows = [
                 dict(row)
                 for row in (
-                    await conn.execute(text(query), {"user_id": legacy_user.user_id})
+                    await conn.execute(text(query), {"user_id": other_user.user_id})
                 ).mappings()
             ]
             v2_rows = [

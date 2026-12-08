@@ -247,8 +247,8 @@ class PreviewOut(BaseModel):
     assumptions: dict[str, Any] = Field(default_factory=dict)
     sample: list[dict[str, Any]] = Field(default_factory=list)
     expires_at: datetime
-    # ── v2 两步确认（additive）──────────────────────────────
-    stage: Literal["mapping", "types", "ready", "legacy"] = "legacy"
+    # ── 映射 → 类型 → 就绪 两步确认 ─────────────────────────
+    stage: Literal["mapping", "types", "ready"] = "mapping"
     broker: str = "huatai"
     broker_detection: dict[str, Any] = Field(default_factory=dict)
     signature: str | None = None
@@ -280,7 +280,6 @@ class ImportCommitIn(StrictModel):
     preview_id: str = Field(min_length=4, max_length=40)
     mode: Literal["full", "replace_range"] = "full"
     range: ImportRange | None = None
-    mapping: dict[str, str] | None = None
     note: str | None = Field(default=None, max_length=200)
     mapping_version: int | None = Field(default=None, ge=0)
     acknowledge_reimport: bool = False
@@ -391,7 +390,7 @@ class BatchCounts(BaseModel):
 class BatchMappingInfo(BaseModel):
     """批次映射来源（API-013，决定撤销对话框文案）。"""
 
-    source: Literal["legacy", "manual", "template"] = "legacy"
+    source: Literal["manual", "template"] = "manual"
     template_id: str | None = None
     signature: str | None = None
     remap_required: bool = False
@@ -413,7 +412,7 @@ class BatchOut(BaseModel):
     finished_at: datetime | None = None
     revoked_at: datetime | None = None
     can_revoke: bool = False
-    mapping_source: Literal["legacy", "manual", "template"] = "legacy"
+    mapping_source: Literal["manual", "template"] = "manual"
 
 
 class BatchFill(BaseModel):

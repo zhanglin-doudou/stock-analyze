@@ -1187,7 +1187,7 @@ plan ──clarify──> compose
 ```
 
 - `plan`/`execute`/`observe` 构成有界循环；`route_after_observe()` 检查 `steps/tool_calls_used/deadline/no_progress`，超限直接 `compose`（用已有证据回答或降级）。
-- `graph.compile()` 仍不传 checkpointer；状态只在内存。
+- `graph.compile()` 默认不传 checkpointer、状态只在内存；**2026-12-07 起启用时由 API 注入 `AsyncPostgresSaver`（`thread_id=turn_id`，仅存执行断点，支持暂停/恢复与澄清挂起）**，未启用时保持原行为。
 - `validate` 的 `retry` 仍只允许 1 次（`retry_count == 1`）；第二次失败 → `fallback`。
 - 新增/删除节点必须同步 `graph.py`、`state.py`、`runtime.py`、`AGENTS.md`、`test_runtime.py`。
 

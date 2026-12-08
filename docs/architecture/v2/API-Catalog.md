@@ -225,15 +225,15 @@
 - 验收断言：① 201 且 token 匹配 `^pat_[A-Za-z0-9]{43}$`；② GET /tokens 200 响应体不含明文字段，仅 prefix（前 8 位）；③ 该 PAT 调 GET /metrics → 200；④ read PAT POST /imports → 403 INSUFFICIENT_SCOPE；⑤ expires_at 超 365d → 422，撤销事件进审计（action=="token.revoke"）。
 #### API-010 POST /imports/preview
 - 用途：解析账单、列映射建议、质量预检（不落业务数据）；FR-L3；认证：write；幂等：支持；同步。
-- 请求：multipart `file`(必填,.xls/.xlsx/.csv,≤20MB) / `broker`(默认 huatai) / `mode`(full|replace_range) / `mapping`(可选 JSON)。
-- 响应 200：`preview_id`(24h) / `file{name,sha256,bytes}` / `columns[]{index,name,sample[],suggested_field,confidence}` / `date_format` / `warnings[]{code,row,column,message}` / `estimated{parsed,inserted,skipped,quarantined}` / `cash_balance_available` / `can_commit`。
-- 错误码：IMPORT_UNSUPPORTED_FILE(415)、IMPORT_FILE_TOO_LARGE(413)、VALIDATION_ERROR(422)、RATE_LIMITED(429)。
-- 验收断言：① 200 且 estimated.inserted 等于 fixture 期望；② 缺资金余额列 → warnings 含 MISSING_CASH_BALANCE 且 cash_balance_available==false；③ 预览前后 GET /trades?limit=1 的 total_estimate 与首行不变；④ 未知摘要行计入 estimated.quarantined；⑤ 同一文件二次 preview → sha256 相同、inserted 预估为 0。
+- 请求：multipart `file`(必填,.xls/.xlsx/.csv,≤20MB) / `broker`(默认 auto) / `date_format`(可选) / `reuse_template`(默认 true) / `template_id`(可选)。上传后进入「映射 → 类型 → 就绪」两段式，不再有单步兼容入口。
+- 响应 200：`preview_id`(24h) / `file{name,sha256,bytes}` / `columns[]{index,key,name,sample[],suggested_field,suggested_options,confidence}` / `date_format` / `warnings[]{code,row,column,message}` / `estimated{parsed,inserted,skipped,quarantined}` / `cash_balance_available` / `stage` / `can_commit`（仅 `stage=ready`）。
+- 错误码：IMPORT_UNSUPPORTED_FILE(415)、IMPORT_FILE_TOO_LARGE(413)、IMPORT_CHAIN_DISCONTINUOUS(422)、VALIDATION_ERROR(422)、RATE_LIMITED(429)。
+- 验收断言：① 200 且 estimated.inserted 等于 fixture 期望；② 缺资金余额列 → warnings 含 MISSING_CASH_BALANCE 且 cash_balance_available==false；③ 预览前后 GET /trades?limit=1 的 total_estimate 与首行不变；④ 未知摘要进入 `types[]` 待确认，不计入 `estimated.quarantined`；⑤ 同一文件二次 preview → sha256 相同、inserted 预估为 0。
 #### API-011 POST /imports
 - 用途：按确认映射提交导入（bag 去重 + 批次）；FR-L3；认证：write；幂等：**必需**；异步。
-- 请求：body `preview_id`(必填) / `mode`(full|replace_range) / `range{from,to}`(replace_range 必填) / `mapping`(可选)；头 `Idempotency-Key`(必填)。
+- 请求：body `preview_id`(必填) / `mode`(full|replace_range) / `range{from,to}`(replace_range 必填)；头 `Idempotency-Key`(必填)。提交只接受 `stage=ready` 的预览。
 - 响应 202：`job_id` / `type:"import_commit"` / `batch_id` / `status:"pending"` / `links{self,events}`；`Location: /api/v1/jobs/{job_id}`、`Retry-After: 1`。
-- 错误码：IDEMPOTENCY_KEY_REUSED(422)、IDEMPOTENCY_IN_PROGRESS(409)、IMPORT_PREVIEW_EXPIRED(410)、IMPORT_COLUMNS_UNRESOLVED(422)、JOB_ALREADY_RUNNING(409)、QUOTA_EXCEEDED(429)。
+- 错误码：IDEMPOTENCY_KEY_REUSED(422)、IDEMPOTENCY_IN_PROGRESS(409)、IMPORT_PREVIEW_EXPIRED(410)、IMPORT_STAGE_CONFLICT(409)、IMPORT_BILL_TYPES_UNRESOLVED(409)、IMPORT_CHAIN_DISCONTINUOUS(422)、JOB_ALREADY_RUNNING(409)、QUOTA_EXCEEDED(429)。
 - 验收断言：① 202 且 job.type=="import_commit"、batch_id 非空；② 轮询至 succeeded 后 GET /imports/{batch_id}.counts.inserted == preview.estimated.inserted；③ 同文件再 commit → inserted==0 且 skipped>0；④ 同 Idempotency-Key 并发两次 → 同一 job_id 且 trades 只增一次；⑤ 首行非买入 → commit 成功且 batch.assumptions 含 back_solved 或 warnings 含 NAV_UNRELIABLE；⑥ 断链账单 commit 收尾自动对账：批次 `filled_count≥1`、`warnings` 含 `RECONCILIATION_AUTOFILLED`、`fills[]` 行号/金额/日期精确，且补差行 `side=missing/source=system/batch_id=本批次`。
 #### API-013 GET /imports/{batch_id}
 - 用途：批次详情、计数与**导入收尾对账的系统补差清单**；FR-L3；认证：read；同步。

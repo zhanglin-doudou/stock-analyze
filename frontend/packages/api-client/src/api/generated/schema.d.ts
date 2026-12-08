@@ -619,8 +619,7 @@ export interface paths {
          * Preview Import
          * @description API-010：解析账单、列映射建议、质量预检；同步 200，不写 ledger.trade。
          *
-         *     默认走 legacy（严格 422、直接可提交），保持旧客户端/脚本行为；带
-         *     `X-Import-Flow: v2` 时进入「映射 → 类型 → 就绪」两段式，缺列不再 422。
+         *     进入「映射 → 类型 → 就绪」两段式：缺列不再 422，由调用方在映射草稿里确认。
          */
         post: operations["previewImport"];
         delete?: never;
@@ -2261,10 +2260,10 @@ export interface components {
             mapping?: components["schemas"]["BatchMappingInfo"] | null;
             /**
              * Mapping Source
-             * @default legacy
+             * @default manual
              * @enum {string}
              */
-            mapping_source: "legacy" | "manual" | "template";
+            mapping_source: "manual" | "template";
             /**
              * Mode
              * @enum {string}
@@ -2320,10 +2319,10 @@ export interface components {
             signature?: string | null;
             /**
              * Source
-             * @default legacy
+             * @default manual
              * @enum {string}
              */
-            source: "legacy" | "manual" | "template";
+            source: "manual" | "template";
             /** Template Id */
             template_id?: string | null;
         };
@@ -2359,10 +2358,10 @@ export interface components {
             finished_at?: string | null;
             /**
              * Mapping Source
-             * @default legacy
+             * @default manual
              * @enum {string}
              */
-            mapping_source: "legacy" | "manual" | "template";
+            mapping_source: "manual" | "template";
             /**
              * Mode
              * @enum {string}
@@ -2450,11 +2449,6 @@ export interface components {
              * @description 账单文件 .xls/.xlsx/.csv
              */
             file: string;
-            /**
-             * Mapping
-             * @description 表头→字段 的 JSON 字符串
-             */
-            mapping?: string | null;
             /**
              * Reuse Template
              * @description 复用同签名模板
@@ -3512,10 +3506,6 @@ export interface components {
              * @default false
              */
             acknowledge_reimport: boolean;
-            /** Mapping */
-            mapping?: {
-                [key: string]: string;
-            } | null;
             /** Mapping Version */
             mapping_version?: number | null;
             /**
@@ -4840,10 +4830,10 @@ export interface components {
             signature?: string | null;
             /**
              * Stage
-             * @default legacy
+             * @default mapping
              * @enum {string}
              */
-            stage: "mapping" | "types" | "ready" | "legacy";
+            stage: "mapping" | "types" | "ready";
             /** System Categories */
             system_categories?: string[];
             template?: components["schemas"]["PreviewTemplateOut"] | null;
@@ -8599,7 +8589,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Import-Flow"?: string | null;
                 authorization?: string | null;
                 "x-api-key"?: string | null;
             };

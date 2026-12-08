@@ -672,19 +672,16 @@ export function createClient(options: ClientOptions) {
     preview(file: File, opts: PreviewOptions = {}) {
       const form = new FormData();
       form.append("file", file);
-      if (opts.mapping) form.append("mapping", opts.mapping);
       if (opts.date_format) form.append("date_format", opts.date_format);
       if (opts.broker) form.append("broker", opts.broker);
       if (opts.reuse_template !== undefined) {
         form.append("reuse_template", String(opts.reuse_template));
       }
       if (opts.template_id) form.append("template_id", opts.template_id);
-      const headers = opts.flow === "v2" ? { "X-Import-Flow": "v2" } : undefined;
       return send<Preview>({
         path: "/imports/preview",
         method: "POST",
         formData: form,
-        headers,
       }).then((r) => r.data);
     },
     /** API-106：刷新预览（不重算映射/类型，直接读落库状态）。 */

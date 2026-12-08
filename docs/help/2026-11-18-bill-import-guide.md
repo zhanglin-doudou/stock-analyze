@@ -44,14 +44,17 @@ v2 流程的别名表在 `FIELD_ALIASES`（如「成交日期/发生日期」「
 
 实现见 `parsers/huatai.py::_net_amount_units` 与 `_gross_to_net_units`。
 
-### 1.3 两套入口：legacy 与 v2
+### 1.3 唯一的导入入口：映射 → 类型 → 提交
 
-| 入口 | 列映射 | 适用 |
+| 步骤 | 接口 | 说明 |
 | --- | --- | --- |
-| legacy（默认） | 按别名自动推断，映射结果随预览返回 | 已有券商格式，快 |
-| v2（请求头 `X-Import-Flow: v2`） | 显式三阶段：API-098 保存列映射（`If-Match: mapping_version` 乐观锁）→ API-099 类型确认 → API-011 提交；API-100/101 模板、API-106 预览刷新 | 新券商、列名不标准、需要人工逐列确认 |
+| 上传预览 | API-010 `POST /imports/preview` | 返回列建议、类型分组、质量预检（`stage=mapping`） |
+| 确认列映射 | API-098 `PUT /imports/previews/{id}/mapping` | `If-Match: mapping_version` 乐观锁；未映射列需显式忽略并 `acknowledge_unmapped` |
+| 确认账单类型 | API-099 `PUT /imports/previews/{id}/types` | 每个类型选择一个分类（或丢弃）；`stage=ready` 后才能提交 |
+| 提交 | API-011 `POST /imports` | 异步任务；支持 `full` / `replace_range` |
+| 可选 | API-100/101 模板、API-106 预览刷新 | 同格式账单自动复用模板 |
 
-两条链路**共用同一个解析器和同一套业务语义**（`parse_bill`），v2 只是把「认列」和「认类型」拆成可人工确认的步骤，不会产生第二套金额/对账口径。
+自 2026-12-08 起不再有 legacy 单步入口，也不再接受 `X-Import-Flow` 头或 `mapping` 表单/请求字段。
 
 ### 1.4 缺列、重名、认不出
 

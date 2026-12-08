@@ -4,9 +4,8 @@
 系统规则 seed（管理员 API/CLI）与前端下拉消费；放在任何下层都会迫使上层反向依赖。
 本模块只描述「逻辑字段 ↔ 数据库列 ↔ 别名」，不含读表/校验等行为。
 
-新链路（v2）的表头归一/别名一律用这里；legacy 解析器继续用
-`stock_ledger.parsers.columns.COLUMN_ALIASES`，避免旧行为被静默改变。
-两者唯一有意的差异是「备注」：legacy → `summary`，v2 → `note`（见设计附录 A）。
+字段目录是表头归一/别名的唯一真相来源：解析器（ledger）、API 边界
+（PreviewOut.catalog）、系统规则 seed（管理员 API/CLI）与前端下拉都从这里取。
 """
 
 from __future__ import annotations
@@ -95,8 +94,7 @@ L1_FIELDS: Final[tuple[str, ...]] = ("trade_date",)
 L1_TRADE_FIELDS: Final[tuple[str, ...]] = ("security_code", "quantity", "price")
 L2_FIELDS: Final[tuple[str, ...]] = ("side", "amount", "summary")
 
-#: 字段 → 允许的表头别名（v2 新链路）。必须覆盖 legacy `COLUMN_ALIASES`
-#: 的全部别名（「备注」除外，见模块 docstring 与附录 A 覆盖闸门单测）。
+#: 字段 → 允许的表头别名（表头识别的唯一目录）。
 FIELD_ALIASES: Final[dict[str, tuple[str, ...]]] = {
     "trade_date": ("成交日期", "交易日期", "发生日期", "清算日期", "日期"),
     "security_code": ("证券代码", "股票代码", "证券编码"),
@@ -147,7 +145,7 @@ BROKER_LABELS: Final[dict[str, str]] = {
     "pingan": "平安证券",
 }
 
-#: v2 支持的日期格式（与 legacy `DATE_FORMATS` 同口径）。
+#: 支持的日期格式。
 DATE_FORMATS: Final[tuple[str, ...]] = (
     "YYYYMMDD",
     "YYYY-MM-DD",

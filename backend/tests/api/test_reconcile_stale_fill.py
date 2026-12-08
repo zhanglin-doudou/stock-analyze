@@ -21,6 +21,8 @@ from pathlib import Path
 import pytest
 from stock_worker.runner import WorkerRunner
 
+from support.import_flow import complete_preview
+
 pytestmark = pytest.mark.api
 
 _BASE = Path(__file__).parent / "华泰账单_增量基线_mock.xlsx"
@@ -36,7 +38,9 @@ async def _import(client, api_prefix, user, settings, path: Path, name: str) -> 
         files={"file": (name, path.read_bytes(), _XLSX)},
     )
     assert resp.status_code == 200, resp.text
-    preview_id = resp.json()["preview_id"]
+    preview_id = (await complete_preview(client, api_prefix, user.headers, resp.json()))[
+        "preview_id"
+    ]
     resp = await client.post(
         f"{api_prefix}/imports",
         headers={**user.headers, "Idempotency-Key": "key-" + uuid.uuid4().hex},

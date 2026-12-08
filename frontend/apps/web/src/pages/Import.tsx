@@ -432,7 +432,6 @@ export function Import() {
     setError(null);
     try {
       const dto = await api.imports.preview(file, {
-        flow: "v2",
         broker: nextBroker,
         reuse_template: nextTemplate === "auto",
         template_id:
@@ -744,14 +743,6 @@ export function Import() {
       </Card>
 
       <ProblemView error={error} onRetry={preview ? () => void commit() : undefined} />
-
-      {preview && preview.stage === "legacy" ? (
-        <Card>
-          <CardContent className="tw-pt-4">
-            <p role="alert">这次预览由旧版本创建，请重新上传以使用新的分步确认流程。</p>
-          </CardContent>
-        </Card>
-      ) : null}
 
       {preview && step === "mapping" ? (
         <Card className="tw-mb-4">
@@ -1245,13 +1236,11 @@ export function Import() {
                     去看板
                   </Link>
                 </div>
-                {batch.mapping_source !== "legacy" ? (
-                  <p className="muted">
-                    本次列对应与账单类型映射已保存
-                    {batch.mapping?.is_origin ? "（首次导入，撤销会一并删除）" : "（增量导入，撤销保留）"}，
-                    下次同格式账单会自动复用。
-                  </p>
-                ) : null}
+                <p className="muted">
+                  本次列对应与账单类型映射已保存
+                  {batch.mapping?.is_origin ? "（首次导入，撤销会一并删除）" : "（增量导入，撤销保留）"}，
+                  下次同格式账单会自动复用。
+                </p>
                 {revokeNotice ? <p className="notice">{revokeNotice}</p> : null}
               </div>
             ) : null}

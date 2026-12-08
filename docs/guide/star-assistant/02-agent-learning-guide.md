@@ -109,14 +109,14 @@ class ChatDataPort(Protocol):
 | 成本 | 可预测——调用次数有上限 | 不可控——可能无限循环烧 token |
 | 适合 | 业务边界清晰、要合规、要对账的场景 | 开放式探索、研究助理、容忍出错的场景 |
 
-星星助手选了**固定图**，因为它要回答的是「我这个月赚了多少」这类**必须准确**的问题，错一个数字就是事故。它的拓扑写死在 [graph.py L13-L45](../../../backend/packages/delivery/src/stock_delivery/chat/graph.py#L13-L45)：
+星星助手选了**固定图**，因为它要回答的是「我这个月赚了多少」这类**必须准确**的问题，错一个数字就是事故。它的拓扑写死在 [graph.py L14-L82](../../../backend/packages/delivery/src/stock_delivery/chat/graph.py#L14-L82)：
 
 ```
-load_context → understand → (clarify | execute_tools) → compose → (answer | validate)
+load_context → understand → (await_clarification | execute_tools) → compose → (answer | validate)
 answer → validate → (persist | retry | fallback) → persist → END
 ```
 
-并且**故意不用** LangGraph 的 checkpointer（会话状态从数据库读，不从 checkpoint 恢复）、不用 `AgentExecutor`（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39)）。
+并且**故意不做自由 Agent**：不用 `AgentExecutor`、不允许模型任意调工具（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L40)）。它确实用了 LangGraph 的 **checkpointer**，但只用来存「执行断点」（暂停后继续、澄清时挂起），业务事实仍从 `chat_*` 表读、仍可全量回放——**断点 ≠ 记忆，也 ≠ RAG**。
 
 > 给入门者的建议：**第一个 Agent 用固定图**。等你能稳定控制「模型什么时候被调用、调用几次、结果怎么校验」之后，再尝试给模型更多自主权。一上来就做自由 Agent，99% 的时间会花在「它为什么又瞎调工具 / 死循环」上。
 
@@ -196,7 +196,9 @@ flowchart TD
 
 **流式输出**：[router chat.py L663-L857](../../../backend/services/api/src/stock_api/routers/chat.py#L663-L857) 用 SSE，事件 `meta → step → delta → done`，正文 48 字一片、20ms 一片，让用户感觉在「实时打字」。
 
-**中途停止**（[Doc 1 §5.2](01-developer-architecture.md#52-并发闸门与停止对话) 有时序图）：用户点停止 → 后台任务取消 → 半写回滚 → 用**独立任务 + `asyncio.shield`** 落库一条「用户已停止对话」（`status=abort`）→ 推 `turn.cancelled` + `done`。细节：即使前端断连，落库也要完成（`_ORPHAN_PERSIST_TASKS`）。
+**中途暂停/继续**（[Doc 1 §5.2](01-developer-architecture.md#52-并发闸门与暂停恢复) 有时序图）：用户点「停止」= **暂停**——后台任务取消、半写回滚、turn 置 `paused`（保留 checkpoint，不落 assistant 消息）；稍后点「继续」走 `POST /resume`，从断点续跑。澄清挂起则用 `interrupt()` 把问题存进 checkpoint，`POST /clarify` 用 `Command(resume=...)` 恢复；重开对话时 `GET /chat/conversation` 的 `pending_turn` 会带回「继续」或澄清提示。
+
+> 入门要点：**"停止"不一定是"终止"**。能把停止做成可恢复的暂停，体验和容错会好很多；但前提是你的中断点能持久化，且恢复时能把运行时状态重新装回来。
 
 **留痕回放**：每轮的工具参数/结果、LLM request/response、执行事件全量入库，提供 `GET /trace` 和 `POST /replay`（`deterministic|llm|full`）。线上出问题，拿 turn_id 就能原样复现。
 
@@ -230,7 +232,7 @@ CI 用 `FakeProvider`，不花真钱、不依赖网络。
 
 ### 4.4 多副本（水平扩展）—— 这里是星星助手的已知短板
 
-`ChatInflightRegistry` 是**单进程内存**的（[chat_inflight.py](../../../backend/packages/platform/src/stock_platform/chat_inflight.py)），部署也是单进程 uvicorn。好处是简单，坏处是**多副本时 in-flight 计数和停止信号不跨进程同步**，只能 best-effort。
+`ChatInflightRegistry` 是**单进程内存**的（[chat_inflight.py](../../../backend/packages/platform/src/stock_platform/chat_inflight.py)），部署也是单进程 uvicorn。好处是简单，坏处是**多副本时 in-flight 计数与暂停/恢复信号不跨进程同步**，只能 best-effort。checkpoint 本身是持久化的（`AsyncPostgresSaver`），跨进程恢复没问题，但「谁在跑、还能不能再跑」的闸门仍是进程内的。
 
 > 入门要点：单进程内存状态（计数器、锁、正在运行的 task 引用）是最容易被忽略的扩展瓶颈。**如果一开始就预计要多副本，把这些状态放到 Redis/PG**；如果确定单进程，就在文档里写清楚「不支持多副本」，别让人误以为能横向扩。
 

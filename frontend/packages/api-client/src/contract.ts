@@ -234,12 +234,9 @@ export type CommitImportBody = ImportCommitIn;
 /** API-007 创建 PAT 请求体（`PatIn`）。 */
 export type CreateTokenBody = PatIn;
 /** API-010 预览时除文件外的 multipart 字段（`Body_previewImport` 去掉 `file`）。
- * 契约里 `broker` 带默认值但被生成器标为必填，客户端按"可选"使用；`flow` 非契约字段，
- * 仅用于追加 `X-Import-Flow: v2` 头（不传则保持 legacy 严格 422 行为）。
+ * 契约里 `broker` 带默认值但被生成器标为必填，客户端按"可选"使用。
  */
-export type PreviewOptions = Partial<Omit<ApiSchemas["Body_previewImport"], "file">> & {
-  flow?: "v2";
-};
+export type PreviewOptions = Partial<Omit<ApiSchemas["Body_previewImport"], "file">>;
 
 /** 流水列表（客户端增强）：契约 `TradePage` + HTTP 头里的 ETag + 响应 meta。
  * 契约部分由 `AssertTradePageBase` 钉死，附加字段只在客户端使用。

@@ -11,8 +11,6 @@ from typing import Any
 
 from httpx import AsyncClient
 
-V2 = {"X-Import-Flow": "v2"}
-
 # 与真实账单同形的 22 列表头（含股份余额/委托编号/币种等噪音列）。
 _HEADER = (
     '="发生日期"\t="业务名称"\t="证券代码"\t="证券名称"\t="成交均价"\t="成交数量"\t="成交金额"\t'
@@ -33,7 +31,7 @@ def _bill() -> bytes:
 async def _preview(client: AsyncClient, api_prefix: str, user: Any) -> dict[str, Any]:
     resp = await client.post(
         f"{api_prefix}/imports/preview",
-        headers={**user.headers, **V2},
+        headers=user.headers,
         files={"file": ("对账单查询06.xls", _bill(), "application/vnd.ms-excel")},
     )
     assert resp.status_code == 200, resp.text

@@ -36,7 +36,7 @@ function makeBatch(overrides: Partial<ImportBatch> = {}): ImportBatch {
     finished_at: "2026-10-21T00:00:05Z",
     revoked_at: null,
     can_revoke: true,
-    mapping_source: "legacy",
+    mapping_source: "manual",
     ...overrides,
   };
 }

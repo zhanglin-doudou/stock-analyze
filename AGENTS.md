@@ -19,6 +19,33 @@
   - **禁止**把该弱口令/seed 账号用于生产或对外环境。
 - 项目状态与操作入口见 [README.md](README.md)；未完成项/占位/验收 SKIP 见 [Dashboard 设计 §7](docs/architecture/2026-10-28-dashboard.md)。
 
+## 项目级 Skill（`.agents/skills`，2026-12-08）
+
+交付流程的阶段 playbook 放在 **`.agents/skills/<skill-name>/SKILL.md`**（名称必须与目录同名，kebab-case）。**不再使用 `.trae/skills`**。SOP 母文档见 [Vibe Coding 开发 SOP](docs/guide/2026-12-08-vibe-coding-delivery-sop.md)。
+
+| 阶段 | Skill | 交给 LLM 做什么 |
+|---|---|---|
+| 1–2 需求评审 / 可行性 | `sop-requirement-review` | 核实现状、七问、写可失败的验收标准 |
+| 3 开发设计 | `sop-development-design` | 十节设计（含测试用例、金标、兼容/退出） |
+| 4 设计评审 | `sop-design-review` | 独立交叉评审，输出可关闭的 P0/P1 清单 |
+| 5–6 任务 / 契约 | `sop-task-and-contract` | 任务卡拆分、契约先行与兼容开关 |
+| 7 AI 编码 | `sop-governed-coding` | 小步实现并守住标度整数、Clock、租户、错误码、分层 |
+| 8 自动化验证 | `sop-test-verification` | 跑分层门禁、金标/独立 oracle、如实报 SKIP |
+| 9 功能验收 | `sop-functional-acceptance` | 真实环境取证（空态/降级/越权/移动端/手算） |
+| 10 review / 合并 | `sop-code-review-merge` | 初审范围、口径、契约、安全、测试、文档 |
+| 11 回归 / 上线 | `sop-release-readiness` | 回归、备份、冒烟、回滚与旧路径退役检查 |
+| 12 复盘固化 | `sop-retro-hardening` | 坑位卡、规则晋升、规范变更申请 |
+| 跨阶段 | `sop-defect-root-cause` | 保护现场、最小复现、根因修复、补回归 |
+| 跨阶段 | `sop-doc-governance` | 文档影响清单、freshness 与 supersession |
+
+使用规则：
+
+1. **按阶段触发**：`description` 负责路由；跨阶段的排障和文档同步可随时插入，但不得跳过阶段退出条件。
+2. **不替代铁律**：本文档中的分层、标度整数、错误码、隔离、板块口径与 HITL 优先级更高，冲突时以本文档为准。
+3. **人保留签字权**：金标期望值、功能验收结论、合并批准、生产变更、规范修改只能由人签署，Skill 只备证。
+4. **受保护变更**：修改或新增 Skill 视为规范变更，必须说明触发问题、影响范围、审批人与批准时间；AI 不得为了让门禁变绿自行改 Skill。
+5. **保持精简**：单个 `SKILL.md` 控制在 500 行内；长表格与历史案例放 `references/`，不要复制根级铁律正文。
+
 ## 🚨 AI 最容易踩的 7 个坑（必须前置阅读）
 
 ### 1. 禁止 float，金额/价格/数量/比率一律用标度整数

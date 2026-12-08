@@ -3,6 +3,8 @@
 > 状态：**v0.2 — 已实现并完成自动验收（2026-11-13）**（评审结论与 P0/P1 处置见[独立交叉评审记录](../reviews/2026-11-13-DevDesign-Review-import-mapping-refactor.md)；实际命令/结果、实现偏差与手工 SKIP 见附录 E）
 >
 > **2026-11-18 口径变更（以代码为准）**：资产口径 2.1 起已移除「货币基金余额」功能（迁移 `0017_remove_money_fund` 删除 `ledger.trade.money_fund_balance_units` 与 `review.asset_daily.money_fund_units`；当前口径 2.4：货基份额按 1.0000 折算进现金，不参与 FIFO）。因此本文凡是涉及 `money_fund_balance` 字段、`supports_money_fund`、「货基无余额 → fail-closed」的内容均已作废，字段目录以 `stock_contracts/import_fields.py` 为准。另：解析层五金额全为 0 的行统一隔离 `INVALID_AMOUNT`，不再有「红利发放 / 非交易过户确认」摘要豁免。现行导入说明见 [账单导入功能说明](../help/2026-11-18-bill-import-guide.md)。
+>
+> **2026-12-08 legacy 下线（D-19 提前执行，以代码为准）**：本文中凡出现「缺省走 legacy」「不带 `X-Import-Flow: v2` 保持旧行为」「计划 90 天后下线」的段落均为历史设计记录，现行为唯一入口「映射 → 类型 → 就绪 → 提交」；`X-Import-Flow`、`mapping` 表单/请求字段、`stage='legacy'` 与 `parse_bill(mapping=...)` 已删除，迁移 `0028_retire_import_legacy` 已过期在途 legacy 预览。
 > 日期：2026-11-13 ｜ 作者：AI（Team Lead）
 > 需求来源：用户 2026-11-13 原始诉求（4 条 MVP + 2 条技术要求）
 >
@@ -40,7 +42,7 @@
 | D-16 | 解析器 | 把现有 `parse_bill` 改造成 **mapping plan 驱动 + profile 语义**：华泰的可转债/省心投/合计行语义作为 `huatai` profile 保留；通用券商走 `generic` profile（货基余额语义已随迁移 0017 移除） | 直接重写（回归风险极高）/ 只加适配层（多列费用无法合并） | 复用 80% 现有逻辑；华泰 golden 测试作为回归闸门 |
 | D-17 | 前端 | 引入 **Tailwind v3.4 + shadcn（Radix primitives + CVA）**，但**只服务 `/import` 向导**：`preflight:false`、content 只扫 import 功能、CSS 随路由懒加载、颜色映射到既有 tokens | 全站 Tailwind（违反首屏 Budget 与既有 CSS 体系）/ 不用 shadcn（违反技术要求） | 满足技术要求且不污染现有页面；需评审批准例外 |
 | D-18 | 提交一致性 | commit 时把 **mapping/type 快照写入 job params 与 batch**，worker 只用快照；PUT 映射用 `mapping_version` 乐观锁 | worker 重新读 preview 最新状态（提交后被改会错写） | 消除 TOCTOU；支持审计与重放 |
-| D-19 | 旧预览/旧客户端兼容 | 迁移前的 preview 标记 `stage='legacy'`；**新请求不带 `X-Import-Flow: v2` 也走 legacy 单步流程**（旧 preview→commit 不变）；带 v2 的新预览必须 `stage='ready'` | 直接拒绝旧客户端（v1 破坏性变更） | v1 兼容；legacy 计划在 v2 稳定 90 天后下线，不是 24h |
+| D-19 | 旧预览/旧客户端兼容 | 迁移前的 preview 标记 `stage='legacy'`；v2 稳定 90 天后下线 legacy | 直接拒绝旧客户端（v1 破坏性变更） | **已于 2026-12-08 提前下线**：不再有 `stage='legacy'` 与 `X-Import-Flow`；旧预览由迁移 `0028` 置为过期 |
 | D-20 | 费用校验 | 两档：**算术错误**（非数字/负数/溢出）→ `IMPORT_FEE_MERGE_INVALID`；**合并后余额链校验失败** → `IMPORT_FEE_MERGE_VERIFY_FAILED`（带行号证据与「改单列」建议） | 只在导入后对账时报 warning（用户已写脏数据） | 在 commit 前拦住错误映射，符合「抛出指定错误让用户重新对应」 |
 
 ### B. 非目标（本期不做）
@@ -1441,8 +1443,10 @@ H-1（Tailwind/shadcn 例外）与 H-2（撤销删除范围）已于 2026-11-13 
 ### E.1 已实现范围
 
 - 迁移 `0015_import_mapping_v2`：新增 `import_template/import_bill_type/import_column_rule`，扩展 preview/batch 两阶段草稿与提交快照；历史 preview 回填 `broker='huatai', stage='legacy'`。
-- API-098~106、两阶段 preview、commit 快照、origin/增量撤销差异、管理员列规则与 `/import` 限定域 Tailwind + shadcn 向导均已实现；旧请求不带 `X-Import-Flow: v2` 时仍走 legacy。
-- 新增 `bill_generic_2fee.csv`、`bill_generic_nosummary.csv`、`bill_huatai_newtype.xlsx`；175 行金标 fixture 的新旧链路已对账流水、导入计数、回合、净值与指标，结果一致。
+- API-098~106、两阶段 preview、commit 快照、origin/增量撤销差异、管理员列规则与 `/import` 限定域 Tailwind + shadcn 向导均已实现。
+- **legacy 已下线（D-19 提前执行，2026-12-08）**：移除 `X-Import-Flow` 开关、`mapping` 表单/请求字段、`stage='legacy'`、`ImportStage/ImportMappingSource.LEGACY`、旧 `parse_bill(mapping=...)`、`_locate_header`、`COLUMN_ALIASES`/`map_columns`、`plan_from_legacy_mapping`；迁移 `0028_retire_import_legacy` 过期在途 legacy 预览并把历史批次 `mapping_source` 归一为 `manual`。
+- 提交阶段对 `replace_range` 重写库内已覆盖区段的行，按用户已确认的 `import_bill_type` 记忆补齐类型（无记忆仍报 `IMPORT_BILL_TYPES_UNRESOLVED`），避免预览跳过覆盖行导致区间替换失败。
+- 新增 `bill_generic_2fee.csv`、`bill_generic_nosummary.csv`、`bill_huatai_newtype.xlsx`；175 行金标 fixture 的导入流水、计数、回合、净值与指标已做双账号确定性对账，结果一致。
 - 三张新表已补 RLS 集成测试；`import_column_rule` 的全局行按已批准设计跨租户可见，写边界由 admin API 守卫，不在本次收紧数据库写策略。
 
 ### E.2 已执行的自动验收
@@ -1473,5 +1477,5 @@ H-1（Tailwind/shadcn 例外）与 H-2（撤销删除范围）已于 2026-11-13 
 ### E.4 SKIP 与未执行项
 
 - §9.2 手工验收 1~10 **全部 SKIP**：本轮未进行真实浏览器点击、固定账号手工上传或管理员手工操作；以上结果仅来自自动化测试、迁移/RLS 检查与构建门禁。
-- 新向导读取到 `stage='legacy'` 的预览时提示重新上传；旧客户端不带 v2 头的 legacy preview→commit 兼容链路不变，不能把这理解为后端强制旧用户重传。
+- legacy 预览已在迁移 `0028` 中统一置为过期：用户再次提交会收到 `IMPORT_PREVIEW_EXPIRED`，需重新上传并走两段式确认。
 - 未执行生产发布、灰度、live 外部数据源或真实券商网站验证；未创建 git commit。

@@ -13,11 +13,11 @@ from openpyxl import Workbook
 from stock_contracts.clock import FrozenClock
 from stock_contracts.enums import QuarantineReason, WarningCode
 from stock_contracts.errors import ApiError, ErrorCode
-from stock_ledger.parsers.columns import detect_date_format, map_columns, normalize_name
-from stock_ledger.parsers.huatai import (
-    ParsedBill,
-    parse_bill,
-)
+from stock_ledger.parsers.columns import detect_date_format, normalize_name
+from stock_ledger.parsers.huatai import ParsedBill
+from stock_ledger.parsers.mapping import column_keys, suggest_items
+
+from support.import_plan import parse_file
 
 CLOCK = FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC))
 
@@ -56,10 +56,14 @@ def _xlsx(headers: list[str], rows: list[list[str]]) -> bytes:
     return buffer.getvalue()
 
 
-def _parse(data: bytes, file_name: str = "bill.xlsx", **kwargs: object) -> ParsedBill:
-    options: dict[str, object] = {"mapping": None, "date_format": None, "clock": CLOCK}
-    options.update(kwargs)
-    return parse_bill(data, file_name, **options)  # type: ignore[arg-type]
+def _parse(
+    data: bytes,
+    file_name: str = "bill.xlsx",
+    *,
+    mapping: dict[str, str] | None = None,
+    date_format: str | None = None,
+) -> ParsedBill:
+    return parse_file(data, file_name, mapping=mapping, date_format=date_format, clock=CLOCK)
 
 
 def _buy_row(**overrides: str) -> list[str]:
@@ -225,15 +229,15 @@ def test_disambiguated_day_first_format() -> None:
     assert warnings == []
 
 
-def test_missing_required_column_raises() -> None:
-    # 买卖标志已改为非必需列，这里用仍然必需的「成交价格」缺失来触发缺列报错。
-    headers = ["成交日期", "证券代码", "成交数量"]
-    rows = [["20260304", "600519", "100"]]
+def test_missing_trade_date_raises() -> None:
+    # v2 只强制要求成交日期；其余列缺失由映射阶段提示，不阻断解析。
+    headers = ["证券代码", "成交数量", "成交价格"]
+    rows = [["600519", "100", "1680.00"]]
     with pytest.raises(ApiError) as info:
         _parse(_xlsx(headers, rows))
-    assert info.value.code == ErrorCode.IMPORT_COLUMNS_UNRESOLVED
+    assert info.value.code == ErrorCode.IMPORT_MAPPING_INVALID
     assert info.value.errors
-    assert info.value.errors[0].field == "columns"
+    assert info.value.errors[0].field == "mapping"
 
 
 def test_duplicate_rows_quarantined() -> None:
@@ -662,10 +666,11 @@ def test_csv_parsing() -> None:
     assert bill.rows[0].amount_units == -(168000_00 + 42_00)
 
 
-def test_map_columns_reports_unresolved_headers() -> None:
-    result = map_columns(["成交日期", "乱七八糟列", "买卖标志"])
-    assert result.columns["成交日期"] == "trade_date"
-    assert "乱七八糟列" in result.unresolved
+def test_suggest_items_reports_unresolved_headers() -> None:
+    headers = ["成交日期", "乱七八糟列", "买卖标志"]
+    items, unresolved = suggest_items(headers)
+    assert {item.field for item in items} >= {"trade_date"}
+    assert column_keys(headers)[1] in unresolved
 
 
 def test_mapping_override_resolves_custom_header() -> None:

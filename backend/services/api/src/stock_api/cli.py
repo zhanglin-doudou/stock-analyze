@@ -33,10 +33,16 @@ from stock_contracts.clock import SHANGHAI, FrozenClock, SystemClock
 from stock_contracts.enums import ImportBatchStatus, Role
 from stock_contracts.errors import CATALOG, ApiError
 from stock_ledger.application.imports import commit_batch
-from stock_ledger.application.preview import create_preview, default_object_store
+from stock_ledger.application.preview import (
+    create_preview,
+    default_object_store,
+    save_mapping,
+    save_types,
+)
 from stock_ledger.fixtures import generate_huatai_bill, generate_market_quotes
 from stock_ledger.market import create_market_source
 from stock_ledger.models import Trade
+from stock_ledger.parsers.mapping import MappingItem, MappingPlan
 from stock_ledger.repositories.imports import ImportBatchRepository
 from stock_ledger.repositories.rules import seed_system_rules
 from stock_platform.config import REPO_ROOT, get_settings
@@ -611,11 +617,62 @@ async def _import_bill(
             file_name=file_name,
             object_store=default_object_store(),
         )
+        if preview.stage != "ready":
+            preview = await save_mapping(
+                session,
+                clock=clock,
+                user_id=user_id,
+                preview_id=preview.preview_id,
+                plan=MappingPlan(
+                    header_row_index=preview.header_row_index or 0,
+                    items=tuple(MappingItem.from_dict(item) for item in preview.mapping_items),
+                    ignored=tuple(preview.ignored_columns),
+                ),
+                broker=preview.broker,
+                date_format=preview.date_format,
+                ack_unmapped=True,
+                expected_mapping_version=preview.mapping_version,
+                object_store=default_object_store(),
+            )
+        if preview.stage != "ready":
+            preview = await save_types(
+                session,
+                clock=clock,
+                user_id=user_id,
+                preview_id=preview.preview_id,
+                resolutions=[
+                    {
+                        "type_key": item["type_key"],
+                        "discard": bool(item.get("discard")),
+                        "category": item.get("category")
+                        or item.get("suggested_category")
+                        or "other",
+                    }
+                    for item in preview.type_resolutions
+                ],
+                expected_mapping_version=preview.mapping_version,
+                object_store=default_object_store(),
+            )
         emit(
             f"  预览：{preview.row_count} 行 / 解析 {preview.parsed_count} 行 / "
             f"隔离 {preview.quarantined_count} 行 / 预估新增 {preview.estimated_inserted} 行"
         )
-        params = {"preview_id": preview.preview_id, "mode": "full"}
+        params: dict[str, Any] = {
+            "preview_id": preview.preview_id,
+            "mode": "full",
+            "stage": preview.stage,
+            "date_format": preview.date_format,
+            "broker": preview.broker,
+            "mapping_version": preview.mapping_version,
+            "signature": preview.signature,
+            "header_row_index": preview.header_row_index,
+            "mapping_fingerprint": preview.mapping_fingerprint,
+            "mapping_items": preview.mapping_items,
+            "type_resolutions": preview.type_resolutions,
+            "ignored_columns": preview.ignored_columns,
+            "template_id": preview.template_id,
+            "mapping_source": "template" if preview.template_id else "manual",
+        }
         job_id, _ = await queue.enqueue(
             session,
             kind="import_commit",
@@ -627,7 +684,7 @@ async def _import_bill(
         result = await commit_batch(queue, session, job, clock)
         emit(f"  提交结果：{json.dumps(result, ensure_ascii=False, default=str)}")
 
-        emit("  分类：已在 commit 阶段按规则写入（未命中摘要进隔离区）")
+        emit("  分类：已按类型确认结果写入")
 
         # 导入成功即建立回合（CLI 直接调用 commit_batch，不经过 worker 的自动入队，
         # 因此这里显式跑一次全量重建；与 worker 路径同样幂等）。

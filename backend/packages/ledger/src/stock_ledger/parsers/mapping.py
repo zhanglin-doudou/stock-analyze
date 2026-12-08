@@ -26,12 +26,7 @@ from stock_contracts.import_fields import (
     alias_options,
 )
 
-from stock_ledger.parsers.columns import (
-    ColumnMapping,
-    map_columns,
-    normalize_header,
-    strip_all_whitespace,
-)
+from stock_ledger.parsers.columns import normalize_header, strip_all_whitespace
 
 #: 账单类型键前缀：摘要缺失/为空时用方向 + 金额符号派生（设计 D-13）。
 DERIVED_TYPE_PREFIX: Final[str] = "derived:"
@@ -240,32 +235,6 @@ def derive_type_key(amount_units: int, balance_units: int = 0) -> str:
     return f"{DERIVED_TYPE_PREFIX}unknown"
 
 
-def plan_from_legacy_mapping(
-    headers: list[str], header_row_index: int, mapping: dict[str, str] | None
-) -> MappingPlan:
-    """旧预览（只有 表头→字段 字典）→ MappingPlan，用于 legacy 预览续接 v2 草稿。
-
-    复用 legacy `map_columns`，保证与旧解析结果逐字段一致（包括「同一字段只取首列」
-    与未识别列的顺序）。
-    """
-    found: ColumnMapping = map_columns(headers, mapping=mapping)
-    keys = column_keys(headers)
-    items: list[MappingItem] = []
-    for idx, header in enumerate(headers):
-        field_name = found.columns.get(header)
-        if field_name is None:
-            continue
-        items.append(
-            MappingItem(
-                column_key=keys[idx],
-                field=field_name,
-                options=alias_options(field_name, normalize_header(header)),
-            )
-        )
-    ignored = tuple(key for idx, key in enumerate(keys) if headers[idx] not in found.columns)
-    return MappingPlan(header_row_index=header_row_index, items=tuple(items), ignored=ignored)
-
-
 def _alias_index(field_name: str, header_norm: str) -> int | None:
     for idx, alias in enumerate(FIELD_ALIASES.get(field_name, ())):
         if header_norm == normalize_header_v2(alias):
@@ -331,7 +300,6 @@ __all__ = [
     "merge_fee_units",
     "normalize_header_v2",
     "normalize_type_key",
-    "plan_from_legacy_mapping",
     "suggest_items",
     "validate_plan",
 ]

@@ -1,37 +1,15 @@
-"""列别名表与日期格式探测（纯函数、无 I/O）。
+"""表头/摘要归一与日期格式探测（纯函数、无 I/O）。
 
-券商账单表头千人千面（「成交日期」也可能写成「发生日期」），把别名集中在这里，
-解析器只依赖字段名，不依赖具体表头——这是“列自动识别”的唯一真相来源。
-日期格式探测把歧义（YYYY-DD-MM vs YYYY-MM-DD）显式暴露成警告码，而不是静默猜错。
+别名目录的单一真相在 `stock_contracts.import_fields.FIELD_ALIASES`；本模块只保留
+解析器共用的文本归一、方向识别与日期格式探测。日期格式探测把歧义（YYYY-DD-MM vs
+YYYY-MM-DD）显式暴露成警告码，而不是静默猜错。
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 
 from stock_contracts.enums import Side, WarningCode
-
-# 字段 → 允许的表头别名
-COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
-    "trade_date": ("成交日期", "交易日期", "发生日期", "清算日期", "日期"),
-    "security_code": ("证券代码", "股票代码", "证券编码"),
-    "security_name": ("证券名称", "股票名称", "证券简称"),
-    "side": ("买卖标志", "操作", "交易类别", "买卖方向", "买卖"),
-    "quantity": ("成交数量", "发生数量", "成交股数", "发生股数"),
-    "price": ("成交价格", "发生价格", "成交均价"),
-    "amount": ("成交金额", "发生金额", "发生额"),
-    "commission": ("佣金", "手续费"),
-    "stamp_tax": ("印花税", "交易印花税"),
-    "other_fee": ("其他费", "过户费", "其他费用"),
-    "cash_balance": ("资金余额", "余额"),
-    "summary": ("摘要", "业务名称", "备注"),
-    # account 只认资金账号类列：股东代码/股东账号是沪/深股东号，一张账单会有两个，
-    # 当作账户会误拆对账链；客户号也不是资金账号（口径与 v2 FIELD_ALIASES 一致）。
-    "account": ("资金账号", "资金帐号", "资金账户", "资金帐户"),
-}
-
-REQUIRED_FIELDS: tuple[str, ...] = ("trade_date", "security_code", "quantity", "price")
 
 #: 需要脱敏的账户类表头：即使这些列不再映射 `account`（如沪/深股东代码），
 #: 其明文也不能落到隔离区 raw 或预览 sample 里，源头统一抹成 MD5。
@@ -44,10 +22,6 @@ SENSITIVE_ACCOUNT_ALIASES: tuple[str, ...] = (
     "股东账号",
     "客户号",
 )
-
-# 金额列语义：这些表头原生就是「带符号的发生金额/净现金流」（买入为负、卖出为正、已含费用），
-# 解析器直接使用；其余（典型是「成交金额」毛额）必须按方向 + 费用换算成带符号净额。
-SIGNED_AMOUNT_HEADERS: frozenset[str] = frozenset({"发生金额", "发生额"})
 
 # 已知格式：YYYYMMDD / YYYY-MM-DD / YYYY/M/D / YYYY-DD-MM（日的月份倒置）
 DATE_FORMATS: tuple[str, ...] = ("YYYYMMDD", "YYYY-MM-DD", "YYYY/M/D", "YYYY-DD-MM")
@@ -103,84 +77,6 @@ def normalize_name(raw: str) -> str:
     必须和摘要共用「删除而不压成单个空格」的口径，否则同一只证券会出现两个名字。
     """
     return normalize_summary(raw)
-
-
-def is_signed_amount_header(raw: str | None) -> bool:
-    """金额列是否原生带符号（「发生金额/发生额」）。
-
-    表头缺失（金额按量×价推导）或映射覆盖成未知表头时返回 False，按毛额处理；
-    毛额列若出现负数，解析器仍会按「已带符号净额」兜底（毛额不可能为负）。
-    """
-    return raw is not None and normalize_header(raw) in SIGNED_AMOUNT_HEADERS
-
-
-@dataclass(slots=True)
-class ColumnMapping:
-    """列识别结果：原始表头 → 字段；以及未能识别的表头。"""
-
-    columns: dict[str, str] = field(default_factory=dict)
-    unresolved: list[str] = field(default_factory=list)
-
-    def missing_required(self) -> list[str]:
-        resolved = set(self.columns.values())
-        return [name for name in REQUIRED_FIELDS if name not in resolved]
-
-    def field_headers(self) -> dict[str, str]:
-        """字段 → 原始表头（解析时按字段取值）。"""
-        return {field: header for header, field in self.columns.items()}
-
-
-def _match_field(header_norm: str) -> str | None:
-    for name, aliases in COLUMN_ALIASES.items():
-        for alias in aliases:
-            norm_alias = normalize_header(alias)
-            if header_norm == norm_alias or header_norm.startswith(norm_alias):
-                return name
-    return None
-
-
-def map_columns(headers: list[str], *, mapping: dict[str, str] | None = None) -> ColumnMapping:
-    """把表头映射到字段名；`mapping`（表头 → 字段）优先于自动识别。
-
-    `amount` 字段特殊处理：库列语义是「带符号净现金流」，当账单同时有「成交金额」
-    （毛额）与「发生金额/发生额」（带符号净额）时，必须让带符号列拿到 `amount`，
-    否则非交易资金行（银证转入/利息归本/红股派息等）的毛额恒为 0，现金流会被静默
-    丢弃、余额链断链。口径与 v2 `suggest_items`（`FIELD_ALIASES`）一致。
-    """
-    normalized_mapping = {normalize_header(key): value for key, value in (mapping or {}).items()}
-    result = ColumnMapping()
-    used: set[str] = set()
-    for original in headers:
-        norm = normalize_header(original)
-        field_name = normalized_mapping.get(norm)
-        if field_name is None:
-            field_name = _match_field(norm)
-        if field_name is None or field_name in used:
-            result.unresolved.append(original)
-            continue
-        result.columns[original] = field_name
-        used.add(field_name)
-
-    # amount 列优先带符号净额：若当前 amount 落在毛额列（如「成交金额」），且 unresolved
-    # 里有带符号列（「发生金额/发生额」），则交换——让带符号列拿 amount，毛额列进 unresolved。
-    amount_header = next(
-        (h for h, f in result.columns.items() if f == "amount"),
-        None,
-    )
-    if amount_header is not None and not is_signed_amount_header(amount_header):
-        signed_idx = next(
-            (idx for idx, h in enumerate(result.unresolved) if is_signed_amount_header(h)),
-            None,
-        )
-        if signed_idx is not None:
-            signed_header = result.unresolved.pop(signed_idx)
-            del result.columns[amount_header]
-            result.columns[signed_header] = "amount"
-            result.unresolved.append(amount_header)
-    # 重建 unresolved 为表头顺序，避免换出列位置漂移导致 legacy 与 v2 计划不一致。
-    resolved = set(result.columns)
-    result.unresolved = [h for h in headers if h not in resolved]
-    return result
 
 
 def _classify_parts(parts: list[tuple[int, int]]) -> str:
@@ -333,18 +229,12 @@ def resolve_side(raw_side: str, raw_summary: str) -> str:
 
 
 __all__ = [
-    "COLUMN_ALIASES",
     "DATE_FORMATS",
     "NON_TRADE_SUMMARY_KEYWORDS",
-    "REQUIRED_FIELDS",
-    "SIGNED_AMOUNT_HEADERS",
     "TRANSFER_SUMMARY_KEYWORDS",
-    "ColumnMapping",
     "classify_side",
     "detect_date_format",
     "is_non_trade_summary",
-    "is_signed_amount_header",
-    "map_columns",
     "normalize_cell",
     "normalize_header",
     "normalize_name",

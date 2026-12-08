@@ -52,7 +52,7 @@ class ImportBatchRepository:
         mapping_fingerprint: str | None = None,
         mapping_items: Sequence[Any] = (),
         type_resolutions: Sequence[Any] = (),
-        mapping_source: str = "legacy",
+        mapping_source: str = "manual",
         discarded_count: int = 0,
         remap_required: bool = False,
     ) -> ImportBatch:

@@ -196,12 +196,11 @@ def expand_bill_categories(values: Sequence[str]) -> tuple[str, ...]:
 
 
 class ImportStage(StrEnum):
-    """v2 导入草稿阶段；`legacy` 供迁移前的旧预览使用（设计 D-19）。"""
+    """导入草稿阶段（映射 → 类型 → 就绪）。"""
 
     MAPPING = "mapping"
     TYPES = "types"
     READY = "ready"
-    LEGACY = "legacy"
 
 
 class ImportMappingSource(StrEnum):
@@ -209,7 +208,6 @@ class ImportMappingSource(StrEnum):
 
     TEMPLATE = "template"
     MANUAL = "manual"
-    LEGACY = "legacy"
 
 
 class WarningCode(StrEnum):

@@ -17,12 +17,14 @@ from stock_ledger.parsers.columns import (
     NON_TRADE_SUMMARY_KEYWORDS,
     TRANSFER_SUMMARY_KEYWORDS,
 )
-from stock_ledger.parsers.huatai import ParsedRow, parse_bill
+from stock_ledger.parsers.huatai import ParsedRow
 from stock_ledger.repositories.rules import (
     SUMMARY_CODE_MAX_LENGTH,
     SYSTEM_RULES,
     rule_summary_code,
 )
+
+from support.import_plan import parse_file
 
 
 def _rules() -> list[SummaryRule]:
@@ -275,10 +277,9 @@ def test_transfer_rules_reuse_parser_vocabulary() -> None:
 def test_synthetic_fixture_rows_classified_except_intentional_unknown() -> None:
     """合成夹具只为演示隔离保留 1 条未知摘要；其余摘要（含摘要/买卖标志错位行）必须全部命中。"""
     fixture = Path(__file__).parents[4] / "fixtures" / "market" / "bill_huatai.xlsx"
-    bill = parse_bill(
+    bill = parse_file(
         fixture.read_bytes(),
         fixture.name,
-        mapping=None,
         date_format=None,
         clock=FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC)),
     )
@@ -290,10 +291,9 @@ def test_synthetic_fixture_rows_classified_except_intentional_unknown() -> None:
 def test_fund_fixture_parse_and_classify_zero_amount_quarantined() -> None:
     """货基账单全链路（解析→分类）：6 行入账，零金额红利发放按 INVALID_AMOUNT 隔离。"""
     fixture = Path(__file__).parents[2] / "api" / "华泰账单_货基_mock.xlsx"
-    bill = parse_bill(
+    bill = parse_file(
         fixture.read_bytes(),
         fixture.name,
-        mapping=None,
         date_format=None,
         clock=FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC)),
     )
@@ -319,10 +319,9 @@ def test_fund_fixture_parse_and_classify_zero_amount_quarantined() -> None:
 def test_real_statement_excerpt_parse_and_classify() -> None:
     """真实对账单节选：折行摘要全部命中，持仓/声明区块被忽略；全零行统一隔离。"""
     fixture = Path(__file__).parents[2] / "api" / "华泰账单_真实节选_mock.xlsx"
-    bill = parse_bill(
+    bill = parse_file(
         fixture.read_bytes(),
         fixture.name,
-        mapping=None,
         date_format=None,
         clock=FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC)),
     )
@@ -448,7 +447,7 @@ def test_side_from_degraded_category_is_unknown() -> None:
 
 
 # ── preview 建议层（aggregate_types）也必须走零金额降级 ─────────────────────
-# 上一轮只修了单行粒度的 legacy commit / 复算 / 隔离行回填，漏了 preview 的
+# 上一轮只修了单行粒度的 commit / 复算 / 隔离行回填，漏了 preview 的
 # aggregate_types，导致用户在 types 步骤看到的 suggested_category 还是 new_stock。
 # 这里把 preview 层面的三种分支都覆盖掉——规则命中、已知类型记忆、真扣款保留。
 
@@ -481,9 +480,9 @@ def _fake_row(summary: str, amount_units: int) -> ParsedRow:
 def test_aggregate_types_zero_amount_new_stock_degrades_preview_suggestion() -> None:
     """preview types 步骤：摘要命中新股申购规则，但 group 全零金额 → 建议应为 broker_action。
 
-    这是用户实际观测到的漏网点：之前只在 legacy commit / 复算 / 隔离行回填三条单行粒度
+    这是用户实际观测到的漏网点：之前只在 commit / 复算 / 隔离行回填三条单行粒度
     路径加了 fallback，漏掉了 preview 层面的 aggregate_types——用户在 types 步骤看到的
-    suggested_category 还是 new_stock，但实际提交时 legacy 路径又会降级。
+    suggested_category 还是 new_stock，与提交后的实际分类不一致。
     """
 
     from stock_ledger.application.import_analysis import aggregate_types

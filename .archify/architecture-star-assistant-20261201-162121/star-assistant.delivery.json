@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "d533c271-9e91-4c44-b9b8-522eed0bd756",
+  "receiptId": "7eb1171a-14cf-445b-a1d2-4e6a93919ac9",
   "status": "current",
   "command": "deliver",
   "type": "architecture",
   "input": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-star-assistant-20261201-162121/candidate.json",
   "output": "/Users/bean/Documents/AI/stock-analyze/.archify/architecture-star-assistant-20261201-162121/star-assistant.html",
   "specification": {
-    "sha256": "31eb6bcd67cf6f462567d6aa0ad6d4e538f5b4d4ac8a69bfb11e4a6e64bdd9f4",
-    "bytes": 14063
+    "sha256": "95f8756ad8c7eacb2e852018a948a4292d5e5867d31813614523aceb9c50d4c4",
+    "bytes": 17016
   },
   "artifact": {
-    "sha256": "b63d73c08e72435abb98ddc447f721b0338286695008ac5726a225b1dce551fe",
-    "bytes": 791349
+    "sha256": "3dd3872cbde583f3977fb1ae1200dcc63173f03f84ef7e0b183cde8465b083fd",
+    "bytes": 799125
   }
 }

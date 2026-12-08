@@ -30,8 +30,6 @@ from stock_ledger.parsers.columns import (
     SENSITIVE_ACCOUNT_ALIASES,
     detect_date_format,
     is_non_trade_summary,
-    is_signed_amount_header,
-    map_columns,
     normalize_header,
     normalize_name,
     normalize_summary,
@@ -43,7 +41,6 @@ from stock_ledger.parsers.mapping import MappingPlan, column_keys, merge_fee_uni
 from stock_ledger.parsers.profiles import profile_for
 from stock_ledger.parsers.table import SUPPORTED_SUFFIXES, read_rows, validate_file
 
-_HEADER_SCAN_ROWS = 30
 _CURRENCY_NOISE = ("¥", "￥", "元", " ", ",", "\u3000")
 
 
@@ -173,21 +170,6 @@ class _Candidate:
     raw_values: tuple[str, ...]
 
 
-def _locate_header(
-    rows: list[list[str]], mapping: dict[str, str] | None
-) -> tuple[int, list[str], list[list[str]]]:
-    """在前若干行里挑“识别到最多列”的一行作表头（账单常有抬头/说明行）。"""
-    best_idx = 0
-    best_count = 0
-    best_headers: list[str] = rows[0] if rows else []
-    for idx in range(min(len(rows), _HEADER_SCAN_ROWS)):
-        found = map_columns(rows[idx], mapping=mapping)
-        count = len(found.columns)
-        if count > best_count:
-            best_idx, best_count, best_headers = idx, count, rows[idx]
-    return best_idx, best_headers, rows[best_idx + 1 :]
-
-
 def _decimal(raw: str) -> Decimal:
     """单元格文本 → Decimal（去千分位/货币符号）；空值按 0。"""
     cleaned = raw
@@ -236,30 +218,6 @@ def _net_amount_units(
 
 class _ProfileRequiredError(Exception):
     """通用画像遇到券商特有语义（省心投等）→ 调用方转 `IMPORT_PROFILE_REQUIRED`。"""
-
-
-def _build_candidate(
-    raw: dict[str, str],
-    field_headers: dict[str, str],
-    date_format_code: str,
-    line_no: int,
-    *,
-    amount_signed: bool,
-) -> tuple[ParsedRow, bool, bool]:
-    """legacy 入口：表头 → 字段的取值闭包，再走统一的 plan 口径构建。"""
-
-    def values(name: str) -> tuple[str, ...]:
-        header = field_headers.get(name)
-        return (raw.get(header, ""),) if header is not None else ()
-
-    return _build_candidate_from_values(
-        raw,
-        values,
-        date_format_code,
-        line_no,
-        amount_signed=amount_signed,
-        apply_sxt=True,
-    )
 
 
 def _build_candidate_from_values(
@@ -400,7 +358,7 @@ def _build_candidate_from_values(
 
 @dataclass(slots=True)
 class _ParseContext:
-    """一次解析的列上下文（legacy 与 plan 两条入口归一到这里）。"""
+    """一次解析的列上下文（由映射计划构建）。"""
 
     headers: list[str]
     raw_headers: list[str]
@@ -410,31 +368,6 @@ class _ParseContext:
     amount_signed: bool
     apply_sxt: bool
     broker: str
-
-
-def _legacy_context(headers: list[str], mapping: dict[str, str] | None) -> _ParseContext:
-    found = map_columns(headers, mapping=mapping)
-    missing_required = found.missing_required()
-    if missing_required:
-        raise ApiError(
-            ErrorCode.IMPORT_COLUMNS_UNRESOLVED,
-            errors=[
-                FieldError("columns", "missing_required_column", f"缺少必需列: {name}")
-                for name in missing_required
-            ],
-            detail="账单缺少必需列",
-        )
-    field_headers = found.field_headers()
-    return _ParseContext(
-        headers=headers,
-        raw_headers=headers,
-        field_indices={name: [headers.index(header)] for name, header in field_headers.items()},
-        columns=found.columns,
-        unresolved=found.unresolved,
-        amount_signed=is_signed_amount_header(field_headers.get("amount")),
-        apply_sxt=True,
-        broker="huatai",
-    )
 
 
 def _plan_context(headers: list[str], plan: MappingPlan, broker: str) -> _ParseContext:
@@ -474,42 +407,37 @@ def _parse_bill_impl(
     data: bytes,
     file_name: str,
     *,
-    mapping: dict[str, str] | None = None,
-    plan: MappingPlan | None = None,
+    plan: MappingPlan,
     date_format: str | None,
     clock: Clock,
     broker: str = "huatai",
 ) -> ParsedBill:
-    """解析实现：legacy（表头→字段字典）与 v2（MappingPlan）共用全部业务口径。"""
+    """解析实现：所有账单都按映射计划取列，业务口径只此一份。"""
     suffix = validate_file(data, file_name)
     raw_rows = read_rows(data, suffix)
-    if plan is None:
-        header_idx, headers, data_rows = _locate_header(raw_rows, mapping)
-        context = _legacy_context(headers, mapping)
-    else:
-        validate_plan(plan)
-        if plan.header_row_index >= len(raw_rows):
-            raise ApiError(
-                ErrorCode.IMPORT_MAPPING_INVALID,
-                errors=[
-                    FieldError(
-                        "header_row_index",
-                        "header_row_out_of_range",
-                        f"表头行 {plan.header_row_index} 超出文件范围",
-                    )
-                ],
-                detail="表头行超出文件范围",
-            )
-        if "trade_date" not in plan.mapped_fields():
-            raise ApiError(
-                ErrorCode.IMPORT_MAPPING_INVALID,
-                errors=[FieldError("mapping", "missing_trade_date", "必须映射成交日期")],
-                detail="缺少成交日期映射",
-            )
-        header_idx = plan.header_row_index
-        headers = [normalize_header(cell) for cell in raw_rows[header_idx]]
-        data_rows = raw_rows[header_idx + 1 :]
-        context = _plan_context(headers, plan, broker)
+    validate_plan(plan)
+    if plan.header_row_index >= len(raw_rows):
+        raise ApiError(
+            ErrorCode.IMPORT_MAPPING_INVALID,
+            errors=[
+                FieldError(
+                    "header_row_index",
+                    "header_row_out_of_range",
+                    f"表头行 {plan.header_row_index} 超出文件范围",
+                )
+            ],
+            detail="表头行超出文件范围",
+        )
+    if "trade_date" not in plan.mapped_fields():
+        raise ApiError(
+            ErrorCode.IMPORT_MAPPING_INVALID,
+            errors=[FieldError("mapping", "missing_trade_date", "必须映射成交日期")],
+            detail="缺少成交日期映射",
+        )
+    header_idx = plan.header_row_index
+    headers = [normalize_header(cell) for cell in raw_rows[header_idx]]
+    data_rows = raw_rows[header_idx + 1 :]
+    context = _plan_context(headers, plan, broker)
 
     warnings: list[WarningCode] = []
     assumptions: dict[str, Any] = {}
@@ -671,18 +599,6 @@ def _parse_bill_impl(
     )
 
 
-def parse_bill(
-    data: bytes,
-    file_name: str,
-    *,
-    mapping: dict[str, str] | None,
-    date_format: str | None,
-    clock: Clock,
-) -> ParsedBill:
-    """解析华泰账单（legacy 入口）；业务失败以 ApiError/隔离行表达，不抛裸异常。"""
-    return _parse_bill_impl(data, file_name, mapping=mapping, date_format=date_format, clock=clock)
-
-
 def parse_bill_with_plan(
     data: bytes,
     file_name: str,
@@ -692,7 +608,7 @@ def parse_bill_with_plan(
     clock: Clock,
     broker: str = "generic",
 ) -> ParsedBill:
-    """按映射计划解析（v2 入口）；与 legacy 共用业务口径，差异只在列取值与画像。"""
+    """按映射计划解析账单；业务失败以 ApiError/隔离行表达，不抛裸异常。"""
     return _parse_bill_impl(
         data, file_name, plan=plan, date_format=date_format, clock=clock, broker=broker
     )
@@ -703,6 +619,5 @@ __all__ = [
     "ParsedBill",
     "ParsedRow",
     "QuarantineCandidate",
-    "parse_bill",
     "parse_bill_with_plan",
 ]

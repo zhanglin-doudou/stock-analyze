@@ -1,9 +1,8 @@
-"""v2 导入映射：列键/计划校验/建议/画像识别，以及与 legacy 解析的逐字段一致。"""
+"""导入映射：列键 / 计划校验 / 建议 / 画像识别 / 解析计划一致性。"""
 
 from __future__ import annotations
 
 import io
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +12,7 @@ from openpyxl import Workbook
 from stock_contracts.clock import FrozenClock
 from stock_contracts.enums import WarningCode
 from stock_contracts.errors import ApiError, ErrorCode
-from stock_contracts.import_fields import FIELD_ALIASES, MERGEABLE_FIELDS
+from stock_contracts.import_fields import MERGEABLE_FIELDS
 from stock_ledger.application.classify import resolve_type_category
 from stock_ledger.application.import_analysis import (
     TypeGroup,
@@ -22,8 +21,8 @@ from stock_ledger.application.import_analysis import (
     resolve_broker_with_preset,
     verify_fee_merge,
 )
-from stock_ledger.parsers.columns import COLUMN_ALIASES, normalize_summary
-from stock_ledger.parsers.huatai import parse_bill, parse_bill_with_plan
+from stock_ledger.parsers.columns import normalize_summary
+from stock_ledger.parsers.huatai import parse_bill_with_plan
 from stock_ledger.parsers.mapping import (
     MappingItem,
     MappingPlan,
@@ -32,12 +31,13 @@ from stock_ledger.parsers.mapping import (
     header_signature,
     merge_fee_units,
     normalize_type_key,
-    plan_from_legacy_mapping,
     suggest_items,
     validate_plan,
 )
 from stock_ledger.parsers.profiles import detect_broker
 from stock_ledger.parsers.table import inspect_table, read_rows
+
+from support.import_plan import plan_for
 
 CLOCK = FrozenClock(datetime(2026, 7, 1, 9, 0, tzinfo=UTC))
 _API_DIR = Path(__file__).parents[2] / "api"
@@ -46,14 +46,6 @@ _BILLS = (
     _API_DIR / "华泰账单_货基_mock.xlsx",
     _API_DIR / "华泰账单_真实节选_mock.xlsx",
 )
-
-
-def test_alias_catalog_covers_legacy_except_note() -> None:
-    """附录 A 覆盖闸门：legacy 的每个别名（除「备注」）都能被 v2 识别到同一字段。"""
-    for field_name, aliases in COLUMN_ALIASES.items():
-        for alias in aliases:
-            target = "note" if field_name == "summary" and alias == "备注" else field_name
-            assert alias in FIELD_ALIASES[target], f"{alias} 未覆盖到 {target}"
 
 
 def test_column_keys_dedupe_duplicate_headers() -> None:
@@ -200,29 +192,10 @@ def test_detect_broker_ambiguous_when_two_brokers_tie() -> None:
     assert detection.code in {"alpha", "beta"}
 
 
-@pytest.mark.parametrize("path", _BILLS, ids=lambda path: path.stem)
-def test_plan_parser_matches_legacy_field_by_field(path: Path) -> None:
-    data = path.read_bytes()
-    inspection = inspect_table(data, path.name)
-    plan = plan_from_legacy_mapping(inspection.headers, inspection.header_row_index, None)
-
-    legacy = parse_bill(data, path.name, mapping=None, date_format=None, clock=CLOCK)
-    planned = parse_bill_with_plan(
-        data,
-        path.name,
-        plan=plan,
-        date_format=legacy.date_format,
-        clock=CLOCK,
-        broker="huatai",
-    )
-    assert asdict(planned) == asdict(legacy)
-
-
 def test_generic_profile_fails_closed_on_sxt_bill() -> None:
     path = _API_DIR / "华泰账单_真实节选_mock.xlsx"
     data = path.read_bytes()
-    inspection = inspect_table(data, path.name)
-    plan = plan_from_legacy_mapping(inspection.headers, inspection.header_row_index, None)
+    plan = plan_for(data, path.name)
     with pytest.raises(ApiError) as exc:
         parse_bill_with_plan(
             data, path.name, plan=plan, date_format=None, clock=CLOCK, broker="generic"
@@ -275,7 +248,7 @@ def test_other_fee_multi_column_is_summed_in_plan() -> None:
 def test_unmapped_column_is_reported_not_rejected() -> None:
     data = _BILLS[0].read_bytes()
     inspection = inspect_table(data, "bill.xlsx")
-    plan = plan_from_legacy_mapping(inspection.headers, inspection.header_row_index, None)
+    plan = plan_for(data, "bill.xlsx")
     # 去掉「摘要」映射：解析不应失败，列进入 unresolved 供 UI 提示确认。
     plan = MappingPlan(
         header_row_index=plan.header_row_index,
@@ -514,15 +487,13 @@ def test_suggest_items_prefers_signed_amount_column() -> None:
     assert keys[headers.index("股东代码")] not in by_key
 
 
-def test_text_xls_legacy_and_plan_parser_match() -> None:
+def test_text_xls_plan_parser_reads_rows() -> None:
     data = _text_xls_bill()
-    inspection = inspect_table(data, "statement.xls")
-    plan = plan_from_legacy_mapping(inspection.headers, inspection.header_row_index, None)
-    legacy = parse_bill(data, "statement.xls", mapping=None, date_format=None, clock=CLOCK)
-    planned = parse_bill_with_plan(
+    plan = plan_for(data, "statement.xls")
+    bill = parse_bill_with_plan(
         data, "statement.xls", plan=plan, date_format=None, clock=CLOCK, broker="huatai"
     )
-    assert asdict(planned) == asdict(legacy)
+    assert [row.amount_units for row in bill.rows] == [-291300, 300000]
 
 
 def test_non_text_xls_still_uses_xlrd(monkeypatch: pytest.MonkeyPatch) -> None:
