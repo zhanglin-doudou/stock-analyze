@@ -611,6 +611,14 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
             >
               蜀ICP备2026075080号-1
             </a>
+            <span className="guide-footer-sep">·</span>
+            <a
+              href="http://www.beian.gov.cn/portal/recordQuery"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              川公网安备51015602002516号
+            </a>
           </p>
         </div>
       </footer>
