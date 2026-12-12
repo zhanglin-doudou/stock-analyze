@@ -283,6 +283,7 @@
   gap: 2px;
   padding: 8px 10px 14px;
   border-top: 1px solid var(--line);
+  overflow: hidden;
 }
 
 .shell-settings-link {
@@ -538,6 +539,15 @@
 
 .app-shell[data-nav-collapsed="true"] .shell-main {
   margin-left: var(--rail-width-compact);
+}
+
+@media (max-width: 440px) {
+  .shell-rail.is-compact {
+    width: var(--rail-width-compact-min);
+  }
+  .app-shell[data-nav-collapsed="true"] .shell-main {
+    margin-left: var(--rail-width-compact-min);
+  }
 }
 
 /* ── 顶栏 ──────────────────────────────────── */
