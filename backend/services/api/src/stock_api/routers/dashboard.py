@@ -196,6 +196,7 @@ def _to_out(result: Any) -> DashboardOut:
                     cost_display=_money_display(item.cost_units),
                     market_value_display=_money_display(item.market_value_units),
                     weight_display=_pct_2dp(item.weight_ratio_units),
+                    holding_trading_days=item.holding_trading_days,
                 )
                 for item in asset.holdings
             ],

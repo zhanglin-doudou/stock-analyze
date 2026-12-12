@@ -536,6 +536,7 @@ export function Dashboard(): ReactElement {
                   <tr>
                     <th>标的</th>
                     <th>数量</th>
+                    <th>持仓(天)</th>
                     <th>市值</th>
                     <th>权重</th>
                   </tr>
@@ -550,6 +551,7 @@ export function Dashboard(): ReactElement {
                         </span>
                       </td>
                       <td className="num">{row.quantity}</td>
+                      <td className="num" style={{textAlign: 'center'}}>{row.holding_trading_days ?? "—"}</td>
                       <td className="num">{displayValue(shown(row.market_value_display, row.market_value))}</td>
                       <td>
                         <span className="dash-weight-cell">

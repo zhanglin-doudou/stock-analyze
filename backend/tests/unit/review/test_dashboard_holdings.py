@@ -14,12 +14,14 @@ from decimal import Decimal
 
 from stock_ledger.models import Trade
 from stock_platform.ports import Bar, MarketCapabilities, Quote
+from stock_review.application.bond_alias import build_bond_alias
 from stock_review.application.dashboard import (
     _annualized_cagr,
     _drawdown_segments,
     _first_cash_gap,
     _holdings_at,
 )
+from stock_review.application.portfolio import current_streak_first_buys
 from stock_review.models import AssetDaily
 
 _USER = uuid.uuid4()
@@ -423,3 +425,116 @@ def test_blocked_row_still_breaks_drawdown_segments() -> None:
     assert has_gaps is True
     assert valid_obs == 3
     assert [len(returns) for _, returns in segments] == [1, 2]
+
+
+def test_current_streak_first_buys_resets_after_full_close() -> None:
+    """当前持仓首买日：与 holdings_at 同口径 walk；清仓后重新建仓以新买入日为准。"""
+    trades = [
+        _anchor(),
+        _trade(
+            trade_date=date(2026, 3, 2),
+            category="buy",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("100"),
+            amount_units=cents("-170000.00"),
+        ),
+        # 部分卖出（仍持仓）→ 首买不变。
+        _trade(
+            trade_date=date(2026, 5, 6),
+            category="sell",
+            side="sell",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("40"),
+            amount_units=cents("72000.00"),
+        ),
+        # 全部清仓（回到 0）→ streak 重置。
+        _trade(
+            trade_date=date(2026, 6, 1),
+            category="sell",
+            side="sell",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("60"),
+            amount_units=cents("108000.00"),
+        ),
+        # 重新建仓 → 首买 = 07-01。
+        _trade(
+            trade_date=date(2026, 7, 1),
+            category="buy",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("100"),
+            amount_units=cents("-170000.00"),
+        ),
+        # 另一只标的首买各自独立。
+        _trade(
+            trade_date=date(2026, 4, 1),
+            category="buy",
+            security_code="000001",
+            security_name="平安银行",
+            quantity_units=shares("1000"),
+            amount_units=cents("-11000.00"),
+        ),
+    ]
+    # 镜像 balances_ordered：按交易日升序（函数在 trade_date > as_of 处 break，依赖此序）。
+    trades.sort(key=lambda t: (t.trade_date, t.occurrence_idx))
+    bond_alias, _ = build_bond_alias((t.security_code, t.security_name) for t in trades)
+    result = current_streak_first_buys(trades, as_of=date(2026, 10, 19), bond_alias=bond_alias)
+
+    assert result == {"600519": date(2026, 7, 1), "000001": date(2026, 4, 1)}
+
+
+def test_current_streak_first_buys_excludes_fully_closed_and_future_trades() -> None:
+    """已清仓标的不出现；as_of 之后的买入不计入首买；不计持仓的类别不开 streak。"""
+    trades = [
+        _anchor(),
+        # 000002 已全部清仓 → 不应出现在结果里。
+        _trade(
+            trade_date=date(2026, 3, 2),
+            category="buy",
+            security_code="000002",
+            security_name="万科A",
+            quantity_units=shares("100"),
+            amount_units=cents("-10000.00"),
+        ),
+        _trade(
+            trade_date=date(2026, 5, 6),
+            category="sell",
+            side="sell",
+            security_code="000002",
+            security_name="万科A",
+            quantity_units=shares("100"),
+            amount_units=cents("12000.00"),
+        ),
+        # 600519 的买入在 as_of 之后 → 不计入（holdings_at 也会截断）。
+        _trade(
+            trade_date=date(2026, 11, 2),
+            category="buy",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("100"),
+            amount_units=cents("-170000.00"),
+        ),
+        # transfer 不计持仓 → 即使先于 buy 出现也不开 streak。
+        _trade(
+            trade_date=date(2026, 6, 1),
+            category="transfer",
+            security_code="600519",
+            security_name="贵州茅台",
+        ),
+        _trade(
+            trade_date=date(2026, 7, 1),
+            category="buy",
+            security_code="600519",
+            security_name="贵州茅台",
+            quantity_units=shares("100"),
+            amount_units=cents("-170000.00"),
+        ),
+    ]
+    trades.sort(key=lambda t: (t.trade_date, t.occurrence_idx))
+    bond_alias, _ = build_bond_alias((t.security_code, t.security_name) for t in trades)
+    result = current_streak_first_buys(trades, as_of=date(2026, 10, 19), bond_alias=bond_alias)
+
+    assert result == {"600519": date(2026, 7, 1)}

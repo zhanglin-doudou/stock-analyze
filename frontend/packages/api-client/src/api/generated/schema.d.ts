@@ -3054,6 +3054,8 @@ export interface components {
             cost: string;
             /** Cost Display */
             cost_display?: string | null;
+            /** Holding Trading Days */
+            holding_trading_days?: number | null;
             /** Market Value */
             market_value?: string | null;
             /** Market Value Display */

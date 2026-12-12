@@ -1130,6 +1130,9 @@ class DashboardHoldingOut(StrictModel):
     cost_display: str | None = None
     market_value_display: str | None = None
     weight_display: str | None = None
+    # 当前持仓的「持仓交易日数」（真实基准日历，从当前持仓首买计到快照日，与
+    # 回合洞察 holding_trading_days 同口径）；日历/首买缺失 → null（不伪造 0）。
+    holding_trading_days: int | None = None
 
 
 class DashboardRoundOut(StrictModel):

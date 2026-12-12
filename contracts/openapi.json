@@ -3590,6 +3590,17 @@
             ],
             "title": "Cost Display"
           },
+          "holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Trading Days"
+          },
           "market_value": {
             "anyOf": [
               {
@@ -18868,6 +18879,7 @@
                       {
                         "cost": "150000.00",
                         "cost_display": "150,000.00",
+                        "holding_trading_days": 45,
                         "market_value": "160000.00",
                         "market_value_display": "160,000.00",
                         "quantity": "100",

@@ -2164,6 +2164,7 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                         "cost_display": "150,000.00",
                         "market_value_display": "160,000.00",
                         "weight_display": "100.00%",
+                        "holding_trading_days": 45,
                     }
                 ],
                 "market_value": "160000.00",

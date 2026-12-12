@@ -424,6 +424,9 @@ async def test_api_084_happy_path_two_sections(
     assert holding["cost_display"] == "170,000.00"
     assert holding["market_value_display"] == "170,643.00"
     assert holding["weight_display"] == "100.00%"
+    # 持仓交易日数：真实基准日历，从当前持仓首买（2026-06-30）计到快照日（2026-07-01），
+    # 与回合洞察 holding_trading_days 同口径（(open, close] 计数、同日=1）→ 1。
+    assert holding["holding_trading_days"] == 1
     assert _QTY_RE.match(holding["quantity"])
     assert _RATIO_RE.match(holding["weight_pct"])
     # DASH-02：持仓市值合计 == headline 市值

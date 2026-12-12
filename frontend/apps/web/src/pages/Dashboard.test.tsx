@@ -139,6 +139,7 @@ function makeDashboard(overrides: Partial<DashboardOut> = {}): DashboardOut {
           cost_display: "170,000.00",
           market_value_display: "170,620.00",
           weight_display: "100.00%",
+          holding_trading_days: 2,
         },
       ],
       market_value: "170620.00",
@@ -922,6 +923,9 @@ describe("Dashboard 看板", () => {
     expect(holdingsTable?.parentElement?.classList.contains("dt-wrap-embedded")).toBe(true);
     // 数量沿用后端展示串：整数份额不带尾零（"100"）。
     expect(within(screen.getByTestId("holding-row-600519")).getByText("100")).toBeTruthy();
+    // 持仓天数：列头存在，行内展示后端返回的交易日数；缺失应回退 "—"。
+    expect(screen.getByText("持仓(天)")).toBeTruthy();
+    expect(screen.getByTestId("holding-row-600519").textContent).toContain("2");
     expect(screen.getByTestId("top-round-rnd_600519")).toBeTruthy();
     expect(screen.getByTestId("bottom-round-rnd_000858")).toBeTruthy();
 
