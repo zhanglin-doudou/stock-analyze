@@ -75,6 +75,10 @@ _REVIEW_TABLES = (
     "trade_forward_return",
     # 2026-11-09：账单级旗标（迁移 0013）
     "trade_flag",
+    # 2026-12-13：LLM 可定制报告（迁移 0029）
+    "report",
+    "report_template",
+    "report_schedule_event",
 )
 # market schema（迁移 0005）是公共行情缓存：跨用例共享、跨全量测试保留，
 # 避免重复拉取。测试缓存本身的用例（unit/platform/test_market_cache.py）自清理。

@@ -1,10 +1,10 @@
 """任务处理器注册表（Architecture §5.2：处理器只做编排，业务在 ledger/review）。
 
-签名统一为 `(queue, session, job, clock, market_data) -> dict | None`；
+签名统一为 `(queue, session, job, clock, services) -> dict | None`；
 失败由 runner 依据抛出的 ApiError/异常决定重试或终态。
 
-`market_data` 是 worker 懒装配的行情端口（Period2-16 D11）：只有需要行情估值的任务
-（当前是 `build_assets`）才真正使用它；其余 handler 保留参数以统一签名。
+`WorkerServices` 是 worker 懒装配的共享端口（行情/板块/LLM）：只有真正用到它的
+任务才触发装配（live 模式下 akshare 缺失不应在进程启动期失败）。
 
 集成约定（Period2-02）：导入提交 / 分类复算成功后自动入队 `rebuild_rounds`
 （`scope_key=f"{user_id}:full"`），让回合表跟上明细变化。入队失败（配额/单飞冲突）
@@ -16,18 +16,35 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
-from stock_contracts.errors import ApiError
+from stock_contracts.enums import JobStatus
+from stock_contracts.errors import ApiError, ErrorCode
+from stock_delivery.chat.provider import LlmProvider, LlmProviderFactory
+from stock_platform.config import Settings
 from stock_platform.jobs import JobQueue
 from stock_platform.obs import get_logger
-from stock_platform.ports import MarketDataSource
+from stock_platform.ports import MarketDataSource, SectorDataSource
 
 JobPayload = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerServices:
+    """worker 装配好的共享端口（懒构造；handler 不自行 new Database/联网）。"""
+
+    settings: Settings
+    market_data: MarketDataSource
+    sector_data: SectorDataSource
+    llm: LlmProvider
+    llm_factory: LlmProviderFactory | None = None
+
+
 JobHandler = Callable[
-    [JobQueue, AsyncSession, JobPayload, Clock, MarketDataSource],
+    [JobQueue, AsyncSession, JobPayload, Clock, WorkerServices],
     Awaitable[dict[str, Any] | None],
 ]
 
@@ -62,7 +79,7 @@ async def _import_commit(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    _market_data: MarketDataSource,
+    _services: WorkerServices,
 ) -> dict[str, Any] | None:
     from stock_ledger.application.imports import commit_batch
 
@@ -76,7 +93,7 @@ async def _import_revoke(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    _market_data: MarketDataSource,
+    _services: WorkerServices,
 ) -> dict[str, Any] | None:
     from stock_ledger.application.imports import revoke_batch
 
@@ -90,7 +107,7 @@ async def _reclassify(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    _market_data: MarketDataSource,
+    _services: WorkerServices,
 ) -> dict[str, Any] | None:
     from stock_ledger.application.classify import reclassify_user
 
@@ -104,7 +121,7 @@ async def _rebuild_rounds(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    _market_data: MarketDataSource,
+    _services: WorkerServices,
 ) -> dict[str, Any] | None:
     from stock_review.application.rebuild import rebuild_rounds_job
 
@@ -116,12 +133,12 @@ async def _build_assets(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    market_data: MarketDataSource,
+    services: WorkerServices,
 ) -> dict[str, Any] | None:
     """Period2-16（API-082）：构建/增量更新每日资产快照（行情估值需要行情端口）。"""
     from stock_review.application.assets import build_assets_job
 
-    return await build_assets_job(queue, session, job, clock, market_data)
+    return await build_assets_job(queue, session, job, clock, services.market_data)
 
 
 async def _rebuild_period(
@@ -129,12 +146,12 @@ async def _rebuild_period(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    market_data: MarketDataSource,
+    services: WorkerServices,
 ) -> dict[str, Any] | None:
     """API-083：按月一键编排 rounds → assets → nav → metrics。"""
     from stock_review.application.rebuild_period import rebuild_period_job
 
-    return await rebuild_period_job(queue, session, job, clock, market_data)
+    return await rebuild_period_job(queue, session, job, clock, services.market_data)
 
 
 async def _rebuild_trade_flags(
@@ -142,12 +159,12 @@ async def _rebuild_trade_flags(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    market_data: MarketDataSource,
+    services: WorkerServices,
 ) -> dict[str, Any] | None:
     """API-097：按用户生效阈值逐月重建账单旗标（行情端口用于取日线）。"""
     from stock_review.application.trade_flags import rebuild_trade_flags_job
 
-    return await rebuild_trade_flags_job(queue, session, job, clock, market_data)
+    return await rebuild_trade_flags_job(queue, session, job, clock, services.market_data)
 
 
 async def _refresh_round_insights(
@@ -155,11 +172,9 @@ async def _refresh_round_insights(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    market_data: MarketDataSource,
+    services: WorkerServices,
 ) -> dict[str, Any] | None:
     """API-094 异步分支：重算逐笔前瞻收益缓存（>5000 笔时入队）。"""
-    import uuid
-
     from stock_review.insights.service import refresh_forwards
 
     user_id = uuid.UUID(str(job["user_id"]))
@@ -167,7 +182,7 @@ async def _refresh_round_insights(
     result = await refresh_forwards(
         session,
         user_id,
-        market_data=market_data,
+        market_data=services.market_data,
         clock=clock,
         period=params.get("period"),
         scope=params.get("scope", "missing"),
@@ -185,6 +200,220 @@ async def _refresh_round_insights(
     }
 
 
+async def _resolve_report_llm(
+    services: WorkerServices, session: AsyncSession, user_id: uuid.UUID
+) -> LlmProvider:
+    """按用户 `llm_prefs` 路由模型（与 API 聊天同口径）；无效/为空回落默认 provider。"""
+    if not services.settings.llm_enabled or services.llm_factory is None:
+        return services.llm
+    from stock_platform.repositories.users import UserSettingRepository
+
+    setting = await UserSettingRepository(session).get_for_read(user_id)
+    prefs: dict[str, Any] = dict(setting.llm_prefs or {}) if setting is not None else {}
+    return services.llm_factory.resolve(prefs) or services.llm
+
+
+async def _report_fail(
+    queue: JobQueue,
+    session: AsyncSession,
+    report_repo: Any,
+    *,
+    job_id: str,
+    user_id: uuid.UUID,
+    report_id: str,
+    clock: Clock,
+    error: str,
+    error_code: ErrorCode,
+) -> dict[str, Any]:
+    """报告与 job 同步收口为失败（不走重试的任务级错误用）。"""
+    await report_repo.mark_failed(user_id, report_id, error=error[:1000], finished_at=clock.now())
+    await queue.finish(
+        session,
+        job_id,
+        status=JobStatus.FAILED,
+        result={"report_id": report_id},
+        result_ref=report_id,
+        error_code=error_code.value,
+        error={"code": error_code.value, "detail": error[:500]},
+    )
+    return {"job_id": job_id, "report_id": report_id, "status": "failed", "error": error[:500]}
+
+
+async def _report_generate(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """API-039 / 自动调度：先建期数据，再调 LLM plan-execute 生成报告并写 trace。"""
+    from stock_contracts.reports import REPORT_TYPES
+    from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
+    from stock_delivery.reports.generator import ReportGenerator, ReportRequest
+    from stock_platform.report_templates import (
+        compute_skill_hash,
+        load_default_template,
+        report_templates_dir,
+    )
+    from stock_platform.repositories.chat import ChatRepository
+    from stock_review.application.chat.facade import ChatQueryFacade
+    from stock_review.application.chat.provider import BuiltinToolProvider
+    from stock_review.application.report_build import build_period
+    from stock_review.repositories.report import ReportRepository, ReportTemplateRepository
+
+    user_id = uuid.UUID(str(job["user_id"]))
+    job_id = str(job["id"])
+    params: dict[str, Any] = dict(job.get("params") or {})
+    report_id = str(params.get("report_id") or "")
+    report_type = str(params.get("type") or "")
+    period = str(params.get("period") or "")
+    trigger = str(params.get("trigger") or "manual")
+    if not report_id or report_type not in REPORT_TYPES or not period:
+        raise ApiError(
+            ErrorCode.INVALID_PERIOD,
+            detail="report_generate 需要 report_id 与合法的 type/period",
+        )
+
+    report_repo = ReportRepository(session)
+    row = await report_repo.get_for_user(user_id, report_id)
+    if row is None:
+        raise ApiError(ErrorCode.NOT_FOUND, detail=f"report {report_id} 不存在")
+    if row["status"] == "succeeded":
+        # 重投/重放：已成功的报告不重复消耗 token，直接终态成功。
+        await queue.finish(
+            session,
+            job_id,
+            status=JobStatus.SUCCEEDED,
+            result={"report_id": report_id, "skipped": True},
+            result_ref=report_id,
+        )
+        return {"job_id": job_id, "report_id": report_id, "skipped": True}
+
+    skill_content = str(row.get("skill_content") or "")
+    if not skill_content:
+        snapshot = await ReportTemplateRepository(session).get(user_id, report_type)
+        skill_content = str((snapshot or {}).get("content") or "")
+    if not skill_content:
+        skill_content = load_default_template(
+            report_templates_dir(services.settings), report_type
+        ).content
+    skill_hash = str(row.get("skill_hash") or "") or compute_skill_hash(skill_content)
+
+    async def checkpoint(percent: int, stage: str) -> bool:
+        await queue.progress_committed(user_id, job_id, percent=percent, stage=stage)
+        if await queue.is_cancel_requested(session, job_id):
+            await _report_fail(
+                queue,
+                session,
+                report_repo,
+                job_id=job_id,
+                user_id=user_id,
+                report_id=report_id,
+                clock=clock,
+                error="报告生成已取消",
+                error_code=ErrorCode.INTERNAL_ERROR,
+            )
+            return True
+        return False
+
+    # ① 前置重建：报告必须读到与 /nav 同口径的最新 rounds/assets/nav/metrics。
+    await queue.progress_committed(user_id, job_id, percent=5, stage="build")
+    built = await build_period(
+        session,
+        user_id=user_id,
+        clock=clock,
+        market_data=services.market_data,
+        period=period,
+        checkpoint=checkpoint,
+    )
+    if built.get("cancelled"):
+        return {"job_id": job_id, "report_id": report_id, "status": "failed", "cancelled": True}
+
+    # ② 部署前提：报告依赖只读工具与 LLM；未启用时直接失败，不生成空正文。
+    if not services.settings.tool_platform_enabled:
+        return await _report_fail(
+            queue,
+            session,
+            report_repo,
+            job_id=job_id,
+            user_id=user_id,
+            report_id=report_id,
+            clock=clock,
+            error="工具平台未启用（TOOL_PLATFORM_ENABLED=false），无法生成报告",
+            error_code=ErrorCode.INTERNAL_ERROR,
+        )
+    if not services.settings.llm_enabled:
+        return await _report_fail(
+            queue,
+            session,
+            report_repo,
+            job_id=job_id,
+            user_id=user_id,
+            report_id=report_id,
+            clock=clock,
+            error="智能模型未启用（LLM_PROVIDER=none），无法生成报告",
+            error_code=ErrorCode.LLM_UNAVAILABLE,
+        )
+    if await checkpoint(90, "generate"):
+        return {"job_id": job_id, "report_id": report_id, "status": "failed", "cancelled": True}
+
+    facade = ChatQueryFacade(
+        session,
+        user_id=user_id,
+        clock=clock,
+        market_data=services.market_data,
+        sector_data=services.sector_data,
+        settings=services.settings,
+    )
+    builtin = BuiltinToolProvider(facade)
+    registry = ToolRegistry()
+    for spec in builtin.specs():
+        registry.register(spec, builtin)
+    executor = ToolExecutor(max_calls_per_turn=services.settings.report_generate_max_tool_calls)
+    llm = await _resolve_report_llm(services, session, user_id)
+    generator = ReportGenerator(
+        chat=ChatRepository(session),
+        report_store=report_repo,
+        llm=llm,
+        clock=clock,
+        settings=services.settings,
+        tool_registry=registry,
+        tool_executor=executor,
+    )
+    result = await generator.generate(
+        ReportRequest(
+            user_id=user_id,
+            report_id=report_id,
+            report_type=report_type,
+            period=period,
+            trigger=trigger,
+            skill_content=skill_content,
+            skill_hash=skill_hash,
+        )
+    )
+    if result.status != "succeeded":
+        # 报告已由生成器落 failed；抛 ApiError 交给 runner 重试（≤3 次）。
+        raise ApiError(ErrorCode.INTERNAL_ERROR, detail=result.error or "报告生成失败")
+
+    await queue.finish(
+        session,
+        job_id,
+        status=JobStatus.SUCCEEDED,
+        result={
+            "report_id": report_id,
+            "turn_id": result.turn_id,
+            "data_as_of": result.data_as_of.isoformat() if result.data_as_of else None,
+        },
+        result_ref=report_id,
+    )
+    return {
+        "job_id": job_id,
+        "report_id": report_id,
+        "turn_id": result.turn_id,
+        "status": "succeeded",
+    }
+
+
 HANDLERS: dict[str, JobHandler] = {
     "import_commit": _import_commit,
     "import_revoke": _import_revoke,
@@ -194,4 +423,5 @@ HANDLERS: dict[str, JobHandler] = {
     "rebuild_period": _rebuild_period,
     "rebuild_trade_flags": _rebuild_trade_flags,
     "refresh_round_insights": _refresh_round_insights,
+    "report_generate": _report_generate,
 }

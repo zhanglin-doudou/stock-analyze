@@ -18,6 +18,7 @@ from stock_contracts.preferences import (
     DEFAULT_APPEARANCE,
     DEFAULT_CONCEPT_FILTERS,
     DEFAULT_MARKET_SESSIONS,
+    DEFAULT_REPORT_AUTO_PREFS,
     DENSITIES,
     MARKET_TIMEZONE,
     THEMES,
@@ -37,6 +38,7 @@ class EffectivePreferences:
     market_sessions: dict[str, Any]
     concept_filters: dict[str, Any]
     llm: dict[str, Any]
+    report_auto: dict[str, bool]
     flags_hash: str
     concept_filter_hash: str
     #: 生效阈值（bps 整数域，键为 DB 列名）；供旗标判定构造 `TradeFlagConfig`。
@@ -161,6 +163,19 @@ def effective_llm(stored: Mapping[str, Any]) -> dict[str, str]:
     return {"provider": provider_str, "model": model_str}
 
 
+def effective_report_auto(stored: Mapping[str, Any]) -> dict[str, bool]:
+    """自动月报/年报开关（2026-12-13）：缺键/非 bool 一律回落 false。"""
+    raw = stored.get("report_auto_prefs")
+    source = raw if isinstance(raw, Mapping) else {}
+    return {
+        key: value if isinstance(value, bool) else bool(DEFAULT_REPORT_AUTO_PREFS[key])
+        for key, value in (
+            ("monthly_enabled", source.get("monthly_enabled")),
+            ("annual_enabled", source.get("annual_enabled")),
+        )
+    }
+
+
 def resolve(stored: Mapping[str, Any]) -> EffectivePreferences:
     appearance = effective_appearance(stored)
     bps = effective_bill_bps(stored)
@@ -182,6 +197,7 @@ def resolve(stored: Mapping[str, Any]) -> EffectivePreferences:
         market_sessions=market_sessions,
         concept_filters=concept_filters,
         llm=effective_llm(stored),
+        report_auto=effective_report_auto(stored),
         flags_hash=digest,
         concept_filter_hash=concept_filter_hash(
             str(concept_filters["mode"]),
@@ -198,5 +214,6 @@ __all__ = [
     "effective_concept_filters",
     "effective_llm",
     "effective_market_sessions",
+    "effective_report_auto",
     "resolve",
 ]

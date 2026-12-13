@@ -5,7 +5,7 @@
 
 > 依据：[PRD-v2.md](prd/PRD-v2.md)（28 FR + 15 NFR）｜[Architecture-v2.md](Architecture-v2.md)｜[API-Catalog.md](architecture/v2/API-Catalog.md)（110 个登记端点：API-001~111，API-089 预留不计数；其中 79 个已实现）
 > 编排原则：**本地可验证优先，部署与交付最后做**。
-> 估时口径：1 名资深全栈 + AI 编码辅助；1 人日 = 6 小时有效开发。最初基线 **96 人日**（附录 C）；截至 2026-11-19 未完成约 **40 人日**（二期 9 + 三期 23 + 交付 8），约占最初基线 **42%**。
+> 估时口径：1 名资深全栈 + AI 编码辅助；1 人日 = 6 小时有效开发。最初基线 **96 人日**（附录 C）；截至 2026-12-13 未完成约 **36 人日**（二期 5 + 三期 23 + 交付 8），约占最初基线 **38%**。
 
 ---
 
@@ -66,23 +66,24 @@
 - [ ] 本期新增/变更端点：契约快照已更新、示例与错误码齐全、TS client 已重生成
 - [ ] `docs/` 中受影响文档已同步（端点/口径/门禁）
 
-### 0.6 2026-11-19 进度快照
+### 0.6 2026-12-13 进度快照
 
 > 口径：以代码、`contracts/openapi.json` 与 `make api-check` 为准；任务完成度按 §2/§3/§4 的原始任务行统计。历史估时基线仍为 96 人日，追加任务（Period2-18~21 等）不回算旧基线。
 
 | 阶段 | 原始任务 | 已完成 | 部分完成 | 未完成 | 未完成估时 |
 |---|---|---|---|---|---|
 | 一期 | 16 | 16 | 0 | 0 | 0 |
-| 二期 | 20（Period2-01~20） | 14 | 2（2-11：API-055/096/097 已交付，056/057 待做；2-15：基础数值门禁已有，完整规则待补） | 4（2-09/10/13/14） | 9.0 |
+| 二期 | 20（Period2-01~20） | 16 | 2（2-11：API-055/096/097 已交付，056/057 待做；2-15：基础数值门禁已有，完整规则待补） | 2（2-10/14） | 5.0 |
 | 三期 | 12 | 0 | 0 | 12 | 23.0 |
 | 交付 | 7 | 0 | 0 | 7 | 8.0 |
-| **合计** | **55** | **30** | **2** | **23 + 2 部分** | **40.0** |
+| **合计** | **55** | **32** | **2** | **21 + 2 部分** | **36.0** |
 
-- **进度**：原始 55 项中 30 项完成、2 项部分完成（约 56%）；剩余 25 项（含 2 项收尾；二期 6 + 三期 12 + 交付 7），约 40 人日，占最初 96 人日基线约 42%。
-- **端点**：API-Catalog 登记 118 个；已实现 89 个（`/api/v1/openapi.json` 自引用端点按已实现计；含助手 API-077/078/112~115 与邮箱验证/找回 API-117~119）；未实现 29 个——二期 9 个（报告 4、导出 2、设置基准/隐私 2、选股诊断 1）+ 三期 20 个。
+- **进度**：原始 55 项中 32 项完成、2 项部分完成（约 58%）；剩余 23 项（含 2 项收尾；二期 4 + 三期 12 + 交付 7），约 36 人日，占最初 96 人日基线约 38%。
+- **端点**：API-Catalog 登记 126 个，`make api-check` 实现 101 个；未实现 25 个——二期 5 个（导出 2、设置基准/隐私 2、选股诊断 1）+ 三期 20 个。
 - **超期交付**：Period2-21（API-107~111，超卖人工修订 + 账单数据治理）为初始任务表外加项，已于 2026-11-15~19 交付，未计入上表“原始任务”；估时约 2.5 人日。
 - **Period3-07 进展（2026-11-20）**：Chat-00~09 已落地（迁移 0020/0021、GLM provider、10 工具、上下文/压缩、语义理解、LangGraph、API-077/078/112~115、回放）；前端悬浮窗与问答历史已接入 assistant-ui。
-- **门禁状态**：`make api-check` 通过（需先补齐 API-107~109 的 Catalog 登记）；`make gate-endpoint` / 契约测试的硬编码计数已随 110/79 同步；`make gate-golden-structure` 绿，`make gate-golden`（approval）仍红 23 项。
+- **Period2-09/13 交付（2026-12-13）**：以 LLM 可定制报告（月报/年报）重做——API-039~041（生成/列表/详情）、API-125~128（模板 GET/PUT/revert + 自动状态）、迁移 `0029_report`/`0030_report_auto_prefs`、worker `report_generate` + 自动调度、前端 `/reports` 与设置自动开关；HTML/PDF 下载（原 API-042）明确移除。设计与验收见 [设计](architecture/2026-12-13-llm-skill-md-reports.md) / [tasks](prd/llm-skill-md-reports/tasks.md)。
+- **门禁状态**：`make api-check` 101/126 通过；`make gate-endpoint` / `gate-tenant` 通过（受保护 89/89、跨租户资源 43/43、401 89/89）；`make gate-golden-structure` 绿，`make gate-golden`（approval）仍红 23 项。
 - **未开始**：交付阶段全部；三期除 Period3-07 后端外未开始（Period3-07 前端 P3 与完整验收待做）；`verify-p2` 仍未提供，二期验收用 `test-p2` + `test-metrics` + 各 gate 替代并显式 SKIP。
 
 ---
@@ -193,11 +194,11 @@ open http://localhost:5173/dashboard
 | **Period2-06** | 指标端点 + 三段式 | `GET /metrics`（批量/过滤）、`/{id}`、`/explain`、`/drilldown`、`ETag`、`data_as_of` 透出 | Period2-05 | API-033~035、079 验收；`blocked` 时无 `value`；`conclusion` 无裸术语（词表断言） | 3 |
 | **Period2-07** | 三域指标实现 | 绩效（胜率含全样本、盈亏比、持仓天数、集中度 CR1/Gini、费用占比/回本门槛）、择时（追涨分位、卖飞率 z、β/α/IR、回撤族）、行为（PGR/PLR DE + bootstrap、换手、摊平、HHI）、选股（PIT cohort BHAR 20/60） | Period2-05 | 每个指标 1 份 golden（期望值来自手算表/独立实现）+ mutation ≥80% | 3.5 |
 | **Period2-08** | 五因子归因（**已交付并验收 2026-11-02；口径收口 2026-11-04**） | [设计 v1.0](architecture/2026-11-02-five-factor-attribution.md)：`core/attribution` 选股/板块/买点/卖点/费用+残差、`GET /attribution`（API-036）、`/attribution` 页、排序结论生成；08a 板块指数日线落 `market.sector_bar`；当前口径：`new_stock` 按本期窗口判定、打新损益进账户级 `ipo_pnl`、降级只看未归因标的损益超容差（期末总资产 0.2%）、`VALUATION_GAP_ABOVE_TOLERANCE`/`SECTOR_BAR_FALLBACK`/`SECTOR_CLASSIFICATION_LOOKAHEAD` 为 info；[交叉评审](reviews/2026-11-02-DevDesign-Review-five-factor-attribution.md) 已处置 | Period2-07/17 | API-036 验收 + `make test-p2/test-isolation/api-check` 全绿；前端 `/attribution` 已交付；月报同源接入按 Period2-09（09b）另行验收 | 8.0~11.5 |
-| **Period2-09** | 月度报告 | `report` 表、`ReportSpec`、区块组装（概览/归因/最赚最亏/行为/重复错误/一条行动/口径脚注）、异步生成、HTML 自包含、`ETag`/下载、`blocked` 降级为说明单 | Period2-06/Period2-08 | API-039~042 验收；离线打开 HTML；报告数字与 `/metrics` 逐一相等（脚本比对）；同 `spec_hash` 复用 | 2.5 |
+| **Period2-09** | 月度报告（**已交付 2026-12-13，按 LLM 可定制报告重做**） | [设计](architecture/2026-12-13-llm-skill-md-reports.md) / [tasks](prd/llm-skill-md-reports/tasks.md)：`review.report`/`report_template`/`report_schedule_event`（迁移 `0029_report`）、skill.md 模板 + 只读工具自由生成 Markdown、plan-execute 图、worker `report_generate`、自动调度（16:30 + 宽限 + missed）、API-039~041 + 125~128；**原 HTML 自包含/下载（API-042）明确移除**，正文复用报告专用 chat 会话 | Period2-06/Period2-08 | `test-p2` 全绿；报告 turn 不出现在问答历史、清空对话后正文仍可读；自动入队硬去重与 missed 事件已验；旧设计已标 superseded | 2.5 |
 | **Period2-10** | 数据导出 | `POST /exports`（异步）、Excel+JSON 打包、签名下载与 410 过期 | Period2-09 | API-059/060 验收；导出→清库→导入后行数/回合/净值一致 | 1 |
 | **Period2-11** | 设置（**已被 Period2-19 取代**；API-056/057 仍待做） | 原计划 `GET /settings` + `PUT /settings/benchmark` + `PUT /settings/privacy`。现状：`GET /settings`（API-055）连同 `PATCH /settings`（API-096）、`POST /settings/trade-flags/rebuild`（API-097）已由 Period2-19 交付；**基准切换 API-056 与隐私设置 API-057 尚未实现**，仍按本行待办 | Period2-03 | API-056/057 验收；切基准后历史趋势分段 | 1（仅剩 056/057） |
 | **Period2-12** | 前端看板与下钻 | 五卡（净值/四数字/费用/行为/最赚最亏）、状态徽标（ok/stale/blocked）、下钻抽屉、回合列表与详情、对账横幅、可信度标签 | Period2-06 | 浏览器走查 §3.1 第 1–2、4 步；`blocked` 卡片不渲染数值（快照断言） | 3 |
-| **Period2-13** | 前端报告与导出页 | 报告列表/预览/下载、导出任务与下载、空态与失败态 | Period2-09 | 浏览器走查 §3.1 第 3 步 | 1.5 |
+| **Period2-13** | 前端报告与导出页（**报告部分已交付 2026-12-13**；导出页随 Period2-10 待做） | `/reports` 真实页面（月/年报 Tab、period 卡片、Markdown 详情 + trace 时间线、轮询/重试、模板编辑器、自动开关）；导出任务与下载随 Period2-10 | Period2-09 | `pnpm --filter web test` 全绿（含 `/reports` 与设置自动开关用例）；tsc/eslint 通过；导出页仍为占位 | 1.5 |
 | **Period2-14** | 二期验收与越权全量 | 二期端点验收补齐、**受保护端点越权用例 100%**、golden 回归、`make verify-p2` | 全部 P2 | `make verify-p2` 全绿；`make test-isolation` 覆盖全部受保护端点 | 2 |
 | **Period2-15** | 前端零口径门禁（**部分完成**：数值转换门禁已有） | 已有 `parseFloat/parseInt/Number/toFixed` ESLint 规则 + `charts/zero-caliber.test.ts` 全 src 扫描；**待补**：禁算术、禁结论拼接、禁裸 fetch、禁裸术语与 AST 断言 | Period2-12 | 已有规则可拦截数值转换；完整验收「页面算一次 `a-b` → `make lint` 失败」尚未满足 | 1 |
 | **Period2-16** | 资产表（每日资产快照） | `review.asset_daily/asset_build_state` + 迁移 0006、共享估值原语（`valuation.py`）、增量构建（变更指纹 + 水位线 + 45 天安全窗）、`GET /assets`、`POST /assets/build`、worker 行情装配、`docs/DATABASE.md` | Period2-03 | API-081/082 验收；增量结果与全量逐行相等；`GET /assets` 分页/过滤/blocked 显式 null、`build` 摘要齐全；门禁 82/82 | 2.5 |
@@ -209,7 +210,7 @@ open http://localhost:5173/dashboard
 
 ### 3.3 二期不做
 
-Brinson 多期链接、日志/趋势/提醒、分享、对话、限流实装、审计查询、管理端备份、生产镜像。报告/导出/`verify-p2`/零口径 ESLint 门禁目前**暂停**，恢复后按 Period2-09/10/13/14/15 执行。
+Brinson 多期链接、日志/趋势/提醒、分享、对话、限流实装、审计查询、管理端备份、生产镜像。报告已于 2026-12-13 交付（LLM 可定制报告）；导出、`verify-p2`、零口径 ESLint 完整门禁仍暂停，导出恢复后按 Period2-10/13/14/15 执行。
 
 ### 3.4 二期风险
 
@@ -360,7 +361,7 @@ make verify-p3
 | API-035 | 二 | Period2-06 | API-036 | 二 | Period2-08 |
 | API-037 | 三 | Period3-02 | API-038 | 二 | Period2-07 |
 | API-039 | 二 | Period2-09 | API-040 | 二 | Period2-09 |
-| API-041 | 二 | Period2-09 | API-042 | 二 | Period2-09 |
+| API-041 | 二 | Period2-09 | API-042 | 二 | ~~Period2-09~~（2026-12-13 移除） |
 | API-043 | 三 | Period3-04 | API-044 | 三 | Period3-04 |
 | API-045 | 三 | Period3-04 | API-046 | 三 | Period3-01 |
 | API-047 | 三 | Period3-01 | API-048 | 三 | Period3-01 |
@@ -470,4 +471,4 @@ make verify-p3
 | 交付 | 8.0 | 镜像 + nginx + 迁移 + 备份恢复 + 安全 + CI/CD + 文档 |
 | **合计** | **96.0（初始基线）** | 110 个登记端点（API-001~111，API-089 预留）+ 28/28 FR + 本地可验证 → 上云可交付 |
 
-> 2026-11-19 复核：任务表在初始 96 人日之外追加了 Period2-18~21 等任务，逐行估时已不等于 96；**未完成项估时仍为 40 人日**（二期 9 + 三期 23 + 交付 8，见 §0.6）。
+> 2026-12-13 复核：任务表在初始 96 人日之外追加了 Period2-18~21 等任务，逐行估时已不等于 96；**未完成项估时现为 36 人日**（二期 5 + 三期 23 + 交付 8；报告交付后较 2026-11-19 的 40 人日减少 4，见 §0.6）。

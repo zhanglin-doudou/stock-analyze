@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（120 个；API-089 预留不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（126 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -93,10 +93,9 @@
 | API-036 | GET | `/attribution` | 五因子归因 | R7 | read | — | 同步 | P0 | 200 |
 | API-037 | GET | `/trends` | 纵向趋势与口径断点 | D5 | read | — | 同步 | P1 | 200 |
 | API-038 | POST | `/diagnostics/selection` | 选股能力诊断 | R4 | write | 必需 | 异步 | P0 | 202 |
-| API-039 | POST | `/reports` | 生成月报 | D2 | write | 必需 | 异步 | P0 | 202 |
-| API-040 | GET | `/reports` | 报告列表 | D2 | read | — | 同步 | P1 | 200 |
-| API-041 | GET | `/reports/{report_id}` | 报告详情/状态 | D2 | read | — | 同步 | P0 | 200 |
-| API-042 | GET | `/reports/{report_id}/download` | 下载 HTML/PDF | D2 | read | — | 同步 | P0 | 200 |
+| API-039 | POST | `/reports` | 生成报告（LLM 按 skill.md + 只读工具；type=monthly/annual） | D2 | write | 必需 | 异步 | P0 | 202 |
+| API-040 | GET | `/reports` | 报告列表（type 必填；默认每 period 最新 2 份） | D2 | read | — | 同步 | P1 | 200 |
+| API-041 | GET | `/reports/{report_id}` | 报告详情（元数据 + Markdown 正文 + turn_id） | D2 | read | — | 同步 | P0 | 200 |
 | API-043 | POST | `/reports/{report_id}/shares` | 创建分享链接 | D8 | write | 支持 | 同步 | P1 | 201 |
 | API-044 | GET | `/shares/{share_token}` | 匿名读取分享（签名） | D8 | 公开(签名) | — | 同步 | P1 | 200 |
 | API-045 | DELETE | `/shares/{share_id}` | 撤销分享 | D8 | write | 幂等 | 同步 | P1 | 204 |
@@ -174,6 +173,10 @@
 | API-107 | GET | `/trades/{trade_id}/oversell-revision` | 查询超卖卖出未配对数量与人工修订状态 | R2/D1 | read | — | 同步 | P1 | 200 |
 | API-108 | PUT | `/trades/{trade_id}/oversell-revision` | 补录/覆盖超卖成本（可标打新），注入资金腿+买入腿并派发重算 | R2/D1 | write | 支持 | 同步 | P1 | 200 |
 | API-109 | DELETE | `/trades/{trade_id}/oversell-revision` | 撤回超卖人工修订（软删注入行）并派发重算 | R2/D1 | write | 幂等 | 同步 | P1 | 200 |
+| API-125 | GET | `/report-templates/{type}` | 取当前生效报告模板 skill.md（用户副本或默认） | D2 | read | — | 同步 | P1 | 200 |
+| API-126 | PUT | `/report-templates/{type}` | 保存报告模板（`If-Match: skill_hash` 乐观锁） | D2 | write | 支持 | 同步 | P1 | 200 |
+| API-127 | POST | `/report-templates/{type}/revert` | 恢复默认报告模板 | D2 | write | 幂等 | 同步 | P1 | 200 |
+| API-128 | GET | `/reports/auto/status` | 自动报告调度状态（上次 tick/下次预计/最近 missed） | D2 | read | — | 同步 | P2 | 200 |
 
 
 
@@ -463,11 +466,23 @@
 - 错误码：IDEMPOTENCY_KEY_REUSED(422)、JOB_ALREADY_RUNNING(409)、QUOTA_EXCEEDED(429)、INVALID_PERIOD(422)。
 - 验收断言：① 202 且 job.type 正确；② succeeded 后 GET /metrics?domain=selection&period=… 返回 bhar_20/bhar_60 的均值、中位数、t、n、sample_status；③ 传 as_of=2024-06-30 时 data_as_of≤该日且不含更晚财报（fixture 断言）；④ 同 spec 重复提交 → 复用同一 job_id。
 #### API-039 POST /reports
-- 用途：异步生成月报（HTML/PDF）；FR-D2；认证：write；幂等：必需；异步。
-- 请求：body `period`(必填,YYYY-MM) / `format[]`(html|pdf,默认 ["html"]) / `sections[]`(可选)；头 `Idempotency-Key`。
-- 响应 202：`job_id` / `report_id` / `type:"report_generate"` / `status:"pending"` / `links`。
-- 错误码：INVALID_PERIOD(422)、IDEMPOTENCY_KEY_REUSED(422)、QUOTA_EXCEEDED(429)、JOB_ALREADY_RUNNING(409)。
-- 验收断言：① 202 且 report_id 非空；② 同 (period,spec_hash) 重复请求 → 同一 report_id；③ 报告中每个数字与 GET /metrics 同周期一致（脚本比对 ≤0.01/1bp）；④ blocked 区间生成说明单：detail.blocked==true 且 sections 不含收益结论字段。
+- 用途：异步生成月报/年报（LLM 按可编辑 `skill.md` 指令 + 只读工具取数自由生成 Markdown）；FR-D2；认证：write；幂等：必需（`Idempotency-Key` 重放返回同一 `report_id`）；异步。
+- 请求：body `type`(必填，`monthly|annual`) / `period`(必填，monthly=`YYYY-MM`、annual=`YYYY`)；头 `Idempotency-Key`。
+- 响应 202：`report_id` / `job_id` / `type:"report_generate"` / `status:"pending"` / `links{self,events}`；头 `Location: /api/v1/jobs/{job_id}`。
+- 错误码：INVALID_PERIOD(422)、VALIDATION_ERROR(422)、IDEMPOTENCY_KEY_REUSED(422)、QUOTA_EXCEEDED(429)、JOB_ALREADY_RUNNING(409)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 202 且 `report_id` 非空、`Location` 指向 job；② 同 `Idempotency-Key` 重放 → 同一 `report_id`；③ `type`/`period` 不匹配（如 annual 给 `YYYY-MM`）→ 422 INVALID_PERIOD；④ 跨用户不可见（404）；admin → 403；⑤ 终态后 `GET /jobs/{job_id}` 的 `result_ref` == `/api/v1/reports/{report_id}`。
+#### API-040 GET /reports
+- 用途：报告列表（按 period 倒序分组，默认每 period 最新 2 份）；FR-D2；认证：read；同步。
+- 请求：query `type`(必填，`monthly|annual`) / `period`(可选，精确过滤) / `include_all`(可选，默认 false；为 true 时必须带 `period`，返回该 period 全部历史) / `limit`(可选，每 period 条数，默认 2、上限 20)。
+- 响应 200：`items[]{report_id,type,period,trigger,status,generated_at,data_as_of,preview}` / `next_cursor?`；按 `period DESC, generated_at DESC` 排列，默认只取最近 N 个 period（N 由服务端配置，防无界增长）。
+- 错误码：VALIDATION_ERROR(422)、INVALID_PERIOD(422)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 每 period 最多 2 份且为最新 2 份；② `include_all=true&period=...` 返回该期全量；③ 仅本人数据（跨用户 0 行）；④ `include_all=true` 缺 `period` → 422。
+#### API-041 GET /reports/{report_id}
+- 用途：报告详情（薄元数据 + Markdown 正文 + 执行 trace 入口）；FR-D2；认证：read；同步。
+- 请求：path `report_id`。
+- 响应 200：`report_id` / `type` / `period` / `trigger` / `status` / `data_as_of` / `skill_hash` / `generated_at` / `content`（Markdown 正文，取自该 turn 的 assistant 消息；未成功时可为 null）/ `turn_id`（供前端调 `GET /chat/turns/{turn_id}/trace` 渲染执行过程）。
+- 错误码：NOT_FOUND(404，跨用户同 404)、REPORT_NOT_READY(409，`status∈{pending,running}` 且无正文时)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① succeeded 报告 `content` 非空且 `turn_id` 可调 trace；② 跨租户 → 404 NOT_FOUND；admin → 403；③ pending/running 且无正文 → 409 REPORT_NOT_READY。
 #### API-043 POST /reports/{report_id}/shares
 - 用途：创建报告分享链接（签名、有效期、可撤销）；FR-D8；认证：write；幂等：支持；同步。
 - 请求：body `expires_in`(秒,默认 604800,≤2592000) / `include_pdf`(默认 true)；头 `Idempotency-Key` 可选。
@@ -754,6 +769,31 @@
 - 错误码：VALIDATION_ERROR(422)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
 
 
+### 2.7 报告模板与自动报告状态（2026-12-13 新增）
+#### API-125 GET /report-templates/{type}
+- 用途：取当前生效的报告生成指令 `skill.md`（用户副本；未编辑时回退系统默认）；FR-D2；认证：read；同步；`Cache-Control: no-store`。
+- 请求：path `type`(`monthly|annual`)。
+- 响应 200：`type` / `content`（Markdown 指令全文）/ `skill_hash`（`sha256:...`）/ `is_default`(bool) / `updated_at`(datetime|null)。
+- 错误码：VALIDATION_ERROR(422，非法 type)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 未编辑 → 返回系统默认且 `is_default=true`；② 编辑保存后 → `is_default=false` 且内容生效；③ 跨用户互不可见（RLS）；admin → 403。
+#### API-126 PUT /report-templates/{type}
+- 用途：保存用户报告模板（乐观锁）；FR-D2；认证：write；幂等：支持；同步。
+- 请求：path `type`；头 `If-Match: <skill_hash>`（必填）；body `content`(必填，≤上限)。
+- 响应 200：`type` / `content` / `skill_hash`（新）/ `is_default`(false) / `updated_at`。
+- 错误码：REPORT_TEMPLATE_CONFLICT(412，`If-Match` 与当前 `skill_hash` 不符)、VALIDATION_ERROR(422，缺 If-Match/非法 type/超长)。
+- 验收断言：① 正确 `If-Match` 保存成功、`skill_hash` 更新；② 过期 `If-Match` → 412 且不覆盖；③ 超长 → 422；④ 跨用户不影响他人模板。
+#### API-127 POST /report-templates/{type}/revert
+- 用途：把用户模板重置为系统默认；FR-D2；认证：write；幂等：是；同步。
+- 请求：path `type`。
+- 响应 200：`type` / `content`(默认) / `skill_hash` / `is_default`(true) / `updated_at`。
+- 错误码：VALIDATION_ERROR(422，非法 type)。
+- 验收断言：① revert 后 `is_default=true` 且 `content` 等于系统默认；② 重复 revert 仍 200。
+#### API-128 GET /reports/auto/status
+- 用途：自动报告调度状态（用户维度可观测）；FR-D2；认证：read；同步。
+- 响应 200：`monthly{enabled,last_tick_at,next_expected_at,last_result}` / `annual{...}` / `recent_missed[]{type,period,reason,created_at}`。
+- 错误码：ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 返回上次 tick 时间、下次预计触发日与最近 missed 事件（可为空数组）；② 未开启时 `enabled=false`；③ admin → 403。
+
 ## §3 错误码总表
 
 > `GET /api/v1/errors` 返回本表机器可读版本；`code` 发布后不得改名或复用。`SAMPLE_INSUFFICIENT`/`NAV_UNRELIABLE`/`IMPORT_MISSING_CASH_BALANCE` 为 200 降级/警告码。
@@ -781,6 +821,7 @@
 | JOB_NOT_CANCELLABLE | 409 | 任务已终态/不可取消阶段 | 任务已结束或不可取消。 | 等待终态或查看结果。 | 否 |
 | IMPORT_ALREADY_REVOKED | 409 | 批次已撤销 | 这次导入已经撤销过了。 | 无需重复操作。 | 否 |
 | REPORT_NOT_READY | 409 | 报告/导出尚未生成完 | 报告还在生成中。 | 稍后重试或订阅任务事件。 | 是 |
+| REPORT_TEMPLATE_CONFLICT | 412 | 报告模板 If-Match 与当前 skill_hash 不符 | 报告模板刚被改过。 | 重新获取最新模板后再保存。 | 否 |
 | WEAK_PASSWORD | 422 | 密码强度不足 | 密码太简单。 | 至少 12 位并包含大小写与数字。 | 否 |
 | VALIDATION_ERROR | 422 | 参数/字段校验失败 | 请求参数有问题。 | 按 errors[] 修正字段后重试。 | 否 |
 | IDEMPOTENCY_KEY_REUSED | 422 | 同键不同 body | 幂等键被用于了不同请求。 | 换一个新的 Idempotency-Key。 | 否 |
@@ -846,7 +887,8 @@
 | NavSeries | status / blocked_ranges[] / benchmark_id | enum / object[] / string | 是 | `ok/blocked/degraded`；阻断区间；默认 `hs300_tr` | `blocked` / `hs300_tr` |
 | Attribution | model / period / total_pnl / residual | enum / string / decimal-string | 是 | `five_factor/brinson_industry`；区间总损益；残差 | `five_factor` / `"-8921.33"` / `"12.34"` |
 | Attribution | factors[] | object[] | 是 | `code/name/amount/ratio/rank/conclusion` | `[{"code":"selection","amount":"-5100.00","rank":1}]` |
-| Report | report_id / period / status / html_url / pdf_url / checksum / blocked | string / enum / bool | 是 | 报告 ID、`YYYY-MM`、状态、下载地址与校验、blocked=说明单 | `rpt_01J9Z6` / `2026-09` / `succeeded` |
+| Report | report_id / type / period / status / trigger | string / enum | 是 | 报告 ID；`monthly/annual`；`YYYY-MM`/`YYYY`；`pending/running/succeeded/failed`；`manual/auto` | `rpt_01J9Z6` / `monthly` / `2026-09` / `succeeded` / `manual` |
+| Report | content / turn_id / data_as_of / skill_hash | string / string / date / string | 是 | Markdown 正文（取自该 turn 的 assistant 消息）、执行 trace 入口（`GET /chat/turns/{turn_id}/trace`）、数据截止日、模板快照哈希 | `"# 2026-09 月报…"` / `turn_01J9Z6` / `2026-09-30` / `sha256:…` |
 | JournalEntry | entry_id / round_id / entry_type | string / enum | 是/否 | 日志 ID；关联回合；`reason/review/lesson` | `jnl_01J9Z6` / `reason` |
 | JournalEntry | content / expectations | string / object | 是/否 | 1–4000 字；可判定预期 | `"买入理由…"` / `{"target_return":0.15}` |
 | Error | code / status / retryable | string / integer / boolean | 是 | §3 稳定码、HTTP、可重试 | `VERSION_CONFLICT` / `409` / `false` |
@@ -957,10 +999,13 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-036 | attribution_identity | Σfactor+residual==total_pnl（≤0.01）；rank 1..5 连续；blocked 金额缺省；insufficient 结论降级；降级只看未归因标的损益、`ipo_pnl` 独立桶、gap/bar fallback/lookahead 为 info（2026-11-04） | fx_attr_mixed / fx_attr_p0_blocked（内联向量：`tests/unit/core/test_attribution.py`、`tests/unit/review/test_attribution_assembly.py`；API 协议层用 `account_factory`） | P0 |
 | API-037 | trends_version_breaks | breaks 非空且跨断点 segment 不同、不连线 | fx_version_break | P1 |
 | API-038 | selection_as_of | 202→succeeded；含 BHAR n/CI；as_of 无未来财报 | fx_round30 | P0 |
-| API-039 | reports_create_reuse | 202；同 (period,spec_hash) 复用同一 report_id | fx_base | P0 |
-| API-040 | reports_list | 200 按 period 倒序，仅本人 | fx_base | P1 |
-| API-041 | reports_detail_meta | status=succeeded 且含 checksum/data_as_of | fx_base | P0 |
-| API-042 | reports_download_html | 200 text/html；Content-Disposition 正确；未完成 409 | fx_base | P0 |
+| API-039 | reports_create_async | 202；返回 report_id/job_id+Location；同幂等键重放同 report_id；type/period 不匹配 422 | fx_base | P0 |
+| API-040 | reports_list_latest_two_per_period | 200；type 必填；每 period ≤2 最新；include_all 全量；仅本人 | fx_base | P1 |
+| API-041 | reports_detail_content | 元数据 + content 非空 + turn_id；跨租户 404；admin 403；pending 无正文 409 | fx_base | P0 |
+| API-125 | report_template_get_default | 未编辑返回默认 is_default=true + skill_hash；admin 403 | fx_base | P1 |
+| API-126 | report_template_put_conflict | 200 保存且 hash 更新；旧 If-Match → 412 REPORT_TEMPLATE_CONFLICT；超长 422 | fx_base | P1 |
+| API-127 | report_template_revert | 200 恢复默认 is_default=true；重复 200 | fx_base | P1 |
+| API-128 | reports_auto_status | 200 上次 tick/下次预计/最近 missed；未开启 enabled=false | fx_base | P2 |
 | API-043 | shares_create_and_anonymous | 201 url；匿名 GET 200 仅该报告；撤销后 410 | fx_share | P1 |
 | API-044 | shares_anonymous_scope | 200 且无 user/email/account 字段 | fx_share | P1 |
 | API-045 | shares_revoke | 撤销后匿名访问 410 SHARE_EXPIRED | fx_share | P1 |
@@ -1101,7 +1146,7 @@ grep -c '2026-09' report.html
 | R7 归因 | API-036 | Σfactor+residual==total_pnl（≤0.01）；rank 1..5 连续；blocked 不输出金额；degraded/insufficient 以 `missing[]`/`sample_status` 披露（2026-11-02 08g 更新；2026-11-04 口径：降级只看未归因标的损益，`ipo_pnl` 独立桶，gap/bar fallback/lookahead 为 info） |
 | R8 统计可信度 | API-033、API-034、API-052、API-079 | n<10 → insufficient 且无结论；n≥30 有 CI；exploratory 不进行动建议 |
 | D1 Web SPA | API-005、API-029、API-032、API-033、API-036、API-040、API-047、API-055、API-110/111 等全部读端点 | 页面数据端点 100% 登记并过验收；`GET /` 200 |
-| D2 月报 | API-039~042、API-062 | 202→succeeded；下载 200 且 Content-Disposition 正确；数字与 metrics 一致；同 spec 复用 |
+| D2 月报/年报 | API-039~041、API-125~128、API-062 | 202→succeeded；详情含 Markdown 正文 + turn_id；每 period 最新 2 份；模板乐观锁冲突 412；自动报告状态可查；数字与 metrics 一致（2026-12-13 修订：移除 API-042 下载） |
 | D3 人话与下钻 | API-033~035 | explain 含 conclusion/method/drilldown；无裸术语；drilldown 端点可调非空 |
 | D4 交易日志 | API-046~051 | 201；按 round_id 过滤；平仓后 prompts；季度 summary；跨用户不可见 |
 | D5 趋势 | API-037 | points 含 definition_version；断点 breaks 且 segment 区分 |

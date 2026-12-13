@@ -23,6 +23,7 @@ from stock_contracts.preferences import (
     GROUP_CONCEPT_FILTERS,
     GROUP_LLM,
     GROUP_MARKET_SESSIONS,
+    GROUP_REPORT_AUTO,
     GROUPS,
     JSONB_COLUMNS,
     JSONB_WRITABLE_KEYS,
@@ -39,6 +40,7 @@ from stock_core.preferences.resolve import (
     effective_concept_filters,
     effective_llm,
     effective_market_sessions,
+    effective_report_auto,
 )
 from stock_core.preferences.units import (
     UnitError,
@@ -200,6 +202,10 @@ def _merge_jsonb(
             merged[key] = value
         elif group == GROUP_LLM and key in {"provider", "model"}:
             merged[key] = _validate_llm_id(f"{group}.{key}", value)
+        elif group == GROUP_REPORT_AUTO and key in {"monthly_enabled", "annual_enabled"}:
+            if not isinstance(value, bool):
+                raise PreferenceValidationError(f"{group}.{key}", "必须是布尔值")
+            merged[key] = value
         else:  # pragma: no cover - `_check_keys` 已拦截
             raise PreferenceValidationError(f"{group}.{key}", "未知字段")
     return {key: merged[key] for key in writable if key in merged}
@@ -331,6 +337,21 @@ def _apply_llm(
     return columns, {"llm_prefs": new_raw}, changed
 
 
+def _apply_report_auto(
+    stored: Mapping[str, Any], payload: Mapping[str, Any] | None
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    old = effective_report_auto(stored)
+    new_raw = _merge_jsonb(GROUP_REPORT_AUTO, stored, payload) if payload is not None else {}
+    new = effective_report_auto({**stored, "report_auto_prefs": new_raw})
+    changed = [
+        f"{GROUP_REPORT_AUTO}.{key}"
+        for key in ("monthly_enabled", "annual_enabled")
+        if old[key] != new[key]
+    ]
+    columns = {"report_auto_prefs": new_raw} if changed else {}
+    return columns, {"report_auto_prefs": new_raw}, changed
+
+
 def apply_patch(stored: Mapping[str, Any], patch: Mapping[str, Any]) -> PatchResult:
     """合并并校验一次 PATCH；无差异时 `changed=[]`（调用方不 bump 版本）。"""
     if not patch:
@@ -351,6 +372,7 @@ def apply_patch(stored: Mapping[str, Any], patch: Mapping[str, Any]) -> PatchRes
         (GROUP_MARKET_SESSIONS, _apply_market_sessions),
         (GROUP_CONCEPT_FILTERS, _apply_concept_filters),
         (GROUP_LLM, _apply_llm),
+        (GROUP_REPORT_AUTO, _apply_report_auto),
     )
     for group, handler in handlers:
         if group not in patch:

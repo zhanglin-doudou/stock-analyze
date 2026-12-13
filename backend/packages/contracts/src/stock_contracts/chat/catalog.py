@@ -38,6 +38,7 @@ DOMAIN_CATALOG: tuple[DomainSpec, ...] = (
     DomainSpec("risk", "风险与指标", "看收益率、胜率、回撤、归因、净值等指标口径"),
     DomainSpec("behavior", "交易行为", "看回合、流水、买卖操作与旗标"),
     DomainSpec("data", "数据质量", "看构建状态、对账断链、行情与口径覆盖"),
+    DomainSpec("report", "复盘报告", "查看/对比已生成的月报、年报与执行过程"),
     DomainSpec("advice", "建议与引导", "买卖建议类诉求（系统不给建议，只做数据/风险解释）"),
 )
 
@@ -226,6 +227,19 @@ INTENT_CATALOG: tuple[IntentSpec, ...] = (
         domain="advice",
     ),
     IntentSpec(
+        code="report",
+        label="复盘报告",
+        definition="已生成的月报/年报正文与生成时点，可按期间对比上期报告。",
+        when_to_use="用户问上个月月报、去年年报、和上期对比时。",
+        when_not_to_use="不用于即时指标数值（用 performance）；不用于生成新报告（走报告页/API）。",
+        examples=("上个月的月报", "去年年报"),
+        counter_examples=(("本月赚了多少", "portfolio"),),
+        required_slots=(),
+        optional_slots=("period",),
+        capabilities=("reports.read",),
+        domain="report",
+    ),
+    IntentSpec(
         code="unknown",
         label="无法归类",
         definition="无法归类，兜底。",
@@ -353,6 +367,14 @@ CAPABILITY_CATALOG: tuple[CapabilitySpec, ...] = (
         definition="构建/对账/覆盖状态。",
         unit_of_data="汇总",
         providers=("builtin.data_quality",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="reports.read",
+        label="复盘报告",
+        definition="已生成的月报/年报正文（Markdown）与元数据。",
+        unit_of_data="单份报告",
+        providers=("builtin.load_report",),
         fallback=None,
     ),
     CapabilitySpec(
@@ -965,6 +987,36 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             FieldSpec("summary.latest_total_assets", "currency", "最新总资产"),
         ),
         key_fields=("items[].total_assets", "summary.latest_total_assets"),
+    ),
+    "builtin.load_report": _contract(
+        answers="读取本人生成的某期月报/年报正文（Markdown）与生成时点，供用户查看或与上期对比。",
+        excludes="不生成新报告；不覆盖未生成的期间（返回 not_found）。",
+        user_examples=("上个月的月报", "去年年报", "和上期报告对比"),
+        params=(
+            ParamSpec(
+                "type",
+                "string",
+                "报告类型",
+                enum=("monthly", "annual"),
+                enum_labels={"monthly": "月报", "annual": "年报"},
+                required=True,
+            ),
+            ParamSpec(
+                "period",
+                "string",
+                "期间：YYYY-MM / YYYY / latest / last_month / prev_year",
+                examples=("2026-11", "2025", "last_month"),
+                required=True,
+            ),
+        ),
+        outputs=(
+            FieldSpec("period", "text", "报告期间", citable=False),
+            FieldSpec("generated_at", "date", "生成时点", citable=False),
+            FieldSpec("skill_hash", "text", "生成时的模板指纹", citable=False),
+            FieldSpec("turn_id", "text", "执行 trace 入口", citable=False),
+            FieldSpec("content", "text", "报告正文 Markdown", citable=False),
+        ),
+        key_fields=("period", "content"),
     ),
 }
 

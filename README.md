@@ -8,7 +8,7 @@
 >
 > - **一期**：已完成（认证/多租户/RLS、导入、任务队列、流水维护、契约链路），30/30 端点有验收。
 > - **二期核心**：已完成验收或已落地——FIFO 回合、`GET /nav`、资产表、18 指标引擎与 `/metrics`、**Dashboard 两板块（API-084）**、`POST /jobs/rebuild-period`（API-083）、**板块数据底座（API-087/088 + `/sectors`）**。
-> - **Period2-08 五因子归因**：**08a~08g 已交付并验收（2026-11-02）**，2026-11-04 完成口径收口——[设计 v1.0](docs/architecture/2026-11-02-five-factor-attribution.md) / [交叉评审](docs/reviews/2026-11-02-DevDesign-Review-five-factor-attribution.md)；含 `GET /attribution`（API-036）与 [`/attribution` 页](http://127.0.0.1:5173/attribution)。月报同源接入仍属 Period2-09（09b），未开始。
+> - **Period2-08 五因子归因**：**08a~08g 已交付并验收（2026-11-02）**，2026-11-04 完成口径收口——[设计 v1.0](docs/architecture/2026-11-02-five-factor-attribution.md) / [交叉评审](docs/reviews/2026-11-02-DevDesign-Review-five-factor-attribution.md)；含 `GET /attribution`（API-036）与 [`/attribution` 页](http://127.0.0.1:5173/attribution)。月报已于 2026-12-13 以「LLM 可定制报告」重做（见下条）。
 > - **Period2-18 FIFO 回合洞察增强**：**已交付并验收（2026-11-05）**——迁移 `0012_review_round_insights`、真实交易日历 B0~B3 前瞻收益、持有期分桶/旗标、`/rounds/insights` 页、回合详情洞察区块、逐笔理由编辑；含 `PUT/DELETE /trades/{trade_id}/reason`（API-090/091）、`GET /rounds/insights`（API-092）、`GET /rounds/{round_id}/insights`（API-093）、`POST /rounds/insights/refresh`（API-094）。设计见 [2026-11-04-fifo-round-insights.md](docs/architecture/2026-11-04-fifo-round-insights.md)。未覆盖：>5000 笔转后台 202 分支（构造方式见验收记录）。
 > - **Period2-19 用户偏好配置**：**P0 + P1-1 + P1-2 + P1-3 已交付（2026-11-13）**——迁移 `0014_user_setting_preferences`、`GET /settings`（API-055）与 `PATCH /settings`（API-096）、`POST /settings/trade-flags/rebuild`（API-097）；账单旗标阈值/窗口参数化并带 `flags_hash` 过期识别与「立即重算」、看板/回合 stale 横幅；概念过滤 `off/hide/exclude` 接入 API-087（additive `concept.filters`/`filtered_*`/条件 ETag 与 `Cache-Control`）。设计见 [2026-11-11-user-preferences.md](docs/architecture/2026-11-11-user-preferences.md)。
 > - **Period2-20 导入映射重构（2026-11-13）**：迁移 `0015_import_mapping_v2`，两阶段导入确认（列映射 API-098 → 账单类型 API-099 → 提交 API-011）、预览刷新 API-106、列映射模板 API-100/101、管理员列规则 API-102~105；追加平安证券预设 `sys:pingan`、券商模板锁定与预设类型复制。2026-12-08 起 legacy 单步链路已下线（迁移 `0028`），所有客户端统一走「映射 → 类型 → 就绪 → 提交」。
@@ -17,11 +17,12 @@
 > - **模型供应商与 Planner（2026-11-22/25）**：`config/llm_providers.json` 支持智谱（`glm-4.7-flash`/`glm-4-flash`）与小米（`mimo-v2.6-flash`/`mimo-v2.6-pro`）动态切换（迁移 `0024_user_llm_prefs`，设置页切换无需重启）；`chat.plan.v1` LLM Planner（`CHAT_PLANNER_MODE=auto/rules/llm`，迁移 `0025_llm_planner_plan`）与能力发现 API-120；前端能力介绍弹窗与空态建议同源。
 > - **星星助手暂停/恢复与澄清等待（2026-12-06/07）**：停止改为可恢复暂停（API-122）、断点续跑（API-123）、澄清补充（API-124）；LangGraph checkpointer 默认开启（迁移 `0027_chat_pause_resume`），新 turn 会作废旧 pending turn，重开对话自动续接待澄清输入；另有 API-121 昵称更新与在途闸门 `CHAT_MAX_INFLIGHT`。
 > - **邮箱验证码 + 忘记密码（2026-11-22）**：迁移 `0023_email_verification`，新增 API-117/118/119：注册邮箱验证码、认证验证策略、找回密码（全量 refresh/PAT 撤销）；阿里云 DM 默认凭据、精确 60s IP/邮箱冷却、10 分钟 TTL、10 次失败锁定；前端注册页验证码、登录页找回入口与 `/forgot-password`。设计见 [2026-11-22-email-verification](docs/architecture/2026-11-22-email-verification.md)。
-> - **二期剩余（6 项）**：月报（2-09，含归因同源 09b）、导出（2-10）、设置基准/隐私 API-056/057（2-11 收尾）、报告/导出前端页（2-13）、`verify-p2` 与越权全量（2-14）、前端零口径完整规则（2-15，基础数值门禁已启用）。`/reports`、`/exports` 仍是占位入口，验收按缺失清单 SKIP，不伪造数据。
+> - **LLM 可定制报告（2026-12-13，Period2-09/13 重做）**：`review.report`/`report_template`/`report_schedule_event`（迁移 `0029_report`/`0030_report_auto_prefs`）；LLM 按用户可编辑 skill.md 模板 + 只读工具生成 Markdown，正文存报告专用会话（不进问答历史、清空对话仍可读）；worker `report_generate` + 自动调度（最后交易日 16:30、宽限 3 天、超窗 missed、部分唯一索引硬去重）；API-039~041（生成/列表/详情）、API-125~128（模板 + 自动状态），**原 HTML/PDF 下载 API-042 已移除**；前端 [`/reports`](http://127.0.0.1:5173/reports) 真实页（Markdown + trace + 模板编辑器）与设置「自动报告」开关。设计见 [2026-12-13-llm-skill-md-reports.md](docs/architecture/2026-12-13-llm-skill-md-reports.md)。
+> - **二期剩余（5 项）**：导出（2-10）、设置基准/隐私 API-056/057（2-11 收尾）、导出前端页（2-13 剩余）、`verify-p2` 与越权全量（2-14）、前端零口径完整规则（2-15，基础数值门禁已启用）。`/exports` 仍是占位入口，验收按缺失清单 SKIP，不伪造数据。
 > - **三期 / 交付**：三期未开始；交付阶段进行中（Docker + nginx/Caddy 编排与部署准入清单已落地，8 项完成、9 项待运行验收，见 [部署准入清单](docs/DEPLOYMENT.md)）。
-> - **进度口径**：原始规划 55 项任务中，30 项完成、2 项部分完成（2-11 设置收尾、2-15 完整规则待补）、23 项未开始；Period3-07 后端已落地但前端/完整验收未完成，暂不计入完成。按 DEV-PLAN 估时剩余约 **40 人日**（二期 9 + 三期 23 + 交付 8），约占最初 96 人日基线的 **42%**。端点：API-Catalog 登记 123 个，已实现 94 个，未实现 29 个（集中在二期暂停项与三期）。[DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-11-19-进度快照) 数字为 2026-11-19 基线，端点计数以本节为准。
+> - **进度口径**：原始规划 55 项任务中，32 项完成、2 项部分完成（2-11 设置收尾、2-15 完整规则待补）、21 项未开始；Period3-07 后端已落地但前端/完整验收未完成，暂不计入完成。按 DEV-PLAN 估时剩余约 **36 人日**（二期 5 + 三期 23 + 交付 8），约占最初 96 人日基线的 **38%**。端点：API-Catalog 登记 126 个，已实现 101 个，未实现 25 个（二期 5 + 三期 20）。[DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
 >
-> 设计与验收记录见 [Dashboard 设计](docs/architecture/2026-10-28-dashboard.md)、[月度报告设计](docs/architecture/2026-10-28-monthly-report.md)、[S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)、[回合洞察设计](docs/architecture/2026-11-04-fifo-round-insights.md)。
+> 设计与验收记录见 [Dashboard 设计](docs/architecture/2026-10-28-dashboard.md)、[LLM 可定制报告设计](docs/architecture/2026-12-13-llm-skill-md-reports.md)、[S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)、[回合洞察设计](docs/architecture/2026-11-04-fifo-round-insights.md)。
 
 ## 架构一览
 
@@ -288,7 +289,7 @@ pnpm -r test                 # vitest
 ```
 
 - API client：`packages/api-client/src/http.ts`（手写传输层）+ `packages/api-client/src/api/generated/schema.d.ts`（契约生成，勿手改）；改接口后 `make api-snapshot && make sdk`。
-- 页面：登录/注册、**Dashboard**、交易流水、回合/详情、**回合洞察**、净值、资产、指标/详情/目录、**板块（`/sectors`）**、**归因（`/attribution`）**、**问答历史**、导入/导入记录、设置；`/reports`、`/exports` 为未完成功能占位页（可见、不返回假数据）。
+- 页面：登录/注册、**Dashboard**、交易流水、回合/详情、**回合洞察**、净值、资产、指标/详情/目录、**板块（`/sectors`）**、**归因（`/attribution`）**、**报告（`/reports`）**、**问答历史**、导入/导入记录、设置；`/exports` 为未完成功能占位页（可见、不返回假数据）。
 
 ## 测试说明
 
@@ -319,10 +320,10 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 
 ## 已知未完成（二期暂停项）
 
-- Period2-09 月报（含归因同源接入 09b）、Period2-10 导出、Period2-11 剩余的基准/隐私 API-056/057、Period2-13 报告/导出页、Period2-14 `verify-p2` 与越权全量、Period2-15 前端零口径完整规则——共 6 项，约 9 人日。其中 2-15 已有 `parseFloat/parseInt/Number/toFixed` 基础规则与全 src 扫描，尚缺禁算术/禁结论拼接/禁裸 fetch/禁裸术语与 AST 断言。
+- Period2-10 导出、Period2-11 剩余的基准/隐私 API-056/057、Period2-13 导出页、Period2-14 `verify-p2` 与越权全量、Period2-15 前端零口径完整规则——共 5 项，约 5 人日。其中 2-15 已有 `parseFloat/parseInt/Number/toFixed` 基础规则与全 src 扫描，尚缺禁算术/禁结论拼接/禁裸 fetch/禁裸术语与 AST 断言。
 - G8 金标结构门禁（`make gate-golden-structure`）已绿；审批门禁仍有 **23 项红灯**（22 个 COVERAGE 夹具缺失 + `perf.fee_breakeven.blocked` 状态不符），`make gate-golden` 会红。
 - 三期（12 项、约 23 人日）未开始；其中 Period3-07 后端已落地，前端 P3 与完整验收待做。交付阶段进行中：Docker + nginx/Caddy 编排与部署准入清单已落地（8 项完成、9 项待运行验收），进度见 [部署准入清单](docs/DEPLOYMENT.md)。
-- 具体缺失/占位/验收 SKIP 见 [Dashboard 设计 §7](docs/architecture/2026-10-28-dashboard.md) 与 [DEV-PLAN 进度快照](docs/DEV-PLAN-v2.md#06-2026-11-19-进度快照)。
+- 具体缺失/占位/验收 SKIP 见 [Dashboard 设计 §7](docs/architecture/2026-10-28-dashboard.md) 与 [DEV-PLAN 进度快照](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
 
 ## 开发约定
 
@@ -343,7 +344,7 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 - [导入映射重构（Period2-20，已交付）](docs/architecture/2026-11-13-import-mapping-refactor.md) · [交叉评审](docs/reviews/2026-11-13-DevDesign-Review-import-mapping-refactor.md)
 - [前端 UI 全局化决议（2026-11-19，已实施）](docs/architecture/2026-11-19-frontend-ui-globalization.md)
 - [账单导入功能说明（2026-11-18，现行口径）](docs/help/2026-11-18-bill-import-guide.md)
-- [月度报告设计（Period2-09，暂停）](docs/architecture/2026-10-28-monthly-report.md)
+- [LLM 可定制报告设计（Period2-09/13，已交付 2026-12-13）](docs/architecture/2026-12-13-llm-skill-md-reports.md) · [旧月度报告设计（superseded）](docs/architecture/2026-10-28-monthly-report.md)
 - [S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)
 - [Period2-01/02 实施日志](docs/reviews/Period2-01-02-Implementation-Log.md)
 - [开发计划与进度快照](docs/DEV-PLAN-v2.md) · [PRD](docs/prd/PRD-v2.md)

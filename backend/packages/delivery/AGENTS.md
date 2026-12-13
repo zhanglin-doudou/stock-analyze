@@ -4,14 +4,14 @@
 
 ## 定位
 
-stock_delivery 是交付层：把下层能力**编排成「一轮对话 / 一份可交付产物」**。当前唯一落地的是智能助手单轮编排（`chat/`）；`pyproject.toml` 描述里的「报告区块、导出包」尚未实现，新增前先过设计。
+stock_delivery 是交付层：把下层能力**编排成「一轮对话 / 一份可交付产物」**。当前落地的是智能助手单轮编排（`chat/`）与 LLM 可定制报告生成（`reports/`，2026-12-13）；`pyproject.toml` 描述里的「导出包」尚未实现，新增前先过设计。
 
 | 事实 | 值 |
 |---|---|
 | 依赖 | `stock_contracts` + `stock_platform`（`pyproject.toml`；实测 27 + 9 处 import） |
 | 第三方 | `langgraph`、`langchain(-core/-openai)`、`json-repair`、`tiktoken` |
 | 禁止依赖 | `stock_review`、`stock_ledger`、`stock_api`、`stock_worker`、`sqlalchemy` |
-| 现有模块 | `src/stock_delivery/chat/`（约 3.8k 行） |
+| 现有模块 | `src/stock_delivery/chat/`（约 3.8k 行）+ `src/stock_delivery/reports/`（LLM 报告 plan-execute） |
 | 类型标记 | `py.typed` 已发布（mypy strict 生效） |
 
 **一句话边界**：编排在 delivery，业务取数在 review（经 `ChatDataPort` 注入），协议/SSE 编码在 api，展示在 web。
@@ -110,6 +110,13 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 - 节点出口统一把 `events_snapshot()` 与 `event_seq` 写回 state（`graph.py` 的 `_node` 包装）；恢复时 `restore_from_state()` 回灌，保证暂停前后时间线连续、不丢事件。
 - 事件 payload **不放**完整问题、完整 args、完整结果、API key；`args_summary` 只留白名单键。
 
+### 8. reports：只编排不取数（2026-12-13）
+
+- `reports/generator.py` 是固定 plan-execute 图：`plan → execute →（至多一轮 replan）→ compose → validate（失败重试 1 次）→ persist/failed`，**无 checkpoint**；取消/超时由调用方传入的 checkpoint 回调与 `Settings` 上限控制。
+- 取数只走注入的 `ToolRegistry`/`ToolExecutor`（`load_report` 等只读工具）与 `ReportStore`/`ReportChatStore` 端口；delivery 不 import review/api/worker，不碰 DB。
+- 正文是 Markdown：数字必须来自工具结果（`validator` 白名单），禁用原始 `<script>`；失败统一 `ReportGenerationError`，由 worker 落 `failed`。
+- `prompts.py` 的 `PLAN_SYSTEM`/`COMPOSE_SYSTEM` 改动必须同步报告 golden/集成测试，不新增第二份意图映射。
+
 ## 目录清单
 
 | 路径 | 职责 |
@@ -125,6 +132,10 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | `chat/prompts.py` | understand/answer/compress 提示词常量（改则升版本） |
 | `chat/validator.py` | 数字白名单 / 引用 / 禁建议词 / HTML 校验 |
 | `chat/tools/` | `ToolRegistry` / `ToolCatalog` / `ToolExecutor` / `RulePlanner` + `LlmPlanner` / schema 校验 |
+| `reports/generator.py` | 报告 plan-execute 图（plan/execute/replan/compose/validate/persist） |
+| `reports/ports.py` | `ReportStore` / `ReportChatStore` 端口（由 worker 注入实现） |
+| `reports/prompts.py` | 报告 plan/compose 提示词 |
+| `reports/state.py` | `ReportState` TypedDict |
 | `.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png` | 星星助手 Agent 架构静态图（AGENTS.md 内嵌） |
 | `.archify/architecture-star-assistant-20261201-162121/star-assistant.html` | 同图的可交互 HTML 版（自包含，浏览器直接打开） |
 
@@ -161,3 +172,4 @@ make api-snapshot && make api-check
 - [工具注册 / LLM 理解 / 工具调用重构](../../../docs/architecture/2026-11-21-tool-platform-refactor.md)
 - [LLM Planner 开发设计](../../../docs/architecture/2026-11-25-llm-planner-design.md)
 - [模型供应商切换](../../../docs/architecture/2026-11-22-llm-provider-switching.md)
+- [LLM 可定制报告（月报/年报）](../../../docs/architecture/2026-12-13-llm-skill-md-reports.md)

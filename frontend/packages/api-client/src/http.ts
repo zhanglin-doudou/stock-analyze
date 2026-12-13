@@ -72,6 +72,13 @@ import type {
   RoundInsightsRefreshIn,
   RoundInsightsRefreshOut,
   RoundPage,
+  ReportAcceptedOut,
+  ReportAutoStatusOut,
+  ReportCreateIn,
+  ReportDetailOut,
+  ReportListOut,
+  ReportTemplateOut,
+  ReportTemplatePutIn,
   SectorCatalogPage,
   VerificationPolicy,
   SectorsOverview,
@@ -1251,7 +1258,91 @@ export function createClient(options: ClientOptions) {
     },
   };
 
-  return { auth, session, tokens, settings, imports, jobs, trades, rounds, nav, assets, dashboard, sectors, attribution, chat, metrics: metricsApi, ops, request: send };
+  const reportTemplates = {
+    /** API-125：用户模板或系统默认（未编辑时 `is_default=true`）。 */
+    get(type: "monthly" | "annual") {
+      return send<ReportTemplateOut>({
+        path: `/report-templates/${type}`,
+      }).then((r) => r.data);
+    },
+    /** API-126：保存模板；`If-Match: <skill_hash>` 乐观锁（冲突 412 REPORT_TEMPLATE_CONFLICT）。 */
+    put(type: "monthly" | "annual", body: ReportTemplatePutIn, ifMatch?: string) {
+      return send<ReportTemplateOut>({
+        path: `/report-templates/${type}`,
+        method: "PUT",
+        body,
+        ifMatch,
+      }).then((r) => r.data);
+    },
+    /** API-127：恢复系统默认模板（幂等）。 */
+    revert(type: "monthly" | "annual") {
+      return send<ReportTemplateOut>({
+        path: `/report-templates/${type}/revert`,
+        method: "POST",
+      }).then((r) => r.data);
+    },
+  };
+
+  const reports = {
+    /** API-039：异步生成（必须带幂等键）；202 返回 report_id/job_id。 */
+    create(body: ReportCreateIn, idempotencyKey: string) {
+      return send<ReportAcceptedOut>({
+        path: "/reports",
+        method: "POST",
+        body,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    /** API-040：报告列表（默认每 period 最新 2 份）。 */
+    list(query: {
+      type: "monthly" | "annual";
+      period?: string;
+      include_all?: boolean;
+      limit?: number;
+    }) {
+      return send<ReportListOut>({
+        path: "/reports",
+        query: {
+          type: query.type,
+          period: query.period,
+          include_all: query.include_all,
+          limit: query.limit,
+        },
+      }).then((r) => r.data);
+    },
+    /** API-041：报告详情（Markdown 正文 + turn_id 供 trace）。 */
+    get(reportId: string) {
+      return send<ReportDetailOut>({
+        path: `/reports/${encodeURIComponent(reportId)}`,
+      }).then((r) => r.data);
+    },
+    /** API-128：自动报告状态（开关 / 下次触发 / 最近 missed）。 */
+    autoStatus() {
+      return send<ReportAutoStatusOut>({ path: "/reports/auto/status" }).then((r) => r.data);
+    },
+  };
+
+  return {
+    auth,
+    session,
+    tokens,
+    settings,
+    imports,
+    jobs,
+    trades,
+    rounds,
+    nav,
+    assets,
+    dashboard,
+    sectors,
+    attribution,
+    chat,
+    reports,
+    reportTemplates,
+    metrics: metricsApi,
+    ops,
+    request: send,
+  };
 }
 
 export type ApiClient = ReturnType<typeof createClient>;

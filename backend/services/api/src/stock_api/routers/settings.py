@@ -69,6 +69,7 @@ from stock_api.schemas import (
     LlmPrefsOut,
     LlmProviderCatalogOut,
     MarketSessionsPrefsOut,
+    ReportAutoPrefsOut,
     SettingsOut,
     SettingsPatchIn,
     TradeFlagCountOut,
@@ -119,6 +120,7 @@ _SETTING_COLUMNS: tuple[str, ...] = (
     "market_session_prefs",
     "concept_filter_prefs",
     "llm_prefs",
+    "report_auto_prefs",
     "bill_near_equal_tolerance_bps",
     "bill_chase_margin_bps",
     "bill_stop_loss_margin_bps",
@@ -235,6 +237,7 @@ async def _settings_out(
             ],
         ),
         llm=_llm_out(stored, registry, enabled=enabled),
+        report_auto=ReportAutoPrefsOut(**effective.report_auto),
         benchmark_id=setting.benchmark_id if setting is not None else "hs300_tr",
         privacy_flags=setting.privacy_flags if setting is not None else {},
     )
@@ -255,7 +258,9 @@ async def get_settings(
         version = setting.version if setting is not None else 1
         etag = _etag(version)
         if if_none_match is not None and if_none_match.strip() == etag:
-            return Response(status_code=304, headers={"ETag": etag})
+            # 响应体带 schema 演进（新增偏好组）时 ETag 版本可能不变；禁用浏览器存储，
+            # 避免 304 命中后继续用旧缓存体（缺新字段）渲染。
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-store"})
         out = await _settings_out(
             session,
             setting,
@@ -263,6 +268,7 @@ async def get_settings(
             enabled=state.settings.llm_enabled,
         )
     response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "no-store"
     return out
 
 

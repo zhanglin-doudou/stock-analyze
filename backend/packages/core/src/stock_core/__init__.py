@@ -12,6 +12,10 @@ from stock_core.nav import (
     build_nav_series,
     compute_xirr,
 )
+from stock_core.trading_calendar import (
+    last_trading_day_of_month,
+    last_trading_day_of_year,
+)
 from stock_core.values import Money, Price, Qty, Ratio, Scaled
 
 __all__ = [
@@ -29,5 +33,7 @@ __all__ = [
     "back_solve_initial_cash",
     "build_nav_series",
     "compute_xirr",
+    "last_trading_day_of_month",
+    "last_trading_day_of_year",
     "require_clock",
 ]

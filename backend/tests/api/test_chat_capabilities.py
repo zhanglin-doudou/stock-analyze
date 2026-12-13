@@ -47,7 +47,7 @@ async def test_capabilities_tools_have_contract(client: httpx.AsyncClient, user)
     resp = await client.get(_PATH, headers=user.headers)
     assert resp.status_code == 200, resp.text
     tools = resp.json()["tools"]
-    assert len(tools) == 11
+    assert len(tools) == 12
     for tool in tools:
         assert tool["tool_id"].startswith("builtin.")
         assert tool["title"] and tool["answers"]

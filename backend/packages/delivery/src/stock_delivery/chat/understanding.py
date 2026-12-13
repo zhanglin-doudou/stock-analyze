@@ -51,6 +51,10 @@ class _UnderstandingIn(BaseModel):
 
 
 _FIXED: tuple[tuple[tuple[str, ...], Intent], ...] = (
+    (
+        ("月报", "年报", "复盘报告", "上期报告", "上月报告", "去年报告", "报告对比"),
+        Intent.REPORT,
+    ),
     (("为什么", "归因", "拖累", "贡献"), Intent.ATTRIBUTION),
     (("胜率", "盈亏比", "回撤", "持有", "夏普", "收益", "赚", "亏", "费用"), Intent.PERFORMANCE),
     (("最赚", "最亏", "回合", "交易次数"), Intent.ROUNDS),

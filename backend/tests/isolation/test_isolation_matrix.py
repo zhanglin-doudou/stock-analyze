@@ -22,6 +22,7 @@ from stock_contracts.errors import ErrorCode
 from stock_ledger.models import ImportBatch, ImportPreview, ImportTemplate, SummaryRule, Trade
 from stock_platform.models import ApiToken, ChatConversation, ChatTurn, Job, JobEvent
 from stock_review.application.assets import ASSET_DEFINITION_VERSION
+from stock_review.models import Report
 
 pytestmark = [pytest.mark.isolation, pytest.mark.api]
 
@@ -224,6 +225,35 @@ async def _seed_chat(engine: AsyncEngine, *, user_id: uuid.UUID) -> tuple[str, s
     return conversation_id, turn_id
 
 
+async def _seed_report(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
+    """直插一条 owner 的报告（含专属 report 会话）；用于报告列表/详情越权用例。"""
+    conversation_id = f"cnv_{uuid.uuid4().hex[:12]}"
+    report_id = f"rpt_{uuid.uuid4().hex[:12]}"
+    async with AsyncSession(engine) as session:
+        session.add(
+            ChatConversation(
+                id=conversation_id,
+                user_id=user_id,
+                kind="report",
+                title="越权探针报告会话",
+            )
+        )
+        await session.flush()
+        session.add(
+            Report(
+                report_id=report_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                type="monthly",
+                period="2026-06",
+                trigger="manual",
+                status="succeeded",
+            )
+        )
+        await session.commit()
+    return report_id
+
+
 async def _seed_round(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     """直插一条 owner 的回合（owner 绕过 RLS；走 raw SQL 以避免测试耦合 review 包内部）。"""
     round_id = f"rnd_{uuid.uuid4().hex[:12]}"
@@ -310,6 +340,8 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     # 2026-12-07（API-123/124）：恢复/澄清对他人轮次一律 404（stop 走 200 already_terminal）
     ("post", "/chat/turns/{turn_id}/resume"),
     ("post", "/chat/turns/{turn_id}/clarify"),
+    # 2026-12-13（API-041）：报告详情跨租户 404
+    ("get", "/reports/{report_id}"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -375,6 +407,15 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/chat/turns/{turn_id}/stop"),
     ("post", "/chat/turns/{turn_id}/resume"),
     ("post", "/chat/turns/{turn_id}/clarify"),
+    # 2026-12-13（API-039~041/125~128）：报告与模板是业务数据（身份越权 → 403）；
+    # 模板 {type} 是 monthly/annual 枚举常量而非租户资源，跨账号各读自己的副本/默认。
+    ("post", "/reports"),
+    ("get", "/reports"),
+    ("get", "/reports/{report_id}"),
+    ("get", "/reports/auto/status"),
+    ("get", "/report-templates/{type}"),
+    ("put", "/report-templates/{type}"),
+    ("post", "/report-templates/{type}/revert"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -396,6 +437,8 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/rounds/insights"),
     # 2026-11-13（API-100）：用户列映射模板列表
     ("get", "/imports/templates"),
+    # 2026-12-13（API-040）：报告列表（owner 有报告，B 的列表为空）
+    ("get", "/reports"),
 ]
 
 #: 无凭证 → 401：覆盖全部受保护端点（gate_tenant_coverage.py 逐端点校验完整性）。
@@ -501,6 +544,14 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/chat/turns/{turn_id}/clarify"),
     # 2026-11-29（API-120）
     ("get", "/chat/capabilities"),
+    # 2026-12-13（API-039~041/125~128 报告与模板）
+    ("post", "/reports"),
+    ("get", "/reports"),
+    ("get", "/reports/auto/status"),
+    ("get", "/reports/{report_id}"),
+    ("get", "/report-templates/{type}"),
+    ("put", "/report-templates/{type}"),
+    ("post", "/report-templates/{type}/revert"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -516,24 +567,33 @@ _PLACEHOLDERS = {
     "template_id": "imt_01J9Z6PLACEHOLDER",
     "session_id": "cnv_01J9Z6PLACEHOLDER",
     "turn_id": "trn_01J9Z6PLACEHOLDER",
+    "report_id": "rpt_01J9Z6PLACEHOLDER",
+    "type": "monthly",
 }
 
-#: 必填 query 参数的端点（矩阵里的通用请求需要补最小合法 query）。
-_REQUIRED_QUERY: dict[str, str] = {
-    "/reconciliation": "?period=2026-06",
-    "/reconciliation/bridge": "?period=2026-06",
+#: 必填 query 参数的端点（矩阵里的通用请求需要补最小合法 query）；按方法区分，
+#: 避免把 GET 的 query 误加到同路径的 POST（如 `/reports`）。
+_REQUIRED_QUERY: dict[tuple[str, str], str] = {
+    ("get", "/reconciliation"): "?period=2026-06",
+    ("get", "/reconciliation/bridge"): "?period=2026-06",
     # Period2-03：/nav 需要 period 参数才能通过 StrictQueryRoute 校验（避免 400 而非 401）
-    "/nav": "?period=2026-06",
+    ("get", "/nav"): "?period=2026-06",
     # Period2-06：指标端点需 period 才能通过 query 校验
-    "/metrics": "?period=2026-06",
-    "/metrics/{metric_id}": "?period=2026-06",
-    "/metrics/{metric_id}/explain": "?period=2026-06",
-    "/metrics/{metric_id}/drilldown": "?period=2026-06",
+    ("get", "/metrics"): "?period=2026-06",
+    ("get", "/metrics/{metric_id}"): "?period=2026-06",
+    ("get", "/metrics/{metric_id}/explain"): "?period=2026-06",
+    ("get", "/metrics/{metric_id}/drilldown"): "?period=2026-06",
     # 2026-11-02（API-036）：period 必填，缺了会 422 而非 401/403
-    "/attribution": "?period=2026-06",
+    ("get", "/attribution"): "?period=2026-06",
     # 2026-11-05（API-092）：period 必填（StrictQueryRoute 校验）
-    "/rounds/insights": "?period=2026-06",
+    ("get", "/rounds/insights"): "?period=2026-06",
+    # 2026-12-13（API-040）：报告列表 type 必填
+    ("get", "/reports"): "?type=monthly",
 }
+
+
+def _required_query(method: str, template: str) -> str:
+    return _REQUIRED_QUERY.get((method, template), "")
 
 
 def _fill(template: str, **ids: str) -> str:
@@ -607,6 +667,12 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
         kwargs["json"] = {"cost": "1.00"}
     elif template == "/settings/reset-bill-data":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+    elif template == "/reports":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"type": "monthly", "period": "2026-05"}
+    elif template == "/report-templates/{type}" and method == "put":
+        kwargs["headers"] = {"If-Match": "sha256:" + "a" * 64}
+        kwargs["json"] = {"content": "probe"}
     return kwargs
 
 
@@ -643,6 +709,7 @@ async def test_cross_account_returns_404(
         "template_id": await _seed_template(owner_engine, user_id=owner.user_id),
     }
     ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
+    ids["report_id"] = await _seed_report(owner_engine, user_id=owner.user_id)
     headers = dict(intruder.headers)
     json_body: dict[str, Any] | None = None
     if method == "patch":
@@ -707,8 +774,9 @@ async def test_cross_account_list_isolated(
     round_id = await _seed_round(owner_engine, user_id=owner.user_id)
     template_id = await _seed_template(owner_engine, user_id=owner.user_id)
     asset_date = await _seed_asset_row(owner_engine, user_id=owner.user_id)
+    report_id = await _seed_report(owner_engine, user_id=owner.user_id)
 
-    url = api_prefix + template + _REQUIRED_QUERY.get(template, "")
+    url = api_prefix + template + _required_query(method, template)
     resp = await _call(client, method, url, intruder.headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -775,6 +843,7 @@ async def test_cross_account_list_isolated(
         "/rounds": "round_id",
         "/rounds/insights": "round_id",
         "/imports/templates": "template_id",
+        "/reports": "report_id",
     }[template]
     expected = {
         "trade_id": trade_id,
@@ -783,6 +852,7 @@ async def test_cross_account_list_isolated(
         "rule_id": rule_id,
         "round_id": round_id,
         "template_id": template_id,
+        "report_id": report_id,
     }[id_field]
     assert body["items"] == [], f"B 的 {template} 泄露了 A 的数据"
     owner_resp = await _call(client, method, url, owner.headers)
@@ -799,7 +869,7 @@ async def test_admin_forbidden_on_business_data(
     method: str,
     template: str,
 ) -> None:
-    url = api_prefix + _fill(template) + _REQUIRED_QUERY.get(template, "")
+    url = api_prefix + _fill(template) + _required_query(method, template)
     headers = dict(admin.headers)
     json_body: dict[str, Any] | None = None
     if template == "/chat/sessions/{session_id}/messages":
@@ -818,6 +888,12 @@ async def test_admin_forbidden_on_business_data(
     elif template == "/imports/previews/{preview_id}/types":
         headers["If-Match"] = "1"
         json_body = {"resolutions": []}
+    elif template == "/reports":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"type": "monthly", "period": "2026-05"}
+    elif template == "/report-templates/{type}" and method == "put":
+        headers["If-Match"] = "sha256:" + "a" * 64
+        json_body = {"content": "admin probe"}
     elif method == "put":
         json_body = {"reason_code": "plan_build"}
     elif template == "/rounds/insights/refresh":
@@ -838,7 +914,7 @@ async def test_unauthenticated_returns_401(
     """无凭证 → 401；全部受保护端点参数化（实现按契约用 TOKEN_EXPIRED 兜"缺少认证凭证"）。"""
     resp = await client.request(
         method.upper(),
-        api_prefix + _fill(template) + _REQUIRED_QUERY.get(template, ""),
+        api_prefix + _fill(template) + _required_query(method, template),
         **_unauth_kwargs(method, template),
     )
     assert resp.status_code == 401, f"{method.upper()} {template} → {resp.status_code} {resp.text}"

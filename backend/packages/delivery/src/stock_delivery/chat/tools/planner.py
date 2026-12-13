@@ -71,6 +71,7 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
     Intent.SECTORS: (CapabilityRoute("sectors.read", {"taxonomy": "industry"}),),
     Intent.DATA_QUALITY: (CapabilityRoute("data.quality.read"),),
     Intent.METRIC_EXPLAIN: (CapabilityRoute("metrics.explain", {"metric_id": "win_rate"}),),
+    Intent.REPORT: (CapabilityRoute("reports.read", {"type": "monthly", "period": "last_month"}),),
     Intent.UNKNOWN: (
         CapabilityRoute("data.quality.read"),
         CapabilityRoute("portfolio.read"),

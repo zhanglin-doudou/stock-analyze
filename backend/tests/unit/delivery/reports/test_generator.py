@@ -1,0 +1,370 @@
+"""ReportGenerator plan-execute（Task 8）：确定性 Fake LLM / Fake 工具 / Fake 存储。"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime
+from typing import Any
+
+import pytest
+from stock_contracts.chat.dto import Citation, LlmResult, ToolResult
+from stock_contracts.chat.enums import ChatStatus, DegradeReason, ToolSource
+from stock_contracts.chat.tools import ToolCall, ToolContext, ToolSpec
+from stock_contracts.clock import FrozenClock
+from stock_delivery.chat.provider import FakeProvider, LlmError
+from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
+from stock_delivery.reports import ReportGenerator, ReportRequest
+from stock_platform.config import Settings
+
+pytestmark = pytest.mark.no_db
+
+_MONTHLY_TEMPLATE = """# 月报
+1. 调用 load_report 读取 last_month 报告，与本期对比。
+2. 用绩效指标与回合数据说明本月表现。
+"""
+
+
+class _FakeChat:
+    def __init__(self) -> None:
+        self.turns: list[dict[str, Any]] = []
+        self.messages: list[dict[str, Any]] = []
+        self.turn_updates: list[dict[str, Any]] = []
+        self.tool_calls: list[dict[str, Any]] = []
+        self.llm_calls: list[dict[str, Any]] = []
+        self.events: list[dict[str, Any]] = []
+
+    async def get_or_create_conversation(
+        self, user_id: uuid.UUID, *, kind: str = "chat", window_turns: int = 10
+    ) -> tuple[Mapping[str, Any], bool]:
+        assert kind == "report"
+        return {"id": "cnv_report"}, True
+
+    async def create_turn(
+        self,
+        *,
+        user_id: uuid.UUID,
+        conversation_id: str,
+        question: str,
+        user_message_id: str | None = None,
+        context_manifest: dict[str, Any] | None = None,
+        turn_id: str | None = None,
+    ) -> Mapping[str, Any]:
+        turn = {"id": turn_id or f"trn_{len(self.turns) + 1}", "question": question}
+        self.turns.append(turn)
+        return turn
+
+    async def append_message(
+        self,
+        *,
+        user_id: uuid.UUID,
+        conversation_id: str,
+        turn_id: str,
+        role: str,
+        content: str,
+        content_json: dict[str, Any] | None = None,
+        token_count: int = 0,
+        status: str = "ok",
+    ) -> Mapping[str, Any]:
+        message = {"id": f"msg_{len(self.messages) + 1}", "role": role, "content": content}
+        self.messages.append(message)
+        return message
+
+    async def update_turn(self, user_id: uuid.UUID, turn_id: str, **fields: Any) -> None:
+        self.turn_updates.append({"turn_id": turn_id, **fields})
+
+    async def record_tool_call(
+        self,
+        *,
+        user_id: uuid.UUID,
+        turn_id: str,
+        seq: int,
+        tool_name: str,
+        args: dict[str, Any],
+        result: dict[str, Any],
+        status: str,
+        error_code: str | None = None,
+        row_count: int = 0,
+        result_bytes: int = 0,
+        latency_ms: int = 0,
+    ) -> str:
+        self.tool_calls.append({"tool_name": tool_name, "args": args, "status": status})
+        return f"tcl_{len(self.tool_calls)}"
+
+    async def record_llm_call(
+        self,
+        *,
+        user_id: uuid.UUID,
+        turn_id: str,
+        seq: int,
+        purpose: str,
+        provider: str,
+        model: str,
+        prompt_version: str | None,
+        request: dict[str, Any],
+        response: dict[str, Any],
+        prompt_tokens: int | None,
+        completion_tokens: int | None,
+        total_tokens: int | None,
+        latency_ms: int,
+        status: str,
+        error_code: str | None = None,
+    ) -> str:
+        self.llm_calls.append({"purpose": purpose, "status": status})
+        return f"llm_{len(self.llm_calls)}"
+
+    async def append_event(
+        self,
+        *,
+        user_id: uuid.UUID,
+        turn_id: str,
+        seq: int,
+        kind: str,
+        phase: str,
+        payload: dict[str, Any],
+    ) -> Mapping[str, Any]:
+        self.events.append({"kind": kind, "phase": phase, "payload": payload})
+        return {"id": f"evt_{len(self.events)}"}
+
+
+class _FakeReportStore:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def create_pending(self, **kwargs: Any) -> Mapping[str, Any]:
+        self.calls.append(("create_pending", kwargs))
+        return kwargs
+
+    async def bind_turn(self, user_id: uuid.UUID, report_id: str, turn_id: str) -> None:
+        self.calls.append(("bind_turn", {"report_id": report_id, "turn_id": turn_id}))
+
+    async def mark_running(
+        self, user_id: uuid.UUID, report_id: str, *, started_at: datetime
+    ) -> None:
+        self.calls.append(("mark_running", {"report_id": report_id}))
+
+    async def mark_succeeded(
+        self,
+        user_id: uuid.UUID,
+        report_id: str,
+        *,
+        data_as_of: date | None,
+        finished_at: datetime,
+    ) -> None:
+        self.calls.append(("mark_succeeded", {"report_id": report_id, "data_as_of": data_as_of}))
+
+    async def mark_failed(
+        self, user_id: uuid.UUID, report_id: str, *, error: str, finished_at: datetime
+    ) -> None:
+        self.calls.append(("mark_failed", {"report_id": report_id, "error": error}))
+
+    async def get_for_user(self, user_id: uuid.UUID, report_id: str) -> Mapping[str, Any] | None:
+        return None
+
+    async def list_latest_per_period(
+        self, user_id: uuid.UUID, report_type: str, *, limit: int = 2, limit_periods: int = 12
+    ) -> Sequence[Mapping[str, Any]]:
+        return []
+
+    async def list_all_for_period(
+        self, user_id: uuid.UUID, report_type: str, period: str
+    ) -> Sequence[Mapping[str, Any]]:
+        return []
+
+    async def get_latest_succeeded_for_period(
+        self, user_id: uuid.UUID, report_type: str, period: str
+    ) -> Mapping[str, Any] | None:
+        return None
+
+
+_LOAD_SPEC = ToolSpec(
+    id="builtin.load_report",
+    name="load_report",
+    title="复盘报告",
+    description="读取上期报告正文",
+    when_to_use="与上期对比",
+    input_schema={
+        "type": "object",
+        "properties": {"type": {"type": "string"}, "period": {"type": "string"}},
+        "required": ["type", "period"],
+    },
+)
+_PERF_SPEC = ToolSpec(
+    id="builtin.performance_metrics",
+    name="performance_metrics",
+    title="绩效指标",
+    description="收益率/胜率",
+    when_to_use="绩效",
+    input_schema={
+        "type": "object",
+        "properties": {"period": {"type": "string"}},
+    },
+)
+
+
+class _Tools:
+    source = ToolSource.BUILTIN
+
+    async def list_tools(self, ctx: ToolContext) -> Sequence[ToolSpec]:
+        return (_LOAD_SPEC, _PERF_SPEC)
+
+    async def invoke(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
+        citation = Citation(
+            citation_id=f"c_{call.call_id}",
+            label="指标",
+            value_display="1,234.56",
+            source_endpoint="GET /api/v1/performance",
+            data_as_of=date(2026, 6, 30),
+        )
+        if call.tool_id == "builtin.load_report":
+            return ToolResult(
+                tool="load_report",
+                status=ChatStatus.OK,
+                data={"found": True, "content": "上期收益 1,234.56 元"},
+                citations=(citation,),
+                data_as_of=date(2026, 5, 31),
+                row_count=1,
+            )
+        return ToolResult(
+            tool="performance_metrics",
+            status=ChatStatus.OK,
+            data={"win_ratio_pct": "55.00%", "total_profit": "1,234.56"},
+            citations=(citation,),
+            data_as_of=date(2026, 6, 30),
+            row_count=1,
+        )
+
+    async def health(self, ctx: ToolContext) -> Any:
+        return None
+
+
+class _FailingProvider:
+    provider = "fake"
+    model = "fake-chat"
+
+    async def complete_messages(
+        self,
+        *,
+        purpose: str,
+        messages: Sequence[Mapping[str, str]],
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        raise LlmError(DegradeReason.LLM_UNAVAILABLE, "upstream boom")
+
+    async def complete(
+        self,
+        *,
+        purpose: str,
+        system: str,
+        user: str,
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        return await self.complete_messages(
+            purpose=purpose,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            max_tokens=max_tokens,
+            json_mode=json_mode,
+        )
+
+
+def _plan(*steps: tuple[str, dict[str, Any]]) -> str:
+    return json.dumps(
+        {
+            "steps": [{"tool": tool, "params": params, "rationale": ""} for tool, params in steps],
+            "insufficient": False,
+        }
+    )
+
+
+def _generator(
+    settings: Settings, llm: Any, chat: _FakeChat, store: _FakeReportStore
+) -> ReportGenerator:
+    tools = _Tools()
+    registry = ToolRegistry()
+    registry.register(_LOAD_SPEC, tools)  # type: ignore[arg-type]
+    registry.register(_PERF_SPEC, tools)  # type: ignore[arg-type]
+    return ReportGenerator(
+        chat=chat,  # type: ignore[arg-type]
+        report_store=store,  # type: ignore[arg-type]
+        llm=llm,
+        clock=FrozenClock(datetime(2026, 7, 2, 10, 0, tzinfo=UTC)),
+        settings=settings,
+        tool_registry=registry,
+        tool_executor=ToolExecutor(max_calls_per_turn=8),
+    )
+
+
+def _request() -> ReportRequest:
+    return ReportRequest(
+        user_id=uuid.uuid4(),
+        report_id="rpt_1",
+        report_type="monthly",
+        period="2026-06",
+        trigger="manual",
+        skill_content=_MONTHLY_TEMPLATE,
+        skill_hash="sha256:test",
+    )
+
+
+async def test_default_template_triggers_comparison(settings: Settings) -> None:
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(
+                ("builtin.load_report", {"type": "monthly", "period": "last_month"}),
+                ("builtin.performance_metrics", {"period": "2026-06"}),
+            ),
+            "## 本月概览\n与上期相比，收益保持稳定（1,234.56 元），胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "succeeded"
+    assert result.content
+    assert "与上期相比" in result.content
+    assert any(item["tool_name"] == "load_report" for item in chat.tool_calls)
+    assert any(item["tool_name"] == "performance_metrics" for item in chat.tool_calls)
+    assert any(kind == "report.completed" for kind in (e["kind"] for e in chat.events))
+    succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
+    assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 30)
+    assistant = [m for m in chat.messages if m["role"] == "assistant"]
+    assert assistant and assistant[-1]["content"] == result.content
+
+
+async def test_report_generation_llm_failure_degrades(settings: Settings) -> None:
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, _FailingProvider(), chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "boom" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    failed = [call for call in store.calls if call[0] == "mark_failed"]
+    assert failed and "boom" in failed[0][1]["error"]
+
+
+async def test_report_content_validation(settings: Settings) -> None:
+    bad = "建议买入该股票，目标价 10 元。"
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            bad,
+            bad,
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "banned_advice" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    assert any(call[0] == "mark_failed" for call in store.calls)

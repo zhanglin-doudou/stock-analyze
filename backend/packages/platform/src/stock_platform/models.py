@@ -340,6 +340,10 @@ class UserSetting(Base):
     llm_prefs: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    # 2026-12-13 自动报告开关：{"monthly_enabled": bool, "annual_enabled": bool}（迁移 0030）。
+    report_auto_prefs: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -414,11 +418,12 @@ class SchemaVersion(Base):
 
 
 class ChatConversation(Base, TimestampMixin):
-    """每用户唯一的一条对话（2026-11-20 助手设计）。"""
+    """每用户每个 kind 唯一的一条会话：`chat`（问答）/ `report`（报告正文与 trace）。"""
 
     __tablename__ = "chat_conversation"
     __table_args__ = (
-        UniqueConstraint("user_id", name="uq_chat_conversation_user"),
+        UniqueConstraint("user_id", "kind", name="uq_chat_conversation_user_kind"),
+        CheckConstraint("kind in ('chat','report')", name="ck_chat_conversation_kind"),
         {"schema": SCHEMA},
     )
 
@@ -426,6 +431,7 @@ class ChatConversation(Base, TimestampMixin):
     user_id: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey(f"{SCHEMA}.user.id", ondelete="CASCADE"), nullable=False
     )
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="chat")
     title: Mapped[str] = mapped_column(String(80), nullable=False, default="我的复盘")
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     summary_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

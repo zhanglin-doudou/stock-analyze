@@ -167,6 +167,25 @@ class Settings(BaseSettings):
     # 目录内 provider id；旧值 `glm` 是 `auto` 的兼容别名。
     llm_provider: str = Field("auto", alias="LLM_PROVIDER")
     llm_providers_file: Path | None = Field(None, alias="LLM_PROVIDERS_FILE")
+    # 默认报告模板目录（2026-12-13 报告设计）：缺省 `config/report_templates/`，
+    # 内含 monthly.md / annual.md；缺失或为空一律 fail-fast。
+    report_templates_dir: Path | None = Field(None, alias="REPORT_TEMPLATES_DIR")
+    # `load_report` 工具返回正文的字符预算（超出截断并标记 truncated）。
+    report_load_max_content_chars: int = Field(8000, alias="REPORT_LOAD_MAX_CONTENT_CHARS")
+    # 报告生成编排边界（spec NFR-4 / Q1）：独立 ToolExecutor 步数上限与总超时。
+    report_generate_max_tool_calls: int = Field(
+        8, alias="REPORT_GENERATE_MAX_TOOL_CALLS", ge=1, le=32
+    )
+    report_generate_timeout_seconds: float = Field(
+        120.0, alias="REPORT_GENERATE_TIMEOUT_SECONDS", gt=0
+    )
+    # 自动报告调度（2026-12-13 报告设计 Q2）：worker 独立协程；仅评估上一个已结束
+    # period，最后交易日 T 的 `auto_report_trigger_time`（Asia/Shanghai）后入队，
+    # 宽限 `auto_report_grace_days` 天内 bars 未到则下个 tick 重试，超窗记 missed。
+    auto_report_scheduler_enabled: bool = Field(True, alias="AUTO_REPORT_SCHEDULER_ENABLED")
+    auto_report_tick_seconds: int = Field(900, alias="AUTO_REPORT_TICK_SECONDS", ge=10)
+    auto_report_grace_days: int = Field(3, alias="AUTO_REPORT_GRACE_DAYS", ge=0, le=30)
+    auto_report_trigger_time: str = Field("16:30", alias="AUTO_REPORT_TRIGGER_TIME")
     llm_timeout_seconds: float = Field(60.0, alias="LLM_TIMEOUT_SECONDS")
     llm_max_output_tokens: int = Field(4096, alias="LLM_MAX_OUTPUT_TOKENS")
     llm_understanding_max_tokens: int = Field(2048, alias="LLM_UNDERSTANDING_MAX_TOKENS")

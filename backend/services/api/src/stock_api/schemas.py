@@ -11,6 +11,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_serializer
+from stock_contracts.reports import REPORT_TEMPLATE_MAX_CHARS
 
 
 class StrictModel(BaseModel):
@@ -2358,6 +2359,13 @@ class LlmPrefsOut(BaseModel):
     providers: list[LlmProviderCatalogOut] = Field(default_factory=list)
 
 
+class ReportAutoPrefsOut(BaseModel):
+    """自动报告开关（默认关闭；开启后最后交易日 16:30 后生成）。"""
+
+    monthly_enabled: bool
+    annual_enabled: bool
+
+
 class SettingsOut(BaseModel):
     version: int
     updated_at: datetime | None = None
@@ -2366,6 +2374,7 @@ class SettingsOut(BaseModel):
     market_sessions: MarketSessionsPrefsOut
     concept_filters: ConceptFiltersPrefsOut
     llm: LlmPrefsOut
+    report_auto: ReportAutoPrefsOut
     benchmark_id: str
     privacy_flags: dict[str, Any] = Field(default_factory=dict)
 
@@ -2414,6 +2423,11 @@ class LlmPatch(StrictModel):
     model: str | None = Field(None, min_length=1, max_length=64)
 
 
+class ReportAutoPatch(StrictModel):
+    monthly_enabled: bool | None = None
+    annual_enabled: bool | None = None
+
+
 class SettingsPatchIn(StrictModel):
     """顶层组 `null` = 整组重置默认；`{}` = 该组无变更。"""
 
@@ -2422,6 +2436,7 @@ class SettingsPatchIn(StrictModel):
     market_sessions: MarketSessionsPatch | None = None
     concept_filters: ConceptFiltersPatch | None = None
     llm: LlmPatch | None = None
+    report_auto: ReportAutoPatch | None = None
 
 
 # ── 智能分析助手（API-077/078/112~115）──────────────────────
@@ -2626,3 +2641,88 @@ class ChatReplayOut(BaseModel):
     replayed: dict[str, Any] = Field(default_factory=dict)
     status: Literal["ok", "failed"] = "ok"
     error: str | None = None
+
+
+# ── 报告模板（API-125~127，2026-12-13 报告设计）────────────────
+class ReportTemplateOut(BaseModel):
+    type: Literal["monthly", "annual"]
+    content: str
+    skill_hash: str
+    is_default: bool
+    updated_at: datetime | None = None
+
+
+class ReportTemplatePutIn(StrictModel):
+    """PUT 请求体：仅正文；乐观锁走 `If-Match: <skill_hash>` 头。"""
+
+    content: str = Field(min_length=1, max_length=REPORT_TEMPLATE_MAX_CHARS)
+
+
+# ── 报告生成/列表/详情（API-039~041，2026-12-13 报告设计）────────
+class ReportCreateIn(StrictModel):
+    """生成请求：type 决定月报/年报；period 必须与之匹配（monthly=`YYYY-MM`、annual=`YYYY`）。"""
+
+    type: Literal["monthly", "annual"]
+    period: str = Field(min_length=4, max_length=7)
+
+
+class ReportAcceptedOut(BaseModel):
+    """API-039 202：`report_id` 用于后续详情/列表，`job_id` 用于进度轮询。"""
+
+    report_id: str
+    job_id: str
+    type: Literal["report_generate"] = "report_generate"
+    status: Literal["pending"] = "pending"
+    links: JobLinks
+
+
+class ReportListItemOut(BaseModel):
+    report_id: str
+    type: Literal["monthly", "annual"]
+    period: str
+    trigger: Literal["manual", "auto"]
+    status: Literal["pending", "running", "succeeded", "failed"]
+    generated_at: datetime
+    data_as_of: date | None = None
+    preview: str | None = None
+
+
+class ReportListOut(BaseModel):
+    items: list[ReportListItemOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class ReportDetailOut(BaseModel):
+    report_id: str
+    type: Literal["monthly", "annual"]
+    period: str
+    trigger: Literal["manual", "auto"]
+    status: Literal["pending", "running", "succeeded", "failed"]
+    skill_hash: str | None = None
+    data_as_of: date | None = None
+    generated_at: datetime
+    content: str | None = None
+    turn_id: str | None = None
+    error: str | None = None
+
+
+class ReportAutoTriggerOut(BaseModel):
+    type: Literal["monthly", "annual"]
+    period: str
+    trigger_at: datetime | None = None
+
+
+class ReportAutoMissedOut(BaseModel):
+    type: Literal["monthly", "annual"]
+    period: str
+    reason: str | None = None
+    created_at: datetime
+
+
+class ReportAutoStatusOut(BaseModel):
+    """API-128：自动报告状态（开关 / 下次触发 / 最近 tick 与 missed）。"""
+
+    enabled: dict[str, bool]
+    next_triggers: list[ReportAutoTriggerOut] = Field(default_factory=list)
+    last_tick_at: datetime | None = None
+    last_missed: ReportAutoMissedOut | None = None

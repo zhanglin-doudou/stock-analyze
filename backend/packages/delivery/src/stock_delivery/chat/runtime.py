@@ -1591,6 +1591,8 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             tools.append((ToolName.METRIC_EXPLAIN, {**args, "metric_id": metric or "win_rate"}))
         elif intent is Intent.DATA_QUALITY:
             tools.append((ToolName.DATA_QUALITY, {}))
+        elif intent is Intent.REPORT:
+            tools.append((ToolName.LOAD_REPORT, {"type": "monthly", "period": "last_month"}))
         else:
             tools.append((ToolName.DATA_QUALITY, {}))
             tools.append((ToolName.PORTFOLIO_SNAPSHOT, {}))

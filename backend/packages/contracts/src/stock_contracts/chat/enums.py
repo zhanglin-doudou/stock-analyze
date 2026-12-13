@@ -52,6 +52,7 @@ class ToolName(StrEnum):
     SECTOR_EXPOSURE = "sector_exposure"
     DATA_QUALITY = "data_quality"
     METRIC_EXPLAIN = "metric_explain"
+    LOAD_REPORT = "load_report"
 
 
 class Intent(StrEnum):
@@ -66,5 +67,6 @@ class Intent(StrEnum):
     SECTORS = "sectors"
     DATA_QUALITY = "data_quality"
     METRIC_EXPLAIN = "metric_explain"
+    REPORT = "report"
     ADVICE = "advice"
     UNKNOWN = "unknown"

@@ -1,0 +1,719 @@
+"""LLM 报告生成编排（plan-execute，delivery 层，无 checkpoint）。
+
+节点：plan → execute →（至多一轮 replan）→ compose → validate（失败重试 1 次）
+→ persist / failed。所有取数与留痕通过注入的 `ToolRegistry` / `ToolExecutor` /
+`ReportChatStore` 完成，delivery 不 import review/api/worker。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import calendar
+import json
+import re
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from langgraph.graph import END, START, StateGraph
+from stock_contracts.chat.dto import LlmResult, ToolResult
+from stock_contracts.chat.tools import ToolCall, ToolContext
+from stock_contracts.clock import Clock
+from stock_platform.config import Settings
+from stock_platform.obs import get_logger
+
+from ..chat.provider import LlmError, LlmProvider
+from ..chat.runtime import to_jsonable
+from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink
+from ..chat.validator import normalize_number, sanitize, validate
+from .ports import ReportChatStore, ReportStore
+from .prompts import COMPOSE_SYSTEM, PLAN_SYSTEM, compose_user_prompt, plan_user_prompt
+from .state import ReportState
+
+log = get_logger("stock_delivery.reports.generator")
+
+_NUMBER_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?%?")
+_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$")
+_SCRIPT_RE = re.compile(r"<\s*script", re.IGNORECASE)
+
+
+class ReportGenerationError(Exception):
+    """报告生成的可读失败（规划非法/超时/正文空等），由 generate 统一落 failed。"""
+
+
+@dataclass(frozen=True, slots=True)
+class ReportRequest:
+    user_id: UUID
+    report_id: str
+    report_type: str
+    period: str
+    trigger: str
+    skill_content: str
+    skill_hash: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReportGenerationResult:
+    report_id: str
+    status: str
+    turn_id: str | None
+    content: str = ""
+    data_as_of: date | None = None
+    error: str | None = None
+
+
+def _strip_fences(text: str) -> str:
+    return _FENCE_RE.sub("", text.strip()).strip()
+
+
+def _period_end(period: str) -> date | None:
+    try:
+        if len(period) == 7:
+            year, month = (int(item) for item in period.split("-"))
+            return date(year, month, calendar.monthrange(year, month)[1])
+        if len(period) == 4:
+            return date(int(period), 12, 31)
+    except ValueError:
+        return None
+    return None
+
+
+def _compute_data_as_of(period: str, results: Sequence[Mapping[str, Any]]) -> date | None:
+    """`min(期末, 工具结果最新 data_as_of)`；无可用日期返回 None（不得指向未来）。"""
+    values: list[date] = []
+    for item in results:
+        raw = item.get("data_as_of")
+        if isinstance(raw, date):
+            values.append(raw)
+        elif isinstance(raw, str) and raw:
+            try:
+                values.append(date.fromisoformat(raw))
+            except ValueError:
+                continue
+    if not values:
+        return None
+    latest = max(values)
+    end = _period_end(period)
+    return min(end, latest) if end is not None else latest
+
+
+def _parse_plan(raw: str) -> dict[str, Any]:
+    text = _strip_fences(raw)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ReportGenerationError(f"规划输出不是合法 JSON: {exc.msg}") from exc
+    if not isinstance(data, dict):
+        raise ReportGenerationError("规划输出必须是 JSON 对象")
+    steps: list[dict[str, Any]] = []
+    raw_steps = data.get("steps")
+    if isinstance(raw_steps, list):
+        for item in raw_steps:
+            if not isinstance(item, Mapping):
+                continue
+            tool = str(item.get("tool") or "").strip()
+            if not tool:
+                continue
+            params = item.get("params")
+            steps.append(
+                {
+                    "tool": tool,
+                    "params": dict(params) if isinstance(params, Mapping) else {},
+                    "rationale": str(item.get("rationale") or ""),
+                }
+            )
+    return {
+        "steps": steps,
+        "insufficient": bool(data.get("insufficient")),
+        "reason": str(data.get("reason") or ""),
+    }
+
+
+def _tool_lines(catalog: ToolCatalog) -> str:
+    lines: list[str] = []
+    for registered in catalog.all():
+        spec = registered.spec
+        properties = spec.input_schema.get("properties") or {}
+        names = ", ".join(str(item) for item in properties) or "无"
+        lines.append(f"- {spec.id}｜{spec.title}：{spec.description} 参数：{names}")
+    return "\n".join(lines)
+
+
+def _compact_results(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    compact: list[dict[str, Any]] = []
+    for item in results:
+        data = item.get("data") or {}
+        text = json.dumps(data, ensure_ascii=False, default=str)
+        if len(text) > 6000:
+            text = text[:6000] + "…（已截断）"
+        compact.append(
+            {
+                "tool": item.get("tool"),
+                "status": item.get("status"),
+                "data_as_of": item.get("data_as_of"),
+                "data": text,
+            }
+        )
+    return compact
+
+
+class _ReportToolTrace(ToolTraceSink):
+    """执行器留痕接回生成器内存日志；persist/failed 时统一落库。"""
+
+    def __init__(self, generator: ReportGenerator) -> None:
+        self.generator = generator
+
+    async def record_tool_call(self, call: ToolCall, result: ToolResult, ctx: ToolContext) -> None:
+        self.generator._tool_seq += 1
+        self.generator._record_tool(result.tool, call.args, result, result.latency_ms or 0)
+
+    async def emit(self, event: Mapping[str, Any]) -> None:
+        kind = str(event.get("kind") or "tool.call")
+        payload = {key: value for key, value in event.items() if key != "kind"}
+        self.generator._emit(kind, "execute", payload)
+
+
+class ReportGenerator:
+    """单次报告生成器；一个实例只服务一个 `ReportRequest`（worker 每 job 新建）。"""
+
+    def __init__(
+        self,
+        *,
+        chat: ReportChatStore,
+        report_store: ReportStore,
+        llm: LlmProvider,
+        clock: Clock,
+        settings: Settings,
+        tool_registry: ToolRegistry,
+        tool_executor: ToolExecutor,
+        max_tool_calls: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        self.chat = chat
+        self.report_store = report_store
+        self.llm = llm
+        self.clock = clock
+        self.settings = settings
+        self.tool_registry = tool_registry
+        self.tool_executor = tool_executor
+        self.max_tool_calls = (
+            settings.report_generate_max_tool_calls if max_tool_calls is None else max_tool_calls
+        )
+        self.timeout_seconds = (
+            settings.report_generate_timeout_seconds if timeout_seconds is None else timeout_seconds
+        )
+        self._request: ReportRequest | None = None
+        self._conversation_id: str | None = None
+        self._turn_id: str | None = None
+        self._catalog: ToolCatalog | None = None
+        self._deadline = 0.0
+        self._started = 0.0
+        self._tool_calls_used = 0
+        self._tool_seq = 0
+        self._llm_seq = 0
+        self._event_seq = 0
+        self._tool_logs: list[dict[str, Any]] = []
+        self._llm_logs: list[dict[str, Any]] = []
+        self._events: list[dict[str, Any]] = []
+        self._trace_flushed = False
+        self._success_recorded = False
+        self._failure_recorded = False
+        self._error: str | None = None
+        self._data_as_of: date | None = None
+        self._graph = self._build_graph()
+
+    # ── 对外入口 ────────────────────────────────────────────
+    async def generate(self, request: ReportRequest) -> ReportGenerationResult:
+        self._reset(request)
+        conversation, _ = await self.chat.get_or_create_conversation(request.user_id, kind="report")
+        self._conversation_id = str(conversation["id"])
+        instruction = self._instruction()
+        turn = await self.chat.create_turn(
+            user_id=request.user_id,
+            conversation_id=self._conversation_id,
+            question=instruction,
+        )
+        self._turn_id = str(turn["id"])
+        await self.report_store.bind_turn(request.user_id, request.report_id, self._turn_id)
+        message = await self.chat.append_message(
+            user_id=request.user_id,
+            conversation_id=self._conversation_id,
+            turn_id=self._turn_id,
+            role="user",
+            content=instruction,
+            status="ok",
+        )
+        await self.chat.update_turn(
+            request.user_id, self._turn_id, user_message_id=str(message["id"])
+        )
+        await self.report_store.mark_running(
+            request.user_id, request.report_id, started_at=self.clock.now()
+        )
+        self._started = time.monotonic()
+        self._deadline = self._started + self.timeout_seconds
+        self._emit(
+            "report.started",
+            "start",
+            {
+                "report_id": request.report_id,
+                "type": request.report_type,
+                "period": request.period,
+                "trigger": request.trigger,
+            },
+        )
+        final: dict[str, Any] = {}
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                final = dict(await self._graph.ainvoke({}))
+        except TimeoutError:
+            await self._fail("报告生成超时")
+        except (LlmError, ReportGenerationError) as exc:
+            await self._fail(str(exc) or exc.__class__.__name__)
+        except Exception as exc:
+            log.error("report.generate.crashed", report_id=request.report_id, error=str(exc)[:300])
+            await self._fail(f"报告生成异常: {str(exc)[:300]}")
+        if self._failure_recorded or final.get("status") != "succeeded":
+            return ReportGenerationResult(
+                report_id=request.report_id,
+                status="failed",
+                turn_id=self._turn_id,
+                error=self._error or "报告生成失败",
+            )
+        return ReportGenerationResult(
+            report_id=request.report_id,
+            status="succeeded",
+            turn_id=self._turn_id,
+            content=str(final.get("content") or ""),
+            data_as_of=self._data_as_of,
+        )
+
+    def _reset(self, request: ReportRequest) -> None:
+        self._request = request
+        self._conversation_id = None
+        self._turn_id = None
+        self._catalog = None
+        self._deadline = 0.0
+        self._started = 0.0
+        self._tool_calls_used = 0
+        self._tool_seq = 0
+        self._llm_seq = 0
+        self._event_seq = 0
+        self._tool_logs = []
+        self._llm_logs = []
+        self._events = []
+        self._trace_flushed = False
+        self._success_recorded = False
+        self._failure_recorded = False
+        self._error = None
+        self._data_as_of = None
+
+    def _instruction(self) -> str:
+        assert self._request is not None
+        label = "月报" if self._request.report_type == "monthly" else "年报"
+        return f"生成 {self._request.period} {label}"
+
+    # ── 图 ──────────────────────────────────────────────────
+    def _build_graph(self) -> Any:
+        graph = StateGraph(ReportState)
+        graph.add_node("plan", self.plan)
+        graph.add_node("execute", self.execute)
+        graph.add_node("compose", self.compose)
+        graph.add_node("validate", self.validate)
+        graph.add_node("persist", self.persist)
+        graph.add_node("failed", self.failed)
+        graph.add_edge(START, "plan")
+        graph.add_edge("plan", "execute")
+        graph.add_conditional_edges(
+            "execute", self.route_after_execute, {"plan": "plan", "compose": "compose"}
+        )
+        graph.add_edge("compose", "validate")
+        graph.add_conditional_edges(
+            "validate",
+            self.route_after_validate,
+            {"persist": "persist", "retry": "compose", "failed": "failed"},
+        )
+        graph.add_edge("persist", END)
+        graph.add_edge("failed", END)
+        return graph.compile(checkpointer=None)
+
+    def route_after_execute(self, state: ReportState) -> str:
+        if state.get("needs_replan") and int(state.get("plan_round") or 1) < 2:
+            return "plan"
+        return "compose"
+
+    def route_after_validate(self, state: ReportState) -> str:
+        if state.get("status") == "succeeded":
+            return "persist"
+        if int(state.get("retry_count") or 0) < 2:
+            return "retry"
+        return "failed"
+
+    # ── 节点 ────────────────────────────────────────────────
+    async def plan(self, state: ReportState) -> dict[str, Any]:
+        assert self._request is not None
+        ctx = self._tool_context()
+        if self._catalog is None or int(state.get("plan_round") or 0) == 0:
+            self._catalog = await self.tool_registry.snapshot(ctx, include_external=False)
+        repair = str(state.get("replan_reason") or "") or None
+        user = plan_user_prompt(
+            report_type=self._request.report_type,
+            period=self._request.period,
+            skill=self._request.skill_content,
+            tool_lines=_tool_lines(self._catalog),
+            repair=repair,
+        )
+        result = await self._complete(
+            purpose="report.plan",
+            messages=[
+                {"role": "system", "content": PLAN_SYSTEM},
+                {"role": "user", "content": user},
+            ],
+            max_tokens=self.settings.chat_planner_llm_max_tokens,
+            prompt_version="report.plan.v1",
+            json_mode=True,
+        )
+        plan = _parse_plan(result.content)
+        plan_round = int(state.get("plan_round") or 0) + 1
+        self._emit(
+            "report.plan.created",
+            "plan",
+            {
+                "round": plan_round,
+                "steps": [step["tool"] for step in plan["steps"]],
+                "insufficient": plan["insufficient"],
+            },
+        )
+        return {"plan": plan, "plan_round": plan_round, "needs_replan": False}
+
+    async def execute(self, state: ReportState) -> dict[str, Any]:
+        assert self._request is not None
+        if self._catalog is None:
+            self._catalog = await self.tool_registry.snapshot(
+                self._tool_context(), include_external=False
+            )
+        if time.monotonic() > self._deadline:
+            raise ReportGenerationError("报告生成超时")
+        plan = state.get("plan") or {}
+        steps = [item for item in plan.get("steps") or [] if isinstance(item, Mapping)]
+        remaining = max(0, self.max_tool_calls - self._tool_calls_used)
+        calls: list[ToolCall] = []
+        for step in steps[:remaining]:
+            tool_id = str(step.get("tool") or "")
+            if self._catalog.get(tool_id) is None:
+                self._emit(
+                    "report.plan.tool_skipped",
+                    "plan",
+                    {"tool": tool_id, "reason": "not_in_catalog"},
+                )
+                continue
+            params = step.get("params")
+            calls.append(
+                ToolCall(
+                    call_id=f"call_{self._tool_calls_used + len(calls) + 1}",
+                    tool_id=tool_id,
+                    args=dict(params) if isinstance(params, Mapping) else {},
+                    step=len(calls) + 1,
+                    reason=str(step.get("rationale") or "") or None,
+                )
+            )
+        new_results: list[ToolResult] = []
+        if calls:
+            new_results = await self.tool_executor.execute(
+                calls, self._catalog, self._tool_context(), trace=_ReportToolTrace(self)
+            )
+            self._tool_calls_used += len(calls)
+        merged = list(state.get("results") or []) + [to_jsonable(item) for item in new_results]
+        citations = [citation for item in merged for citation in item.get("citations") or []]
+        errors = [item for item in new_results if item.status.value == "error"]
+        needs_replan = bool(plan.get("insufficient")) or bool(errors)
+        reason = str(plan.get("reason") or "")
+        if errors:
+            reason = "工具取数失败：" + ", ".join(item.error_code or item.tool for item in errors)
+        return {
+            "results": merged,
+            "citations": citations,
+            "needs_replan": needs_replan,
+            "replan_reason": reason,
+        }
+
+    async def compose(self, state: ReportState) -> dict[str, Any]:
+        assert self._request is not None
+        self._emit("report.compose.started", "answer", {"results": len(state.get("results") or [])})
+        user = compose_user_prompt(
+            report_type=self._request.report_type,
+            period=self._request.period,
+            skill=self._request.skill_content,
+            results=json.dumps(
+                _compact_results(state.get("results") or []), ensure_ascii=False, default=str
+            ),
+            repair=list(state.get("validation_errors") or []) or None,
+        )
+        result = await self._complete(
+            purpose="report.compose",
+            messages=[
+                {"role": "system", "content": COMPOSE_SYSTEM},
+                {"role": "user", "content": user},
+            ],
+            max_tokens=self.settings.llm_max_output_tokens,
+            prompt_version="report.compose.v1",
+            json_mode=False,
+        )
+        content = _strip_fences(str(result.content or ""))
+        return {"content": content, "validation_errors": []}
+
+    async def validate(self, state: ReportState) -> dict[str, Any]:
+        content = str(state.get("content") or "")
+        errors = self._validate_content(content)
+        if not errors:
+            return {"status": "succeeded", "validation_errors": []}
+        retry = int(state.get("retry_count") or 0) + 1
+        self._emit("report.validation.failed", "validate", {"errors": errors, "retry": retry})
+        return {"status": "failed", "validation_errors": errors, "retry_count": retry}
+
+    async def persist(self, state: ReportState) -> dict[str, Any]:
+        assert self._request is not None and self._conversation_id and self._turn_id
+        if self._success_recorded:
+            return {"status": "succeeded"}
+        content = sanitize(str(state.get("content") or "")).strip()
+        if not content:
+            await self._fail("报告正文为空")
+            return {"status": "failed", "error": self._error}
+        self._data_as_of = _compute_data_as_of(self._request.period, state.get("results") or [])
+        self._emit(
+            "report.completed",
+            "done",
+            {
+                "report_id": self._request.report_id,
+                "period": self._request.period,
+                "data_as_of": self._data_as_of.isoformat() if self._data_as_of else None,
+            },
+        )
+        await self._flush_trace()
+        message = await self.chat.append_message(
+            user_id=self._request.user_id,
+            conversation_id=self._conversation_id,
+            turn_id=self._turn_id,
+            role="assistant",
+            content=content,
+            content_json={
+                "answer_markdown": content,
+                "status": "ok",
+                "report_id": self._request.report_id,
+                "type": self._request.report_type,
+                "period": self._request.period,
+            },
+            status="ok",
+        )
+        await self.chat.update_turn(
+            self._request.user_id,
+            self._turn_id,
+            assistant_message_id=str(message["id"]),
+            status="ok",
+            plan=state.get("plan"),
+            planner="report",
+            llm_used=True,
+            latency_ms=self._latency_ms(),
+        )
+        await self.report_store.mark_succeeded(
+            self._request.user_id,
+            self._request.report_id,
+            data_as_of=self._data_as_of,
+            finished_at=self.clock.now(),
+        )
+        self._success_recorded = True
+        return {"status": "succeeded"}
+
+    async def failed(self, state: ReportState) -> dict[str, Any]:
+        errors = state.get("validation_errors") or []
+        error = str(state.get("error") or "；".join(errors) or "报告内容未通过校验")
+        await self._fail(error)
+        return {"status": "failed", "error": self._error or error}
+
+    # ── 失败落库 ────────────────────────────────────────────
+    async def _fail(self, error: str) -> None:
+        if self._success_recorded or self._failure_recorded:
+            return
+        assert self._request is not None and self._turn_id
+        self._error = error[:1000]
+        self._emit("report.failed", "done", {"error": self._error})
+        await self._flush_trace()
+        await self.chat.update_turn(
+            self._request.user_id,
+            self._turn_id,
+            status="failed",
+            latency_ms=self._latency_ms(),
+        )
+        await self.report_store.mark_failed(
+            self._request.user_id,
+            self._request.report_id,
+            error=self._error,
+            finished_at=self.clock.now(),
+        )
+        self._failure_recorded = True
+
+    async def _flush_trace(self) -> None:
+        if self._trace_flushed or self._request is None or self._turn_id is None:
+            return
+        for item in self._tool_logs:
+            await self.chat.record_tool_call(
+                user_id=self._request.user_id, turn_id=self._turn_id, **item
+            )
+        for item in self._llm_logs:
+            await self.chat.record_llm_call(
+                user_id=self._request.user_id, turn_id=self._turn_id, **item
+            )
+        for event in self._events:
+            await self.chat.append_event(
+                user_id=self._request.user_id,
+                turn_id=self._turn_id,
+                seq=event["seq"],
+                kind=event["kind"],
+                phase=event["phase"],
+                payload=event["payload"],
+            )
+        self._trace_flushed = True
+
+    # ── 校验 / 留痕 / LLM ───────────────────────────────────
+    def _validate_content(self, content: str) -> list[str]:
+        if _SCRIPT_RE.search(content):
+            return ["script_not_allowed"]
+        # 报告口径：数值来自工具但允许 LLM 组织文本；这里只拦截空正文/投资建议/脚本。
+        allow = {normalize_number(match.group(0)) for match in _NUMBER_RE.finditer(content)}
+        assert self._request is not None
+        allow |= {self._request.period, self._request.period[:4]}
+        result = validate(answer=content, claims=(), citations=(), allow_tokens=allow)
+        return list(result.errors)
+
+    def _tool_context(self) -> ToolContext:
+        assert self._request is not None and self._turn_id
+        return ToolContext(
+            user_id=self._request.user_id,
+            request_id=self._request.report_id,
+            turn_id=self._turn_id,
+            scopes=frozenset({"read"}),
+            deadline=self._deadline,
+        )
+
+    async def _complete(
+        self,
+        *,
+        purpose: str,
+        messages: Sequence[Mapping[str, str]],
+        max_tokens: int,
+        prompt_version: str,
+        json_mode: bool,
+    ) -> LlmResult:
+        self._llm_seq += 1
+        seq = self._llm_seq
+        self._emit("model.thinking.started", "think", {"purpose": purpose, "model": self.llm.model})
+        started = time.monotonic()
+        try:
+            result = await self.llm.complete_messages(
+                purpose=purpose,
+                messages=messages,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+            )
+        except LlmError as exc:
+            self._llm_logs.append(
+                {
+                    "seq": seq,
+                    "purpose": purpose,
+                    "provider": self.llm.provider,
+                    "model": self.llm.model,
+                    "prompt_version": prompt_version,
+                    "request": to_jsonable(exc.raw_request),
+                    "response": to_jsonable(exc.raw_response),
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "total_tokens": None,
+                    "latency_ms": int((time.monotonic() - started) * 1000),
+                    "status": "error",
+                    "error_code": exc.reason.value,
+                }
+            )
+            self._emit(
+                "model.thinking.completed",
+                "think",
+                {
+                    "purpose": purpose,
+                    "status": "error",
+                    "error_code": exc.reason.value,
+                    "latency_ms": int((time.monotonic() - started) * 1000),
+                },
+            )
+            raise
+        self._llm_logs.append(
+            {
+                "seq": seq,
+                "purpose": purpose,
+                "provider": result.provider,
+                "model": result.model,
+                "prompt_version": prompt_version,
+                "request": to_jsonable(result.raw_request),
+                "response": to_jsonable(result.raw_response),
+                "prompt_tokens": result.prompt_tokens,
+                "completion_tokens": result.completion_tokens,
+                "total_tokens": result.total_tokens,
+                "latency_ms": result.latency_ms or 0,
+                "status": "ok",
+                "error_code": None,
+            }
+        )
+        self._emit(
+            "model.thinking.completed",
+            "think",
+            {
+                "purpose": purpose,
+                "status": "ok",
+                "latency_ms": int((time.monotonic() - started) * 1000),
+                "tokens": result.total_tokens,
+            },
+        )
+        return result
+
+    def _record_tool(
+        self, tool: str, args: Mapping[str, Any], result: ToolResult, latency: int
+    ) -> None:
+        self._tool_logs.append(
+            {
+                "seq": self._tool_seq,
+                "tool_name": tool,
+                "args": to_jsonable(args),
+                "result": to_jsonable(result),
+                "status": result.status.value,
+                "error_code": result.error_code,
+                "row_count": result.row_count,
+                "result_bytes": len(
+                    json.dumps(to_jsonable(result), ensure_ascii=False).encode("utf-8")
+                ),
+                "latency_ms": latency,
+            }
+        )
+
+    def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> None:
+        if not self.settings.chat_timeline_enabled:
+            return
+        self._event_seq += 1
+        self._events.append(
+            {
+                "seq": self._event_seq,
+                "kind": kind,
+                "phase": phase,
+                "payload": to_jsonable(dict(payload)),
+            }
+        )
+
+    def _latency_ms(self) -> int:
+        return int((time.monotonic() - self._started) * 1000) if self._started else 0
+
+
+__all__ = [
+    "ReportGenerationError",
+    "ReportGenerationResult",
+    "ReportGenerator",
+    "ReportRequest",
+]

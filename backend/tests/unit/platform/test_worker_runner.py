@@ -91,7 +91,7 @@ async def test_heartbeat_keeps_long_handler_alive(
         session: Any,
         job: JobPayload,
         clock: Clock,
-        market_data: Any,
+        services: Any,
     ) -> dict[str, Any]:
         await asyncio.sleep(1.0)
         await queue.finish(session, job["id"], status=JobStatus.SUCCEEDED, result={"ok": True})
@@ -137,7 +137,7 @@ async def test_unknown_exception_marks_failed_and_loop_continues(
         session: Any,
         job: JobPayload,
         clock: Clock,
-        market_data: Any,
+        services: Any,
     ) -> dict[str, Any]:
         raise RuntimeError("handler 内部炸了")
 
@@ -146,7 +146,7 @@ async def test_unknown_exception_marks_failed_and_loop_continues(
         session: Any,
         job: JobPayload,
         clock: Clock,
-        market_data: Any,
+        services: Any,
     ) -> dict[str, Any]:
         await queue.finish(session, job["id"], status=JobStatus.SUCCEEDED, result={"ok": True})
         return {"ok": True}
@@ -189,7 +189,7 @@ async def test_api_error_retries_via_fail_or_retry(
         session: Any,
         job: JobPayload,
         clock: Clock,
-        market_data: Any,
+        services: Any,
     ) -> dict[str, Any]:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail="参数不合法")
 
@@ -219,7 +219,7 @@ async def test_handler_crashing_after_finish_does_not_duplicate_finish(
         session: Any,
         job: JobPayload,
         clock: Clock,
-        market_data: Any,
+        services: Any,
     ) -> dict[str, Any]:
         await queue.finish(session, job["id"], status=JobStatus.SUCCEEDED, result={"ok": True})
         raise RuntimeError("收口后炸")

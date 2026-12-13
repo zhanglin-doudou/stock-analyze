@@ -81,6 +81,7 @@ const GROUP_LABELS: Record<string, string> = {
   sessions: "行情时段",
   concept: "概念过滤",
   llm: "助手模型",
+  report_auto: "自动报告",
 };
 
 const CONCEPT_MODES: Array<{ value: "off" | "hide" | "exclude"; label: string; hint: string }> = [
@@ -161,6 +162,19 @@ function llmFormOf(settings: SettingsOut): LlmForm {
   };
 }
 
+/** 自动报告开关（默认关；后端 report_auto 组）。 */
+interface ReportAutoForm {
+  monthly_enabled: boolean;
+  annual_enabled: boolean;
+}
+
+function reportAutoFormOf(settings: SettingsOut): ReportAutoForm {
+  return {
+    monthly_enabled: settings.report_auto.monthly_enabled,
+    annual_enabled: settings.report_auto.annual_enabled,
+  };
+}
+
 function sameCodes(left: ConceptEntry[], right: ConceptEntry[]): boolean {
   if (left.length !== right.length) return false;
   const a = left.map((item) => item.code).sort();
@@ -212,6 +226,7 @@ export function Settings() {
   const [sessions, setSessions] = useState<SessionsForm | null>(null);
   const [concept, setConcept] = useState<ConceptForm | null>(null);
   const [llm, setLlm] = useState<LlmForm | null>(null);
+  const [reportAuto, setReportAuto] = useState<ReportAutoForm | null>(null);
 
   // API-097：按生效阈值重建账单旗标（P0「需重建」提示的真实入口）。
   const [rebuildJobId, setRebuildJobId] = useState<string | null>(null);
@@ -248,6 +263,7 @@ export function Settings() {
     setSessions(sessionsFormOf(next));
     setConcept(conceptFormOf(next));
     setLlm(llmFormOf(next));
+    setReportAuto(reportAutoFormOf(next));
   }, []);
 
   const loadSettings = useCallback(async () => {
@@ -427,6 +443,7 @@ export function Settings() {
         if (group === "sessions") setSessions(sessionsFormOf(next));
         if (group === "concept") setConcept(conceptFormOf(next));
         if (group === "llm") setLlm(llmFormOf(next));
+        if (group === "report_auto") setReportAuto(reportAutoFormOf(next));
         toast.success(`${GROUP_LABELS[group] ?? "设置"}已保存。`);
       }
       return next;
@@ -572,6 +589,16 @@ export function Settings() {
     await submitGroup("llm", patch);
   }
 
+  async function saveReportAuto(): Promise<void> {
+    if (!reportAuto) return;
+    await submitGroup("report_auto", {
+      report_auto: {
+        monthly_enabled: reportAuto.monthly_enabled,
+        annual_enabled: reportAuto.annual_enabled,
+      },
+    });
+  }
+
   async function create(event: FormEvent): Promise<void> {
     event.preventDefault();
     setBusy(true);
@@ -679,6 +706,11 @@ export function Settings() {
   const llmDirty =
     settings && llm
       ? llm.provider !== (settings.llm.provider ?? "") || llm.model !== (settings.llm.model ?? "")
+      : false;
+  const reportAutoDirty =
+    settings && reportAuto
+      ? reportAuto.monthly_enabled !== settings.report_auto.monthly_enabled ||
+        reportAuto.annual_enabled !== settings.report_auto.annual_enabled
       : false;
 
   return (
@@ -1265,6 +1297,63 @@ export function Settings() {
               onClick={() => void submitGroup("llm", { llm: { provider: null, model: null } })}
             >
               恢复默认
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {settings && reportAuto ? (
+        <section className="settings-card">
+          <div className="settings-card-head">
+            <h2>自动报告</h2>
+            <span className="settings-meta">最后交易日 16:30 后自动生成 · 默认关闭</span>
+          </div>
+          <p className="settings-hint">
+            开启后，系统在每月/每年最后一个交易日收盘后自动生成报告；行情数据延迟时在宽限期内重试，
+            超过宽限期会记录一次「未生成」提示，不补跑。
+          </p>
+          <div className="settings-checks">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={reportAuto.monthly_enabled}
+                onChange={(event) =>
+                  setReportAuto({ ...reportAuto, monthly_enabled: event.target.checked })
+                }
+              />
+              自动生成月报
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={reportAuto.annual_enabled}
+                onChange={(event) =>
+                  setReportAuto({ ...reportAuto, annual_enabled: event.target.checked })
+                }
+              />
+              自动生成年报
+            </label>
+          </div>
+          <div className="settings-actions">
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={!reportAutoDirty || saving !== null}
+              onClick={() => void saveReportAuto()}
+            >
+              {saving === "report_auto" ? "保存中…" : "保存自动报告"}
+            </button>
+            <button
+              type="button"
+              className="settings-btn settings-btn-ghost"
+              disabled={saving !== null}
+              onClick={() =>
+                void submitGroup("report_auto", {
+                  report_auto: { monthly_enabled: false, annual_enabled: false },
+                })
+              }
+            >
+              全部关闭
             </button>
           </div>
         </section>

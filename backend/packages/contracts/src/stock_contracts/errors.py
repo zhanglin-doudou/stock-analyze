@@ -63,6 +63,7 @@ class ErrorCode(StrEnum):
     IMPORT_CHAIN_DISCONTINUOUS = "IMPORT_CHAIN_DISCONTINUOUS"
     # ── 报告 / 导出 / 分享 ────────────────────────────────
     REPORT_NOT_READY = "REPORT_NOT_READY"
+    REPORT_TEMPLATE_CONFLICT = "REPORT_TEMPLATE_CONFLICT"
     EXPORT_EMPTY = "EXPORT_EMPTY"
     EXPORT_EXPIRED = "EXPORT_EXPIRED"
     SHARE_EXPIRED = "SHARE_EXPIRED"
@@ -258,6 +259,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.IMPORT_PREVIEW_EXPIRED, 410, "预览已过期。", "重新上传并预览。", True),
         _p(ErrorCode.IMPORT_PREVIEW_NOT_FOUND, 404, "找不到这次预览。", "重新上传并预览。", False),
         _p(ErrorCode.REPORT_NOT_READY, 409, "报告还在生成中。", "稍后重试或订阅任务事件。", True),
+        _p(
+            ErrorCode.REPORT_TEMPLATE_CONFLICT,
+            412,
+            "报告模板刚被改过。",
+            "重新获取最新模板后再保存。",
+            False,
+        ),
         _p(ErrorCode.EXPORT_EMPTY, 422, "当前没有可导出的数据。", "先导入交易记录。", False),
         _p(ErrorCode.EXPORT_EXPIRED, 410, "下载链接已过期。", "重新创建导出任务。", True),
         _p(ErrorCode.SHARE_EXPIRED, 410, "分享链接已失效。", "向分享者索取新链接。", False),
@@ -465,7 +473,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 66
+SEED_ERROR_COUNT = 67
 
 
 def problem_catalog() -> list[Problem]:

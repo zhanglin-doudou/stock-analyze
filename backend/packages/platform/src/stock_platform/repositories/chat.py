@@ -28,6 +28,7 @@ def _conversation_dict(row: ChatConversation) -> dict[str, Any]:
     return {
         "id": row.id,
         "user_id": str(row.user_id),
+        "kind": row.kind,
         "title": row.title,
         "summary": row.summary,
         "summary_tokens": row.summary_tokens,
@@ -94,11 +95,12 @@ class ChatRepository:
         self.session = session
 
     async def get_or_create_conversation(
-        self, user_id: uuid.UUID, *, window_turns: int = 10
+        self, user_id: uuid.UUID, *, kind: str = "chat", window_turns: int = 10
     ) -> tuple[dict[str, Any], bool]:
         row = await self.session.scalar(
             select(ChatConversation).where(
                 ChatConversation.user_id == user_id,
+                ChatConversation.kind == kind,
                 ChatConversation.deleted_at.is_(None),
             )
         )
@@ -107,6 +109,7 @@ class ChatRepository:
         row = ChatConversation(
             id=new_id("cnv"),
             user_id=user_id,
+            kind=kind,
             window_turns=window_turns,
         )
         self.session.add(row)
@@ -114,10 +117,11 @@ class ChatRepository:
         return _conversation_dict(row), True
 
     async def get_conversation(
-        self, user_id: uuid.UUID, *, for_update: bool = False
+        self, user_id: uuid.UUID, *, kind: str = "chat", for_update: bool = False
     ) -> dict[str, Any] | None:
         stmt = select(ChatConversation).where(
             ChatConversation.user_id == user_id,
+            ChatConversation.kind == kind,
             ChatConversation.deleted_at.is_(None),
         )
         if for_update:
@@ -172,6 +176,23 @@ class ChatRepository:
                 ChatMessage.id == message_id,
                 ChatMessage.deleted_at.is_(None),
             )
+        )
+        return None if row is None else _message_dict(row)
+
+    async def assistant_message_for_turn(
+        self, user_id: uuid.UUID, turn_id: str
+    ) -> dict[str, Any] | None:
+        """该轮次的 assistant 消息（报告正文读取用）；不存在返回 None。"""
+        row = await self.session.scalar(
+            select(ChatMessage)
+            .where(
+                ChatMessage.user_id == user_id,
+                ChatMessage.turn_id == turn_id,
+                ChatMessage.role == "assistant",
+                ChatMessage.deleted_at.is_(None),
+            )
+            .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+            .limit(1)
         )
         return None if row is None else _message_dict(row)
 
@@ -491,7 +512,10 @@ class ChatRepository:
     ) -> None:
         await self.session.execute(
             update(ChatConversation)
-            .where(ChatConversation.user_id == user_id)
+            .where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
             .values(
                 summary=summary,
                 summary_tokens=summary_tokens,
@@ -504,41 +528,65 @@ class ChatRepository:
     async def update_focus(self, *, user_id: uuid.UUID, focus: dict[str, Any]) -> None:
         await self.session.execute(
             update(ChatConversation)
-            .where(ChatConversation.user_id == user_id)
+            .where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
             .values(focus=focus, updated_at=func.now())
         )
 
     async def increment_turn_count(self, *, user_id: uuid.UUID) -> None:
         await self.session.execute(
             update(ChatConversation)
-            .where(ChatConversation.user_id == user_id)
+            .where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
             .values(turn_count=ChatConversation.turn_count + 1, updated_at=func.now())
         )
 
     async def delete_conversation(self, *, user_id: uuid.UUID) -> bool:
-        """用户删除：硬删会话（含已软删行），FK cascade 清消息/轮次/调用/事件。"""
+        """用户删除：硬删问答会话（含已软删行），FK cascade 清消息/轮次/调用/事件。
+
+        只删 `kind='chat'`：报告会话（kind='report'）的正文与 trace 必须保留（AC-19）。
+        """
         conversation = await self.session.scalar(
-            select(ChatConversation).where(ChatConversation.user_id == user_id)
+            select(ChatConversation).where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
         )
         if conversation is None:
             return False
         await self.session.execute(
-            delete(ChatConversation).where(ChatConversation.user_id == user_id)
+            delete(ChatConversation).where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
         )
         return True
 
     async def reset_conversation(self, *, user_id: uuid.UUID) -> None:
-        conversation = await self.get_conversation(user_id)
+        conversation = await self.get_conversation(user_id, kind="chat")
         if conversation is None:
             return
+        conversation_id = conversation["id"]
+        # 只软删问答会话的消息：报告正文挂在 kind='report' 的另一条会话，不能连带清掉（AC-19）。
         await self.session.execute(
             update(ChatMessage)
-            .where(ChatMessage.user_id == user_id, ChatMessage.deleted_at.is_(None))
+            .where(
+                ChatMessage.user_id == user_id,
+                ChatMessage.conversation_id == conversation_id,
+                ChatMessage.deleted_at.is_(None),
+            )
             .values(deleted_at=func.now())
         )
         await self.session.execute(
             update(ChatConversation)
-            .where(ChatConversation.user_id == user_id)
+            .where(
+                ChatConversation.user_id == user_id,
+                ChatConversation.kind == "chat",
+            )
             .values(
                 summary="",
                 summary_tokens=0,

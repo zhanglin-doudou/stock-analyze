@@ -50,6 +50,8 @@ from stock_api.routers import (
     nav,
     ops,
     reconciliation,
+    report_templates,
+    reports,
     rounds,
     rules,
     sectors,
@@ -215,6 +217,8 @@ def create_app(
         settings_api,
         attribution,
         chat,
+        report_templates,
+        reports,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     # 探针/根路由按容器惯例不带前缀（/healthz、/readyz、/version、/metrics、/）
