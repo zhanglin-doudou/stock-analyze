@@ -16,6 +16,7 @@ from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.provider import FakeProvider, LlmError
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
 from stock_delivery.reports import ReportGenerator, ReportRequest
+from stock_delivery.reports.generator import _compact_results, _compute_data_as_of
 from stock_platform.config import Settings
 
 pytestmark = pytest.mark.no_db
@@ -300,7 +301,7 @@ def _generator(
     )
 
 
-def _request() -> ReportRequest:
+def _request(cutoff: date | None = None) -> ReportRequest:
     return ReportRequest(
         user_id=uuid.uuid4(),
         report_id="rpt_1",
@@ -309,7 +310,44 @@ def _request() -> ReportRequest:
         trigger="manual",
         skill_content=_MONTHLY_TEMPLATE,
         skill_hash="sha256:test",
+        data_cutoff=cutoff,
     )
+
+
+def test_compute_data_as_of_caps_to_cutoff() -> None:
+    results = [{"data_as_of": "2026-06-30"}]
+    assert _compute_data_as_of("2026-06", []) is None
+    assert _compute_data_as_of("2026-06", results) == date(2026, 6, 30)
+    assert _compute_data_as_of("2026-06", results, date(2026, 6, 15)) == date(2026, 6, 15)
+    # 历史期间的期末早于截止日 → 仍取期末，不受影响
+    assert _compute_data_as_of("2026-05", results, date(2026, 6, 15)) == date(2026, 5, 31)
+
+
+def test_compact_results_caps_tool_data_as_of() -> None:
+    compact = _compact_results(
+        [{"tool": "trades_query", "status": "ok", "data_as_of": "2026-06-30", "data": {}}],
+        data_cutoff=date(2026, 6, 15),
+    )
+    assert compact[0]["data_as_of"] == "2026-06-15"
+
+
+async def test_data_as_of_capped_at_closed_trading_day(settings: Settings) -> None:
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(
+        _request(cutoff=date(2026, 6, 15))
+    )
+
+    assert result.status == "succeeded"
+    assert result.data_as_of == date(2026, 6, 15)
+    succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
+    assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 15)
 
 
 async def test_default_template_triggers_comparison(settings: Settings) -> None:

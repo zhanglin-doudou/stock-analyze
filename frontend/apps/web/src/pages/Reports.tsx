@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type {
@@ -64,6 +64,20 @@ function previewOf(item: ReportListItemOut): string {
   return text.length > 96 ? `${text.slice(0, 96)}…` : text;
 }
 
+const POLL_MS = 5000;
+
+/** 从「上次状态 → 本次列表」中挑出刚完成的报告（列表按生成时间倒序，取最新一条）。 */
+export function pickNewlyCompleted(
+  previous: ReadonlyMap<string, string>,
+  items: ReportListItemOut[],
+): ReportListItemOut | null {
+  return (
+    items.find(
+      (item) => item.status === "succeeded" && isActive(previous.get(item.report_id) ?? ""),
+    ) ?? null
+  );
+}
+
 export function Reports() {
   const [type, setType] = useState<ReportType>("monthly");
   const [items, setItems] = useState<ReportListItemOut[]>([]);
@@ -81,39 +95,9 @@ export function Reports() {
   const [templateSaving, setTemplateSaving] = useState(false);
   const [templateError, setTemplateError] = useState<string | null>(null);
 
-  const loadList = useCallback(async () => {
-    setListError(null);
-    try {
-      const data = await api.reports.list({ type });
-      setItems(data.items ?? []);
-    } catch (err) {
-      setListError(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [type]);
+  const statusRef = useRef<Map<string, string>>(new Map());
 
-  useEffect(() => {
-    setLoading(true);
-    setDetail(null);
-    setTrace(null);
-    void loadList();
-  }, [loadList]);
-
-  useEffect(() => {
-    void api.reports
-      .autoStatus()
-      .then(setAutoStatus)
-      .catch(() => setAutoStatus(null));
-  }, []);
-
-  useEffect(() => {
-    if (!items.some((item) => isActive(item.status))) return;
-    const timer = window.setInterval(() => void loadList(), 5000);
-    return () => window.clearInterval(timer);
-  }, [items, loadList]);
-
-  async function openReport(reportId: string): Promise<void> {
+  const openReport = useCallback(async (reportId: string): Promise<void> => {
     setDetailLoading(true);
     setDetailError(null);
     setTrace(null);
@@ -133,7 +117,47 @@ export function Reports() {
     } finally {
       setDetailLoading(false);
     }
-  }
+  }, []);
+
+  const loadList = useCallback(async () => {
+    setListError(null);
+    try {
+      const data = await api.reports.list({ type });
+      const next = data.items ?? [];
+      const completed = pickNewlyCompleted(statusRef.current, next);
+      statusRef.current = new Map(next.map((item) => [item.report_id, item.status]));
+      setItems(next);
+      if (completed) {
+        toast.success(`${TYPE_LABELS[completed.type]} ${completed.period} 生成完成。`);
+        await openReport(completed.report_id);
+      }
+    } catch (err) {
+      setListError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [type, openReport]);
+
+  useEffect(() => {
+    statusRef.current = new Map();
+    setLoading(true);
+    setDetail(null);
+    setTrace(null);
+    void loadList();
+  }, [loadList]);
+
+  useEffect(() => {
+    void api.reports
+      .autoStatus()
+      .then(setAutoStatus)
+      .catch(() => setAutoStatus(null));
+  }, []);
+
+  useEffect(() => {
+    if (!items.some((item) => isActive(item.status))) return;
+    const timer = window.setInterval(() => void loadList(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [items, loadList]);
 
   async function generate(period?: string): Promise<void> {
     setGenerating(true);

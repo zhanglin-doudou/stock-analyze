@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type {
   ChatTraceOut,
   ReportAutoStatusOut,
@@ -104,6 +104,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -168,6 +169,43 @@ describe("Reports", () => {
       TEMPLATE.skill_hash,
     );
     expect(await screen.findByText(/模板已被其他标签页修改/)).toBeTruthy();
+  });
+
+  it("轮询发现生成完成后提示并自动切换到最新报告详情", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_2",
+      period: "2026-06",
+      status: "running",
+      preview: "",
+    };
+    const done: ReportListItemOut = { ...running, status: "succeeded" };
+    const detail: ReportDetailOut = { ...DETAIL, report_id: "rpt_2", period: "2026-06" };
+    listReports
+      .mockResolvedValueOnce({ items: [running], next_cursor: null })
+      .mockResolvedValue({ items: [done], next_cursor: null });
+    getReport.mockResolvedValue(detail);
+    const intervalSpy = vi.spyOn(window, "setInterval");
+
+    render(
+      <>
+        <Reports />
+        <Toaster />
+      </>,
+    );
+    await screen.findAllByText("生成中");
+
+    const poll = intervalSpy.mock.calls.find((call) => call[1] === 5000)?.[0] as
+      | (() => void)
+      | undefined;
+    expect(poll).toBeTruthy();
+    await act(async () => {
+      poll?.();
+    });
+
+    expect(await screen.findByText("月报 2026-06 生成完成。")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "2026-06 月报" })).toBeTruthy();
+    expect(getReport).toHaveBeenCalledWith("rpt_2");
   });
 
   it("自动报告开启时展示提示；年报标签切换拉取 annual 列表", async () => {

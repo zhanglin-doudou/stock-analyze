@@ -53,6 +53,8 @@ class ReportRequest:
     trigger: str
     skill_content: str
     skill_hash: str | None = None
+    #: 最近已收盘且盘后就绪的交易日；当前期间未结束时用它封顶 data_as_of。
+    data_cutoff: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,22 +83,44 @@ def _period_end(period: str) -> date | None:
     return None
 
 
-def _compute_data_as_of(period: str, results: Sequence[Mapping[str, Any]]) -> date | None:
-    """`min(期末, 工具结果最新 data_as_of)`；无可用日期返回 None（不得指向未来）。"""
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _capped_as_of(value: Any, cutoff: date | None) -> Any:
+    """把工具结果的 data_as_of 封顶到最近已收盘交易日（保留原类型）。"""
+    if cutoff is None:
+        return value
+    parsed = _as_date(value)
+    if parsed is None or parsed <= cutoff:
+        return value
+    return cutoff.isoformat() if isinstance(value, str) else cutoff
+
+
+def _compute_data_as_of(
+    period: str,
+    results: Sequence[Mapping[str, Any]],
+    cutoff: date | None = None,
+) -> date | None:
+    """`min(期末, 已收盘交易日, 工具结果最新 data_as_of)`；无可用日期返回 None。"""
     values: list[date] = []
     for item in results:
-        raw = item.get("data_as_of")
-        if isinstance(raw, date):
-            values.append(raw)
-        elif isinstance(raw, str) and raw:
-            try:
-                values.append(date.fromisoformat(raw))
-            except ValueError:
-                continue
+        parsed = _as_date(item.get("data_as_of"))
+        if parsed is not None:
+            values.append(parsed)
     if not values:
         return None
     latest = max(values)
     end = _period_end(period)
+    if cutoff is not None:
+        end = cutoff if end is None else min(end, cutoff)
     return min(end, latest) if end is not None else latest
 
 
@@ -142,7 +166,9 @@ def _tool_lines(catalog: ToolCatalog) -> str:
     return "\n".join(lines)
 
 
-def _compact_results(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _compact_results(
+    results: Sequence[Mapping[str, Any]], *, data_cutoff: date | None = None
+) -> list[dict[str, Any]]:
     compact: list[dict[str, Any]] = []
     for item in results:
         data = item.get("data") or {}
@@ -153,7 +179,7 @@ def _compact_results(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
             {
                 "tool": item.get("tool"),
                 "status": item.get("status"),
-                "data_as_of": item.get("data_as_of"),
+                "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
                 "data": text,
             }
         )
@@ -447,7 +473,9 @@ class ReportGenerator:
             period=self._request.period,
             skill=self._request.skill_content,
             results=json.dumps(
-                _compact_results(state.get("results") or []), ensure_ascii=False, default=str
+                _compact_results(state.get("results") or [], data_cutoff=self._request.data_cutoff),
+                ensure_ascii=False,
+                default=str,
             ),
             repair=list(state.get("validation_errors") or []) or None,
         )
@@ -481,7 +509,11 @@ class ReportGenerator:
         if not content:
             await self._fail("报告正文为空")
             return {"status": "failed", "error": self._error}
-        self._data_as_of = _compute_data_as_of(self._request.period, state.get("results") or [])
+        self._data_as_of = _compute_data_as_of(
+            self._request.period,
+            state.get("results") or [],
+            self._request.data_cutoff,
+        )
         self._emit(
             "report.completed",
             "done",

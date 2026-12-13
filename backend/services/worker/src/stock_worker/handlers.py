@@ -256,6 +256,7 @@ async def _report_generate(
         report_templates_dir,
     )
     from stock_platform.repositories.chat import ChatRepository
+    from stock_review.application.assets import market_data_cutoff
     from stock_review.application.chat.facade import ChatQueryFacade
     from stock_review.application.chat.provider import BuiltinToolProvider
     from stock_review.application.report_build import build_period
@@ -329,6 +330,9 @@ async def _report_generate(
     if built.get("cancelled"):
         return {"job_id": job_id, "report_id": report_id, "status": "failed", "cancelled": True}
 
+    # 数据截止：本月/本年未结束时，封顶到最近已收盘且盘后就绪的交易日（不让报告指向未来）。
+    data_cutoff = await market_data_cutoff(session, user_id=user_id, clock=clock)
+
     # ② 部署前提：报告依赖只读工具与 LLM；未启用时直接失败，不生成空正文。
     if not services.settings.tool_platform_enabled:
         return await _report_fail(
@@ -389,6 +393,7 @@ async def _report_generate(
             trigger=trigger,
             skill_content=skill_content,
             skill_hash=skill_hash,
+            data_cutoff=data_cutoff,
         )
     )
     if result.status != "succeeded":
