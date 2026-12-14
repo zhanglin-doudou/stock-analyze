@@ -550,8 +550,9 @@
 #### API-113 GET /chat/turns/{turn_id}/trace
 - 用途：回放单轮完整轨迹；FR-D7；认证 read；operationId `getChatTrace`。
 - 响应 200：`{turn,tool_calls[],llm_calls[],events[]ChatTimelineEvent,answer}`。
-  - `tool_calls[]`：`seq` / `tool` / `args`（入参）/ `result`（结果）/ `status` / `error_code` / `error_message`（读时取 `result.error_message`）/ `retry_count`（工具层无重试来源，固定 0）/ `row_count` / `result_bytes` / `result_tokens`（读时按 result JSON 估算）/ `latency_ms`。
-  - `llm_calls[]`：`seq` / `purpose` / `provider` / `model` / `prompt_version` / `request`（输入消息）/ `response`（输出内容）/ `prompt_tokens` / `completion_tokens` / `total_tokens`（供应商实际 usage，可能为 null）/ `prompt_tokens_estimated` / `completion_tokens_estimated`（读时按 request/response 估算）/ `retry_count`（按 `chat_turn_event` 的 `model.thinking.started.retry` 聚合）/ `status` / `error_code` / `error_message`（读时取 `response.error`）/ `latency_ms`。
+  - `tool_calls[]`：`seq` / `tool` / `args`（入参）/ `result`（结果）/ `status` / `error_code` / `error_message`（读时取 `result.error_message`）/ `retry_count`（工具层无重试来源，固定 0）/ `row_count` / `result_bytes` / `result_tokens`（读时按 result JSON 估算）/ `latency_ms` / `call_id` / `event_seq` / `event_kind`。
+  - `llm_calls[]`：`seq` / `purpose` / `provider` / `model` / `prompt_version` / `request`（输入消息）/ `response`（输出内容）/ `prompt_tokens` / `completion_tokens` / `total_tokens`（供应商实际 usage，可能为 null）/ `prompt_tokens_estimated` / `completion_tokens_estimated`（读时按 request/response 估算）/ `retry_count`（按 `chat_turn_event` 的 `model.thinking.started.retry` 聚合）/ `status` / `error_code` / `error_message`（读时取 `response.error`）/ `latency_ms` / `event_seq` / `event_kind`。
+  - 关联字段（读取时派生，不落库、可为 null；不按时间戳猜测）：`tool_calls[].call_id` 取 `tool.call.*` 事件 payload 的 `call_id`，`tool_calls[].event_seq` / `event_kind` 指向对应 `tool.call.succeeded|failed` 事件；`llm_calls[].event_seq` / `event_kind` 按 `purpose+status` 顺序指向对应 `model.thinking.completed` 事件；事件侧反向回填 `ref_type`（`tool_call|llm_call`）与 `ref_id`（调用主键）。旧回合/时间线关闭时由合成时间线建立同样的关联。
   - 报告 turn（`conversation.kind=report`）复用同一查询与聚合；上述派生字段不落库（DB head 保持 `0030_report_auto_prefs`）。
   - token 估算口径：读取时按 request/response/result JSON 计算；CJK 按 1 token/字，其余字符按 3.5 字/token，另加 10% 安全系数与固定 8 token；仅用于可观测性，不是计费口径，不落库。
 - 错误码：NOT_FOUND(404)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)。
@@ -1051,7 +1052,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-077 | chat_session_ensure | 首次 201；再次 200 且 conversation_id 相同；admin 403 | fx_base | P1 |
 | API-078 | chat_answer_citations | 200 answer+citations/claims/context_usage；LLM 关闭仍答；同幂等键同一 turn_id；LLM 故障 degrade_reason；跨用户 404 | fx_llm_off | P1 |
 | API-112 | chat_conversation_get | 200 单会话+分页消息；跨用户 404；admin 403 | fx_base | P1 |
-| API-113 | chat_trace_get | 200 turn/tool_calls/llm_calls/events/answer；跨用户 404 | fx_base | P1 |
+| API-113 | chat_trace_get | 200 turn/tool_calls/llm_calls/events/answer；tool/llm 调用与事件稳定关联（event_seq/ref_id，报告 turn 同口径）；跨用户 404 | fx_base | P1 |
 | API-114 | chat_replay | deterministic 匹配；llm/full 可跑；跨用户 404 | fx_base | P1 |
 | API-115 | chat_conversation_delete | 204；重复 204；聊天/时间线硬删，trace/events 404 | fx_base | P1 |
 | API-116 | chat_turn_events | 200 items/next_seq/complete；seq 单调；after_seq 增量；跨用户/删除后 404 | fx_base | P1 |

@@ -3,6 +3,7 @@
 > 状态：**设计定稿（2026-11-20）**；后端 Chat-00~08 与前端悬浮窗/问答历史均已按本设计落地；前端使用 assistant-ui primitives + 项目 tokens。
 > 2026-11-21 后续：工具注册、MCP 对外开放/接入、执行时间线重构见 [2026-11-21-tool-platform-refactor.md](2026-11-21-tool-platform-refactor.md)；本文的工具枚举/固定图、聊天保留与删除、MCP 相关部分以新设计为准。LLM Planner 的 intent/capability/工具数据契约与选择策略见 [2026-11-25-llm-planner-design.md](2026-11-25-llm-planner-design.md)；**P1（语义契约 + LLM Planner）与 P2（能力发现 API-120 + 「能力介绍」弹窗/同源建议）已于 2026-11-29 交付**。
 > **2026-12-07 增补（架构变更）**：暂停/恢复与澄清等待已落地（LangGraph `AsyncPostgresSaver` + `interrupt` / `Command(resume)`，`thread_id=turn_id`），「停止」语义改为可恢复的暂停。因此本文 §2.2「为什么不用 LangGraph checkpointer」与 §2.4「`graph.compile()` 不传 checkpointer」的结论**已被取代**；现行口径以 [暂停/恢复与澄清等待设计](2026-12-07-chat-pause-resume-checkpointer-design.md) 与 [开发者架构说明](../guide/star-assistant/01-developer-architecture.md) 为准。业务事实与回放仍以 `chat_*` 表为唯一来源，checkpoint 只存执行断点。
+> **2026-12-14 增补（API-113）**：trace 聚合增加调用 ↔ 事件的读取时稳定关联（调用侧 `call_id`/`event_seq`/`event_kind`，事件侧 `ref_type`/`ref_id`），报告 turn 同口径；不改表结构（DB head 保持 `0030_report_auto_prefs`），详见 §9.2。
 > 需求基线：[PRD-v2 FR-D7](../prd/PRD-v2.md)、[DEV-PLAN Period3-07](../DEV-PLAN-v2.md)、[ADR-0022](v2/ADR.md)、[API-Catalog API-077/078](v2/API-Catalog.md)。
 > 本设计取代 [2026-11-19 调研稿](2026-11-19-intelligent-assistant-research.md) 中的 L0/L1 隐私分层与“不做历史端点”结论；调研稿的其他分析保留参考价值。
 > 已拍板：GLM-4.7-Flash 免费版验证、单会话、对话/工具/LLM 调用全量入库可回放、滑动窗口 10 轮 + 200K 的 80% 压缩、语义理解与指代替换、业务数据可全量使用、不做 RAG、LLM 故障输出降级原因与服务不可用提示。
@@ -805,11 +806,14 @@ data: {"message":{...ChatMessageOut...}}
   "turn": {...},
   "context": {"summary": "...", "included_turn_ids": [...], "estimated_input_tokens": 12345},
   "understanding": {...},
-  "tool_calls": [{"seq": 1, "tool": "attribution_summary", "args": {...}, "result": {...}, "status": "ok", "latency_ms": 120}],
-  "llm_calls": [{"seq": 1, "purpose": "understanding", "request": {...}, "response": {...}, "usage": {...}}],
+  "tool_calls": [{"seq": 1, "tool": "attribution_summary", "args": {...}, "result": {...}, "status": "ok", "latency_ms": 120, "call_id": "call_1", "event_seq": 2, "event_kind": "tool.call.succeeded"}],
+  "llm_calls": [{"seq": 1, "purpose": "understanding", "request": {...}, "response": {...}, "usage": {...}, "event_seq": 1, "event_kind": "model.thinking.completed"}],
+  "events": [{"seq": 2, "kind": "tool.call.succeeded", "phase": "execute", "call_id": "call_1", "step": 1, "at": "...", "payload": {...}, "ref_type": "tool_call", "ref_id": "tcl_..."}],
   "answer": {...}
 }
 ```
+
+调用与事件通过**读取时派生**的主键/序号稳定关联（不落库、可为 null）：调用侧 `call_id`/`event_seq`/`event_kind` 指向其终止事件，事件侧 `ref_type`/`ref_id` 反指调用主键；旧回合与时间线关闭时由合成时间线建立同样的关联。前端按该关联把工具/LLM 调用渲染到对应 `tool.call.succeeded` / `tool.call.failed` 事件之后，不依赖 `created_at` 排序。
 
 ### 9.3 重放
 

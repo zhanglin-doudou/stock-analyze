@@ -2495,6 +2495,13 @@ class ChatTimelineEventOut(BaseModel):
     step: int | None = None
     at: datetime
     payload: dict[str, Any] = Field(default_factory=dict)
+    # 事件 → 调用记录的反向关联（读取时派生；旧事件/实时流为 null）。
+    ref_type: Literal["tool_call", "llm_call"] | None = Field(
+        default=None, description="关联的调用类型；tool_call/llm_call，无关联为 null"
+    )
+    ref_id: str | None = Field(
+        default=None, description="关联调用的主键（tool_calls[].id / llm_calls[].id）"
+    )
 
 
 class ChatTimelineSummaryOut(BaseModel):
@@ -2579,6 +2586,16 @@ class ChatToolCallTraceOut(BaseModel):
     result_tokens: int = Field(default=0, description="读取时按 result JSON 整数近似估算，不落库")
     latency_ms: int = 0
     created_at: datetime | None = None
+    # 与事件稳定关联（读取时派生，不落库）；无对应事件（旧回合/时间线关闭）为 null。
+    call_id: str | None = Field(
+        default=None, description="对应 tool.call.* 事件 payload 的 call_id"
+    )
+    event_seq: int | None = Field(
+        default=None, description="对应 tool.call.succeeded/failed 事件的 seq"
+    )
+    event_kind: str | None = Field(
+        default=None, description="对应事件的 kind（tool.call.succeeded/failed）"
+    )
 
 
 class ChatLlmCallTraceOut(BaseModel):
@@ -2612,6 +2629,13 @@ class ChatLlmCallTraceOut(BaseModel):
         default=None, description="读取时取 response.error / metadata.error；无则为 null"
     )
     created_at: datetime | None = None
+    # 与事件稳定关联（读取时派生，不落库）；无对应事件（如压缩调用/时间线关闭）为 null。
+    event_seq: int | None = Field(
+        default=None, description="对应 model.thinking.completed 事件的 seq"
+    )
+    event_kind: str | None = Field(
+        default=None, description="对应事件的 kind（model.thinking.completed）"
+    )
 
 
 class ChatTraceOut(BaseModel):

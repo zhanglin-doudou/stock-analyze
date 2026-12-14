@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import stock_api.routers.chat as chat_router
 from stock_api.routers.chat import (
+    _link_trace,
     _sse_events,
     _stream_live_turn,
     _synthetic_timeline,
@@ -35,28 +36,86 @@ def test_timeline_out_accepts_db_created_at() -> None:
 
 
 def test_synthetic_timeline_from_trace() -> None:
-    items = _synthetic_timeline(
-        [
-            {
-                "seq": 1,
-                "tool": "trades_query",
-                "status": "ok",
-                "row_count": 2,
-                "latency_ms": 120,
-                "created_at": datetime(2026, 11, 21, tzinfo=UTC),
-            }
-        ],
-        [
-            {
-                "purpose": "answer",
-                "status": "ok",
-                "latency_ms": 900,
-                "created_at": datetime(2026, 11, 21, tzinfo=UTC),
-            }
-        ],
-    )
+    tools = [
+        {
+            "id": "tcl_1",
+            "seq": 1,
+            "tool": "trades_query",
+            "status": "ok",
+            "row_count": 2,
+            "latency_ms": 120,
+            "created_at": datetime(2026, 11, 21, tzinfo=UTC),
+        }
+    ]
+    llms = [
+        {
+            "id": "llm_1",
+            "purpose": "answer",
+            "status": "ok",
+            "latency_ms": 900,
+            "created_at": datetime(2026, 11, 21, tzinfo=UTC),
+        }
+    ]
+    items = _synthetic_timeline(tools, llms)
     assert [item.kind for item in items] == ["tool.call.succeeded", "model.thinking.completed"]
     assert all(item.payload["synthetic"] is True for item in items)
+    # 合成事件同样建立调用 ↔ 事件的稳定关联。
+    assert tools[0]["event_seq"] == 1
+    assert tools[0]["call_id"] == "call_1"
+    assert items[0].ref_type == "tool_call" and items[0].ref_id == "tcl_1"
+    assert llms[0]["event_seq"] == 2
+    assert items[1].ref_type == "llm_call" and items[1].ref_id == "llm_1"
+
+
+def test_link_trace_pairs_calls_with_terminal_events() -> None:
+    tools = [{"id": "tcl_1", "seq": 1, "tool": "trades_query", "status": "ok"}]
+    llms = [
+        # 压缩调用没有对应事件（仅落库），不应消耗 answer 的事件。
+        {"id": "llm_compress", "seq": 1, "purpose": "compression", "status": "ok"},
+        {"id": "llm_answer", "seq": 2, "purpose": "answer", "status": "ok"},
+    ]
+    events = [
+        {
+            "id": "evt_1",
+            "seq": 1,
+            "kind": "tool.call.started",
+            "phase": "execute",
+            "payload": {"call_id": "call_1"},
+            "created_at": datetime(2026, 11, 21, tzinfo=UTC),
+        },
+        {
+            "id": "evt_2",
+            "seq": 2,
+            "kind": "tool.call.succeeded",
+            "phase": "execute",
+            "payload": {"call_id": "call_1", "status": "ok"},
+            "created_at": datetime(2026, 11, 21, tzinfo=UTC),
+        },
+        {
+            "id": "evt_3",
+            "seq": 3,
+            "kind": "model.thinking.completed",
+            "phase": "think",
+            "payload": {"purpose": "answer", "status": "ok"},
+            "created_at": datetime(2026, 11, 21, tzinfo=UTC),
+        },
+    ]
+    timeline = _timeline_out(events)
+
+    _link_trace(tools, llms, events, timeline)
+
+    assert tools[0]["call_id"] == "call_1"
+    assert tools[0]["event_seq"] == 2
+    assert tools[0]["event_kind"] == "tool.call.succeeded"
+    assert "event_seq" not in llms[0]
+    assert llms[1]["event_seq"] == 3
+    assert llms[1]["event_kind"] == "model.thinking.completed"
+    assert timeline[1].ref_type == "tool_call"
+    assert timeline[1].ref_id == "tcl_1"
+    assert timeline[2].ref_type == "llm_call"
+    assert timeline[2].ref_id == "llm_answer"
+    # started 事件不属于终止事件，不反填 ref。
+    assert timeline[0].ref_type is None and timeline[0].ref_id is None
 
 
 async def test_sse_emits_step_events_before_done() -> None:

@@ -3136,6 +3136,9 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                     "result_tokens": 64,
                     "latency_ms": 35,
                     "created_at": _DATETIME,
+                    "call_id": "call_1",
+                    "event_seq": 2,
+                    "event_kind": "tool.call.succeeded",
                 }
             ],
             "llm_calls": [
@@ -3159,6 +3162,21 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                     "error_code": None,
                     "error_message": None,
                     "created_at": _DATETIME,
+                    "event_seq": 1,
+                    "event_kind": "model.thinking.completed",
+                }
+            ],
+            "events": [
+                {
+                    "seq": 2,
+                    "kind": "tool.call.succeeded",
+                    "phase": "execute",
+                    "call_id": "call_1",
+                    "step": 1,
+                    "at": _DATETIME,
+                    "payload": {"tool": "performance_metrics", "status": "ok", "row_count": 1},
+                    "ref_type": "tool_call",
+                    "ref_id": "tcl_" + _ID_SUFFIX,
                 }
             ],
             "answer": {"answer_markdown": "本月已实现收益 -1,234.56 元。"},
