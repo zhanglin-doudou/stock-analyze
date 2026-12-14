@@ -2831,6 +2831,16 @@ export interface components {
              * @description 读取时取 response.error / metadata.error；无则为 null
              */
             error_message?: string | null;
+            /**
+             * Event Kind
+             * @description 对应事件的 kind（model.thinking.completed）
+             */
+            event_kind?: string | null;
+            /**
+             * Event Seq
+             * @description 对应 model.thinking.completed 事件的 seq
+             */
+            event_seq?: number | null;
             /** Id */
             id: string;
             /**
@@ -3043,6 +3053,16 @@ export interface components {
             };
             /** Phase */
             phase: string;
+            /**
+             * Ref Id
+             * @description 关联调用的主键（tool_calls[].id / llm_calls[].id）
+             */
+            ref_id?: string | null;
+            /**
+             * Ref Type
+             * @description 关联的调用类型；tool_call/llm_call，无关联为 null
+             */
+            ref_type?: ("tool_call" | "llm_call") | null;
             /** Seq */
             seq: number;
             /** Step */
@@ -3073,6 +3093,11 @@ export interface components {
             args?: {
                 [key: string]: unknown;
             };
+            /**
+             * Call Id
+             * @description 对应 tool.call.* 事件 payload 的 call_id
+             */
+            call_id?: string | null;
             /** Created At */
             created_at?: string | null;
             /** Error Code */
@@ -3082,6 +3107,16 @@ export interface components {
              * @description 读取时取 result.error_message；旧数据可能为 null
              */
             error_message?: string | null;
+            /**
+             * Event Kind
+             * @description 对应事件的 kind（tool.call.succeeded/failed）
+             */
+            event_kind?: string | null;
+            /**
+             * Event Seq
+             * @description 对应 tool.call.succeeded/failed 事件的 seq
+             */
+            event_seq?: number | null;
             /** Id */
             id: string;
             /**

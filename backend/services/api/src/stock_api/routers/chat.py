@@ -514,7 +514,11 @@ async def get_trace(
         turn, tools, llms = trace
         events = await repo.list_events(user_id, turn_id)
         _enrich_trace(tools, llms, events)
-        timeline = _timeline_out(events) if events else _synthetic_timeline(tools, llms)
+        if events:
+            timeline = _timeline_out(events)
+            _link_trace(tools, llms, events, timeline)
+        else:
+            timeline = _synthetic_timeline(tools, llms)
         answer: dict[str, Any] = {}
         if turn.get("assistant_message_id"):
             message = await repo.get_message(user_id, str(turn["assistant_message_id"]))
@@ -1473,16 +1477,26 @@ def _strip_latency(value: Any) -> Any:
 def _synthetic_timeline(
     tools: list[dict[str, Any]], llms: list[dict[str, Any]]
 ) -> list[ChatTimelineEventOut]:
-    """旧回合/超 180 天：用 tool/llm trace 合成最小时间线。"""
+    """旧回合/超 180 天：用 tool/llm trace 合成最小时间线。
+
+    合成事件同样回填与调用的稳定关联（`ref_type`/`ref_id`，调用侧 `event_seq`），
+    使前端在无真实事件时也能把调用挂到对应事件之后。
+    """
     items: list[ChatTimelineEventOut] = []
     for seq, tool in enumerate(tools, start=1):
         status = str(tool.get("status") or "")
+        kind = "tool.call.succeeded" if status == "ok" else "tool.call.failed"
+        call_id = f"call_{tool.get('seq', seq)}"
+        ref_id = str(tool.get("id") or "") or None
+        tool["call_id"] = call_id
+        tool["event_seq"] = seq
+        tool["event_kind"] = kind
         items.append(
             ChatTimelineEventOut(
                 seq=seq,
-                kind="tool.call.succeeded" if status == "ok" else "tool.call.failed",
+                kind=kind,
                 phase="execute",
-                call_id=f"call_{tool.get('seq', seq)}",
+                call_id=call_id,
                 step=1,
                 at=str(tool.get("created_at") or ""),
                 payload={
@@ -1493,9 +1507,14 @@ def _synthetic_timeline(
                     "error_code": tool.get("error_code"),
                     "synthetic": True,
                 },
+                ref_type="tool_call" if ref_id else None,
+                ref_id=ref_id,
             )
         )
     for offset, llm in enumerate(llms, start=len(items) + 1):
+        ref_id = str(llm.get("id") or "") or None
+        llm["event_seq"] = offset
+        llm["event_kind"] = "model.thinking.completed"
         items.append(
             ChatTimelineEventOut(
                 seq=offset,
@@ -1508,6 +1527,8 @@ def _synthetic_timeline(
                     "latency_ms": int(llm.get("latency_ms") or 0),
                     "synthetic": True,
                 },
+                ref_type="llm_call" if ref_id else None,
+                ref_id=ref_id,
             )
         )
     return items
@@ -1609,6 +1630,66 @@ def _enrich_trace(
         )
         item["error_message"] = _llm_error_message(response_map)
         item["retry_count"] = retry
+
+
+_TOOL_TERMINAL_EVENTS = frozenset({"tool.call.succeeded", "tool.call.failed"})
+_LLM_TERMINAL_EVENT = "model.thinking.completed"
+
+
+def _link_trace(
+    tools: list[dict[str, Any]],
+    llms: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+    timeline: list[ChatTimelineEventOut],
+) -> None:
+    """读取时派生「调用记录 ↔ 时间线事件」的稳定关联，不新增 DB 列、不按时间猜测。
+
+    - tool：`tool.call.succeeded` / `tool.call.failed` 事件与工具调用按各自 seq 顺序一一对应
+      （同一执行路径上先产生事件再落库），回填 `call_id` / `event_seq` / `event_kind`；
+    - llm：按 `model.thinking.completed` 事件的 `purpose + status` 顺序匹配 LLM 调用；
+      无对应事件（如上下文压缩调用、时间线关闭）保持 null；
+    - 反向：事件侧回填 `ref_type` / `ref_id` 指向调用主键，前端可直接把调用挂到事件之后。
+    """
+    by_seq = {item.seq: item for item in timeline}
+    terminal_events = [
+        event for event in events if str(event.get("kind") or "") in _TOOL_TERMINAL_EVENTS
+    ]
+    for tool, event in zip(tools, terminal_events, strict=False):
+        seq = int(event["seq"])
+        kind = str(event["kind"])
+        payload = event.get("payload")
+        payload_map = payload if isinstance(payload, dict) else {}
+        call_id = payload_map.get("call_id")
+        tool["call_id"] = str(call_id) if call_id else None
+        tool["event_seq"] = seq
+        tool["event_kind"] = kind
+        item = by_seq.get(seq)
+        ref_id = str(tool.get("id") or "") or None
+        if item is not None and ref_id:
+            item.ref_type = "tool_call"
+            item.ref_id = ref_id
+    completed = [event for event in events if str(event.get("kind") or "") == _LLM_TERMINAL_EVENT]
+    cursor = 0
+    for call in llms:
+        purpose = str(call.get("purpose") or "")
+        status = str(call.get("status") or "")
+        for index in range(cursor, len(completed)):
+            event = completed[index]
+            payload = event.get("payload")
+            payload_map = payload if isinstance(payload, dict) else {}
+            if str(payload_map.get("purpose") or "") != purpose:
+                continue
+            if str(payload_map.get("status") or "") != status:
+                continue
+            cursor = index + 1
+            call["event_seq"] = int(event["seq"])
+            call["event_kind"] = _LLM_TERMINAL_EVENT
+            item = by_seq.get(int(event["seq"]))
+            ref_id = str(call.get("id") or "") or None
+            if item is not None and ref_id:
+                item.ref_type = "llm_call"
+                item.ref_id = ref_id
+            break
 
 
 def _message_out(

@@ -286,3 +286,90 @@ async def test_report_turn_excluded_from_chat_and_survives_clear(
     )
     assert detail.status_code == 200
     assert detail.json()["content"] == _REPORT_CONTENT
+
+
+# ── API-113 × 报告 turn：调用与事件稳定关联 ──────────────────
+
+
+async def test_report_turn_trace_links_calls_to_events(
+    client: httpx.AsyncClient,
+    api_prefix: str,
+    user: object,
+    app_db: Database,
+) -> None:
+    """报告 turn（conversation.kind=report）复用 trace，并返回调用↔事件关联字段。"""
+    created = await _create_report(client, api_prefix, user.headers)  # type: ignore[attr-defined]
+    turn_id = await _complete_report(app_db, user.user_id, str(created["report_id"]))
+    async with app_db.tenant_tx(user.user_id) as session:
+        chat = ChatRepository(session)
+        conversation, _ = await chat.get_or_create_conversation(user.user_id, kind="report")
+        conversation_id = str(conversation["id"])
+        await chat.append_event(
+            user_id=user.user_id,
+            turn_id=turn_id,
+            seq=1,
+            kind="tool.call.started",
+            phase="execute",
+            payload={"call_id": "call_1", "tool": "load_report"},
+        )
+        await chat.append_event(
+            user_id=user.user_id,
+            turn_id=turn_id,
+            seq=2,
+            kind="tool.call.succeeded",
+            phase="execute",
+            payload={"call_id": "call_1", "tool": "load_report", "status": "ok"},
+        )
+        await chat.append_event(
+            user_id=user.user_id,
+            turn_id=turn_id,
+            seq=3,
+            kind="model.thinking.completed",
+            phase="think",
+            payload={"purpose": "compose", "status": "ok"},
+        )
+        await chat.record_tool_call(
+            user_id=user.user_id,
+            turn_id=turn_id,
+            seq=1,
+            tool_name="load_report",
+            args={"period": "2026-05"},
+            result={"status": "ok"},
+            status="ok",
+            row_count=3,
+        )
+        await chat.record_llm_call(
+            user_id=user.user_id,
+            turn_id=turn_id,
+            seq=1,
+            purpose="compose",
+            provider="zhipu",
+            model="glm-4.7-flash",
+            prompt_version="report.compose.v1",
+            request={"messages": []},
+            response={"content": "正文"},
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            latency_ms=100,
+            status="ok",
+        )
+
+    resp = await client.get(f"{api_prefix}/chat/turns/{turn_id}/trace", headers=user.headers)  # type: ignore[attr-defined]
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["turn"]["conversation_id"] == conversation_id
+    tool_calls = body["tool_calls"]
+    assert len(tool_calls) == 1
+    assert tool_calls[0]["call_id"] == "call_1"
+    assert tool_calls[0]["event_seq"] == 2
+    assert tool_calls[0]["event_kind"] == "tool.call.succeeded"
+    llm_calls = body["llm_calls"]
+    assert len(llm_calls) == 1
+    assert llm_calls[0]["event_seq"] == 3
+    assert llm_calls[0]["event_kind"] == "model.thinking.completed"
+    events_by_seq = {item["seq"]: item for item in body["events"]}
+    assert events_by_seq[2]["ref_type"] == "tool_call"
+    assert events_by_seq[2]["ref_id"] == tool_calls[0]["id"]
+    assert events_by_seq[3]["ref_type"] == "llm_call"
+    assert events_by_seq[3]["ref_id"] == llm_calls[0]["id"]

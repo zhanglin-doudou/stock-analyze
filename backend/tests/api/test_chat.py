@@ -61,7 +61,18 @@ async def test_chat_trace_and_idempotency(client: httpx.AsyncClient, user, app) 
         f"/api/v1/chat/turns/{first.json()['turn_id']}/trace", headers=user.headers
     )
     assert trace.status_code == 200, trace.text
-    assert trace.json()["turn"]["id"] == first.json()["turn_id"]
+    body = trace.json()
+    assert body["turn"]["id"] == first.json()["turn_id"]
+    # 工具调用与 tool.call.succeeded/failed 事件按 seq 稳定关联（不靠时间猜测）。
+    events_by_seq = {item["seq"]: item for item in body["events"]}
+    assert body["tool_calls"]
+    for call in body["tool_calls"]:
+        assert call["event_seq"] in events_by_seq
+        event = events_by_seq[call["event_seq"]]
+        assert event["kind"] in ("tool.call.succeeded", "tool.call.failed")
+        assert event["call_id"] == call["call_id"]
+        assert event["ref_type"] == "tool_call"
+        assert event["ref_id"] == call["id"]
 
 
 async def test_chat_cross_user_404(client: httpx.AsyncClient, user, account_factory) -> None:
@@ -122,7 +133,8 @@ async def test_chat_llm_path_with_fake_provider(client: httpx.AsyncClient, user,
 
     trace = await client.get(f"/api/v1/chat/turns/{body['turn_id']}/trace", headers=user.headers)
     assert trace.status_code == 200, trace.text
-    llm_calls = trace.json()["llm_calls"]
+    trace_body = trace.json()
+    llm_calls = trace_body["llm_calls"]
     assert llm_calls
     for call in llm_calls:
         assert {
@@ -133,7 +145,16 @@ async def test_chat_llm_path_with_fake_provider(client: httpx.AsyncClient, user,
             "completion_tokens_estimated",
             "retry_count",
             "error_message",
+            "event_seq",
+            "event_kind",
         } <= set(call)
+    events_by_seq = {item["seq"]: item for item in trace_body["events"]}
+    for call in llm_calls:
+        assert call["event_seq"] in events_by_seq
+        event = events_by_seq[call["event_seq"]]
+        assert event["kind"] == "model.thinking.completed"
+        assert event["ref_type"] == "llm_call"
+        assert event["ref_id"] == call["id"]
 
 
 async def test_chat_stream_sse(client: httpx.AsyncClient, user, app) -> None:
