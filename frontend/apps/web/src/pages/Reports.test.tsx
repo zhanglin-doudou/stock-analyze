@@ -254,17 +254,14 @@ describe("Reports", () => {
     const running: ReportListItemOut = {
       ...ITEM,
       report_id: "rpt_2",
-      period: "2026-06",
+      period: CURRENT,
       status: "running",
       preview: "",
     };
     const done: ReportListItemOut = { ...running, status: "succeeded" };
-    const detail: ReportDetailOut = { ...DETAIL, report_id: "rpt_2", period: "2026-06" };
+    const detail: ReportDetailOut = { ...DETAIL, report_id: "rpt_2", period: CURRENT };
     let nextItems: ReportListItemOut[] = [running];
-    listReports.mockImplementation(async (query) => {
-      if (query.period === CURRENT) return { items: nextItems, next_cursor: null };
-      return { items: [], next_cursor: null };
-    });
+    listReports.mockImplementation(async () => ({ items: nextItems, next_cursor: null }));
     getReport.mockResolvedValue(detail);
     const intervalSpy = vi.spyOn(window, "setInterval");
 
@@ -287,9 +284,66 @@ describe("Reports", () => {
       poll?.();
     });
 
-    expect(await screen.findByText("月报 2026-06 生成完成。")).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "2026-06 月报" })).toBeTruthy();
+    expect(await screen.findByText(`月报 ${CURRENT} 生成完成。`)).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: `${CURRENT} 月报` }),
+    ).toBeTruthy();
     expect(getReport).toHaveBeenCalledWith("rpt_2");
+  });
+
+  it("存在生成中的报告时禁用生成按钮并显示正在生成的期间", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_run",
+      period: CURRENT,
+      status: "running",
+      preview: "",
+    };
+    listReports.mockResolvedValue({ items: [running], next_cursor: null });
+    render(<Reports />);
+
+    const button = await screen.findByRole("button", { name: `正在生成 ${CURRENT} 月报` });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
+  });
+
+  it("年报期间选择只显示年份，并可平铺展示全部可选年份", async () => {
+    listTrades.mockResolvedValue({
+      items: [{ trade_date: "2023-05-06" }],
+      next_cursor: null,
+      has_more: false,
+    } as never);
+    listReports.mockResolvedValue({ items: [], next_cursor: null });
+    render(<Reports />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "年报" }));
+    fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
+
+    // 年报没有月份维度：不出现月网格与月格子。
+    expect(screen.queryByRole("grid", { name: /月份/ })).toBeNull();
+    expect(screen.queryByRole("gridcell", { name: /月$/ })).toBeNull();
+
+    const single = await screen.findByRole("grid", { name: "年份" });
+    expect(
+      within(single)
+        .getByRole("gridcell", { name: `${currentPeriodOf("annual")}年` })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "平铺展示全部年份" }));
+    const flat = await screen.findByRole("grid", { name: "全部可选年份" });
+    expect(within(flat).getAllByRole("gridcell").map((cell) => cell.textContent)).toEqual([
+      "2026",
+      "2025",
+      "2024",
+      "2023",
+    ]);
+
+    fireEvent.click(within(flat).getByRole("gridcell", { name: "2023年" }));
+    await waitFor(() =>
+      expect(listReports).toHaveBeenCalledWith({ type: "annual", period: "2023" }),
+    );
   });
 
   it("模板编辑器加载默认模板并带 If-Match 保存；冲突时提示刷新", async () => {
@@ -333,7 +387,7 @@ describe("Reports", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "年报" }));
     await waitFor(() =>
-      expect(listReports).toHaveBeenLastCalledWith({
+      expect(listReports).toHaveBeenCalledWith({
         type: "annual",
         period: currentPeriodOf("annual"),
       }),
