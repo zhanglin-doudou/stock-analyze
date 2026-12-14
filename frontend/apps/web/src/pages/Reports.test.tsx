@@ -350,7 +350,7 @@ describe("Reports", () => {
     fireEvent.click(screen.getByText(/工具 · load_report/));
     expect(screen.getByText(/"period": "2026-05"/)).toBeTruthy();
     expect(screen.getByText("约 64 tokens")).toBeTruthy();
-    expect(screen.getByText(/42ms/)).toBeTruthy();
+    expect(screen.getAllByText(/42ms/).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByText(/模型 · compose/));
     expect(screen.getByText(/"content": "写月报"/)).toBeTruthy();

@@ -188,30 +188,46 @@ function statusText(status: string | null | undefined): string {
   return status || "未知";
 }
 
-function numberText(value: number | null | undefined): string | null {
-  return typeof value === "number" ? String(value) : null;
+/** 旧数据的新字段可能是 null/0；正数才视为有效。 */
+function positiveNumberText(value: number | null | undefined): string | null {
+  return typeof value === "number" && value > 0 ? String(value) : null;
 }
 
 function latencyText(value: number | null | undefined): string | null {
-  const text = numberText(value);
+  const text = positiveNumberText(value);
   return text === null ? null : `${text}ms`;
 }
 
 function retryText(value: number | null | undefined): string | null {
-  const text = numberText(value);
+  const text = positiveNumberText(value);
   return text === null ? null : `${text} 次`;
 }
 
-/** token 展示：优先预估字段，实际 usage 有值时一并展示。 */
+function metricText(value: number | null | undefined, suffix = ""): string {
+  const text = positiveNumberText(value);
+  return text === null ? "—" : `${text}${suffix}`;
+}
+
+function rowCountText(value: number | null | undefined): string {
+  return typeof value === "number" ? `${value} 行` : "—";
+}
+
+function resultTokenText(value: number | null | undefined): string {
+  const text = positiveNumberText(value);
+  return text === null ? "—" : `约 ${text} tokens`;
+}
+
+/** token 展示：优先预估字段；实际 usage 为 null/0 时省略，避免把旧数据误报为 0。 */
 function tokenText(
   estimated: number | null | undefined,
   actual: number | null | undefined,
-): string | null {
-  const estimate = numberText(estimated);
-  const used = numberText(actual);
+): string {
+  const estimate = positiveNumberText(estimated);
+  const used = positiveNumberText(actual);
   if (estimate !== null && used !== null) return `≈${estimate}（实际 ${used}）`;
   if (estimate !== null) return `≈${estimate}`;
-  return used;
+  if (used !== null) return used;
+  return "—";
 }
 
 type TraceEntry =
@@ -285,14 +301,13 @@ function ToolCallItem({ call }: { call: ChatToolCallTraceOut }) {
         <div className="sa-trace-body">
           <TraceMetaRows
             rows={[
-              ["行数", numberText(call.row_count)],
-              ["结果大小", numberText(call.result_bytes) === null ? null : `${call.result_bytes} B`],
-              [
-                "结果 tokens",
-                numberText(call.result_tokens) === null ? null : `约 ${call.result_tokens} tokens`,
-              ],
-              ["错误码", call.error_code],
-              ["错误信息", call.error_message],
+              ["耗时", metricText(call.latency_ms, "ms")],
+              ["重试", metricText(call.retry_count, " 次")],
+              ["行数", rowCountText(call.row_count)],
+              ["结果大小", metricText(call.result_bytes, " B")],
+              ["结果 tokens", resultTokenText(call.result_tokens)],
+              ["错误码", call.error_code || "—"],
+              ["错误信息", call.error_message || "—"],
             ]}
           />
           <div className="sa-trace-payload">
@@ -333,15 +348,17 @@ function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
         <div className="sa-trace-body">
           <TraceMetaRows
             rows={[
-              ["提示词版本", call.prompt_version],
+              ["提示词版本", call.prompt_version || "—"],
+              ["耗时", metricText(call.latency_ms, "ms")],
+              ["重试", metricText(call.retry_count, " 次")],
               ["输入 tokens", tokenText(call.prompt_tokens_estimated, call.prompt_tokens)],
               [
                 "输出 tokens",
                 tokenText(call.completion_tokens_estimated, call.completion_tokens),
               ],
-              ["合计 tokens", numberText(call.total_tokens)],
-              ["错误码", call.error_code],
-              ["错误信息", call.error_message],
+              ["合计 tokens", metricText(call.total_tokens)],
+              ["错误码", call.error_code || "—"],
+              ["错误信息", call.error_message || "—"],
             ]}
           />
           <div className="sa-trace-payload">
@@ -362,10 +379,16 @@ function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
  * 月报等生成过程的完整明细：保留 events 时间线，并按时间合并工具/LLM 调用。
  * 调用条目可展开查看入参、结果、token 估算与错误信息。
  */
-export function TraceDetailTimeline({ trace }: { trace: ChatTraceOut }) {
+export function TraceDetailTimeline({
+  trace,
+  emptyText = "无过程记录。",
+}: {
+  trace: ChatTraceOut;
+  emptyText?: string;
+}) {
   const events = trace.events ?? [];
   const entries = traceEntries(trace);
-  if (entries.length === 0) return <p className="muted">无过程记录。</p>;
+  if (entries.length === 0) return <p className="muted">{emptyText}</p>;
   return (
     <ol className="sa-timeline-list sa-trace-list" aria-label="执行过程明细">
       {entries.map((entry) => {

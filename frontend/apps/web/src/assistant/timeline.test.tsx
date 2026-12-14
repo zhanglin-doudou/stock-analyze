@@ -121,8 +121,8 @@ describe("TraceDetailTimeline", () => {
     expect(within(items[1]).getByText(/"period": "2026-05"/)).toBeTruthy();
     expect(within(items[1]).getByText(/"symbol": "600519"/)).toBeTruthy();
     expect(within(items[1]).getByText("约 128 tokens")).toBeTruthy();
-    expect(within(items[1]).getByText(/35ms/)).toBeTruthy();
-    expect(within(items[1]).getByText(/2 次/)).toBeTruthy();
+    expect(within(items[1]).getAllByText(/35ms/).length).toBeGreaterThan(0);
+    expect(within(items[1]).getAllByText(/2 次/).length).toBeGreaterThan(0);
 
     fireEvent.click(within(items[3]).getByText(/模型 · compose/));
     expect(within(items[3]).getByText(/"content": "写月报"/)).toBeTruthy();
@@ -158,7 +158,54 @@ describe("TraceDetailTimeline", () => {
     expect(screen.getAllByText("工具超时").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText(/工具 · rounds_query/));
     expect(screen.getByText("TOOL_TIMEOUT")).toBeTruthy();
-    expect(screen.getByText(/3 次/)).toBeTruthy();
+    expect(screen.getAllByText(/3 次/).length).toBeGreaterThan(0);
+  });
+
+  it("旧数据的新字段为 null/0 时降级展示，不把缺失误报为 0", () => {
+    render(
+      <TraceDetailTimeline
+        trace={{
+          turn: {},
+          events: [],
+          tool_calls: [
+            {
+              id: "call_old",
+              seq: 1,
+              tool: "assets_query",
+              status: "ok",
+              retry_count: 0,
+              latency_ms: 0,
+              result_bytes: 0,
+              result_tokens: 0,
+              args: null,
+              result: null,
+            },
+          ],
+          llm_calls: [
+            {
+              id: "llm_old",
+              seq: 1,
+              purpose: "compose",
+              status: "ok",
+              prompt_tokens_estimated: 0,
+              prompt_tokens: 0,
+              completion_tokens_estimated: null,
+              completion_tokens: 0,
+              total_tokens: 0,
+              retry_count: 0,
+              latency_ms: 0,
+            },
+          ],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/工具 · assets_query/));
+    fireEvent.click(screen.getByText(/模型 · compose/));
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(screen.queryByText("0ms")).toBeNull();
+    expect(screen.queryByText("0 次")).toBeNull();
+    expect(screen.queryByText("≈0")).toBeNull();
   });
 
   it("没有 events 与调用时显示无过程记录", () => {

@@ -61,8 +61,49 @@ describe("ChatHistory", () => {
         status: "ok",
         understanding: { intents: ["portfolio"] },
       },
-      tool_calls: [],
-      llm_calls: [],
+      events: [
+        {
+          kind: "plan.started",
+          seq: 1,
+          phase: "plan",
+          at: "2026-11-20T10:00:00Z",
+          payload: {},
+        },
+      ],
+      tool_calls: [
+        {
+          id: "call_1",
+          seq: 1,
+          tool: "assets_query",
+          args: { period: "2026-11" },
+          result: { total: "1000.00" },
+          status: "ok",
+          latency_ms: 12,
+          retry_count: 2,
+          result_tokens: 34,
+          created_at: "2026-11-20T10:00:01Z",
+        },
+      ],
+      llm_calls: [
+        {
+          id: "llm_1",
+          seq: 1,
+          purpose: "compose",
+          provider: "zhipu",
+          model: "glm-4-flash",
+          request: { messages: [{ role: "user", content: "本月赚了多少？" }] },
+          response: { content: "本月收益为正。" },
+          prompt_tokens_estimated: 100,
+          prompt_tokens: 90,
+          completion_tokens_estimated: 20,
+          completion_tokens: 18,
+          total_tokens: 108,
+          latency_ms: 80,
+          retry_count: 1,
+          status: "ok",
+          created_at: "2026-11-20T10:00:02Z",
+        },
+      ],
     });
     mocks.replay.mockResolvedValue({ match: true, diffs: [] });
     mocks.deleteConversation.mockResolvedValue(undefined);
@@ -77,6 +118,9 @@ describe("ChatHistory", () => {
     );
     expect((await screen.findAllByText("本月赚了多少？")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("本月收益为正。").length).toBeGreaterThan(0);
+    expect(await screen.findByText("理解与指代")).toBeTruthy();
+    expect(await screen.findByText("工具 · assets_query · 成功")).toBeTruthy();
+    expect(screen.getByText("模型 · compose · zhipu/glm-4-flash · 成功")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "回放（确定性）" }));
     expect(await screen.findByText("回放结果与原始回答一致。")).toBeTruthy();
     expect(mocks.replay).toHaveBeenCalledWith("trn_test", "deterministic");

@@ -73,7 +73,7 @@ const client = createClient({
 进入 `apps/web/` 前必须阅读 [apps/web/AGENTS.md](apps/web/AGENTS.md)，其中包含：
 
 - 零口径与 SVG + Nivo 图表边界；
-- 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程只复用 `assistant/timeline.tsx` 的 `TimelineList` + trace API，不整页复用 `ChatHistory`；
+- 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程复用 `assistant/timeline.tsx` 的 `TraceDetailTimeline` + trace API（events / tool_calls / llm_calls 与问答历史同源），不整页复用 `ChatHistory`；
 - TanStack Query 迁移期规则与登录守卫；
 - tokens、主题、导航与板块页约定；
 - Tailwind、Radix 包装层与测试边界。
