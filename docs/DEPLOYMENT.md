@@ -471,12 +471,50 @@ sudo -u postgres pg_restore -d stock_analyze --clean --if-exists /tmp/backup-<�
 **扩容**：`sudo docker compose ... up -d --no-build --scale api=2`；**停止**：`... down`（PG 数据不受影响）。
 **回滚**：重新 `docker load` 旧镜像 + `up -d --no-build`；迁移遵循 expand-contract，不做 downgrade。
 
+### 6.4 改 `infra/.env.prod` 后如何同步到容器（env 同步 case）
+
+**机制**：`env_file: ../.env.prod` 挂在 `x-app` 锚点上（即 `api`/`worker`/`migrate`），变量在**容器创建那一刻**注入并烤进容器；此后再怎么改文件，运行中的容器都感知不到。所以「同步」= **让 compose 重建这些容器**：
+
+```bash
+# 云主机上
+cd ~/stock-analyze
+sudo docker compose --env-file infra/.env.prod \
+  -f infra/compose/docker-compose.prod.yml \
+  up -d --no-build
+```
+
+compose 会比对 env 配置哈希，发现 `env_file` 内容变了就自动重建 api/worker/migrate，没动的服务不重建（幂等）；`--no-build` 沿用已有镜像。改了 env 但只想动相关服务时可收敛作用域：`up -d --no-build api worker`（migrate 是一次性任务，每次 `up` 本来就会重跑）。
+
+**易错点**：
+
+| 做法 | 结果 |
+|---|---|
+| `docker compose restart` | ❌ 无效：重启同一个容器，不重读 env_file，老变量还在 |
+| `docker exec` 里 `export` | ❌ 只影响那个 shell，应用进程读不到 |
+| 改完文件直接 `up -d --no-build` | ✅ 正确姿势：env 哈希变了自动重建 |
+
+**两个特例（不是「同步」能解决的）**：
+
+- `web` 不读 env_file，它唯一的 env 是构建参数 `STOCK_PUBLIC_URL`（guide 页 canonical/og）；改它要**重新 build web 镜像**（§6.1 ①/②）。
+- 改 `TAG` 是 compose 变量替换（镜像 tag），换镜像走 §6.2 的完整部署流（build + load/up），不是简单同步。
+
+**同步后验证**：
+
+```bash
+sudo docker exec stock-analyze-api-1 env | grep -F "改的KEY"   # 变量确实进容器
+curl -s http://127.0.0.1:8002/readyz                          # 健康
+BASE_URL=https://xingst.site ./scripts/deploy-smoke.sh        # 公网冒烟
+```
+
+改错的 env 起不来会立刻暴露：`make deploy-*` 拒绝 `REPLACE_ME*` 占位符（§3.4），`STOCK_ENV=prod` 弱口令 fail-fast（§3.5），不会带病运行。
+
 ---
 
 ## 7. 实施记录
 
 | 日期 | 变更 | 证据 |
 |---|---|---|
+| 2026-12-15 | 新增 §6.4 **env 同步 case**：`env_file` 在建容器时注入，改 `infra/.env.prod` 后须 `up -d --no-build` 重建容器同步（`restart` 不重读 env_file）；记录 `web` 构建参数与 `TAG` 两个特例 | 机制依据 `docker-compose.prod.yml` 的 `x-app` 锚点 `env_file: ../.env.prod`；命令即 §6.1 步骤④ 起栈命令，幂等 |
 | 2026-12-02 | **新增可选 `infra/compose/docker-compose.metrics.yml`**：把 api:8000 绑到宿主，绑定地址由 `METRICS_BIND_IP` 控制（缺省 `127.0.0.1`，可填宿主机内网地址或 `0.0.0.0`），供 curl/Prometheus 抓 `/metrics`；`make deploy-local` 默认叠加，生产按需叠加且限单副本；公网 `/metrics` 仍由 web nginx 显式 404 | 待验收：`curl -s http://<绑定地址>:8000/metrics` 返回 `# HELP/# TYPE` 文本；`curl -s -o /dev/null -w '%{http_code}' http://localhost/metrics` 仍为 404；`docker compose ... config -q` 通过 |
 | 2026-11-27 | **云主机 Caddy 自动 SSL 落地**：`xingst.site` 与 `www.xingst.site` 均 Let's Encrypt 生产证书自动签发（tls-alpn-01，2027-02-25 到期，Caddy 自动续期）；站点段补挂 `www`（原只挂裸域致 `www` TLS 握手失败）；备案临时段 `http://<IP>` 已删（IP 直连回 `:80` 兜底默认页）；P0-2.1 转 `[x]` | 两域名 `curl` 200 + 证书链校验通过、80→443 308、HSTS/CSP 生效、`/version` 正常；此前失败系备案拦截干扰 ACME 校验（详见 §3.6 步骤 5），拦截解除后热加载即签发 |
 | 2026-11-23 | **网关口径再改：Traefik → 宿主 Caddy + web 内 nginx**（云主机已有 Caddy）；`infra/traefik/` 删除；路由/限流/安全头/gzip 迁入 `infra/nginx/default.conf`+`security-headers.conf`；web 端口收敛 `127.0.0.1:8002`、api 不发布端口；新增 `infra/caddy/Caddyfile.example`；`.env.prod.example` 去 DOMAIN/ACME_EMAIL、LLM 口径同步（JSON 目录） | `docker compose config -q` 通过；`nginx -t` 通过（见本轮提交） |
