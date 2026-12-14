@@ -22,11 +22,11 @@ import { ProblemView } from "../ui/Problem";
 import { DataTable, type DataTableColumn, type DataTableExpansion } from "../ui/DataTable";
 import { OversellRevisionDialog, REVISION_STATUS_LABELS } from "../ui/OversellRevisionDialog";
 import { TradeReasonForm } from "../ui/TradeReasonForm";
-import { Icon } from "../ui/icons";
 import { FlagGlossary } from "../ui/FlagGlossary";
 import { StaleFlagsNotice } from "../ui/StaleFlagsNotice";
 import { TradeFlagGlossary } from "../ui/TradeFlagGlossary";
 import { Tag, type TagProps } from "@/components/ui/tag";
+import { CopyIcon } from "@/components/ui/radix-icons";
 import "./detail.css";
 import { roundStatusLabel } from "./Rounds";
 
@@ -275,7 +275,7 @@ function CopyTradeId({ tradeId }: { tradeId: string }): ReactElement {
         title="复制完整 ID"
         onClick={() => void copy()}
       >
-        <Icon name="copy" size={14} />
+        <CopyIcon width={14} height={14} aria-hidden="true" />
       </button>
       <span className="trade-id-feedback" role="status" aria-live="polite">
         {feedback === "copied" ? "已复制" : feedback === "failed" ? "复制失败" : ""}

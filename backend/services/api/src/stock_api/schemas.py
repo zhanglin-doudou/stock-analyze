@@ -2495,6 +2495,13 @@ class ChatTimelineEventOut(BaseModel):
     step: int | None = None
     at: datetime
     payload: dict[str, Any] = Field(default_factory=dict)
+    # 事件 → 调用记录的反向关联（读取时派生；旧事件/实时流为 null）。
+    ref_type: Literal["tool_call", "llm_call"] | None = Field(
+        default=None, description="关联的调用类型；tool_call/llm_call，无关联为 null"
+    )
+    ref_id: str | None = Field(
+        default=None, description="关联调用的主键（tool_calls[].id / llm_calls[].id）"
+    )
 
 
 class ChatTimelineSummaryOut(BaseModel):
@@ -2560,10 +2567,81 @@ class ChatConversationOut(BaseModel):
     pending_turn: ChatPendingTurnOut | None = None
 
 
+class ChatToolCallTraceOut(BaseModel):
+    """工具调用留痕（API-113）；token 估算为读时整数近似。"""
+
+    id: str
+    seq: int
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    status: str
+    error_code: str | None = None
+    error_message: str | None = Field(
+        default=None, description="读取时取 result.error_message；旧数据可能为 null"
+    )
+    retry_count: int = Field(default=0, description="工具层暂无重试来源，保留字段并固定为 0")
+    row_count: int = 0
+    result_bytes: int = 0
+    result_tokens: int = Field(default=0, description="读取时按 result JSON 整数近似估算，不落库")
+    latency_ms: int = 0
+    created_at: datetime | None = None
+    # 与事件稳定关联（读取时派生，不落库）；无对应事件（旧回合/时间线关闭）为 null。
+    call_id: str | None = Field(
+        default=None, description="对应 tool.call.* 事件 payload 的 call_id"
+    )
+    event_seq: int | None = Field(
+        default=None, description="对应 tool.call.succeeded/failed 事件的 seq"
+    )
+    event_kind: str | None = Field(
+        default=None, description="对应事件的 kind（tool.call.succeeded/failed）"
+    )
+
+
+class ChatLlmCallTraceOut(BaseModel):
+    """LLM 调用留痕（API-113）；request/response 保留原始输入与输出。"""
+
+    id: str
+    seq: int
+    purpose: str
+    provider: str
+    model: str
+    prompt_version: str | None = None
+    request: dict[str, Any] = Field(default_factory=dict)
+    response: dict[str, Any] = Field(default_factory=dict)
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    prompt_tokens_estimated: int = Field(
+        default=0, description="读取时按 request.messages / request 整数近似估算，不落库"
+    )
+    completion_tokens_estimated: int = Field(
+        default=0, description="读取时按 response.content 整数近似估算，不落库"
+    )
+    retry_count: int = Field(
+        default=0,
+        description="读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0",
+    )
+    latency_ms: int = 0
+    status: str
+    error_code: str | None = None
+    error_message: str | None = Field(
+        default=None, description="读取时取 response.error / metadata.error；无则为 null"
+    )
+    created_at: datetime | None = None
+    # 与事件稳定关联（读取时派生，不落库）；无对应事件（如压缩调用/时间线关闭）为 null。
+    event_seq: int | None = Field(
+        default=None, description="对应 model.thinking.completed 事件的 seq"
+    )
+    event_kind: str | None = Field(
+        default=None, description="对应事件的 kind（model.thinking.completed）"
+    )
+
+
 class ChatTraceOut(BaseModel):
     turn: dict[str, Any]
-    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
-    llm_calls: list[dict[str, Any]] = Field(default_factory=list)
+    tool_calls: list[ChatToolCallTraceOut] = Field(default_factory=list)
+    llm_calls: list[ChatLlmCallTraceOut] = Field(default_factory=list)
     events: list[ChatTimelineEventOut] = Field(default_factory=list)
     answer: dict[str, Any] = Field(default_factory=dict)
 

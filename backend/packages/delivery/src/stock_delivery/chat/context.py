@@ -3,25 +3,17 @@
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from stock_contracts.chat.catalog import MetricCatalogEntry, render_metric_catalog
 from stock_contracts.chat.dto import ContextUsage
+from stock_contracts.chat.tokens import estimate_tokens
 from stock_platform.config import Settings
 from stock_platform.repositories.chat import ChatRepository
 
 from .prompts import UNDERSTANDING_SYSTEM_V2, question_mentions_metric
-
-
-def estimate_tokens(text: str) -> int:
-    """保守估算：CJK ~1 token/字，ASCII ~3.5 字/token，另加 10% 安全系数。"""
-    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-    ascii_count = max(0, len(text) - cjk)
-    raw = cjk + ascii_count / 3.5
-    return math.ceil(raw * 1.1) + 8
 
 
 @dataclass(slots=True)

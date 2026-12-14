@@ -92,6 +92,11 @@
   gap: 6px;
   margin-top: 10px;
 }
+.reports-period-years.is-flat {
+  grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
+  max-height: 168px;
+  overflow-y: auto;
+}
 .reports-period-month, .reports-period-year-cell {
   height: 36px;
   border: 1px solid var(--line);
@@ -154,6 +159,9 @@
   overflow: hidden;
 }
 .reports-period-generate { justify-content: center; margin-top: 2px; }
+.reports-generate { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.reports-generate-icon { display: inline-flex; align-items: center; }
+.reports-generate-icon .rt-Spinner { width: 13px; height: 13px; }
 @media (max-width: 960px) {
   .reports-period-month, .reports-period-year-cell { height: 42px; }
 }

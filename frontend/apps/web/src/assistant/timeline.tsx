@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
-import type { ChatTimelineEventOut } from "@sa/api-client";
+import type {
+  ChatLlmCallTraceOut,
+  ChatTimelineEventOut,
+  ChatToolCallTraceOut,
+  ChatTraceOut,
+} from "@sa/api-client";
+import { JsonPre } from "@/components/ui/json-pre";
 
 type TimelinePayload = {
   title?: string;
@@ -124,22 +130,360 @@ function summaryOf(events: ChatTimelineEventOut[]): string {
   return parts.join(" · ");
 }
 
+function markOf(status: "ok" | "warn" | "error" | "run"): string {
+  return status === "error" ? "!" : status === "warn" ? "…" : status === "run" ? "•" : "✓";
+}
+
+function TimelineEventItem({
+  event,
+  previous,
+  isLast,
+}: {
+  event: ChatTimelineEventOut;
+  previous: ChatTimelineEventOut | undefined;
+  isLast: boolean;
+}) {
+  const status = statusOf(event, isLast);
+  return (
+    <li className="sa-timeline-item" data-status={status}>
+      <span className="sa-timeline-mark" aria-hidden="true">
+        {markOf(status)}
+      </span>
+      <span className="sa-timeline-label">{eventLabel(event, previous)}</span>
+      {event.kind === "tool.call.succeeded" && payloadOf(event).latency_ms ? (
+        <span className="sa-timeline-meta">{payloadOf(event).latency_ms}ms</span>
+      ) : null}
+    </li>
+  );
+}
+
 export function TimelineList({ events }: { events: ChatTimelineEventOut[] }) {
   return (
     <ol className="sa-timeline-list" aria-label="执行过程" aria-live="polite">
-      {events.map((event, index) => {
-        const status = statusOf(event, index === events.length - 1);
-        return (
-          <li key={`${event.seq}-${event.kind}`} className="sa-timeline-item" data-status={status}>
-            <span className="sa-timeline-mark" aria-hidden="true">
-              {status === "error" ? "!" : status === "warn" ? "…" : status === "run" ? "•" : "✓"}
-            </span>
-            <span className="sa-timeline-label">{eventLabel(event, events[index - 1])}</span>
-            {event.kind === "tool.call.succeeded" && payloadOf(event).latency_ms ? (
-              <span className="sa-timeline-meta">{payloadOf(event).latency_ms}ms</span>
-            ) : null}
-          </li>
-        );
+      {events.map((event, index) => (
+        <TimelineEventItem
+          key={`${event.seq}-${event.kind}`}
+          event={event}
+          previous={events[index - 1]}
+          isLast={index === events.length - 1}
+        />
+      ))}
+    </ol>
+  );
+}
+
+type CallStatus = "ok" | "warn" | "error" | "run";
+
+function callStatus(status: string | null | undefined): CallStatus {
+  if (status === "ok" || status === "succeeded" || status === "success") return "ok";
+  if (status === "error" || status === "failed" || status === "failure") return "error";
+  if (status === "running" || status === "started" || status === "pending") return "run";
+  return "warn";
+}
+
+function statusText(status: string | null | undefined): string {
+  if (status === "ok" || status === "succeeded" || status === "success") return "成功";
+  if (status === "error" || status === "failed" || status === "failure") return "失败";
+  if (status === "running" || status === "started" || status === "pending") return "进行中";
+  return status || "未知";
+}
+
+/** 旧数据的新字段可能是 null/0；正数才视为有效。 */
+function positiveNumberText(value: number | null | undefined): string | null {
+  return typeof value === "number" && value > 0 ? String(value) : null;
+}
+
+const TOKEN_FORMAT = new Intl.NumberFormat("en-US");
+
+/** token 计数（后端契约的 number 字段）：正数才有效，千位分隔展示。 */
+function tokenNumberText(value: number | null | undefined): string | null {
+  return typeof value === "number" && value > 0 ? TOKEN_FORMAT.format(value) : null;
+}
+
+function latencyText(value: number | null | undefined): string | null {
+  const text = positiveNumberText(value);
+  return text === null ? null : `${text}ms`;
+}
+
+function retryText(value: number | null | undefined): string | null {
+  const text = positiveNumberText(value);
+  return text === null ? null : `${text} 次`;
+}
+
+function metricText(value: number | null | undefined, suffix = ""): string {
+  const text = positiveNumberText(value);
+  return text === null ? "—" : `${text}${suffix}`;
+}
+
+function rowCountText(value: number | null | undefined): string {
+  return typeof value === "number" ? `${value} 行` : "—";
+}
+
+function resultTokenText(value: number | null | undefined): string {
+  const text = tokenNumberText(value);
+  return text === null ? "—" : `约 ${text} tokens`;
+}
+
+function tokenCountText(value: number | null | undefined): string {
+  return tokenNumberText(value) ?? "—";
+}
+
+/**
+ * token 展示：有实际 usage（非 null/0）时只显示实际值；否则退化为估算；都缺失用 —。
+ * 数字统一千位分隔，避免把旧数据误报为 0。
+ */
+function tokenText(
+  estimated: number | null | undefined,
+  actual: number | null | undefined,
+): string {
+  const used = tokenNumberText(actual);
+  if (used !== null) return used;
+  const estimate = tokenNumberText(estimated);
+  if (estimate !== null) return `≈${estimate}`;
+  return "—";
+}
+
+type TraceEntry =
+  | { kind: "event"; eventIndex: number }
+  | { kind: "tool"; call: ChatToolCallTraceOut }
+  | { kind: "llm"; call: ChatLlmCallTraceOut };
+
+type PendingCall = { entry: TraceEntry; eventSeq: number | null; time: number; order: number };
+
+function timeValue(value: string | null | undefined): number {
+  if (!value) return Number.POSITIVE_INFINITY;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+}
+
+/** 旧数据该字段可能缺失/null；只有 number 才视为有效关联。 */
+function eventSeqOf(call: { event_seq?: number | null }): number | null {
+  return typeof call.event_seq === "number" ? call.event_seq : null;
+}
+
+function byFallbackOrder(left: PendingCall, right: PendingCall): number {
+  if (left.time !== right.time) return left.time < right.time ? -1 : 1;
+  return left.order - right.order;
+}
+
+/** 旧回合（调用无 `event_seq`）：events 与调用按时间合并，无时间的排最后。 */
+function mergeByTime(events: ChatTimelineEventOut[], calls: PendingCall[]): TraceEntry[] {
+  const timed: Array<{ entry: TraceEntry; time: number; order: number }> = [];
+  for (const [eventIndex, event] of events.entries()) {
+    timed.push({ entry: { kind: "event", eventIndex }, time: timeValue(event.at), order: timed.length });
+  }
+  for (const call of calls) {
+    timed.push({ entry: call.entry, time: call.time, order: timed.length });
+  }
+  timed.sort((left, right) =>
+    left.time !== right.time ? (left.time < right.time ? -1 : 1) : left.order - right.order,
+  );
+  return timed.map((item) => item.entry);
+}
+
+/**
+ * 按后端的稳定关联 `event_seq` 把工具/LLM 调用紧跟在对应事件之后，不按 `created_at` 猜测顺序。
+ *
+ * - 事件按 `seq`（后端返回顺序）排列，每个事件后接 `event_seq` 指向它的事件调用；
+ * - 无关联（旧回合/压缩调用等无对应事件）的调用按时间兜底追加到末尾，旧数据不丢；
+ * - 整条 trace 都没有关联字段时沿用历史的时间合并顺序，旧回放观感不退化。
+ */
+function traceEntries(trace: ChatTraceOut): TraceEntry[] {
+  const events = trace.events ?? [];
+  const calls: PendingCall[] = [];
+  for (const call of trace.tool_calls ?? []) {
+    calls.push({
+      entry: { kind: "tool", call },
+      eventSeq: eventSeqOf(call),
+      time: timeValue(call.created_at),
+      order: calls.length,
+    });
+  }
+  for (const call of trace.llm_calls ?? []) {
+    calls.push({
+      entry: { kind: "llm", call },
+      eventSeq: eventSeqOf(call),
+      time: timeValue(call.created_at),
+      order: calls.length,
+    });
+  }
+
+  const eventIndexBySeq = new Map<number, number>();
+  events.forEach((event, index) => eventIndexBySeq.set(event.seq, index));
+
+  const linked = new Map<number, TraceEntry[]>();
+  const tail: PendingCall[] = [];
+  for (const call of calls) {
+    const index = call.eventSeq === null ? undefined : eventIndexBySeq.get(call.eventSeq);
+    if (index === undefined) {
+      tail.push(call);
+      continue;
+    }
+    const bucket = linked.get(index);
+    if (bucket) bucket.push(call.entry);
+    else linked.set(index, [call.entry]);
+  }
+
+  if (linked.size === 0) return mergeByTime(events, calls);
+
+  const entries: TraceEntry[] = [];
+  events.forEach((_, index) => {
+    entries.push({ kind: "event", eventIndex: index });
+    for (const entry of linked.get(index) ?? []) entries.push(entry);
+  });
+  tail.sort(byFallbackOrder);
+  for (const call of tail) entries.push(call.entry);
+  return entries;
+}
+
+function TraceMetaRows({
+  rows,
+}: {
+  rows: Array<[string, string | null | undefined]>;
+}) {
+  const visible = rows.filter(([, value]) => value);
+  if (visible.length === 0) return null;
+  return (
+    <dl className="sa-trace-meta">
+      {visible.map(([label, value]) => (
+        <div key={label} className="sa-trace-meta-row">
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ToolCallItem({ call }: { call: ChatToolCallTraceOut }) {
+  const status = callStatus(call.status);
+  const summaryMeta = [latencyText(call.latency_ms), retryText(call.retry_count)]
+    .filter(Boolean)
+    .join(" · ");
+  const error = call.error_message || call.error_code || "";
+  return (
+    <li className="sa-timeline-item sa-trace-item" data-status={status}>
+      <span className="sa-timeline-mark" aria-hidden="true">
+        {markOf(status)}
+      </span>
+      <details className="sa-trace-call">
+        <summary className="sa-trace-summary">
+          <span className="sa-timeline-label">
+            工具 · {call.tool || "未知工具"} · {statusText(call.status)}
+          </span>
+          {summaryMeta ? <span className="sa-timeline-meta">{summaryMeta}</span> : null}
+          {error ? <span className="sa-trace-error">{error}</span> : null}
+        </summary>
+        <div className="sa-trace-body">
+          <TraceMetaRows
+            rows={[
+              ["耗时", metricText(call.latency_ms, "ms")],
+              ["重试", metricText(call.retry_count, " 次")],
+              ["行数", rowCountText(call.row_count)],
+              ["结果大小", metricText(call.result_bytes, " B")],
+              ["结果 tokens", resultTokenText(call.result_tokens)],
+              ["错误码", call.error_code || "—"],
+              ["错误信息", call.error_message || "—"],
+            ]}
+          />
+          <div className="sa-trace-payload">
+            <h4>入参</h4>
+            <JsonPre className="sa-trace-json" value={call.args ?? {}} />
+          </div>
+          <div className="sa-trace-payload">
+            <h4>调用结果</h4>
+            <JsonPre className="sa-trace-json" value={call.result ?? {}} />
+          </div>
+        </div>
+      </details>
+    </li>
+  );
+}
+
+function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
+  const status = callStatus(call.status);
+  const model = [call.provider, call.model].filter(Boolean).join("/");
+  const summaryMeta = [latencyText(call.latency_ms), retryText(call.retry_count)]
+    .filter(Boolean)
+    .join(" · ");
+  const error = call.error_message || call.error_code || "";
+  return (
+    <li className="sa-timeline-item sa-trace-item" data-status={status}>
+      <span className="sa-timeline-mark" aria-hidden="true">
+        {markOf(status)}
+      </span>
+      <details className="sa-trace-call">
+        <summary className="sa-trace-summary">
+          <span className="sa-timeline-label">
+            模型 · {call.purpose || "调用"}
+            {model ? ` · ${model}` : ""} · {statusText(call.status)}
+          </span>
+          {summaryMeta ? <span className="sa-timeline-meta">{summaryMeta}</span> : null}
+          {error ? <span className="sa-trace-error">{error}</span> : null}
+        </summary>
+        <div className="sa-trace-body">
+          <TraceMetaRows
+            rows={[
+              ["提示词版本", call.prompt_version || "—"],
+              ["耗时", metricText(call.latency_ms, "ms")],
+              ["重试", metricText(call.retry_count, " 次")],
+              ["输入 tokens", tokenText(call.prompt_tokens_estimated, call.prompt_tokens)],
+              [
+                "输出 tokens",
+                tokenText(call.completion_tokens_estimated, call.completion_tokens),
+              ],
+              ["合计 tokens", tokenCountText(call.total_tokens)],
+              ["错误码", call.error_code || "—"],
+              ["错误信息", call.error_message || "—"],
+            ]}
+          />
+          <div className="sa-trace-payload">
+            <h4>输入消息</h4>
+            <JsonPre className="sa-trace-json" value={call.request ?? {}} />
+          </div>
+          <div className="sa-trace-payload">
+            <h4>输出内容</h4>
+            <JsonPre className="sa-trace-json" value={call.response ?? {}} />
+          </div>
+        </div>
+      </details>
+    </li>
+  );
+}
+
+/**
+ * 月报等生成过程的完整明细：保留 events 时间线，并把工具/LLM 调用挂到其 `event_seq`
+ * 对应的事件之后（旧数据无关联时才按时间兜底）。
+ * 调用条目可展开查看入参、结果、token 估算与错误信息。
+ */
+export function TraceDetailTimeline({
+  trace,
+  emptyText = "无过程记录。",
+}: {
+  trace: ChatTraceOut;
+  emptyText?: string;
+}) {
+  const events = trace.events ?? [];
+  const entries = traceEntries(trace);
+  if (entries.length === 0) return <p className="muted">{emptyText}</p>;
+  return (
+    <ol className="sa-timeline-list sa-trace-list" aria-label="执行过程明细">
+      {entries.map((entry, entryIndex) => {
+        if (entry.kind === "event") {
+          const event = events[entry.eventIndex];
+          return (
+            <TimelineEventItem
+              key={`event-${event.seq}-${event.kind}`}
+              event={event}
+              previous={events[entry.eventIndex - 1]}
+              isLast={entryIndex === entries.length - 1}
+            />
+          );
+        }
+        if (entry.kind === "tool") {
+          return <ToolCallItem key={`tool-${entry.call.id ?? entry.call.seq}`} call={entry.call} />;
+        }
+        return <LlmCallItem key={`llm-${entry.call.id ?? entry.call.seq}`} call={entry.call} />;
       })}
     </ol>
   );

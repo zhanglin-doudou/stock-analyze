@@ -46,6 +46,19 @@ export type ChatConversationOut = ApiSchemas["ChatConversationOut"];
 /** 待处理轮次（paused 可继续 / awaiting_input 待澄清）。 */
 export type ChatPendingTurnOut = ApiSchemas["ChatPendingTurnOut"];
 export type ChatHistoryMessageOut = ApiSchemas["ChatHistoryMessageOut"];
+
+/**
+ * Trace 工具调用明细（API-113）。
+ *
+ * `contracts/openapi.json` 已补全 `tool_calls[]` schema（含 `call_id`/`event_seq`/
+ * `event_kind` 关联字段），SDK 重新生成后直接取生成类型，不再维护第二份契约。
+ */
+export type ChatToolCallTraceOut = NonNullable<ApiSchemas["ChatTraceOut"]["tool_calls"]>[number];
+
+/** Trace LLM 调用明细（API-113，含 `event_seq`/`event_kind` 关联字段）。 */
+export type ChatLlmCallTraceOut = NonNullable<ApiSchemas["ChatTraceOut"]["llm_calls"]>[number];
+
+/** Trace 响应（API-113）；调用与事件的关联字段全部来自生成类型。 */
 export type ChatTraceOut = ApiSchemas["ChatTraceOut"];
 export type ChatEventsOut = ApiSchemas["ChatEventsOut"];
 export type ChatTimelineEventOut = ApiSchemas["ChatTimelineEventOut"];

@@ -2809,6 +2809,82 @@ export interface components {
             /** Turn Id */
             turn_id?: string | null;
         };
+        /**
+         * ChatLlmCallTraceOut
+         * @description LLM 调用留痕（API-113）；request/response 保留原始输入与输出。
+         */
+        ChatLlmCallTraceOut: {
+            /** Completion Tokens */
+            completion_tokens?: number | null;
+            /**
+             * Completion Tokens Estimated
+             * @description 读取时按 response.content 整数近似估算，不落库
+             * @default 0
+             */
+            completion_tokens_estimated: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /**
+             * Error Message
+             * @description 读取时取 response.error / metadata.error；无则为 null
+             */
+            error_message?: string | null;
+            /**
+             * Event Kind
+             * @description 对应事件的 kind（model.thinking.completed）
+             */
+            event_kind?: string | null;
+            /**
+             * Event Seq
+             * @description 对应 model.thinking.completed 事件的 seq
+             */
+            event_seq?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /** Model */
+            model: string;
+            /** Prompt Tokens */
+            prompt_tokens?: number | null;
+            /**
+             * Prompt Tokens Estimated
+             * @description 读取时按 request.messages / request 整数近似估算，不落库
+             * @default 0
+             */
+            prompt_tokens_estimated: number;
+            /** Prompt Version */
+            prompt_version?: string | null;
+            /** Provider */
+            provider: string;
+            /** Purpose */
+            purpose: string;
+            /** Request */
+            request?: {
+                [key: string]: unknown;
+            };
+            /** Response */
+            response?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Retry Count
+             * @description 读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0
+             * @default 0
+             */
+            retry_count: number;
+            /** Seq */
+            seq: number;
+            /** Status */
+            status: string;
+            /** Total Tokens */
+            total_tokens?: number | null;
+        };
         /** ChatMessageIn */
         ChatMessageIn: {
             context?: components["schemas"]["ChatContextIn"] | null;
@@ -2977,6 +3053,16 @@ export interface components {
             };
             /** Phase */
             phase: string;
+            /**
+             * Ref Id
+             * @description 关联调用的主键（tool_calls[].id / llm_calls[].id）
+             */
+            ref_id?: string | null;
+            /**
+             * Ref Type
+             * @description 关联的调用类型；tool_call/llm_call，无关联为 null
+             */
+            ref_type?: ("tool_call" | "llm_call") | null;
             /** Seq */
             seq: number;
             /** Step */
@@ -2998,6 +3084,79 @@ export interface components {
             /** Total Ms */
             total_ms: number;
         };
+        /**
+         * ChatToolCallTraceOut
+         * @description 工具调用留痕（API-113）；token 估算为读时整数近似。
+         */
+        ChatToolCallTraceOut: {
+            /** Args */
+            args?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Call Id
+             * @description 对应 tool.call.* 事件 payload 的 call_id
+             */
+            call_id?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /**
+             * Error Message
+             * @description 读取时取 result.error_message；旧数据可能为 null
+             */
+            error_message?: string | null;
+            /**
+             * Event Kind
+             * @description 对应事件的 kind（tool.call.succeeded/failed）
+             */
+            event_kind?: string | null;
+            /**
+             * Event Seq
+             * @description 对应 tool.call.succeeded/failed 事件的 seq
+             */
+            event_seq?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Result Bytes
+             * @default 0
+             */
+            result_bytes: number;
+            /**
+             * Result Tokens
+             * @description 读取时按 result JSON 整数近似估算，不落库
+             * @default 0
+             */
+            result_tokens: number;
+            /**
+             * Retry Count
+             * @description 工具层暂无重试来源，保留字段并固定为 0
+             * @default 0
+             */
+            retry_count: number;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /** Seq */
+            seq: number;
+            /** Status */
+            status: string;
+            /** Tool */
+            tool: string;
+        };
         /** ChatTraceOut */
         ChatTraceOut: {
             /** Answer */
@@ -3007,13 +3166,9 @@ export interface components {
             /** Events */
             events?: components["schemas"]["ChatTimelineEventOut"][];
             /** Llm Calls */
-            llm_calls?: {
-                [key: string]: unknown;
-            }[];
+            llm_calls?: components["schemas"]["ChatLlmCallTraceOut"][];
             /** Tool Calls */
-            tool_calls?: {
-                [key: string]: unknown;
-            }[];
+            tool_calls?: components["schemas"]["ChatToolCallTraceOut"][];
             /** Turn */
             turn: {
                 [key: string]: unknown;

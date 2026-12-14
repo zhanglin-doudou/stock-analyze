@@ -58,7 +58,8 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - 一级分组固定为「核心 / 分析 / 数据」，配置集中在 `src/layout/navigation.ts`；手风琴互斥展开，默认展开当前路由组。
 - 大屏显示图标和中文，中屏仅图标并提供 hover 文案与点击 flyout；手动收起状态持久化到 `sa.nav.collapsed`。
 - 高度不足时导航区域滚动，并将当前项带入可视区；设置区保持在底部。
-- `src/ui/icons.tsx` 自研线性图标，不另引图标库。所有 `ICON_NAMES` 的渲染形状必须两两不同，分组图标不得与任一二级项/设置项同名或同形。
+- `src/ui/icons.tsx` 承载导航用的自研线性图标集；分组/二级项/设置项图标仍须两两不同。
+- **图标优先使用 `@radix-ui/react-icons`**：页面/功能代码经 `src/components/ui/radix-icons.ts` 按需重导出后消费，禁止直接 `import "@radix-ui/*"`；新增动作类图标先确认 Radix 已有等价图标。
 - 图标唯一性由 `src/layout/navigation.test.tsx` 校验；不要再用固定图标数量作为约束。
 
 ## 5. 板块页与 Dashboard 子块

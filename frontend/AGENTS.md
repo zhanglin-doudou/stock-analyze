@@ -13,6 +13,7 @@
 
 - Web 必须通过 `@sa/api-client` 访问后端，禁止在页面/组件中另写 `fetch`、axios 或重复 DTO。
 - 金额、价格、数量、比率的定点字符串禁止转换为 `number` 参与业务算术；Web 零口径细节与例外见 `apps/web/AGENTS.md`。
+- **图标优先使用 `@radix-ui/react-icons`**；页面/功能代码禁止直接 `import "@radix-ui/*"`，需要新图标时先在 `apps/web/src/components/ui/radix-icons.ts` 按需重导出，再按子模块路径消费。导航图标仍使用 `apps/web/src/ui/icons.tsx` 的自研线性图标集（形状唯一性门禁）。
 
 ## 1. SDK 类型只从后端契约生成
 
@@ -72,7 +73,7 @@ const client = createClient({
 进入 `apps/web/` 前必须阅读 [apps/web/AGENTS.md](apps/web/AGENTS.md)，其中包含：
 
 - 零口径与 SVG + Nivo 图表边界；
-- 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程只复用 `assistant/timeline.tsx` 的 `TimelineList` + trace API，不整页复用 `ChatHistory`；
+- 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程复用 `assistant/timeline.tsx` 的 `TraceDetailTimeline` + trace API（events / tool_calls / llm_calls 与问答历史同源），不整页复用 `ChatHistory`；
 - TanStack Query 迁移期规则与登录守卫；
 - tokens、主题、导航与板块页约定；
 - Tailwind、Radix 包装层与测试边界。

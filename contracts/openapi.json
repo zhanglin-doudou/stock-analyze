@@ -2579,6 +2579,181 @@
         "title": "ChatHistoryMessageOut",
         "type": "object"
       },
+      "ChatLlmCallTraceOut": {
+        "description": "LLM 调用留痕（API-113）；request/response 保留原始输入与输出。",
+        "properties": {
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "completion_tokens_estimated": {
+            "default": 0,
+            "description": "读取时按 response.content 整数近似估算，不落库",
+            "title": "Completion Tokens Estimated",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时取 response.error / metadata.error；无则为 null",
+            "title": "Error Message"
+          },
+          "event_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对应事件的 kind（model.thinking.completed）",
+            "title": "Event Kind"
+          },
+          "event_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对应 model.thinking.completed 事件的 seq",
+            "title": "Event Seq"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "prompt_tokens_estimated": {
+            "default": 0,
+            "description": "读取时按 request.messages / request 整数近似估算，不落库",
+            "title": "Prompt Tokens Estimated",
+            "type": "integer"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "response": {
+            "additionalProperties": true,
+            "title": "Response",
+            "type": "object"
+          },
+          "retry_count": {
+            "default": 0,
+            "description": "读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0",
+            "title": "Retry Count",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "purpose",
+          "provider",
+          "model",
+          "status"
+        ],
+        "title": "ChatLlmCallTraceOut",
+        "type": "object"
+      },
       "ChatMessageIn": {
         "additionalProperties": false,
         "properties": {
@@ -2954,6 +3129,34 @@
             "title": "Phase",
             "type": "string"
           },
+          "ref_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关联调用的主键（tool_calls[].id / llm_calls[].id）",
+            "title": "Ref Id"
+          },
+          "ref_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tool_call",
+                  "llm_call"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关联的调用类型；tool_call/llm_call，无关联为 null",
+            "title": "Ref Type"
+          },
           "seq": {
             "title": "Seq",
             "type": "integer"
@@ -3012,6 +3215,143 @@
         "title": "ChatTimelineSummaryOut",
         "type": "object"
       },
+      "ChatToolCallTraceOut": {
+        "description": "工具调用留痕（API-113）；token 估算为读时整数近似。",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对应 tool.call.* 事件 payload 的 call_id",
+            "title": "Call Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时取 result.error_message；旧数据可能为 null",
+            "title": "Error Message"
+          },
+          "event_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对应事件的 kind（tool.call.succeeded/failed）",
+            "title": "Event Kind"
+          },
+          "event_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对应 tool.call.succeeded/failed 事件的 seq",
+            "title": "Event Seq"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "result": {
+            "additionalProperties": true,
+            "title": "Result",
+            "type": "object"
+          },
+          "result_bytes": {
+            "default": 0,
+            "title": "Result Bytes",
+            "type": "integer"
+          },
+          "result_tokens": {
+            "default": 0,
+            "description": "读取时按 result JSON 整数近似估算，不落库",
+            "title": "Result Tokens",
+            "type": "integer"
+          },
+          "retry_count": {
+            "default": 0,
+            "description": "工具层暂无重试来源，保留字段并固定为 0",
+            "title": "Retry Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "default": 0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "tool",
+          "status"
+        ],
+        "title": "ChatToolCallTraceOut",
+        "type": "object"
+      },
       "ChatTraceOut": {
         "properties": {
           "answer": {
@@ -3028,16 +3368,14 @@
           },
           "llm_calls": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ChatLlmCallTraceOut"
             },
             "title": "Llm Calls",
             "type": "array"
           },
           "tool_calls": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ChatToolCallTraceOut"
             },
             "title": "Tool Calls",
             "type": "array"
@@ -18096,6 +18434,8 @@
                       "kind": "示例",
                       "payload": {},
                       "phase": "示例",
+                      "ref_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "ref_type": "tool_call",
                       "seq": 1,
                       "step": 1
                     }
@@ -18361,6 +18701,8 @@
                       "kind": "示例",
                       "payload": {},
                       "phase": "示例",
+                      "ref_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "ref_type": "tool_call",
                       "seq": 1,
                       "step": 1
                     }
@@ -18818,6 +19160,8 @@
                       "kind": "示例",
                       "payload": {},
                       "phase": "示例",
+                      "ref_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "ref_type": "tool_call",
                       "seq": 1,
                       "step": 1
                     }
@@ -19210,8 +19554,82 @@
                   "answer": {
                     "answer_markdown": "本月已实现收益 -1,234.56 元。"
                   },
-                  "llm_calls": [],
-                  "tool_calls": [],
+                  "events": [
+                    {
+                      "at": "2026-09-30T09:30:00Z",
+                      "call_id": "call_1",
+                      "kind": "tool.call.succeeded",
+                      "payload": {
+                        "row_count": 1,
+                        "status": "ok",
+                        "tool": "performance_metrics"
+                      },
+                      "phase": "execute",
+                      "ref_id": "tcl_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "ref_type": "tool_call",
+                      "seq": 2,
+                      "step": 1
+                    }
+                  ],
+                  "llm_calls": [
+                    {
+                      "completion_tokens": 80,
+                      "completion_tokens_estimated": 88,
+                      "created_at": "2026-09-30T09:30:00Z",
+                      "error_code": null,
+                      "error_message": null,
+                      "event_kind": "model.thinking.completed",
+                      "event_seq": 1,
+                      "id": "llm_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "latency_ms": 3200,
+                      "model": "glm-4.7-flash",
+                      "prompt_tokens": 1200,
+                      "prompt_tokens_estimated": 1320,
+                      "prompt_version": "chat.answer.v1",
+                      "provider": "zhipu",
+                      "purpose": "answer",
+                      "request": {
+                        "messages": [
+                          {
+                            "content": "…",
+                            "role": "system"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "content": "本月已实现收益 -1,234.56 元。"
+                      },
+                      "retry_count": 0,
+                      "seq": 1,
+                      "status": "ok",
+                      "total_tokens": 1280
+                    }
+                  ],
+                  "tool_calls": [
+                    {
+                      "args": {
+                        "period": "2026-06"
+                      },
+                      "call_id": "call_1",
+                      "created_at": "2026-09-30T09:30:00Z",
+                      "error_code": null,
+                      "error_message": null,
+                      "event_kind": "tool.call.succeeded",
+                      "event_seq": 2,
+                      "id": "tcl_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "latency_ms": 35,
+                      "result": {
+                        "status": "ok"
+                      },
+                      "result_bytes": 128,
+                      "result_tokens": 64,
+                      "retry_count": 0,
+                      "row_count": 1,
+                      "seq": 1,
+                      "status": "ok",
+                      "tool": "performance_metrics"
+                    }
+                  ],
                   "turn": {
                     "id": "trn_01J9Z6ABCDEFGHJKMNPQRSTVWX",
                     "question": "本月赚了多少？",

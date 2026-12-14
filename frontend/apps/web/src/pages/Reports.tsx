@@ -11,10 +11,10 @@ import type {
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../client";
 import { formatChatDateTime } from "../lib/datetime";
-import { LoadingState } from "../components/ui/spinner";
+import { LoadingState, Spinner } from "../components/ui/spinner";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
-import { TimelineList } from "../assistant/timeline";
+import { TraceDetailTimeline } from "../assistant/timeline";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
 import {
   STATUS_LABELS,
@@ -23,6 +23,7 @@ import {
   isActive,
   periodLabel,
   periodYear,
+  pickActivePeriod,
   previousPeriodOf,
   statusClass,
   type ReportType,
@@ -30,6 +31,10 @@ import {
 import "./reports.css";
 
 const POLL_MS = 5000;
+/** 空闲时低频探测（自动报告可能在本页打开后才开始生成）。 */
+const ACTIVITY_IDLE_MS = 30000;
+/** 活动探测：不带 period 查最近若干个期间，每期最新 1 份即可判断是否有生成中报告。 */
+const ACTIVITY_LIMIT = 1;
 
 /** 从「上次状态 → 本次列表」中挑出刚完成的报告（列表按生成时间倒序，取最新一条）。 */
 export function pickNewlyCompleted(
@@ -52,6 +57,7 @@ export function Reports() {
   const [listError, setListError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [activePeriod, setActivePeriod] = useState<string | null>(null);
   const [detail, setDetail] = useState<ReportDetailOut | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -66,6 +72,7 @@ export function Reports() {
   const cacheRef = useRef<Map<string, ReportListItemOut[]>>(new Map());
   const statusRef = useRef<Map<string, string>>(new Map());
   const periodRef = useRef(period);
+  const previousActiveRef = useRef<string | null>(null);
 
   const current = currentPeriodOf(type);
   const earliest = useMemo(() => {
@@ -181,6 +188,16 @@ export function Reports() {
     [type, earliest, current],
   );
 
+  /** 探测「是否有报告正在生成」：查最近若干期间，取 status=pending/running 的那条。 */
+  const refreshActivity = useCallback(async (): Promise<void> => {
+    try {
+      const data = await api.reports.list({ type, limit: ACTIVITY_LIMIT });
+      setActivePeriod(pickActivePeriod(data.items ?? []));
+    } catch {
+      // 活动探测失败不打扰用户：保留上次已知状态，列表错误另由 ProblemView 呈现。
+    }
+  }, [type]);
+
   const selectPeriod = useCallback(
     (next: string): void => {
       periodRef.current = next;
@@ -213,6 +230,7 @@ export function Reports() {
   useEffect(() => {
     cacheRef.current = new Map();
     statusRef.current = new Map();
+    previousActiveRef.current = null;
     const next = currentPeriodOf(type);
     periodRef.current = next;
     setPeriod(next);
@@ -221,7 +239,9 @@ export function Reports() {
     setDetail(null);
     setTrace(null);
     setListError(null);
+    setActivePeriod(null);
     void loadPeriod(next, { autoOpen: true });
+    void refreshActivity();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type]);
 
@@ -236,11 +256,27 @@ export function Reports() {
       .catch(() => setAutoStatus(null));
   }, []);
 
+  // 活动探测轮询：生成中 5s 一次；空闲 30s 一次（自动报告可能随时开始）。
   useEffect(() => {
-    if (!items.some((item) => isActive(item.status))) return;
-    const timer = window.setInterval(() => void loadPeriod(period), POLL_MS);
+    const timer = window.setInterval(
+      () => void refreshActivity(),
+      activePeriod ? POLL_MS : ACTIVITY_IDLE_MS,
+    );
     return () => window.clearInterval(timer);
-  }, [items, period, loadPeriod]);
+  }, [activePeriod, refreshActivity]);
+
+  // 生成结束（running/pending → 终态）：刷新该期间缓存与年份徽标，列表提示交给 loadPeriod。
+  useEffect(() => {
+    const previous = previousActiveRef.current;
+    previousActiveRef.current = activePeriod;
+    if (!previous || activePeriod) return;
+    cacheRef.current.delete(previous);
+    if (previous === periodRef.current) {
+      void loadPeriod(previous);
+    } else {
+      void ensureYear(periodYear(previous));
+    }
+  }, [activePeriod, loadPeriod, ensureYear]);
 
   async function generate(target?: string): Promise<void> {
     const value = target ?? currentPeriodOf(type);
@@ -248,6 +284,7 @@ export function Reports() {
     try {
       await api.reports.create({ type, period: value }, newIdempotencyKey());
       toast.success(`已开始生成 ${TYPE_LABELS[type]} ${value}。`);
+      setActivePeriod(value);
       periodRef.current = value;
       setPeriod(value);
       await loadPeriod(value);
@@ -320,6 +357,9 @@ export function Reports() {
     return `自动生成：${parts.join(" / ")}已开启`;
   }, [autoStatus]);
 
+  /** 有报告正在生成时的按钮文案：`正在生成 2026-12 月报` / `正在生成 2026 年报`。 */
+  const activeLabel = activePeriod ? `正在生成 ${activePeriod} ${TYPE_LABELS[type]}` : null;
+
   return (
     <div className="reports-page">
       <header className="page-head reports-head">
@@ -340,11 +380,23 @@ export function Reports() {
           </button>
           <button
             type="button"
-            className="btn"
-            disabled={generating}
+            className="btn reports-generate"
+            disabled={generating || activeLabel !== null}
+            aria-busy={generating || activeLabel !== null ? true : undefined}
             onClick={() => void generate()}
           >
-            {generating ? "提交中…" : `生成本期${TYPE_LABELS[type]}`}
+            {activeLabel ? (
+              <>
+                <span className="reports-generate-icon" aria-hidden="true">
+                  <Spinner />
+                </span>
+                {activeLabel}
+              </>
+            ) : generating ? (
+              "提交中…"
+            ) : (
+              `生成本期${TYPE_LABELS[type]}`
+            )}
           </button>
         </div>
       </header>
@@ -423,6 +475,7 @@ export function Reports() {
             items={items}
             loading={loading}
             generating={generating}
+            activePeriod={activePeriod}
             onSelect={selectPeriod}
             onGenerate={(value) => void generate(value)}
             onOpenReport={(reportId) => void openReport(reportId)}
@@ -448,16 +501,26 @@ export function Reports() {
                   <div className="reports-empty-actions">
                     <button
                       type="button"
-                      className="btn"
-                      disabled={generating}
+                      className="btn reports-generate"
+                      disabled={generating || activeLabel !== null}
+                      aria-busy={generating || activeLabel !== null ? true : undefined}
                       onClick={() => void generate()}
                     >
-                      生成本期{TYPE_LABELS[type]}
+                      {activeLabel ? (
+                        <>
+                          <span className="reports-generate-icon" aria-hidden="true">
+                            <Spinner />
+                          </span>
+                          {activeLabel}
+                        </>
+                      ) : (
+                        `生成本期${TYPE_LABELS[type]}`
+                      )}
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost"
-                      disabled={generating}
+                      disabled={generating || activeLabel !== null}
                       onClick={() => void generate(previousPeriodOf(type))}
                     >
                       生成 {previousPeriodOf(type)}
@@ -494,8 +557,8 @@ export function Reports() {
               )}
               <details className="reports-trace">
                 <summary>生成过程（工具与模型调用）</summary>
-                {trace?.events?.length ? (
-                  <TimelineList events={trace.events} />
+                {trace ? (
+                  <TraceDetailTimeline trace={trace} />
                 ) : (
                   <p className="muted">无过程记录。</p>
                 )}

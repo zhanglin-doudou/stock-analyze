@@ -18,11 +18,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { JsonPre } from "@/components/ui/json-pre";
 import { formatChatTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
 import { ProblemView } from "../ui/Problem";
-import { TimelineList } from "../assistant/timeline";
-import "./chat-history.css";
+import { TraceDetailTimeline } from "../assistant/timeline";import "./chat-history.css";
 
 type TurnRow = {
   turnId: string;
@@ -82,63 +82,32 @@ function answerPreview(answer: string): string {
   return text.length > 72 ? `${text.slice(0, 72)}…` : text || "（无回答）";
 }
 
-function TraceSection({ trace }: { trace: ChatTraceOut }) {
+function TraceUnderstanding({ trace }: { trace: ChatTraceOut }) {
   const turn = trace.turn as Record<string, unknown>;
-  const understanding = turn.understanding;
-  const toolCalls = trace.tool_calls ?? [];
-  const llmCalls = trace.llm_calls ?? [];
   return (
-    <>
-      <div className="chat-detail-section">
-        <h3>理解与指代</h3>
-        <div className="chat-trace-row">
-          <span className="chat-trace-key">改写问题</span>
-          <span className="chat-trace-value">{String(turn.resolved_query ?? "—")}</span>
-        </div>
-        <div className="chat-trace-row">
-          <span className="chat-trace-key">状态</span>
-          <span className="chat-trace-value">{String(turn.status ?? "—")}</span>
-        </div>
-        <details>
-          <summary className="chat-trace-key">understanding JSON</summary>
-          <pre className="chat-detail-pre">{JSON.stringify(understanding ?? {}, null, 2)}</pre>
-        </details>
+    <div className="chat-detail-section">
+      <h3>理解与指代</h3>
+      <div className="chat-trace-row">
+        <span className="chat-trace-key">改写问题</span>
+        <span className="chat-trace-value">{String(turn.resolved_query ?? "—")}</span>
       </div>
-      <div className="chat-detail-section">
-        <h3>执行过程（{trace.events?.length ?? 0}）</h3>
-        {trace.events?.length ? (
-          <TimelineList events={trace.events} />
-        ) : (
-          <p className="muted">无过程记录（旧回合或已超过 180 天）。</p>
-        )}
+      <div className="chat-trace-row">
+        <span className="chat-trace-key">状态</span>
+        <span className="chat-trace-value">{String(turn.status ?? "—")}</span>
       </div>
-      <div className="chat-detail-section">
-        <h3>工具调用（{toolCalls.length}）</h3>
-        {toolCalls.length === 0 ? <p className="muted">无工具调用</p> : null}
-        {toolCalls.map((call) => (
-          <details key={String(call.id ?? call.seq)}>
-            <summary>
-              {String(call.tool)} · {String(call.status)} · {String(call.row_count ?? 0)} 行 ·{" "}
-              {String(call.latency_ms ?? 0)}ms
-            </summary>
-            <pre className="chat-detail-pre">{JSON.stringify({ args: call.args, result: call.result }, null, 2)}</pre>
-          </details>
-        ))}
-      </div>
-      <div className="chat-detail-section">
-        <h3>模型调用（{llmCalls.length}）</h3>
-        {llmCalls.length === 0 ? <p className="muted">无模型调用（模板回答）</p> : null}
-        {llmCalls.map((call) => (
-          <details key={String(call.id ?? call.seq)}>
-            <summary>
-              {String(call.purpose)} · {String(call.model)} · {String(call.status)} ·{" "}
-              {String(call.total_tokens ?? "—")} tokens
-            </summary>
-            <pre className="chat-detail-pre">{JSON.stringify(call, null, 2)}</pre>
-          </details>
-        ))}
-      </div>
-    </>
+      <details>
+        <summary className="chat-trace-key">understanding JSON</summary>
+        <JsonPre className="chat-detail-pre" value={turn.understanding ?? {}} />
+      </details>
+    </div>
+  );
+}
+
+function traceEntryCount(trace: ChatTraceOut): number {
+  return (
+    (trace.events?.length ?? 0) +
+    (trace.tool_calls?.length ?? 0) +
+    (trace.llm_calls?.length ?? 0)
   );
 }
 
@@ -349,7 +318,7 @@ export function ChatHistory() {
                   ) : (
                     <div className="chat-replay-diff">
                       <strong>回放存在差异</strong>
-                      <pre className="chat-detail-pre">{JSON.stringify(replay.diffs, null, 2)}</pre>
+                      <JsonPre className="chat-detail-pre" value={replay.diffs} />
                     </div>
                   )
                 ) : null}
@@ -358,7 +327,18 @@ export function ChatHistory() {
                   <h3>回放轨迹</h3>
                   {traceLoading ? <LoadingState label="加载轨迹中…" /> : null}
                   <ProblemView error={traceError} />
-                  {trace ? <TraceSection trace={trace} /> : null}
+                  {trace ? (
+                    <>
+                      <TraceUnderstanding trace={trace} />
+                      <div className="chat-detail-section">
+                        <h3>执行过程（{traceEntryCount(trace)}）</h3>
+                        <TraceDetailTimeline
+                          trace={trace}
+                          emptyText="无过程记录（旧回合或已超过 180 天）。"
+                        />
+                      </div>
+                    </>
+                  ) : null}
                 </div>
               </>
             ) : (

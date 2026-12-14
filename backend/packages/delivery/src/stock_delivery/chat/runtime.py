@@ -1356,7 +1356,13 @@ class ChatRuntime:
                     json_mode=True,
                 )
             except LlmError as exc:
-                self._record_llm_error(purpose, exc, prompt_version=prompt_version)
+                attempt_latency = int((time.monotonic() - thinking_started) * 1000)
+                self._record_llm_error(
+                    purpose,
+                    exc,
+                    prompt_version=prompt_version,
+                    latency_ms=attempt_latency,
+                )
                 self._emit(
                     "model.thinking.completed",
                     "think",
@@ -1364,7 +1370,7 @@ class ChatRuntime:
                         "purpose": purpose,
                         "status": "error",
                         "error_code": exc.reason.value,
-                        "latency_ms": int((time.monotonic() - thinking_started) * 1000),
+                        "latency_ms": attempt_latency,
                     },
                 )
                 if not self._retryable(exc) or attempt >= max_retries:
@@ -1425,24 +1431,31 @@ class ChatRuntime:
     ) -> None:
         # 先在内存留痕，graph 结束后由 persist 统一短事务落库，避免 LLM 等待期间持有长事务。
         self._tool_logs = getattr(self, "_tool_logs", [])
+        payload = to_jsonable(result)
         self._tool_logs.append(
             {
                 "seq": self._tool_seq,
                 "tool_name": getattr(tool, "value", str(tool)),
                 "args": to_jsonable(args),
-                "result": to_jsonable(result),
+                "result": payload,
                 "status": result.status.value,
                 "error_code": result.error_code,
                 "row_count": result.row_count,
-                "result_bytes": len(
-                    json.dumps(to_jsonable(result), ensure_ascii=False).encode("utf-8")
-                ),
+                "result_bytes": len(json.dumps(payload, ensure_ascii=False).encode("utf-8")),
                 "latency_ms": latency,
             }
         )
 
-    def _record_llm(self, purpose: str, result: Any, *, prompt_version: str, status: str) -> None:
+    def _record_llm(
+        self,
+        purpose: str,
+        result: Any,
+        *,
+        prompt_version: str,
+        status: str,
+    ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
+        request = to_jsonable(result.raw_request)
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1450,7 +1463,7 @@ class ChatRuntime:
                 "provider": result.provider,
                 "model": result.model,
                 "prompt_version": prompt_version,
-                "request": to_jsonable(result.raw_request),
+                "request": request,
                 "response": to_jsonable(result.raw_response),
                 "prompt_tokens": result.prompt_tokens,
                 "completion_tokens": result.completion_tokens,
@@ -1461,8 +1474,16 @@ class ChatRuntime:
             }
         )
 
-    def _record_llm_error(self, purpose: str, exc: LlmError, *, prompt_version: str) -> None:
+    def _record_llm_error(
+        self,
+        purpose: str,
+        exc: LlmError,
+        *,
+        prompt_version: str,
+        latency_ms: int = 0,
+    ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
+        request = to_jsonable(exc.raw_request)
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1470,12 +1491,12 @@ class ChatRuntime:
                 "provider": self.llm.provider,
                 "model": self.llm.model,
                 "prompt_version": prompt_version,
-                "request": to_jsonable(exc.raw_request),
+                "request": request,
                 "response": to_jsonable(exc.raw_response),
                 "prompt_tokens": None,
                 "completion_tokens": None,
                 "total_tokens": None,
-                "latency_ms": 0,
+                "latency_ms": latency_ms,
                 "status": "error",
                 "error_code": exc.reason.value,
             }

@@ -442,6 +442,7 @@ class ChatRepository:
     async def get_trace(
         self, user_id: uuid.UUID, turn_id: str
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]] | None:
+        """读取单轮 trace；不按 conversation.kind 过滤，报告 turn（kind=report）复用同一查询。"""
         turn = await self.session.scalar(
             select(ChatTurn).where(ChatTurn.user_id == user_id, ChatTurn.id == turn_id)
         )

@@ -86,6 +86,55 @@ const TRACE = {
   llm_calls: [],
 } as unknown as ChatTraceOut;
 
+const TRACE_WITH_CALLS: ChatTraceOut = {
+  turn: { id: "trn_1", status: "succeeded" },
+  events: [
+    {
+      kind: "report.started",
+      seq: 1,
+      phase: "plan",
+      at: "2026-06-01T08:00:00Z",
+      payload: {},
+    },
+  ],
+  tool_calls: [
+    {
+      id: "call_1",
+      seq: 1,
+      tool: "load_report",
+      args: { period: "2026-05" },
+      result: { ok: true },
+      status: "ok",
+      latency_ms: 42,
+      retry_count: 0,
+      result_tokens: 64,
+      result_bytes: 0,
+      row_count: 1,
+      created_at: "2026-06-01T08:00:01Z",
+    },
+  ],
+  llm_calls: [
+    {
+      id: "llm_1",
+      seq: 1,
+      purpose: "compose",
+      provider: "zhipu",
+      model: "glm-4-flash",
+      request: { messages: [{ role: "user", content: "写月报" }] },
+      response: { choices: [{ message: { content: "月报正文" } }] },
+      prompt_tokens_estimated: 300,
+      prompt_tokens: 280,
+      completion_tokens_estimated: 80,
+      completion_tokens: 76,
+      total_tokens: 356,
+      latency_ms: 1200,
+      retry_count: 1,
+      status: "ok",
+      created_at: "2026-06-01T08:00:02Z",
+    },
+  ],
+};
+
 const STATUS_OFF: ReportAutoStatusOut = {
   enabled: { monthly_enabled: false, annual_enabled: false },
   next_triggers: [],
@@ -207,17 +256,14 @@ describe("Reports", () => {
     const running: ReportListItemOut = {
       ...ITEM,
       report_id: "rpt_2",
-      period: "2026-06",
+      period: CURRENT,
       status: "running",
       preview: "",
     };
     const done: ReportListItemOut = { ...running, status: "succeeded" };
-    const detail: ReportDetailOut = { ...DETAIL, report_id: "rpt_2", period: "2026-06" };
+    const detail: ReportDetailOut = { ...DETAIL, report_id: "rpt_2", period: CURRENT };
     let nextItems: ReportListItemOut[] = [running];
-    listReports.mockImplementation(async (query) => {
-      if (query.period === CURRENT) return { items: nextItems, next_cursor: null };
-      return { items: [], next_cursor: null };
-    });
+    listReports.mockImplementation(async () => ({ items: nextItems, next_cursor: null }));
     getReport.mockResolvedValue(detail);
     const intervalSpy = vi.spyOn(window, "setInterval");
 
@@ -240,9 +286,59 @@ describe("Reports", () => {
       poll?.();
     });
 
-    expect(await screen.findByText("月报 2026-06 生成完成。")).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "2026-06 月报" })).toBeTruthy();
+    expect(await screen.findByText(`月报 ${CURRENT} 生成完成。`)).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: `${CURRENT} 月报` }),
+    ).toBeTruthy();
     expect(getReport).toHaveBeenCalledWith("rpt_2");
+  });
+
+  it("存在生成中的报告时禁用生成按钮并显示正在生成的期间", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_run",
+      period: CURRENT,
+      status: "running",
+      preview: "",
+    };
+    listReports.mockResolvedValue({ items: [running], next_cursor: null });
+    render(<Reports />);
+
+    const button = await screen.findByRole("button", { name: `正在生成 ${CURRENT} 月报` });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
+  });
+
+  it("年报期间选择默认平铺年份，不出现月份", async () => {
+    listTrades.mockResolvedValue({
+      items: [{ trade_date: "2023-05-06" }],
+      next_cursor: null,
+      has_more: false,
+    } as never);
+    listReports.mockResolvedValue({ items: [], next_cursor: null });
+    render(<Reports />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "年报" }));
+    fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
+
+    // 年报没有月份维度：不出现月网格与月格子。
+    expect(screen.queryByRole("grid", { name: /月份/ })).toBeNull();
+    expect(screen.queryByRole("gridcell", { name: /月$/ })).toBeNull();
+
+    // 默认即「年份平铺」：一次展示全部可选年份。
+    const flat = await screen.findByRole("grid", { name: "全部可选年份" });
+    expect(within(flat).getAllByRole("gridcell").map((cell) => cell.textContent)).toEqual([
+      "2026",
+      "2025",
+      "2024",
+      "2023",
+    ]);
+
+    fireEvent.click(within(flat).getByRole("gridcell", { name: "2023年" }));
+    await waitFor(() =>
+      expect(listReports).toHaveBeenCalledWith({ type: "annual", period: "2023" }),
+    );
   });
 
   it("模板编辑器加载默认模板并带 If-Match 保存；冲突时提示刷新", async () => {
@@ -286,10 +382,30 @@ describe("Reports", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "年报" }));
     await waitFor(() =>
-      expect(listReports).toHaveBeenLastCalledWith({
+      expect(listReports).toHaveBeenCalledWith({
         type: "annual",
         period: currentPeriodOf("annual"),
       }),
     );
+  });
+
+  it("生成过程明细可展开工具/模型调用，展示入参、结果与 token 估算", async () => {
+    getTrace.mockResolvedValue(TRACE_WITH_CALLS);
+    render(<Reports />);
+
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    fireEvent.click(screen.getByText("生成过程（工具与模型调用）"));
+
+    fireEvent.click(screen.getByText(/工具 · load_report/));
+    expect(screen.getByText(/"period": "2026-05"/)).toBeTruthy();
+    expect(screen.getByText("约 64 tokens")).toBeTruthy();
+    expect(screen.getAllByText(/42ms/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText(/模型 · compose/));
+    expect(screen.getByText(/"content": "写月报"/)).toBeTruthy();
+    expect(screen.getByText(/"content": "月报正文"/)).toBeTruthy();
+    expect(screen.getByText("280")).toBeTruthy();
+    expect(screen.getByText("76")).toBeTruthy();
+    expect(screen.getByText("356")).toBeTruthy();
   });
 });

@@ -275,8 +275,10 @@ ALTER TABLE platform.user_setting
 
 ### 6.3 审计与可追溯
 
-- `chat_llm_call`：每次 LLM 调用留痕（tokens/耗时/provider）。
-- `chat_tool_call`：每次工具调用留痕（tool_id/参数摘要/状态）。
+- `chat_llm_call`：每次 LLM 调用留痕（provider/model/输入 messages/输出 content/实际 tokens/耗时/错误码）；trace 读取时按 request/response 估算输入输出 token，`retry_count` 由 `chat_turn_event` 的 `model.thinking.started.retry` 聚合，`error_message` 取 `response.error`。
+- `chat_tool_call`：每次工具调用留痕（tool/入参/结果/状态/错误码/耗时）；trace 读取时取 `result.error_message` 作为错误信息、按 result JSON 估算结果 token；工具层无重试来源，`retry_count` 固定 0。
+- token 估算为整数近似口径（CJK 1 token/字、其余 3.5 字/token + 10% 安全系数 + 8 固定开销），**读取时计算、不落库**，仅用于可观测性，不参与计费或校验。
+- trace 通过 `GET /chat/turns/{turn_id}/trace`（API-113）返回，报告详情只暴露 `turn_id` 供前端拉取明细。
 - `chat_turn_event`：plan/execute/compose/validate 阶段事件。
 - `review.report`：`skill_hash` + `skill_content`（生成瞬间指令全文）+ `data_as_of`。
 - `audit_log`：创建/清空模板、生成触发（不含敏感明文）。
