@@ -395,7 +395,7 @@
 
 /* 生成过程明细：工具 / LLM 调用条目（可展开） */
 .sa-trace-list { padding-top: 4px; }
-.sa-trace-item { align-items: flex-start; }
+.sa-trace-item { align-items: flex-start; padding-left: 12px; }
 .sa-trace-call { flex: 1; min-width: 0; }
 .sa-trace-summary {
   display: flex;

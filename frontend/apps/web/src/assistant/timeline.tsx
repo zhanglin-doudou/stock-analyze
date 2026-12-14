@@ -193,6 +193,13 @@ function positiveNumberText(value: number | null | undefined): string | null {
   return typeof value === "number" && value > 0 ? String(value) : null;
 }
 
+const TOKEN_FORMAT = new Intl.NumberFormat("en-US");
+
+/** token 计数（后端契约的 number 字段）：正数才有效，千位分隔展示。 */
+function tokenNumberText(value: number | null | undefined): string | null {
+  return typeof value === "number" && value > 0 ? TOKEN_FORMAT.format(value) : null;
+}
+
 function latencyText(value: number | null | undefined): string | null {
   const text = positiveNumberText(value);
   return text === null ? null : `${text}ms`;
@@ -213,20 +220,26 @@ function rowCountText(value: number | null | undefined): string {
 }
 
 function resultTokenText(value: number | null | undefined): string {
-  const text = positiveNumberText(value);
+  const text = tokenNumberText(value);
   return text === null ? "—" : `约 ${text} tokens`;
 }
 
-/** token 展示：优先预估字段；实际 usage 为 null/0 时省略，避免把旧数据误报为 0。 */
+function tokenCountText(value: number | null | undefined): string {
+  return tokenNumberText(value) ?? "—";
+}
+
+/**
+ * token 展示：有实际 usage（非 null/0）时只显示实际值；否则退化为估算；都缺失用 —。
+ * 数字统一千位分隔，避免把旧数据误报为 0。
+ */
 function tokenText(
   estimated: number | null | undefined,
   actual: number | null | undefined,
 ): string {
-  const estimate = positiveNumberText(estimated);
-  const used = positiveNumberText(actual);
-  if (estimate !== null && used !== null) return `≈${estimate}（实际 ${used}）`;
-  if (estimate !== null) return `≈${estimate}`;
+  const used = tokenNumberText(actual);
   if (used !== null) return used;
+  const estimate = tokenNumberText(estimated);
+  if (estimate !== null) return `≈${estimate}`;
   return "—";
 }
 
@@ -419,7 +432,7 @@ function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
                 "输出 tokens",
                 tokenText(call.completion_tokens_estimated, call.completion_tokens),
               ],
-              ["合计 tokens", metricText(call.total_tokens)],
+              ["合计 tokens", tokenCountText(call.total_tokens)],
               ["错误码", call.error_code || "—"],
               ["错误信息", call.error_message || "—"],
             ]}

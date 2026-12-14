@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatTimelineEventOut, ChatTraceOut } from "@sa/api-client";
 import { TimelineList, TraceDetailTimeline } from "./timeline";
@@ -127,8 +129,8 @@ describe("TraceDetailTimeline", () => {
     fireEvent.click(within(items[3]).getByText(/模型 · compose/));
     expect(within(items[3]).getByText(/"content": "写月报"/)).toBeTruthy();
     expect(within(items[3]).getByText(/"content": "月报正文"/)).toBeTruthy();
-    expect(within(items[3]).getByText("≈200（实际 190）")).toBeTruthy();
-    expect(within(items[3]).getByText("≈50（实际 48）")).toBeTruthy();
+    expect(within(items[3]).getByText("190")).toBeTruthy();
+    expect(within(items[3]).getByText("48")).toBeTruthy();
     expect(within(items[3]).getByText("238")).toBeTruthy();
   });
 
@@ -215,6 +217,80 @@ describe("TraceDetailTimeline", () => {
   it("没有 events 与调用时显示无过程记录", () => {
     render(<TraceDetailTimeline trace={{ turn: {} }} />);
     expect(screen.getByText("无过程记录。")).toBeTruthy();
+  });
+
+  it("有实际 usage 只显示实际值，token 数字带千位分隔", () => {
+    const trace: ChatTraceOut = {
+      turn: {},
+      events: [],
+      tool_calls: [
+        {
+          id: "tcl_big",
+          seq: 1,
+          tool: "trades_query",
+          status: "ok",
+          result_tokens: 1500,
+          result_bytes: 0,
+          row_count: 0,
+          latency_ms: 0,
+          retry_count: 0,
+        },
+      ],
+      llm_calls: [
+        {
+          id: "llm_actual",
+          seq: 1,
+          purpose: "compose",
+          provider: "zhipu",
+          model: "glm-4.7-flash",
+          status: "ok",
+          prompt_tokens_estimated: 9000,
+          prompt_tokens: 8560,
+          completion_tokens_estimated: 1500,
+          completion_tokens: 1234,
+          total_tokens: 9794,
+          latency_ms: 0,
+          retry_count: 0,
+        },
+        {
+          id: "llm_estimated",
+          seq: 2,
+          purpose: "answer",
+          provider: "zhipu",
+          model: "glm-4.7-flash",
+          status: "ok",
+          prompt_tokens_estimated: 3000,
+          prompt_tokens: null,
+          completion_tokens_estimated: 120,
+          completion_tokens: null,
+          total_tokens: null,
+          latency_ms: 0,
+          retry_count: 0,
+        },
+      ],
+    };
+    render(<TraceDetailTimeline trace={trace} />);
+
+    fireEvent.click(screen.getByText(/工具 · trades_query/));
+    expect(screen.getByText("约 1,500 tokens")).toBeTruthy();
+
+    fireEvent.click(screen.getByText(/模型 · compose/));
+    // 有实际 usage：不再出现 ≈ 估算值。
+    expect(screen.getByText("8,560")).toBeTruthy();
+    expect(screen.getByText("1,234")).toBeTruthy();
+    expect(screen.getByText("9,794")).toBeTruthy();
+    expect(screen.queryByText(/≈9,000/)).toBeNull();
+    expect(screen.queryByText(/≈1,500/)).toBeNull();
+
+    fireEvent.click(screen.getByText(/模型 · answer/));
+    // 无实际 usage：退化为估算，同样千位分隔。
+    expect(screen.getByText("≈3,000")).toBeTruthy();
+    expect(screen.getByText("≈120")).toBeTruthy();
+  });
+
+  it("工具/模型调用条目带 12px 左内边距（.sa-trace-item）", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/assistant/assistant.css"), "utf8");
+    expect(css).toMatch(/\.sa-trace-item\s*\{[^}]*padding-left:\s*12px/);
   });
 });
 
