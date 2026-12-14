@@ -231,9 +231,11 @@ function tokenText(
 }
 
 type TraceEntry =
-  | { kind: "event"; time: number; order: number; eventIndex: number }
-  | { kind: "tool"; time: number; order: number; call: ChatToolCallTraceOut }
-  | { kind: "llm"; time: number; order: number; call: ChatLlmCallTraceOut };
+  | { kind: "event"; eventIndex: number }
+  | { kind: "tool"; call: ChatToolCallTraceOut }
+  | { kind: "llm"; call: ChatLlmCallTraceOut };
+
+type PendingCall = { entry: TraceEntry; eventSeq: number | null; time: number; order: number };
 
 function timeValue(value: string | null | undefined): number {
   if (!value) return Number.POSITIVE_INFINITY;
@@ -241,22 +243,83 @@ function timeValue(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
-/** events / tool_calls / llm_calls 各自 seq 独立，只能按时间合并；无时间的排最后。 */
-function traceEntries(trace: ChatTraceOut): TraceEntry[] {
-  const entries: TraceEntry[] = [];
-  for (const [eventIndex, event] of (trace.events ?? []).entries()) {
-    entries.push({ kind: "event", time: timeValue(event.at), order: entries.length, eventIndex });
+/** 旧数据该字段可能缺失/null；只有 number 才视为有效关联。 */
+function eventSeqOf(call: { event_seq?: number | null }): number | null {
+  return typeof call.event_seq === "number" ? call.event_seq : null;
+}
+
+function byFallbackOrder(left: PendingCall, right: PendingCall): number {
+  if (left.time !== right.time) return left.time < right.time ? -1 : 1;
+  return left.order - right.order;
+}
+
+/** 旧回合（调用无 `event_seq`）：events 与调用按时间合并，无时间的排最后。 */
+function mergeByTime(events: ChatTimelineEventOut[], calls: PendingCall[]): TraceEntry[] {
+  const timed: Array<{ entry: TraceEntry; time: number; order: number }> = [];
+  for (const [eventIndex, event] of events.entries()) {
+    timed.push({ entry: { kind: "event", eventIndex }, time: timeValue(event.at), order: timed.length });
   }
+  for (const call of calls) {
+    timed.push({ entry: call.entry, time: call.time, order: timed.length });
+  }
+  timed.sort((left, right) =>
+    left.time !== right.time ? (left.time < right.time ? -1 : 1) : left.order - right.order,
+  );
+  return timed.map((item) => item.entry);
+}
+
+/**
+ * 按后端的稳定关联 `event_seq` 把工具/LLM 调用紧跟在对应事件之后，不按 `created_at` 猜测顺序。
+ *
+ * - 事件按 `seq`（后端返回顺序）排列，每个事件后接 `event_seq` 指向它的事件调用；
+ * - 无关联（旧回合/压缩调用等无对应事件）的调用按时间兜底追加到末尾，旧数据不丢；
+ * - 整条 trace 都没有关联字段时沿用历史的时间合并顺序，旧回放观感不退化。
+ */
+function traceEntries(trace: ChatTraceOut): TraceEntry[] {
+  const events = trace.events ?? [];
+  const calls: PendingCall[] = [];
   for (const call of trace.tool_calls ?? []) {
-    entries.push({ kind: "tool", time: timeValue(call.created_at), order: entries.length, call });
+    calls.push({
+      entry: { kind: "tool", call },
+      eventSeq: eventSeqOf(call),
+      time: timeValue(call.created_at),
+      order: calls.length,
+    });
   }
   for (const call of trace.llm_calls ?? []) {
-    entries.push({ kind: "llm", time: timeValue(call.created_at), order: entries.length, call });
+    calls.push({
+      entry: { kind: "llm", call },
+      eventSeq: eventSeqOf(call),
+      time: timeValue(call.created_at),
+      order: calls.length,
+    });
   }
-  entries.sort((left, right) => {
-    if (left.time !== right.time) return left.time < right.time ? -1 : 1;
-    return left.order - right.order;
+
+  const eventIndexBySeq = new Map<number, number>();
+  events.forEach((event, index) => eventIndexBySeq.set(event.seq, index));
+
+  const linked = new Map<number, TraceEntry[]>();
+  const tail: PendingCall[] = [];
+  for (const call of calls) {
+    const index = call.eventSeq === null ? undefined : eventIndexBySeq.get(call.eventSeq);
+    if (index === undefined) {
+      tail.push(call);
+      continue;
+    }
+    const bucket = linked.get(index);
+    if (bucket) bucket.push(call.entry);
+    else linked.set(index, [call.entry]);
+  }
+
+  if (linked.size === 0) return mergeByTime(events, calls);
+
+  const entries: TraceEntry[] = [];
+  events.forEach((_, index) => {
+    entries.push({ kind: "event", eventIndex: index });
+    for (const entry of linked.get(index) ?? []) entries.push(entry);
   });
+  tail.sort(byFallbackOrder);
+  for (const call of tail) entries.push(call.entry);
   return entries;
 }
 
@@ -376,7 +439,8 @@ function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
 }
 
 /**
- * 月报等生成过程的完整明细：保留 events 时间线，并按时间合并工具/LLM 调用。
+ * 月报等生成过程的完整明细：保留 events 时间线，并把工具/LLM 调用挂到其 `event_seq`
+ * 对应的事件之后（旧数据无关联时才按时间兜底）。
  * 调用条目可展开查看入参、结果、token 估算与错误信息。
  */
 export function TraceDetailTimeline({
@@ -391,7 +455,7 @@ export function TraceDetailTimeline({
   if (entries.length === 0) return <p className="muted">{emptyText}</p>;
   return (
     <ol className="sa-timeline-list sa-trace-list" aria-label="执行过程明细">
-      {entries.map((entry) => {
+      {entries.map((entry, entryIndex) => {
         if (entry.kind === "event") {
           const event = events[entry.eventIndex];
           return (
@@ -399,7 +463,7 @@ export function TraceDetailTimeline({
               key={`event-${event.seq}-${event.kind}`}
               event={event}
               previous={events[entry.eventIndex - 1]}
-              isLast={entry.eventIndex === events.length - 1}
+              isLast={entryIndex === entries.length - 1}
             />
           );
         }

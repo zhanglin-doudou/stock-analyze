@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReportListItemOut } from "@sa/api-client";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
 import { formatChatDateTime } from "../lib/datetime";
 import {
   STATUS_LABELS,
@@ -13,6 +14,9 @@ import {
 } from "./reportPeriod";
 
 const POPOVER_STYLE = { width: 352, maxWidth: "calc(100vw - 24px)" };
+
+/** 月份网格（仅月报）/ 单年浏览（仅年报，年份即期间）/ 年份平铺（全部可选年份一次展示）。 */
+type PickerView = "months" | "year" | "years-flat";
 
 function previewOf(item: ReportListItemOut): string {
   const text = (item.preview ?? "").replace(/\s+/g, " ").trim();
@@ -28,13 +32,15 @@ interface ReportPeriodPickerProps {
   items: ReportListItemOut[];
   loading: boolean;
   generating: boolean;
+  /** 正在生成中的期间（来自报告列表的活动记录）；有值时生成按钮禁用并显示进度文案。 */
+  activePeriod: string | null;
   onSelect: (period: string) => void;
   onGenerate: (period: string) => void;
   onOpenReport: (reportId: string) => void;
   onViewYear: (year: number) => void;
 }
 
-/** Radix Popover 风格的月份/年份选择器：有报告的期间带主题色背景。 */
+/** Radix Popover 风格的期间选择器：月报按月份、年报只按年份；有报告的期间带主题色背景。 */
 export function ReportPeriodPicker({
   type,
   period,
@@ -43,38 +49,38 @@ export function ReportPeriodPicker({
   items,
   loading,
   generating,
+  activePeriod,
   onSelect,
   onGenerate,
   onOpenReport,
   onViewYear,
 }: ReportPeriodPickerProps) {
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"months" | "years">("months");
+  const [view, setView] = useState<PickerView>("months");
   const [viewYear, setViewYear] = useState(() => periodYear(period));
 
   const current = currentPeriodOf(type);
   const currentYear = periodYear(current);
   const earliestYear = earliest ? periodYear(earliest) : currentYear;
-
-  useEffect(() => {
-    if (!open) return;
-    setView("months");
-    setViewYear(periodYear(period));
-  }, [open, period]);
-
-  useEffect(() => {
-    if (open && view === "months") onViewYear(viewYear);
-  }, [open, view, viewYear, onViewYear]);
-
   const years: number[] = [];
   for (let year = currentYear; year >= earliestYear; year -= 1) years.push(year);
 
   useEffect(() => {
-    if (!open || view !== "years") return;
-    for (const year of years) onViewYear(year);
-    // years 由 earliest/current 派生，随依赖自然更新。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, view, earliestYear, currentYear, onViewYear]);
+    if (!open) return;
+    // 年报没有月份维度：打开即进入单年浏览，避免出现月网格。
+    setView(type === "annual" ? "year" : "months");
+    setViewYear(periodYear(period));
+  }, [open, period, type]);
+
+  // 预取当前视图涉及的期间，用于「已生成」主题色背景（已缓存的期间不重复请求）。
+  useEffect(() => {
+    if (!open) return;
+    if (view === "years-flat") {
+      for (let year = currentYear; year >= earliestYear; year -= 1) onViewYear(year);
+      return;
+    }
+    onViewYear(viewYear);
+  }, [open, view, viewYear, earliestYear, currentYear, onViewYear]);
 
   const yearHasReport = (year: number): boolean => {
     if (type === "annual") return marked.has(String(year));
@@ -85,6 +91,43 @@ export function ReportPeriodPicker({
   const selectedLabel = periodLabel(type, period);
   const firstVisible = items[0];
   const canGenerate = (!earliest || period >= earliest) && period <= current;
+  const activeLabel = activePeriod ? `正在生成 ${activePeriod} ${TYPE_LABELS[type]}` : null;
+
+  const renderYearCell = (year: number) => {
+    const value = String(year);
+    const hasReport = yearHasReport(year);
+    // 年份按「年份区间」判断：月报起始期间是 2021-10 时，2021 年仍可选。
+    const inRange = year >= earliestYear && year <= currentYear;
+    const selected = type === "monthly" ? year === viewYear : value === period;
+    const className = [
+      "reports-period-year-cell",
+      hasReport ? "has-report" : "",
+      selected ? "is-selected" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <button
+        key={value}
+        type="button"
+        role="gridcell"
+        className={className}
+        aria-label={`${value}年`}
+        aria-pressed={selected}
+        disabled={!inRange && !hasReport}
+        onClick={() => {
+          if (type === "annual") {
+            if (inRange || hasReport) onSelect(value);
+          } else {
+            setViewYear(year);
+            setView("months");
+          }
+        }}
+      >
+        {year}
+      </button>
+    );
+  };
 
   return (
     <div className="reports-period-card">
@@ -122,7 +165,7 @@ export function ReportPeriodPicker({
                 <button
                   type="button"
                   className="reports-period-year-label"
-                  onClick={() => setView("years")}
+                  onClick={() => setView("years-flat")}
                   aria-label={`选择年份，当前 ${viewYear}年`}
                 >
                   {viewYear}年
@@ -137,15 +180,46 @@ export function ReportPeriodPicker({
                   ›
                 </button>
               </>
+            ) : view === "year" ? (
+              <>
+                <button
+                  type="button"
+                  className="reports-period-nav-btn"
+                  aria-label="上一年"
+                  disabled={viewYear <= earliestYear}
+                  onClick={() => setViewYear(viewYear - 1)}
+                >
+                  ‹
+                </button>
+                <span className="reports-period-year-label">{viewYear}年</span>
+                <button
+                  type="button"
+                  className="reports-period-nav-btn"
+                  aria-label="下一年"
+                  disabled={viewYear >= currentYear}
+                  onClick={() => setViewYear(viewYear + 1)}
+                >
+                  ›
+                </button>
+                <button
+                  type="button"
+                  className="reports-period-nav-btn reports-period-back"
+                  aria-label="平铺展示全部年份"
+                  onClick={() => setView("years-flat")}
+                >
+                  平铺
+                </button>
+              </>
             ) : (
               <>
                 <span className="reports-period-year-label">选择年份</span>
                 <button
                   type="button"
                   className="reports-period-nav-btn reports-period-back"
-                  onClick={() => setView("months")}
+                  aria-label={type === "annual" ? "切换为单年浏览" : "返回月份"}
+                  onClick={() => setView(type === "annual" ? "year" : "months")}
                 >
-                  返回月份
+                  {type === "annual" ? "单年浏览" : "返回月份"}
                 </button>
               </>
             )}
@@ -181,43 +255,13 @@ export function ReportPeriodPicker({
                 );
               })}
             </div>
+          ) : view === "year" ? (
+            <div className="reports-period-years is-single" role="grid" aria-label="年份">
+              {renderYearCell(viewYear)}
+            </div>
           ) : (
-            <div className="reports-period-years" role="grid" aria-label="年份">
-              {years.map((year) => {
-                const value = String(year);
-                const hasReport = yearHasReport(year);
-                // 年份按「年份区间」判断：月报起始期间是 2021-10 时，2021 年仍可选。
-                const inRange = year >= earliestYear && year <= currentYear;
-                const selected = type === "monthly" ? year === viewYear : value === period;
-                const className = [
-                  "reports-period-year-cell",
-                  hasReport ? "has-report" : "",
-                  selected ? "is-selected" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="gridcell"
-                    className={className}
-                    aria-label={`${value}年`}
-                    aria-pressed={selected}
-                    disabled={!inRange && !hasReport}
-                    onClick={() => {
-                      if (type === "annual") {
-                        if (inRange || hasReport) onSelect(value);
-                      } else {
-                        setViewYear(year);
-                        setView("months");
-                      }
-                    }}
-                  >
-                    {year}
-                  </button>
-                );
-              })}
+            <div className="reports-period-years is-flat" role="grid" aria-label="全部可选年份">
+              {years.map(renderYearCell)}
             </div>
           )}
 
@@ -257,10 +301,22 @@ export function ReportPeriodPicker({
             <button
               type="button"
               className="btn btn-ghost reports-period-generate"
-              disabled={generating || !canGenerate}
+              disabled={generating || activeLabel !== null || !canGenerate}
+              aria-busy={generating || activeLabel !== null ? true : undefined}
               onClick={() => onGenerate(period)}
             >
-              {generating ? "提交中…" : `生成 ${selectedLabel} 报告`}
+              {activeLabel ? (
+                <>
+                  <span className="reports-generate-icon" aria-hidden="true">
+                    <Spinner />
+                  </span>
+                  {activeLabel}
+                </>
+              ) : generating ? (
+                "提交中…"
+              ) : (
+                `生成 ${selectedLabel} 报告`
+              )}
             </button>
           </div>
         </PopoverContent>

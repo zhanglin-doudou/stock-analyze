@@ -48,72 +48,18 @@ export type ChatPendingTurnOut = ApiSchemas["ChatPendingTurnOut"];
 export type ChatHistoryMessageOut = ApiSchemas["ChatHistoryMessageOut"];
 
 /**
- * Trace 工具调用明细（2026-12-14 本地兜底）。
+ * Trace 工具调用明细（API-113）。
  *
- * 后端 API-113 `GET /chat/turns/{id}/trace` 已扩展 `tool_calls[]` 字段；当前
- * `contracts/openapi.json` 仍是 `{[key: string]: unknown}[]`。SDK 重新生成后删除
- * 本节，改为生成类型：
- * `NonNullable<ApiSchemas["ChatTraceOut"]["tool_calls"]>[number]`。
+ * `contracts/openapi.json` 已补全 `tool_calls[]` schema（含 `call_id`/`event_seq`/
+ * `event_kind` 关联字段），SDK 重新生成后直接取生成类型，不再维护第二份契约。
  */
-export interface ChatToolCallTraceOut {
-  id: string;
-  seq: number;
-  tool: string;
-  args?: unknown;
-  result?: unknown;
-  status: string;
-  error_code?: string | null;
-  error_message?: string | null;
-  retry_count?: number | null;
-  row_count?: number | null;
-  result_bytes?: number | null;
-  /** 工具结果 token 估算。 */
-  result_tokens?: number | null;
-  latency_ms?: number | null;
-  created_at?: string | null;
-}
+export type ChatToolCallTraceOut = NonNullable<ApiSchemas["ChatTraceOut"]["tool_calls"]>[number];
 
-/**
- * Trace LLM 调用明细（2026-12-14 本地兜底）。
- *
- * SDK 重新生成后删除本节，改为生成类型：
- * `NonNullable<ApiSchemas["ChatTraceOut"]["llm_calls"]>[number]`。
- */
-export interface ChatLlmCallTraceOut {
-  id: string;
-  seq: number;
-  purpose: string;
-  provider?: string | null;
-  model?: string | null;
-  prompt_version?: string | null;
-  /** 输入消息（原样 JSON）。 */
-  request?: unknown;
-  /** 输出内容（原样 JSON）。 */
-  response?: unknown;
-  prompt_tokens?: number | null;
-  completion_tokens?: number | null;
-  total_tokens?: number | null;
-  prompt_tokens_estimated?: number | null;
-  completion_tokens_estimated?: number | null;
-  retry_count?: number | null;
-  latency_ms?: number | null;
-  status: string;
-  error_code?: string | null;
-  error_message?: string | null;
-  created_at?: string | null;
-}
+/** Trace LLM 调用明细（API-113，含 `event_seq`/`event_kind` 关联字段）。 */
+export type ChatLlmCallTraceOut = NonNullable<ApiSchemas["ChatTraceOut"]["llm_calls"]>[number];
 
-/**
- * Trace 响应：保留 generated 的其余字段，仅收窄 `tool_calls` / `llm_calls`。
- * 后端合并并 `make sdk` 后，可恢复为 `ApiSchemas["ChatTraceOut"]`。
- */
-export type ChatTraceOut = Omit<
-  ApiSchemas["ChatTraceOut"],
-  "tool_calls" | "llm_calls"
-> & {
-  tool_calls?: ChatToolCallTraceOut[];
-  llm_calls?: ChatLlmCallTraceOut[];
-};
+/** Trace 响应（API-113）；调用与事件的关联字段全部来自生成类型。 */
+export type ChatTraceOut = ApiSchemas["ChatTraceOut"];
 export type ChatEventsOut = ApiSchemas["ChatEventsOut"];
 export type ChatTimelineEventOut = ApiSchemas["ChatTimelineEventOut"];
 export type ChatReplayOut = ApiSchemas["ChatReplayOut"];
