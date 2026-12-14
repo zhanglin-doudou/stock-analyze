@@ -143,6 +143,23 @@ def trade_flag_glossary_entry(entry: Any) -> dict[str, Any]:
     }
 
 
+def compact_flag_glossary_entry(entry: Any) -> dict[str, Any]:
+    """证据包最小旗标词表：只保留 code/label_zh/description_zh（省 token）。"""
+    return {
+        "code": entry.code,
+        "label_zh": entry.label_zh,
+        "description_zh": entry.description_zh,
+    }
+
+
+def compact_trade_flag_glossary_entry(entry: Any) -> dict[str, Any]:
+    """账单旗标最小词表；仅 `lookahead=true` 时保留该字段。"""
+    item = compact_flag_glossary_entry(entry)
+    if entry.lookahead:
+        item["lookahead"] = True
+    return item
+
+
 def flag_config_entry(config: Any) -> dict[str, Any] | None:
     if config is None:
         return None

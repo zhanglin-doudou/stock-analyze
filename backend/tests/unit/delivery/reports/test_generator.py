@@ -527,3 +527,12 @@ async def test_llm_retry_and_error_are_traced(settings: Settings) -> None:
         if event["kind"] == "model.thinking.started" and event["payload"].get("retry")
     ]
     assert retry_events
+
+
+def test_plan_prompt_prioritizes_previous_report() -> None:
+    """报告 plan 提示词：需要对比时优先读上期报告。"""
+    from stock_delivery.reports.prompts import PLAN_SYSTEM
+
+    assert "builtin.load_report" in PLAN_SYSTEM
+    assert "优先" in PLAN_SYSTEM
+    assert "与上期报告的对比" in PLAN_SYSTEM

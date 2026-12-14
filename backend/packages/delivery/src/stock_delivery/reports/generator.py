@@ -27,7 +27,7 @@ from stock_platform.obs import get_logger
 
 from ..chat.provider import LlmError, LlmProvider
 from ..chat.runtime import to_jsonable
-from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink
+from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink, prune_empty_fields
 from ..chat.validator import normalize_number, sanitize, validate
 from .ports import ReportChatStore, ReportStore
 from .prompts import COMPOSE_SYSTEM, PLAN_SYSTEM, compose_user_prompt, plan_user_prompt
@@ -171,17 +171,19 @@ def _compact_results(
 ) -> list[dict[str, Any]]:
     compact: list[dict[str, Any]] = []
     for item in results:
-        data = item.get("data") or {}
+        data = prune_empty_fields(item.get("data") or {})
         text = json.dumps(data, ensure_ascii=False, default=str)
         if len(text) > 6000:
             text = text[:6000] + "…（已截断）"
         compact.append(
-            {
-                "tool": item.get("tool"),
-                "status": item.get("status"),
-                "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
-                "data": text,
-            }
+            prune_empty_fields(
+                {
+                    "tool": item.get("tool"),
+                    "status": item.get("status"),
+                    "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
+                    "data": text,
+                }
+            )
         )
     return compact
 

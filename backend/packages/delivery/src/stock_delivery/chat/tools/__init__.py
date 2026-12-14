@@ -3,6 +3,7 @@
 from .executor import ToolExecutor, ToolTraceSink
 from .planner import MAX_PLAN_CALLS, LlmPlanner, RulePlanner, ToolPlan
 from .registry import RegisteredTool, ToolCatalog, ToolRegistry
+from .schema import prune_empty_fields
 
 __all__ = [
     "MAX_PLAN_CALLS",
@@ -14,4 +15,5 @@ __all__ = [
     "ToolPlan",
     "ToolRegistry",
     "ToolTraceSink",
+    "prune_empty_fields",
 ]

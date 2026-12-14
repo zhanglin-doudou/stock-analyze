@@ -101,7 +101,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 
 - Intent / Capability / Constraints / 工具 Data Contract 的唯一来源是 `stock_contracts.chat.catalog`；理解 prompt、Planner prompt、能力发现 API 都由它渲染，**禁止在 delivery 里另写一份 intent→工具映射**。
 - `understanding` 的 `_FIXED`/`_explicit_intents` 等规则只是**兜底修正**，不替代 catalog。
-- 改 prompt 内容必须升 `prompt_version`（`chat.understand.v2` / `chat.plan.v1` / `chat.answer.v1`），并跑 golden。
+- 改 prompt 内容必须升 `prompt_version`（当前 `chat.understand.v4` / `chat.plan.v3` / `chat.answer.v2`），并跑 golden。
 
 ### 7. 执行过程事件
 

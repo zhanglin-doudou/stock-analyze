@@ -1025,6 +1025,22 @@ def get_tool_contract(tool_id: str) -> ToolDataContract | None:
     return TOOL_CONTRACTS.get(tool_id)
 
 
+#: 2026-12-15 临时下线：板块查询与五因子归因工具不再进入 Planner/能力目录。
+#: 工具实现（review 包 attribution.py / sectors.py）、契约与 ToolName 保留；
+#: 恢复时清空本集合，并把 BUILTIN_SPECS 里对应 `_spec(..., enabled=True)` 即可。
+DISABLED_TOOL_IDS: frozenset[str] = frozenset(
+    {
+        "builtin.attribution_summary",
+        "builtin.sector_exposure",
+    }
+)
+
+
+def is_tool_enabled(spec: ToolSpec) -> bool:
+    """工具是否可被 Planner/能力目录看到（下线名单 + spec.enabled 双保险）。"""
+    return spec.enabled and spec.id not in DISABLED_TOOL_IDS
+
+
 def attach_contracts(specs: Sequence[ToolSpec]) -> tuple[ToolSpec, ...]:
     """把 TOOL_CONTRACTS 按 id 挂到 ToolSpec.contract（内置工具注册时调用）。
 
@@ -1041,15 +1057,16 @@ def attach_contracts(specs: Sequence[ToolSpec]) -> tuple[ToolSpec, ...]:
 
 #: 零对话空态与能力面板「建议提问」的**唯一来源**（后端配置，前端同源消费）。
 #: 顺序即展示顺序；内容取自 IntentSpec.examples 的精选子集，保证点击后能命中对应意图。
+#: 2026-12-15：下线板块/归因工具后，不再推荐「为什么亏」「持仓集中在哪些行业」。
 SUGGESTION_CASES: tuple[str, ...] = (
     "本月赚了多少",
     "现在有多少资产",
-    "为什么亏",
+    "净值/TWR/年化多少",
     "胜率多少",
     "最大回撤",
     "最赚的回合",
     "本月有哪些操作",
-    "持仓集中在哪些行业",
+    "交易了几次",
     "数据可信吗",
 )
 
@@ -1069,7 +1086,7 @@ def render_capability_catalog(
     前端能力面板与零对话 chips 消费同一份响应，避免两套文案漂移。
     """
     title_by_id = {spec.id: spec.title for spec in specs}
-    available_by_id = {spec.id: not spec.deprecated for spec in specs}
+    available_by_id = {spec.id: not spec.deprecated and is_tool_enabled(spec) for spec in specs}
 
     domains: list[dict[str, Any]] = []
     for domain in DOMAIN_CATALOG:
@@ -1099,6 +1116,8 @@ def render_capability_catalog(
     for spec in specs:
         if spec.id in seen:
             continue
+        if not is_tool_enabled(spec):
+            continue
         contract = spec.contract or TOOL_CONTRACTS.get(spec.id)
         if contract is None:
             continue
@@ -1117,6 +1136,8 @@ def render_capability_catalog(
     # 未传入 specs（如契约自检）时，仍可从 TOOL_CONTRACTS 输出基础工具目录。
     if not tools:
         for tool_id, contract in TOOL_CONTRACTS.items():
+            if tool_id in DISABLED_TOOL_IDS:
+                continue
             tools.append(
                 {
                     "tool_id": tool_id,
@@ -1146,6 +1167,7 @@ __all__ = [
     "CAPABILITY_CATALOG",
     "CONSTRAINTS_SCHEMA",
     "CONSTRAINT_KEYS",
+    "DISABLED_TOOL_IDS",
     "DOMAIN_CATALOG",
     "INTENT_CATALOG",
     "SUGGESTION_CASES",
@@ -1164,6 +1186,7 @@ __all__ = [
     "get_intent",
     "get_tool_contract",
     "intent_capabilities",
+    "is_tool_enabled",
     "normalize_constraints",
     "render_capability_catalog",
     "render_constraints_for_prompt",

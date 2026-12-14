@@ -176,9 +176,9 @@ class CapabilitySpec:
 | `rounds.detail` | 回合详情 | 单回合买卖配对/旗标 | 单回合 | `builtin.round_detail` | `rounds.read` |
 | `metrics.read` | 指标数值 | 指标值/状态/样本 | 汇总 | `builtin.performance_metrics` | — |
 | `metrics.explain` | 指标口径 | 指标定义/算法/区间 | 单条 | `builtin.metric_explain` | — |
-| `attribution.read` | 五因子归因 | 因子贡献/残差 | 汇总 | `builtin.attribution_summary` | — |
+| `attribution.read` | 五因子归因 | 因子贡献/残差 | 汇总 | `builtin.attribution_summary`（2026-12-15 下线） | — |
 | `nav.read` | 净值摘要 | TWR/XIRR/净值回撤 | 序列/汇总 | `builtin.nav_summary` | — |
-| `sectors.read` | 板块暴露 | 行业/概念分布/集中度 | 汇总 | `builtin.sector_exposure` | — |
+| `sectors.read` | 板块暴露 | 行业/概念分布/集中度 | 汇总 | `builtin.sector_exposure`（2026-12-15 下线） | — |
 | `data.quality.read` | 数据质量 | 构建/对账/覆盖状态 | 汇总 | `builtin.data_quality` | — |
 | `market.quote.read` | 实时行情 | 证券最新价/涨跌幅 | 单条 | 外部（`mcp.*`） | — |
 
@@ -296,14 +296,14 @@ class ToolDataContract:
 - **answers**：指定期间/证券的单笔交易流水与账单级旗标。**user_examples**：「本月有哪些操作」「买卖记录」。
 - **excludes**：回合级汇总（rounds_query）、总资产（portfolio_snapshot）。
 - **params**：`period`(YYYY/YYYY-MM)、`security`、`side`(`buy|sell`)、`category`、`limit`(1~1000,默认 20)。
-- **outputs**：`items[].trade_id/trade_date/security_code/name/side/category/quantity/price/amount/commission/stamp_tax/other_fee`（amount 等 currency，**citable**）、`items[].flags[]`、`flag_glossary[]`、`flag_summary`。
+- **outputs**：`items[].trade_id/trade_date/security_code/name/side/category/quantity/price/amount/commission/stamp_tax/other_fee`（amount 等 currency，**citable**）、`items[].flags[]`（旗标 code 字符串数组）、`flag_glossary[]`（仅 `code/label_zh/description_zh`，`lookahead=true` 才带该字段）、`flag_summary`。
 - **key_fields**：`items[].amount`、`items[].trade_date`、`flag_summary`。
 
 #### `builtin.rounds_query` 回合列表
 - **answers**：一批交易回合概览、最赚最亏、回合计数。**user_examples**：「最赚的回合」「交易了几次」。
 - **excludes**：单回合明细（round_detail）、单笔流水（trades_query）。
 - **params**：`period`/`security`/`flag`/`bucket`(`scalp|short|position|long`)/**`sort`**(`pnl|return_rate|holding_days`)/**`sort_dir`**/`limit`。
-- **outputs**：`items[].round_id/security_code/name/status/open_date/close_date/holding_trading_days/bucket/pnl/return_rate_pct/flags[]/rank`；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display}`；`flag_glossary`。
+- **outputs**：`items[].index/security_code/name/status/open_date/close_date/holding_trading_days/bucket/pnl/return_rate_pct/flags[]/rank`（`index` 为 0 基数组下标，替代 `round_id`）；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display}`；`flag_glossary`（仅 `code/label_zh/description_zh`）。
 - **key_fields**：`items[].pnl`、`items[].return_rate_pct`、`summary.win_rate_pct`。
 
 #### `builtin.round_detail` 回合详情
@@ -480,6 +480,9 @@ class ToolDataContract:
 6. **外部工具**：仅当问题明确需要且 `trust=external` 工具已启用；不与内置工具重复调用。
 7. **advice**：不调交易工具给建议；可调 `data_quality`/`portfolio_snapshot` 做数据/风险解释，回答层禁建议词。
 8. **unknown**：优先 `data_quality` + `portfolio_snapshot` 兜底。
+9. **报告优先**（2026-12-15，`chat.plan.v3`）：问月报/年报/复盘报告，或要求「和上期/上月对比」时，**必须优先调用 `builtin.load_report`**（月报 `period=last_month`、年报 `period=prev_year`，也可用具体 `YYYY-MM`/`YYYY`），再调其他工具，让回答带上与上期报告的对比。
+
+> 2026-12-15：`builtin.attribution_summary` 与 `builtin.sector_exposure` 临时下线（`ToolSpec.enabled=false` + `DISABLED_TOOL_IDS`），不再渲染进 Planner 目录、能力发现响应与 legacy `_tools_for()`；实现与数据契约保留，恢复只需移除下线标记。
 
 **服务端硬约束**（复用执行器 + 新增 Planner 校验）：
 - `tool_id` ∈ catalog；`side_effect=read`。
@@ -665,7 +668,8 @@ IntentCatalog / CapabilityCatalog / ToolDataContract（唯一来源）
 | 现在有多少钱 | portfolio | `portfolio_snapshot` |
 | 最大回撤多少 | performance/nav | `performance_metrics` 或 `nav_summary`（按口径） |
 | 该不该卖 | advice | 不建议词；可 data_quality/portfolio |
-| 持仓集中在哪些行业 | sectors | `sector_exposure(taxonomy=industry)` |
+| 持仓集中在哪些行业 | sectors | 2026-12-15 起工具下线，不再规划 |
+| 上个月的月报 / 和上期对比 | report | 优先 `load_report(type=monthly, period=last_month)` |
 
 硬指标：
 - Intent 边界 5 组（portfolio/performance、metric_explain/performance、rounds/round_detail、trades/rounds、assets/portfolio）命中率 ≥95%。

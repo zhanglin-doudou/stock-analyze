@@ -286,3 +286,51 @@ async def test_plan_prompt_renders_enum_values() -> None:
     assert "addon_dip" in text and "instant_bottom" in text
     assert "category(string)" in text and "buy" in text
     assert "flag_hit_counts" in text
+
+
+async def test_disabled_tools_absent_from_catalog_and_rejected() -> None:
+    """板块/归因工具临时下线：目录不可见、执行器拒绝、规则规划不产出调用。"""
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    ids = {item.spec.id for item in catalog.all()}
+    assert "builtin.sector_exposure" not in ids
+    assert "builtin.attribution_summary" not in ids
+    assert len(ids) == 10
+
+    results = await ToolExecutor().execute(
+        (ToolCall(call_id="c1", tool_id="builtin.sector_exposure", args={}),),
+        catalog,
+        _ctx(),
+    )
+    assert results[0].error_code == "TOOL_NOT_ALLOWED"
+
+    for intent in (Intent.ATTRIBUTION, Intent.SECTORS):
+        understanding = Understanding(
+            intents=(intent,),
+            confidence=0.9,
+            period=None,
+            entities=(),
+            resolved_query="为什么亏",
+        )
+        plan = RulePlanner().plan(understanding, catalog)
+        assert plan.calls == ()
+        assert _tools_for(understanding) == []
+
+
+async def test_plan_prompt_prioritizes_previous_report_and_hides_disabled() -> None:
+    """Plan 提示词：要求优先读上期报告做对比；下线工具不再出现在目录里。"""
+    from stock_delivery.chat.tools.planner import render_plan_system
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    text = render_plan_system(catalog)
+    assert "builtin.load_report" in text
+    assert "优先调用 builtin.load_report" in text
+    assert "上期" in text
+    assert "builtin.sector_exposure" not in text
+    assert "builtin.attribution_summary" not in text

@@ -487,6 +487,37 @@ class _CountData:
         )
 
 
+class _NullFieldData:
+    async def invoke(self, tool, args):
+        return ToolResult(
+            tool=tool,
+            status=ChatStatus.OK,
+            data={
+                "items": [
+                    {
+                        "trade_date": "2026-11-03",
+                        "security_code": "600000",
+                        "security_name": "浦发银行",
+                        "side": "buy",
+                        "category_label": "买入",
+                        "quantity": "100",
+                        "price": "10.00",
+                        "amount": "1,000.00",
+                        "flags": ["first_entry"],
+                        "bucket": None,
+                        "quality": "",
+                    }
+                ],
+                "period": "2026-11",
+                "summary": {"count": 1},
+                "next_cursor": None,
+                "has_more": False,
+            },
+            data_as_of=None,
+            row_count=1,
+        )
+
+
 def _runtime(settings, provider, data: Any, question: str) -> ChatRuntime:
     return ChatRuntime(
         repo=_Repo(),  # type: ignore[arg-type]
@@ -551,6 +582,69 @@ async def test_answer_evidence_aggregates_citations_and_strips_duplicates(settin
     assert "source_params" not in evidence["citations"][0]
     assert evidence["citations"][0]["citation_id"] == "c1_1"
     assert evidence["citations"][0]["number"] == 1
+
+
+async def test_answer_evidence_prunes_null_and_empty_fields_only_for_llm(settings) -> None:
+    """LLM 上下文递归剔除 null/空串；落库 result 保持原结构（trace/前端不变）。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["trades"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月有哪些操作",
+                    "needs_clarification": False,
+                    "needs_citations": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月有几笔操作。",
+                    "claims": [],
+                    "used_citations": [],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    repo = _Repo()
+    runtime = ChatRuntime(
+        repo=repo,  # type: ignore[arg-type]
+        data_port=_NullFieldData(),
+        llm=provider,
+        clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        settings=settings,
+        user_id=uuid.uuid4(),
+        conversation={
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        turn_id="trn_1",
+        question="本月有哪些操作",
+    )
+    await build_graph(runtime).ainvoke({"question": "本月有哪些操作"})
+
+    answer_call = next(call for call in provider.calls if call["purpose"] == "answer")
+    evidence = json.loads(answer_call["messages"][1]["content"])
+    result = evidence["results"][0]
+    assert "data_as_of" not in result  # 顶层 None 字段被剔除
+    assert "next_cursor" not in result["data"]
+    item = result["data"]["items"][0]
+    assert "bucket" not in item and "quality" not in item
+    assert item["flags"] == ["first_entry"]  # 非空数组保留
+
+    # 落库 result 仍保留原始 null（trace API 与前端展示不受影响）
+    stored = repo.tool_calls[-1]["result"]
+    assert stored["data_as_of"] is None
+    assert stored["data"]["next_cursor"] is None
+    assert stored["data"]["items"][0]["bucket"] is None
 
 
 async def test_answer_evidence_omits_citations_for_count_only_question(settings) -> None:

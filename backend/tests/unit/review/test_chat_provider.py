@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Mapping
+from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -97,3 +100,120 @@ async def test_builtin_provider_rejects_unknown_tool() -> None:
     )
     assert result.status is ChatStatus.ERROR
     assert result.error_code == "TOOL_NOT_ALLOWED"
+
+
+def test_disabled_builtin_specs_keep_implementation() -> None:
+    """板块/归因工具临时下线：spec 仍在（实现保留），但 enabled=False。"""
+    disabled = {spec.id for spec in BUILTIN_SPECS if not spec.enabled}
+    assert disabled == {"builtin.attribution_summary", "builtin.sector_exposure"}
+    assert len(BUILTIN_SPECS) == 12
+
+
+def test_trades_flag_glossary_is_minimal() -> None:
+    from stock_review.application.chat.trades import _flag_glossary
+
+    entries = [
+        SimpleNamespace(
+            code="instant_bottom",
+            label_zh="即时抄底",
+            description_zh="盘中低点买入",
+            lookahead=True,
+        ),
+        SimpleNamespace(
+            code="first_entry", label_zh="首次建仓", description_zh="首次买入", lookahead=False
+        ),
+    ]
+    assert _flag_glossary(entries) == [
+        {
+            "code": "instant_bottom",
+            "label_zh": "即时抄底",
+            "description_zh": "盘中低点买入",
+            "lookahead": True,
+        },
+        {"code": "first_entry", "label_zh": "首次建仓", "description_zh": "首次买入"},
+    ]
+
+
+def test_trades_items_flags_are_code_strings() -> None:
+    from stock_review.application.chat.trades import _hit_flag_codes
+    from stock_review.trade_flags.service import TradeFlagRecord
+
+    counts: Counter[str] = Counter()
+    records = [
+        TradeFlagRecord(code="addon_dip", status="hit", reason=None, lookahead=True),
+        TradeFlagRecord(code="chase", status="miss", reason=None, lookahead=False),
+    ]
+    assert _hit_flag_codes(records, counts) == ["addon_dip"]
+    assert counts == {"addon_dip": 1}
+
+
+async def test_rounds_query_uses_index_and_minimal_glossary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回合列表：items 用 index 取代 round_id，flag_glossary 只留中文字段，引用来源同步。"""
+    from stock_review.application.chat import rounds as rounds_module
+    from stock_review.application.chat._common import ToolContext as ReviewToolContext
+
+    page = SimpleNamespace(
+        items=[
+            SimpleNamespace(
+                round_id="rnd_1",
+                security_code="600000",
+                security_name="浦发银行",
+                status="closed",
+                open_date=date(2026, 11, 3),
+                close_date=date(2026, 11, 10),
+                holding_trading_days=6,
+                bucket="short",
+                pnl_units=12345,
+                return_rate_units=1_234_567,
+                flags=["first_entry"],
+                status_counts={"hit": 1},
+                quality=None,
+                rank=1,
+            )
+        ],
+        period="2026-11",
+        definition_version="v1",
+        bucket_basis="days",
+        data_as_of=date(2026, 11, 30),
+        flag_glossary=[
+            SimpleNamespace(
+                code="first_entry",
+                label_zh="首次建仓",
+                label_en="First entry",
+                description_zh="首次买入",
+                description_en="First buy",
+                kind="item_flag",
+            )
+        ],
+        flag_config=None,
+        summary=None,
+        next_cursor=None,
+        has_more=False,
+        missing=[],
+    )
+
+    async def _fake_page(*args: Any, **kwargs: Any) -> Any:
+        return page
+
+    monkeypatch.setattr(rounds_module, "get_insights_page", _fake_page)
+    ctx = ReviewToolContext(
+        session=None,  # type: ignore[arg-type]
+        user_id=uuid.uuid4(),
+        clock=None,  # type: ignore[arg-type]
+        market_data=None,  # type: ignore[arg-type]
+        sector_data=None,  # type: ignore[arg-type]
+        settings=None,  # type: ignore[arg-type]
+    )
+    result = await rounds_module.run_list(ctx, {"period": "2026-11"}, prefix="c1_")
+
+    data = result.data
+    item = data["items"][0]
+    assert "round_id" not in item
+    assert item["index"] == 0
+    assert data["flag_glossary"] == [
+        {"code": "first_entry", "label_zh": "首次建仓", "description_zh": "首次买入"}
+    ]
+    assert result.citations[0].citation_id == "c1_1"
+    assert result.citations[0].source_params == {"period": "2026-11", "index": 0}

@@ -221,7 +221,8 @@ def _trades(
     summary = block.get("summary") or {}
     lines.append(f"该区间共 {summary.get('count', len(items))} 笔流水。")
     for item in items[:8]:
-        flags = "、".join(flag["code"] for flag in item.get("flags") or []) or "无旗标"
+        # flags 是旗标 code 字符串数组；文案统一在工具结果的 flag_glossary。
+        flags = "、".join(item.get("flags") or []) or "无旗标"
         lines.append(
             f"{item['trade_date']} {item['security_name']} {item['side']} {item['amount']}，旗标 {flags}。"
         )

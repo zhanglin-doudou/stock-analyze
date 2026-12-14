@@ -453,9 +453,9 @@ class ToolExecutor:
 | `round_detail` | `builtin.round_detail` | `rounds.detail` | 单回合 |
 | `portfolio_snapshot` | `builtin.portfolio_snapshot` | `portfolio.read` | 单条 |
 | `performance_metrics` | `builtin.performance_metrics` | `metrics.read` | 18 指标 |
-| `attribution_summary` | `builtin.attribution_summary` | `attribution.read` | 单条 |
+| `attribution_summary` | `builtin.attribution_summary` | `attribution.read` | **2026-12-15 起临时下线**（`enabled=false`，实现/契约保留） |
 | `nav_summary` | `builtin.nav_summary` | `nav.read` | 单条 |
-| `sector_exposure` | `builtin.sector_exposure` | `sectors.read` | 行业 50 条；`taxonomy` 默认 industry |
+| `sector_exposure` | `builtin.sector_exposure` | `sectors.read` | **2026-12-15 起临时下线**（`enabled=false`，实现/契约保留） |
 | `data_quality` | `builtin.data_quality` | `data.quality.read` | 单条 |
 | `metric_explain` | `builtin.metric_explain` | `metrics.explain` | 默认 `win_rate` |
 
@@ -2133,13 +2133,13 @@ backend/packages/delivery/src/stock_delivery/chat/AGENTS.md    # 更新固定图
 |---|---|---|
 | `PORTFOLIO` | `assets.read` + `portfolio.read` | `assets_query` + `portfolio_snapshot` |
 | `PERFORMANCE` | `metrics.read` | `performance_metrics` |
-| `ATTRIBUTION` | `attribution.read` | `attribution_summary` |
+| `ATTRIBUTION` | `attribution.read` | —（2026-12-15 起工具下线，无默认工具） |
 | `ROUNDS` | `rounds.read` | `rounds_query` |
 | `ROUND_DETAIL` | `rounds.detail` → `rounds.read` | `round_detail` → `rounds_query` |
 | `TRADES` | `trades.read` | `trades_query` |
 | `ASSETS` | `assets.read` + `portfolio.read` | `assets_query` + `portfolio_snapshot` |
 | `NAV` | `nav.read` | `nav_summary` |
-| `SECTORS` | `sectors.read` | `sector_exposure` |
+| `SECTORS` | `sectors.read` | —（2026-12-15 起工具下线，无默认工具） |
 | `DATA_QUALITY` | `data.quality.read` | `data_quality` |
 | `METRIC_EXPLAIN` | `metrics.explain` | `metric_explain` |
 | `UNKNOWN` | `data.quality.read` + `portfolio.read` | `data_quality` + `portfolio_snapshot` |

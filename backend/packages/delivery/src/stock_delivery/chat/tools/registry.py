@@ -81,6 +81,8 @@ class ToolRegistry:
         allowed = set(capabilities or ())
         items: dict[str, RegisteredTool] = {}
         for registered in self._static.values():
+            if not registered.spec.enabled:
+                continue
             if not include_external and registered.spec.source != ToolSource.BUILTIN:
                 continue
             if allowed and not allowed.intersection(registered.spec.capabilities):
@@ -88,6 +90,8 @@ class ToolRegistry:
             items[registered.spec.id] = registered
         for provider in self._providers:
             for spec in await provider.list_tools(ctx):
+                if not spec.enabled:
+                    continue
                 if not include_external and spec.source != ToolSource.BUILTIN:
                     continue
                 if allowed and not allowed.intersection(spec.capabilities):

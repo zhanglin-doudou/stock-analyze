@@ -47,6 +47,7 @@ from .tools import (
     ToolPlan,
     ToolRegistry,
     ToolTraceSink,
+    prune_empty_fields,
 )
 from .understanding import UnderstandingService
 from .validator import sanitize, validate
@@ -1584,8 +1585,9 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             tools.append((ToolName.PORTFOLIO_SNAPSHOT, {}))
         elif intent is Intent.PERFORMANCE:
             tools.append((ToolName.PERFORMANCE_METRICS, {**args}))
-        elif intent is Intent.ATTRIBUTION:
-            tools.append((ToolName.ATTRIBUTION_SUMMARY, {**args}))
+        elif intent in {Intent.ATTRIBUTION, Intent.SECTORS}:
+            # 2026-12-15：归因/板块工具临时下线；与 INTENT_ROUTES 一致，不回落其他工具。
+            continue
         elif intent is Intent.ROUNDS:
             round_args: dict[str, Any] = {**args, "limit": 1000}
             if any(
@@ -1606,8 +1608,6 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             tools.append((ToolName.TRADES_QUERY, {**args, "limit": 50}))
         elif intent is Intent.NAV:
             tools.append((ToolName.NAV_SUMMARY, {**args}))
-        elif intent is Intent.SECTORS:
-            tools.append((ToolName.SECTOR_EXPOSURE, {**args, "taxonomy": "industry"}))
         elif intent is Intent.METRIC_EXPLAIN:
             tools.append((ToolName.METRIC_EXPLAIN, {**args, "metric_id": metric or "win_rate"}))
         elif intent is Intent.DATA_QUALITY:
@@ -1718,7 +1718,13 @@ def _parse_answer(content: str) -> dict[str, Any]:
 def _compact_results_for_llm(
     results: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """给 LLM 的证据包瘦身：去掉长词表与逐条 citations（顶层已聚合），最多 10 行。"""
+    """给 LLM 的证据包瘦身：去掉逐条 citations 与旗标配置，items 最多 10 行。
+
+    旗标词表已是精简版（code/label_zh/description_zh），保留给模型解释逐个 code；
+    flag_config 是阈值配置，回答用不到，继续剔除。
+    只影响送模型的上下文：递归剔除 null / 空字符串字段以省 token；
+    落库 result、trace API 与前端展示仍用原始结构。
+    """
     compacted: list[dict[str, Any]] = []
     for result in results:
         # citations 统一走顶层 citations/citation_sources，避免同一批引用重复两遍。
@@ -1728,14 +1734,13 @@ def _compact_results_for_llm(
             compacted.append(slim_result)
             continue
         slim = dict(data)
-        slim.pop("flag_glossary", None)
         slim.pop("flag_config", None)
         items = slim.get("items")
         if isinstance(items, list) and len(items) > 10:
             slim["items"] = items[:10]
             slim["items_truncated_for_llm"] = True
         compacted.append({**slim_result, "data": slim})
-    return compacted
+    return [prune_empty_fields(item) for item in compacted]
 
 
 def _citations_for_llm(
