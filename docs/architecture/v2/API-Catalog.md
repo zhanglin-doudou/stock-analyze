@@ -550,9 +550,10 @@
 #### API-113 GET /chat/turns/{turn_id}/trace
 - 用途：回放单轮完整轨迹；FR-D7；认证 read；operationId `getChatTrace`。
 - 响应 200：`{turn,tool_calls[],llm_calls[],events[]ChatTimelineEvent,answer}`。
-  - `tool_calls[]`：`seq` / `tool` / `args`（入参）/ `result`（结果）/ `status` / `error_code` / `error_message` / `retry_count` / `row_count` / `result_bytes` / `result_tokens`（结果 token 估算）/ `latency_ms`。
-  - `llm_calls[]`：`seq` / `purpose` / `provider` / `model` / `prompt_version` / `request`（输入消息）/ `response`（输出内容）/ `prompt_tokens` / `completion_tokens` / `total_tokens`（供应商实际 usage，可能为 null）/ `prompt_tokens_estimated` / `completion_tokens_estimated`（整数近似估算）/ `retry_count` / `status` / `error_code` / `error_message` / `latency_ms`。
-  - token 估算口径：CJK 按 1 token/字，其余字符按 3.5 字/token，另加 10% 安全系数与固定 8 token；仅用于可观测性，不是计费口径。
+  - `tool_calls[]`：`seq` / `tool` / `args`（入参）/ `result`（结果）/ `status` / `error_code` / `error_message`（读时取 `result.error_message`）/ `retry_count`（工具层无重试来源，固定 0）/ `row_count` / `result_bytes` / `result_tokens`（读时按 result JSON 估算）/ `latency_ms`。
+  - `llm_calls[]`：`seq` / `purpose` / `provider` / `model` / `prompt_version` / `request`（输入消息）/ `response`（输出内容）/ `prompt_tokens` / `completion_tokens` / `total_tokens`（供应商实际 usage，可能为 null）/ `prompt_tokens_estimated` / `completion_tokens_estimated`（读时按 request/response 估算）/ `retry_count`（按 `chat_turn_event` 的 `model.thinking.started.retry` 聚合）/ `status` / `error_code` / `error_message`（读时取 `response.error`）/ `latency_ms`。
+  - 报告 turn（`conversation.kind=report`）复用同一查询与聚合；上述派生字段不落库（DB head 保持 `0030_report_auto_prefs`）。
+  - token 估算口径：读取时按 request/response/result JSON 计算；CJK 按 1 token/字，其余字符按 3.5 字/token，另加 10% 安全系数与固定 8 token；仅用于可观测性，不是计费口径，不落库。
 - 错误码：NOT_FOUND(404)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)。
 
 #### API-114 POST /chat/turns/{turn_id}/replay

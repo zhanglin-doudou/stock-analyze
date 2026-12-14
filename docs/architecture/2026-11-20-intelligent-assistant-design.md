@@ -667,8 +667,8 @@ llm = ChatOpenAI(
 | `chat_conversation` | `id`, `user_id`(unique), `title`, `summary`, `summary_tokens`, `summary_message_id`, `summary_version`, `focus` jsonb, `window_turns`, `turn_count`, `created_at`, `updated_at`, `deleted_at` | 每用户一条；软删也保留行，确保不会出现第二条 |
 | `chat_message` | `id`, `conversation_id`, `user_id`, `turn_id`, `role`, `content`, `content_json`, `token_count`, `status`, `created_at`, `deleted_at` | user/assistant 消息 |
 | `chat_turn` | `id`, `conversation_id`, `user_id`, `user_message_id`, `assistant_message_id`, `question`, `resolved_query`, `understanding` jsonb, `context_manifest` jsonb, `status`, `degrade_reason`, `llm_used`, `fallback`, `latency_ms`, `created_at` | 一轮一条 |
-| `chat_tool_call` | `id`, `turn_id`, `user_id`, `seq`, `tool_name`, `args` jsonb, `result` jsonb, `status`, `error_code`, `error_message`, `retry_count`, `row_count`, `result_bytes`, `result_tokens`, `latency_ms`, `created_at` | 工具调用全量（`retry_count`/`error_message`/`result_tokens` 由迁移 `0031_trace_observability` 增补） |
-| `chat_llm_call` | `id`, `turn_id`, `user_id`, `seq`, `purpose`, `provider`, `model`, `prompt_version`, `request` jsonb, `response` jsonb, `prompt_tokens`, `completion_tokens`, `total_tokens`, `prompt_tokens_estimated`, `completion_tokens_estimated`, `retry_count`, `latency_ms`, `status`, `error_code`, `error_message`, `created_at` | LLM 调用全量（估算字段与供应商 usage 并存） |
+| `chat_tool_call` | `id`, `turn_id`, `user_id`, `seq`, `tool_name`, `args` jsonb, `result` jsonb, `status`, `error_code`, `row_count`, `result_bytes`, `latency_ms`, `created_at` | 工具调用全量；trace 读取时从 `result.error_message` 派生错误信息、按 result JSON 估算 `result_tokens` |
+| `chat_llm_call` | `id`, `turn_id`, `user_id`, `seq`, `purpose`, `provider`, `model`, `prompt_version`, `request` jsonb, `response` jsonb, `prompt_tokens`, `completion_tokens`, `total_tokens`, `latency_ms`, `status`, `error_code`, `created_at` | LLM 调用全量；trace 读取时按 request/response 估算 token，`retry_count` 由 `chat_turn_event` 聚合，`error_message` 取 response.error |
 
 索引：
 

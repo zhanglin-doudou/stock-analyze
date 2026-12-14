@@ -2561,7 +2561,7 @@ class ChatConversationOut(BaseModel):
 
 
 class ChatToolCallTraceOut(BaseModel):
-    """工具调用留痕（API-113）；token 估算为整数近似口径。"""
+    """工具调用留痕（API-113）；token 估算为读时整数近似。"""
 
     id: str
     seq: int
@@ -2570,11 +2570,13 @@ class ChatToolCallTraceOut(BaseModel):
     result: dict[str, Any] = Field(default_factory=dict)
     status: str
     error_code: str | None = None
-    error_message: str | None = None
-    retry_count: int = 0
+    error_message: str | None = Field(
+        default=None, description="读取时取 result.error_message；旧数据可能为 null"
+    )
+    retry_count: int = Field(default=0, description="工具层暂无重试来源，保留字段并固定为 0")
     row_count: int = 0
     result_bytes: int = 0
-    result_tokens: int = 0
+    result_tokens: int = Field(default=0, description="读取时按 result JSON 整数近似估算，不落库")
     latency_ms: int = 0
     created_at: datetime | None = None
 
@@ -2593,13 +2595,22 @@ class ChatLlmCallTraceOut(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
-    prompt_tokens_estimated: int = 0
-    completion_tokens_estimated: int = 0
-    retry_count: int = 0
+    prompt_tokens_estimated: int = Field(
+        default=0, description="读取时按 request.messages / request 整数近似估算，不落库"
+    )
+    completion_tokens_estimated: int = Field(
+        default=0, description="读取时按 response.content 整数近似估算，不落库"
+    )
+    retry_count: int = Field(
+        default=0,
+        description="读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0",
+    )
     latency_ms: int = 0
     status: str
     error_code: str | None = None
-    error_message: str | None = None
+    error_message: str | None = Field(
+        default=None, description="读取时取 response.error / metadata.error；无则为 null"
+    )
     created_at: datetime | None = None
 
 

@@ -2818,6 +2818,7 @@ export interface components {
             completion_tokens?: number | null;
             /**
              * Completion Tokens Estimated
+             * @description 读取时按 response.content 整数近似估算，不落库
              * @default 0
              */
             completion_tokens_estimated: number;
@@ -2825,7 +2826,10 @@ export interface components {
             created_at?: string | null;
             /** Error Code */
             error_code?: string | null;
-            /** Error Message */
+            /**
+             * Error Message
+             * @description 读取时取 response.error / metadata.error；无则为 null
+             */
             error_message?: string | null;
             /** Id */
             id: string;
@@ -2840,6 +2844,7 @@ export interface components {
             prompt_tokens?: number | null;
             /**
              * Prompt Tokens Estimated
+             * @description 读取时按 request.messages / request 整数近似估算，不落库
              * @default 0
              */
             prompt_tokens_estimated: number;
@@ -2859,6 +2864,7 @@ export interface components {
             };
             /**
              * Retry Count
+             * @description 读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0
              * @default 0
              */
             retry_count: number;
@@ -3060,7 +3066,7 @@ export interface components {
         };
         /**
          * ChatToolCallTraceOut
-         * @description 工具调用留痕（API-113）；token 估算为整数近似口径。
+         * @description 工具调用留痕（API-113）；token 估算为读时整数近似。
          */
         ChatToolCallTraceOut: {
             /** Args */
@@ -3071,7 +3077,10 @@ export interface components {
             created_at?: string | null;
             /** Error Code */
             error_code?: string | null;
-            /** Error Message */
+            /**
+             * Error Message
+             * @description 读取时取 result.error_message；旧数据可能为 null
+             */
             error_message?: string | null;
             /** Id */
             id: string;
@@ -3091,11 +3100,13 @@ export interface components {
             result_bytes: number;
             /**
              * Result Tokens
+             * @description 读取时按 result JSON 整数近似估算，不落库
              * @default 0
              */
             result_tokens: number;
             /**
              * Retry Count
+             * @description 工具层暂无重试来源，保留字段并固定为 0
              * @default 0
              */
             retry_count: number;

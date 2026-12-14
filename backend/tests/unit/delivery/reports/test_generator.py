@@ -86,22 +86,17 @@ class _FakeChat:
         result: dict[str, Any],
         status: str,
         error_code: str | None = None,
-        error_message: str | None = None,
-        retry_count: int = 0,
         row_count: int = 0,
         result_bytes: int = 0,
-        result_tokens: int = 0,
         latency_ms: int = 0,
     ) -> str:
         self.tool_calls.append(
             {
                 "tool_name": tool_name,
                 "args": args,
+                "result": result,
                 "status": status,
                 "error_code": error_code,
-                "error_message": error_message,
-                "retry_count": retry_count,
-                "result_tokens": result_tokens,
                 "latency_ms": latency_ms,
             }
         )
@@ -125,20 +120,14 @@ class _FakeChat:
         latency_ms: int,
         status: str,
         error_code: str | None = None,
-        error_message: str | None = None,
-        retry_count: int = 0,
-        prompt_tokens_estimated: int = 0,
-        completion_tokens_estimated: int = 0,
     ) -> str:
         self.llm_calls.append(
             {
                 "purpose": purpose,
                 "status": status,
                 "error_code": error_code,
-                "error_message": error_message,
-                "retry_count": retry_count,
-                "prompt_tokens_estimated": prompt_tokens_estimated,
-                "completion_tokens_estimated": completion_tokens_estimated,
+                "request": request,
+                "response": response,
             }
         )
         return f"llm_{len(self.llm_calls)}"
@@ -399,13 +388,13 @@ async def test_default_template_triggers_comparison(settings: Settings) -> None:
     assert any(item["tool_name"] == "load_report" for item in chat.tool_calls)
     assert any(item["tool_name"] == "performance_metrics" for item in chat.tool_calls)
     tool_call = next(item for item in chat.tool_calls if item["tool_name"] == "performance_metrics")
-    assert tool_call["retry_count"] == 0
-    assert tool_call["error_message"] is None
-    assert tool_call["result_tokens"] > 0
+    assert tool_call["status"] == "ok"
+    assert tool_call["error_code"] is None
+    assert isinstance(tool_call["result"], dict)
     compose = next(item for item in chat.llm_calls if item["purpose"] == "report.compose")
-    assert compose["retry_count"] == 0
-    assert compose["prompt_tokens_estimated"] > 0
-    assert compose["completion_tokens_estimated"] > 0
+    assert compose["status"] == "ok"
+    assert compose["request"]["messages"]
+    assert compose["response"]["content"]
     assert any(kind == "report.completed" for kind in (e["kind"] for e in chat.events))
     succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
     assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 30)
@@ -464,7 +453,17 @@ class _RetryThenOkProvider:
     ) -> LlmResult:
         self.calls += 1
         if self.calls == 1:
-            raise LlmError(DegradeReason.LLM_RATE_LIMITED, "rate limited", retryable=True)
+            raw_request = {
+                "purpose": purpose,
+                "messages": [dict(item) for item in messages],
+            }
+            raise LlmError(
+                DegradeReason.LLM_RATE_LIMITED,
+                "rate limited",
+                retryable=True,
+                raw_request=raw_request,
+                raw_response={"error": "rate limited"},
+            )
         content = self._responses.pop(0)
         return LlmResult(
             content=content,
@@ -517,10 +516,14 @@ async def test_llm_retry_and_error_are_traced(settings: Settings) -> None:
     assert result.status == "succeeded"
     errors = [item for item in chat.llm_calls if item["status"] == "error"]
     assert errors
-    assert errors[0]["retry_count"] == 0
     assert errors[0]["error_code"] == DegradeReason.LLM_RATE_LIMITED.value
-    assert errors[0]["error_message"] == "rate limited"
+    assert errors[0]["response"]["error"] == "rate limited"
     succeeded = [item for item in chat.llm_calls if item["status"] == "ok"]
-    assert succeeded[0]["retry_count"] == 1
-    assert succeeded[0]["prompt_tokens_estimated"] > 0
-    assert succeeded[0]["completion_tokens_estimated"] > 0
+    assert succeeded[0]["request"]["messages"]
+    assert succeeded[0]["response"]["content"]
+    retry_events = [
+        event
+        for event in chat.events
+        if event["kind"] == "model.thinking.started" and event["payload"].get("retry")
+    ]
+    assert retry_events

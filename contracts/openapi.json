@@ -2595,6 +2595,7 @@
           },
           "completion_tokens_estimated": {
             "default": 0,
+            "description": "读取时按 response.content 整数近似估算，不落库",
             "title": "Completion Tokens Estimated",
             "type": "integer"
           },
@@ -2630,6 +2631,7 @@
                 "type": "null"
               }
             ],
+            "description": "读取时取 response.error / metadata.error；无则为 null",
             "title": "Error Message"
           },
           "id": {
@@ -2658,6 +2660,7 @@
           },
           "prompt_tokens_estimated": {
             "default": 0,
+            "description": "读取时按 request.messages / request 整数近似估算，不落库",
             "title": "Prompt Tokens Estimated",
             "type": "integer"
           },
@@ -2692,6 +2695,7 @@
           },
           "retry_count": {
             "default": 0,
+            "description": "读取时按 chat_turn_event 的 model.thinking.started.retry 聚合；无事件为 0",
             "title": "Retry Count",
             "type": "integer"
           },
@@ -3160,7 +3164,7 @@
         "type": "object"
       },
       "ChatToolCallTraceOut": {
-        "description": "工具调用留痕（API-113）；token 估算为整数近似口径。",
+        "description": "工具调用留痕（API-113）；token 估算为读时整数近似。",
         "properties": {
           "args": {
             "additionalProperties": true,
@@ -3199,6 +3203,7 @@
                 "type": "null"
               }
             ],
+            "description": "读取时取 result.error_message；旧数据可能为 null",
             "title": "Error Message"
           },
           "id": {
@@ -3222,11 +3227,13 @@
           },
           "result_tokens": {
             "default": 0,
+            "description": "读取时按 result JSON 整数近似估算，不落库",
             "title": "Result Tokens",
             "type": "integer"
           },
           "retry_count": {
             "default": 0,
+            "description": "工具层暂无重试来源，保留字段并固定为 0",
             "title": "Retry Count",
             "type": "integer"
           },

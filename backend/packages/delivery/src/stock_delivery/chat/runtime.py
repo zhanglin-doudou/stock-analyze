@@ -35,12 +35,7 @@ from stock_platform.obs import CHAT_PLANNER_DURATION, CHAT_PLANNER_TOTAL, get_lo
 from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
-from .context import (
-    ContextBundle,
-    ContextManager,
-    estimate_json_tokens,
-    estimate_tokens,
-)
+from .context import ContextBundle, ContextManager
 from .prompts import ANSWER_NO_CITATIONS, ANSWER_SYSTEM, COMPRESS_SYSTEM
 from .provider import LlmError, LlmProvider
 from .state import ChatState
@@ -1366,7 +1361,6 @@ class ChatRuntime:
                     purpose,
                     exc,
                     prompt_version=prompt_version,
-                    retry_count=attempt,
                     latency_ms=attempt_latency,
                 )
                 self._emit(
@@ -1398,9 +1392,7 @@ class ChatRuntime:
                 )
                 await asyncio.sleep(delay)
                 continue
-            self._record_llm(
-                purpose, result, prompt_version=prompt_version, status="ok", retry_count=attempt
-            )
+            self._record_llm(purpose, result, prompt_version=prompt_version, status="ok")
             self._emit(
                 "model.thinking.completed",
                 "think",
@@ -1427,9 +1419,7 @@ class ChatRuntime:
             max_tokens=2048,
             json_mode=True,
         )
-        self._record_llm(
-            "compression", result, prompt_version="chat.compress.v1", status="ok", retry_count=0
-        )
+        self._record_llm("compression", result, prompt_version="chat.compress.v1", status="ok")
         try:
             parsed = json.loads(result.content)
         except json.JSONDecodeError:
@@ -1450,11 +1440,8 @@ class ChatRuntime:
                 "result": payload,
                 "status": result.status.value,
                 "error_code": result.error_code,
-                "error_message": result.error_message,
-                "retry_count": 0,
                 "row_count": result.row_count,
                 "result_bytes": len(json.dumps(payload, ensure_ascii=False).encode("utf-8")),
-                "result_tokens": estimate_json_tokens(payload),
                 "latency_ms": latency,
             }
         )
@@ -1466,11 +1453,9 @@ class ChatRuntime:
         *,
         prompt_version: str,
         status: str,
-        retry_count: int = 0,
     ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
         request = to_jsonable(result.raw_request)
-        messages = request.get("messages") if isinstance(request, Mapping) else None
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1483,13 +1468,9 @@ class ChatRuntime:
                 "prompt_tokens": result.prompt_tokens,
                 "completion_tokens": result.completion_tokens,
                 "total_tokens": result.total_tokens,
-                "prompt_tokens_estimated": estimate_json_tokens(messages or request),
-                "completion_tokens_estimated": estimate_tokens(str(result.content or "")),
-                "retry_count": retry_count,
                 "latency_ms": result.latency_ms or 0,
                 "status": status,
                 "error_code": None,
-                "error_message": None,
             }
         )
 
@@ -1499,12 +1480,10 @@ class ChatRuntime:
         exc: LlmError,
         *,
         prompt_version: str,
-        retry_count: int = 0,
         latency_ms: int = 0,
     ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
         request = to_jsonable(exc.raw_request)
-        messages = request.get("messages") if isinstance(request, Mapping) else None
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1517,13 +1496,9 @@ class ChatRuntime:
                 "prompt_tokens": None,
                 "completion_tokens": None,
                 "total_tokens": None,
-                "prompt_tokens_estimated": estimate_json_tokens(messages or request),
-                "completion_tokens_estimated": 0,
-                "retry_count": retry_count,
                 "latency_ms": latency_ms,
                 "status": "error",
                 "error_code": exc.reason.value,
-                "error_message": exc.message,
             }
         )
 

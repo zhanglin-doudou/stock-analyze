@@ -4,12 +4,8 @@ import json
 
 import pytest
 from stock_contracts.chat.dto import ContextUsage
-from stock_delivery.chat.context import (
-    ContextBundle,
-    ContextManager,
-    estimate_json_tokens,
-    estimate_tokens,
-)
+from stock_contracts.chat.tokens import estimate_json_tokens, estimate_tokens
+from stock_delivery.chat.context import ContextBundle, ContextManager
 
 pytestmark = pytest.mark.no_db
 

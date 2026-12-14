@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from stock_contracts.chat.catalog import render_capability_catalog
 from stock_contracts.chat.enums import ChatStatus, ToolName
+from stock_contracts.chat.tokens import estimate_json_tokens, estimate_tokens
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.graph import build_graph
 from stock_delivery.chat.runtime import ChatRuntime, TurnCancelledError, to_jsonable
@@ -512,6 +513,7 @@ async def get_trace(
             raise ApiError(ErrorCode.NOT_FOUND, detail="回合不存在")
         turn, tools, llms = trace
         events = await repo.list_events(user_id, turn_id)
+        _enrich_trace(tools, llms, events)
         timeline = _timeline_out(events) if events else _synthetic_timeline(tools, llms)
         answer: dict[str, Any] = {}
         if turn.get("assistant_message_id"):
@@ -1527,6 +1529,86 @@ def _timeline_out(events: list[dict[str, Any]]) -> list[ChatTimelineEventOut]:
             )
         )
     return out
+
+
+def _llm_error_message(response: dict[str, Any]) -> str | None:
+    for key in ("error", "message"):
+        value = response.get(key)
+        if isinstance(value, str) and value:
+            return value
+    metadata = response.get("metadata")
+    if isinstance(metadata, dict):
+        for key in ("error", "error_message"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def _llm_retry_counts(events: list[dict[str, Any]], llms: list[dict[str, Any]]) -> list[int]:
+    """按 `model.thinking.started.payload.retry` 聚合每个 purpose 的重试序号。
+
+    事件缺失（旧回合 / 时间线关闭）时返回 0；同一 purpose 的新调用
+    （如 validate 后重新 answer）`retry=false` 会重置为 0，不误记为传输重试。
+    """
+    queues: dict[str, list[int]] = {}
+    attempt: dict[str, int] = {}
+    for event in events:
+        if str(event.get("kind") or "") != "model.thinking.started":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        purpose = str(payload.get("purpose") or "")
+        if not purpose:
+            continue
+        if payload.get("retry"):
+            attempt[purpose] = attempt.get(purpose, 0) + 1
+        else:
+            attempt[purpose] = 0
+        queues.setdefault(purpose, []).append(attempt[purpose])
+    counts: list[int] = []
+    for item in llms:
+        purpose = str(item.get("purpose") or "")
+        queue = queues.get(purpose)
+        counts.append(queue.pop(0) if queue else 0)
+    return counts
+
+
+def _enrich_trace(
+    tools: list[dict[str, Any]],
+    llms: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+) -> None:
+    """读取时补齐 trace 可观测字段；不新增 DB 列。
+
+    - tool：`error_message` 取 `result.error_message`；`retry_count` 无来源固定 0；
+      `result_tokens` 按 result JSON 整数近似估算。
+    - llm：`prompt_tokens_estimated` 按 request.messages / request 估算；
+      `completion_tokens_estimated` 按 response.content 估算；
+      `error_message` 取 response.error / metadata.error；
+      `retry_count` 由 `chat_turn_event` 的 `model.thinking.started.retry` 聚合。
+    """
+    for tool in tools:
+        result = tool.get("result")
+        result_map = result if isinstance(result, dict) else {}
+        message = result_map.get("error_message")
+        tool["error_message"] = message if isinstance(message, str) and message else None
+        tool["retry_count"] = 0
+        tool["result_tokens"] = estimate_json_tokens(result_map)
+    for item, retry in zip(llms, _llm_retry_counts(events, llms), strict=True):
+        request = item.get("request")
+        request_map = request if isinstance(request, dict) else {}
+        messages = request_map.get("messages")
+        item["prompt_tokens_estimated"] = estimate_json_tokens(messages or request_map)
+        response = item.get("response")
+        response_map = response if isinstance(response, dict) else {}
+        content = response_map.get("content")
+        item["completion_tokens_estimated"] = (
+            estimate_tokens(content) if isinstance(content, str) else 0
+        )
+        item["error_message"] = _llm_error_message(response_map)
+        item["retry_count"] = retry
 
 
 def _message_out(
