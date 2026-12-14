@@ -15,54 +15,19 @@ import { LoadingState } from "../components/ui/spinner";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
 import { TimelineList } from "../assistant/timeline";
+import { ReportPeriodPicker } from "./ReportPeriodPicker";
+import {
+  STATUS_LABELS,
+  TYPE_LABELS,
+  currentPeriodOf,
+  isActive,
+  periodLabel,
+  periodYear,
+  previousPeriodOf,
+  statusClass,
+  type ReportType,
+} from "./reportPeriod";
 import "./reports.css";
-
-type ReportType = "monthly" | "annual";
-
-const TYPE_LABELS: Record<ReportType, string> = {
-  monthly: "月报",
-  annual: "年报",
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  pending: "排队中",
-  running: "生成中",
-  succeeded: "已完成",
-  failed: "失败",
-};
-
-function currentPeriod(type: ReportType): string {
-  const now = new Date();
-  if (type === "monthly") {
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  }
-  return String(now.getFullYear());
-}
-
-function previousPeriod(type: ReportType): string {
-  const now = new Date();
-  if (type === "monthly") {
-    const date = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-  }
-  return String(now.getFullYear() - 1);
-}
-
-function statusClass(status: string): string {
-  if (status === "succeeded") return "is-ok";
-  if (status === "failed") return "is-failed";
-  return "is-running";
-}
-
-function isActive(status: string): boolean {
-  return status === "pending" || status === "running";
-}
-
-function previewOf(item: ReportListItemOut): string {
-  const text = (item.preview ?? "").replace(/\s+/g, " ").trim();
-  if (!text) return "（暂无预览）";
-  return text.length > 96 ? `${text.slice(0, 96)}…` : text;
-}
 
 const POLL_MS = 5000;
 
@@ -80,7 +45,10 @@ export function pickNewlyCompleted(
 
 export function Reports() {
   const [type, setType] = useState<ReportType>("monthly");
+  const [period, setPeriod] = useState(() => currentPeriodOf("monthly"));
+  const [firstTradeDate, setFirstTradeDate] = useState<string | null>(null);
   const [items, setItems] = useState<ReportListItemOut[]>([]);
+  const [marked, setMarked] = useState<Set<string>>(new Set());
   const [listError, setListError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -95,7 +63,15 @@ export function Reports() {
   const [templateSaving, setTemplateSaving] = useState(false);
   const [templateError, setTemplateError] = useState<string | null>(null);
 
+  const cacheRef = useRef<Map<string, ReportListItemOut[]>>(new Map());
   const statusRef = useRef<Map<string, string>>(new Map());
+  const periodRef = useRef(period);
+
+  const current = currentPeriodOf(type);
+  const earliest = useMemo(() => {
+    if (!firstTradeDate) return null;
+    return type === "monthly" ? firstTradeDate.slice(0, 7) : firstTradeDate.slice(0, 4);
+  }, [firstTradeDate, type]);
 
   const openReport = useCallback(async (reportId: string): Promise<void> => {
     setDetailLoading(true);
@@ -119,32 +95,139 @@ export function Reports() {
     }
   }, []);
 
-  const loadList = useCallback(async () => {
-    setListError(null);
-    try {
-      const data = await api.reports.list({ type });
-      const next = data.items ?? [];
-      const completed = pickNewlyCompleted(statusRef.current, next);
-      statusRef.current = new Map(next.map((item) => [item.report_id, item.status]));
-      setItems(next);
-      if (completed) {
-        toast.success(`${TYPE_LABELS[completed.type]} ${completed.period} 生成完成。`);
-        await openReport(completed.report_id);
+  const loadPeriod = useCallback(
+    async (target: string, options: { autoOpen?: boolean } = {}): Promise<void> => {
+      if (target === periodRef.current) {
+        setListError(null);
+        setLoading(true);
       }
-    } catch (err) {
-      setListError(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [type, openReport]);
+      try {
+        const data = await api.reports.list({ type, period: target });
+        const next = data.items ?? [];
+        cacheRef.current.set(target, next);
+        if (next.length > 0) {
+          setMarked((prev) => {
+            if (prev.has(target)) return prev;
+            const updated = new Set(prev);
+            updated.add(target);
+            return updated;
+          });
+        }
+        if (target !== periodRef.current) return;
+        setItems(next);
+        const completed = pickNewlyCompleted(statusRef.current, next);
+        statusRef.current = new Map(next.map((item) => [item.report_id, item.status]));
+        if (completed) {
+          toast.success(`${TYPE_LABELS[type]} ${completed.period} 生成完成。`);
+          await openReport(completed.report_id);
+          return;
+        }
+        if (options.autoOpen) {
+          const latest = next.find((item) => item.status === "succeeded");
+          if (latest) {
+            await openReport(latest.report_id);
+          } else {
+            setDetail(null);
+            setTrace(null);
+          }
+        }
+      } catch (err) {
+        if (target === periodRef.current) setListError(err);
+      } finally {
+        if (target === periodRef.current) setLoading(false);
+      }
+    },
+    [type, openReport],
+  );
 
+  /** 预取某个年份内各期间，用于日历「已生成」主题色背景（带缓存，重复调用无请求）。 */
+  const ensureYear = useCallback(
+    async (year: number): Promise<void> => {
+      const labels: string[] = [];
+      if (type === "monthly") {
+        for (let month = 1; month <= 12; month += 1) {
+          const value = `${year}-${String(month).padStart(2, "0")}`;
+          if ((!earliest || value >= earliest) && value <= current) labels.push(value);
+        }
+      } else {
+        const value = String(year);
+        if ((!earliest || value >= earliest) && value <= current) labels.push(value);
+      }
+      const missing = labels.filter((label) => !cacheRef.current.has(label));
+      if (missing.length === 0) return;
+      const fetched = await Promise.all(
+        missing.map(async (label) => {
+          try {
+            const data = await api.reports.list({ type, period: label });
+            return [label, data.items ?? []] as const;
+          } catch {
+            return [label, [] as ReportListItemOut[]] as const;
+          }
+        }),
+      );
+      const found = new Set<string>();
+      for (const [label, list] of fetched) {
+        cacheRef.current.set(label, list);
+        if (list.length > 0) found.add(label);
+      }
+      if (found.size > 0) {
+        setMarked((prev) => {
+          const updated = new Set(prev);
+          for (const label of found) updated.add(label);
+          return updated;
+        });
+      }
+    },
+    [type, earliest, current],
+  );
+
+  const selectPeriod = useCallback(
+    (next: string): void => {
+      periodRef.current = next;
+      setPeriod(next);
+      setItems(cacheRef.current.get(next) ?? []);
+      setDetail(null);
+      setTrace(null);
+      void loadPeriod(next, { autoOpen: true });
+    },
+    [loadPeriod],
+  );
+
+  // 首条账单日期 → 日历可选起始期间。
   useEffect(() => {
+    let cancelled = false;
+    void api.trades
+      .list({ limit: 1, sort: "trade_date" })
+      .then((page) => {
+        if (!cancelled) setFirstTradeDate(page.items[0]?.trade_date ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setFirstTradeDate(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 月报/年报切换：重置选择并加载当期。
+  useEffect(() => {
+    cacheRef.current = new Map();
     statusRef.current = new Map();
-    setLoading(true);
+    const next = currentPeriodOf(type);
+    periodRef.current = next;
+    setPeriod(next);
+    setMarked(new Set());
+    setItems([]);
     setDetail(null);
     setTrace(null);
-    void loadList();
-  }, [loadList]);
+    setListError(null);
+    void loadPeriod(next, { autoOpen: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type]);
+
+  useEffect(() => {
+    void ensureYear(periodYear(currentPeriodOf(type)));
+  }, [ensureYear, type]);
 
   useEffect(() => {
     void api.reports
@@ -155,19 +238,19 @@ export function Reports() {
 
   useEffect(() => {
     if (!items.some((item) => isActive(item.status))) return;
-    const timer = window.setInterval(() => void loadList(), POLL_MS);
+    const timer = window.setInterval(() => void loadPeriod(period), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [items, loadList]);
+  }, [items, period, loadPeriod]);
 
-  async function generate(period?: string): Promise<void> {
+  async function generate(target?: string): Promise<void> {
+    const value = target ?? currentPeriodOf(type);
     setGenerating(true);
     try {
-      await api.reports.create(
-        { type, period: period ?? currentPeriod(type) },
-        newIdempotencyKey(),
-      );
-      toast.success(`已开始生成 ${TYPE_LABELS[type]} ${period ?? currentPeriod(type)}。`);
-      await loadList();
+      await api.reports.create({ type, period: value }, newIdempotencyKey());
+      toast.success(`已开始生成 ${TYPE_LABELS[type]} ${value}。`);
+      periodRef.current = value;
+      setPeriod(value);
+      await loadPeriod(value);
     } catch (err) {
       toast.error(toProblem(err).user_message);
     } finally {
@@ -331,81 +414,60 @@ export function Reports() {
       ) : null}
 
       <div className="reports-body">
-        <section className="reports-list" aria-label="报告列表">
-          {loading ? <LoadingState label="加载报告…" /> : null}
-          {listError ? (
-            <ProblemView error={listError} onRetry={() => void loadList()} />
-          ) : null}
-          {!loading && !listError && items.length === 0 ? (
-            <div className="reports-empty">
-              <p>还没有{TYPE_LABELS[type]}。</p>
-              <p className="muted">
-                点击右上角生成本期，或到设置里开启自动生成；也可以先手动生成
-                {previousPeriod(type)} 试试。
-              </p>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={generating}
-                onClick={() => void generate(previousPeriod(type))}
-              >
-                生成 {previousPeriod(type)}
-              </button>
-            </div>
-          ) : null}
-          <ul className="reports-cards">
-            {items.map((item) => (
-              <li key={item.report_id}>
-                <button
-                  type="button"
-                  className={`reports-card${detail?.report_id === item.report_id ? " is-active" : ""}`}
-                  onClick={() => void openReport(item.report_id)}
-                >
-                  <div className="reports-card-head">
-                    <strong>{item.period}</strong>
-                    <span className={`reports-badge ${statusClass(item.status)}`}>
-                      {STATUS_LABELS[item.status] ?? item.status}
-                    </span>
-                    <span className="reports-trigger">
-                      {item.trigger === "auto" ? "自动" : "手动"}
-                    </span>
-                  </div>
-                  <p className="reports-card-preview">{previewOf(item)}</p>
-                  <div className="reports-card-foot">
-                    <span>{formatChatDateTime(item.generated_at)}</span>
-                    {item.data_as_of ? <span>数据截至 {item.data_as_of}</span> : null}
-                    {isActive(item.status) ? <span className="reports-pulse">生成中</span> : null}
-                    {item.status === "failed" ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="reports-retry"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void generate(item.period);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.stopPropagation();
-                            void generate(item.period);
-                          }
-                        }}
-                      >
-                        重试
-                      </span>
-                    ) : null}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
+        <section className="reports-period" aria-label="报告期间选择">
+          <ReportPeriodPicker
+            type={type}
+            period={period}
+            earliest={earliest}
+            marked={marked}
+            items={items}
+            loading={loading}
+            generating={generating}
+            onSelect={selectPeriod}
+            onGenerate={(value) => void generate(value)}
+            onOpenReport={(reportId) => void openReport(reportId)}
+            onViewYear={(year) => void ensureYear(year)}
+          />
         </section>
 
         <section className="reports-detail" aria-label="报告详情">
           {detailLoading ? <LoadingState label="加载正文…" /> : null}
+          {listError ? <ProblemView error={listError} onRetry={() => void loadPeriod(period)} /> : null}
           {detailError ? <ProblemView error={detailError} /> : null}
-          {!detailLoading && !detailError && !detail ? (
-            <p className="muted reports-placeholder">选择左侧报告查看全文与生成过程。</p>
+          {!detailLoading && !listError && !detailError && !detail ? (
+            <div className="reports-empty">
+              {items.length === 0 ? (
+                <>
+                  <p>
+                    还没有 {periodLabel(type, period)}
+                    {TYPE_LABELS[type]}。
+                  </p>
+                  <p className="muted">
+                    从右侧日历选择其他期间，或直接生成本期；也可以在设置里开启自动生成。
+                  </p>
+                  <div className="reports-empty-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={generating}
+                      onClick={() => void generate()}
+                    >
+                      生成本期{TYPE_LABELS[type]}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={generating}
+                      onClick={() => void generate(previousPeriodOf(type))}
+                    >
+                      生成 {previousPeriodOf(type)}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p>该期报告尚未生成成功，可在右侧日历中查看状态或重新生成。</p>
+              )}
+            </div>
           ) : null}
           {detail ? (
             <>

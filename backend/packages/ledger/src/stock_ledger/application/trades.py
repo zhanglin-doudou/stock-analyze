@@ -197,6 +197,7 @@ async def list_trades(
     cursor: str | None = None,
     limit: int = CURSOR_DEFAULT_LIMIT,
     filters: TradeFilters | None = None,
+    sort: str = "-trade_date",
 ) -> tuple[list[TradeDTO], str | None, str]:
     """游标分页 + 结果集 etag（供 If-None-Match 命中缓存）。"""
     spec = filters or TradeFilters()
@@ -213,6 +214,7 @@ async def list_trades(
         include_deleted=spec.include_deleted,
         dedupe_keys=spec.dedupe_keys,
         exclude_dedupe_keys=spec.exclude_dedupe_keys,
+        sort=sort,
     )
     return [trade_to_dto(row) for row in rows], next_cursor, _etag(rows)
 

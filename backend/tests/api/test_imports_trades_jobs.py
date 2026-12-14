@@ -1086,6 +1086,40 @@ async def test_api_017_invalid_sort_and_fields(client, api_prefix, user) -> None
     assert bad_field.json()["code"] == ErrorCode.INVALID_FIELD_SELECTION.value
 
 
+async def test_api_017_sort_ascending_trade_date(client, api_prefix, user, owner_engine) -> None:
+    await _seed_trade(
+        owner_engine, user_id=user.user_id, trade_date=date(2026, 1, 5), trade_id="trd_sort_a"
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 3, 2),
+        trade_id="trd_sort_b",
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 3, 2),
+        trade_id="trd_sort_c",
+        line_no=2,
+    )
+
+    first = await client.get(f"{api_prefix}/trades?sort=trade_date&limit=2", headers=user.headers)
+    body = first.json()
+    assert [item["trade_id"] for item in body["items"]] == ["trd_sort_a", "trd_sort_b"]
+    assert body["next_cursor"]
+
+    second = await client.get(
+        f"{api_prefix}/trades?sort=trade_date&limit=2&cursor={body['next_cursor']}",
+        headers=user.headers,
+    )
+    assert [item["trade_id"] for item in second.json()["items"]] == ["trd_sort_c"]
+
+    desc = await client.get(f"{api_prefix}/trades?sort=-trade_date&limit=1", headers=user.headers)
+    assert desc.json()["items"][0]["trade_id"] == "trd_sort_c"
+
+
 async def test_api_017_admin_cannot_read(client, api_prefix, admin) -> None:
     resp = await client.get(f"{api_prefix}/trades", headers=admin.headers)
     assert resp.status_code == 403

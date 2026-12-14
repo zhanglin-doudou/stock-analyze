@@ -725,7 +725,6 @@ a.shell-iconbtn {
   }
 
   .shell-topbar,.shell-brand {
-    height: 58px;
     padding: 0 var(--s6);
   }
 

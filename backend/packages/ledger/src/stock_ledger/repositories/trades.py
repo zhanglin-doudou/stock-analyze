@@ -415,8 +415,10 @@ class TradeRepository:
         include_deleted: bool = False,
         dedupe_keys: Sequence[str] | None = None,
         exclude_dedupe_keys: Sequence[str] | None = None,
+        sort: str = "-trade_date",
     ) -> tuple[list[Trade], str | None]:
-        """按 (trade_date DESC, line_no DESC NULLS LAST, id DESC) 游标翻页；多取 1 行判断是否还有下一页。"""
+        """按 (trade_date, line_no, id) 游标翻页；`sort=trade_date` 升序，其余保持降序。"""
+        ascending = sort == "trade_date"
         capped = max(1, min(limit, CURSOR_MAX_LIMIT))
         stmt = select(Trade).where(Trade.user_id == user_id)
         if not include_deleted:
@@ -452,31 +454,46 @@ class TradeRepository:
                 # 行号为空的行排在同日最后，下一页只能是同为空的更小 id。
                 stmt = stmt.where(
                     or_(
-                        Trade.trade_date < cursor_date,
+                        Trade.trade_date > cursor_date
+                        if ascending
+                        else Trade.trade_date < cursor_date,
                         and_(
                             Trade.trade_date == cursor_date,
                             Trade.line_no.is_(None),
-                            Trade.id < cursor_id,
+                            Trade.id > cursor_id if ascending else Trade.id < cursor_id,
                         ),
                     )
                 )
             else:
                 stmt = stmt.where(
                     or_(
-                        Trade.trade_date < cursor_date,
+                        Trade.trade_date > cursor_date
+                        if ascending
+                        else Trade.trade_date < cursor_date,
                         and_(
                             Trade.trade_date == cursor_date,
                             or_(
                                 Trade.line_no.is_(None),
-                                Trade.line_no < cursor_line,
-                                and_(Trade.line_no == cursor_line, Trade.id < cursor_id),
+                                Trade.line_no > cursor_line
+                                if ascending
+                                else Trade.line_no < cursor_line,
+                                and_(
+                                    Trade.line_no == cursor_line,
+                                    Trade.id > cursor_id if ascending else Trade.id < cursor_id,
+                                ),
                             ),
                         ),
                     )
                 )
-        stmt = stmt.order_by(
-            Trade.trade_date.desc(), Trade.line_no.desc().nulls_last(), Trade.id.desc()
-        ).limit(capped + 1)
+        if ascending:
+            stmt = stmt.order_by(
+                Trade.trade_date.asc(), Trade.line_no.asc().nulls_last(), Trade.id.asc()
+            )
+        else:
+            stmt = stmt.order_by(
+                Trade.trade_date.desc(), Trade.line_no.desc().nulls_last(), Trade.id.desc()
+            )
+        stmt = stmt.limit(capped + 1)
         rows = list(await self._session.scalars(stmt))
         has_more = len(rows) > capped
         rows = rows[:capped]
