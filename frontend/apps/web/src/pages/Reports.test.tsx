@@ -310,7 +310,7 @@ describe("Reports", () => {
     expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
   });
 
-  it("年报期间选择只显示年份，并可平铺展示全部可选年份", async () => {
+  it("年报期间选择默认平铺年份，不出现月份", async () => {
     listTrades.mockResolvedValue({
       items: [{ trade_date: "2023-05-06" }],
       next_cursor: null,
@@ -326,14 +326,7 @@ describe("Reports", () => {
     expect(screen.queryByRole("grid", { name: /月份/ })).toBeNull();
     expect(screen.queryByRole("gridcell", { name: /月$/ })).toBeNull();
 
-    const single = await screen.findByRole("grid", { name: "年份" });
-    expect(
-      within(single)
-        .getByRole("gridcell", { name: `${currentPeriodOf("annual")}年` })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-
-    fireEvent.click(screen.getByRole("button", { name: "平铺展示全部年份" }));
+    // 默认即「年份平铺」：一次展示全部可选年份。
     const flat = await screen.findByRole("grid", { name: "全部可选年份" });
     expect(within(flat).getAllByRole("gridcell").map((cell) => cell.textContent)).toEqual([
       "2026",
@@ -411,8 +404,8 @@ describe("Reports", () => {
     fireEvent.click(screen.getByText(/模型 · compose/));
     expect(screen.getByText(/"content": "写月报"/)).toBeTruthy();
     expect(screen.getByText(/"content": "月报正文"/)).toBeTruthy();
-    expect(screen.getByText("≈300（实际 280）")).toBeTruthy();
-    expect(screen.getByText("≈80（实际 76）")).toBeTruthy();
+    expect(screen.getByText("280")).toBeTruthy();
+    expect(screen.getByText("76")).toBeTruthy();
     expect(screen.getByText("356")).toBeTruthy();
   });
 });

@@ -97,7 +97,6 @@
   max-height: 168px;
   overflow-y: auto;
 }
-.reports-period-years.is-single { grid-template-columns: minmax(0, 1fr); }
 .reports-period-month, .reports-period-year-cell {
   height: 36px;
   border: 1px solid var(--line);
