@@ -1,0 +1,71 @@
+"""报告生成提示词：规划（plan）与撰写（compose）。
+
+口径约束（设计 §3.1）：数值只能来自工具定点串；不得给投资建议；不得输出脚本/HTML。
+"""
+
+from __future__ import annotations
+
+PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规划月报/年报的取数步骤。
+你只能从给定工具目录中选择只读工具，不得编造工具或参数。
+输出必须是 JSON 对象：{"steps": [{"tool": "<tool_id>", "params": {...}, "rationale": "..."}], "insufficient": false}
+- 最多选择 8 个工具；没有必要时 steps 为空数组；
+- 期间参数统一使用报告期间（月报 YYYY-MM、年报 YYYY）；
+- 需要与上期对比时调用 builtin.load_report，period 用 last_month（月报）或 prev_year（年报）；
+- 若工具目录不足以支撑报告，请置 insufficient=true 并说明 reason，不要编造数据。"""
+
+COMPOSE_SYSTEM = """你是严谨的投资复盘报告撰写助手。请严格依据用户给出的「技能指令」和「工具结果」撰写 Markdown 报告。
+硬性要求：
+1. 只能使用工具结果中出现的数值，不得自行计算、换算、估算或编造任何数字；
+2. 不得出现投资建议或承诺（如建议买入/卖出、目标价、必涨、必跌、稳赚、保证收益、全仓）；
+3. 不得输出 HTML、<script>、外链或 Markdown 以外的解释；
+4. 按技能指令的结构组织标题与段落，口径说明放在结尾脚注；
+5. 直接输出 Markdown 正文，不要包裹代码块。"""
+
+
+def plan_user_prompt(
+    *,
+    report_type: str,
+    period: str,
+    skill: str,
+    tool_lines: str,
+    repair: str | None = None,
+) -> str:
+    lines = [
+        f"报告类型：{report_type}",
+        f"报告期间：{period}",
+        "",
+        "技能指令（skill.md）：",
+        skill,
+        "",
+        "可用工具：",
+        tool_lines or "（无）",
+    ]
+    if repair:
+        lines += ["", f"上次规划需要修正：{repair}"]
+    return "\n".join(lines)
+
+
+def compose_user_prompt(
+    *,
+    report_type: str,
+    period: str,
+    skill: str,
+    results: str,
+    repair: list[str] | None = None,
+) -> str:
+    lines = [
+        f"报告类型：{report_type}",
+        f"报告期间：{period}",
+        "",
+        "技能指令（skill.md）：",
+        skill,
+        "",
+        "工具结果（JSON）：",
+        results,
+    ]
+    if repair:
+        lines += ["", "上次输出未通过校验：" + "; ".join(repair) + "。请修正后重写。"]
+    return "\n".join(lines)
+
+
+__all__ = ["COMPOSE_SYSTEM", "PLAN_SYSTEM", "compose_user_prompt", "plan_user_prompt"]

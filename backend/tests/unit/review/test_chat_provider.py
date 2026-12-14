@@ -51,9 +51,9 @@ def test_metric_display_uses_percent_for_percent_metrics() -> None:
 def test_builtin_specs_are_unique_and_read_only() -> None:
     ids = [spec.id for spec in BUILTIN_SPECS]
     names = [spec.name for spec in BUILTIN_SPECS]
-    assert len(ids) == 11
-    assert len(set(ids)) == 11
-    assert len(set(names)) == 11
+    assert len(ids) == 12
+    assert len(set(ids)) == 12
+    assert len(set(names)) == 12
     assert all(spec.side_effect == "read" for spec in BUILTIN_SPECS)
     assert all(spec.source is ToolSource.BUILTIN for spec in BUILTIN_SPECS)
     assert all(spec.trust is ToolTrust.LOCAL for spec in BUILTIN_SPECS)

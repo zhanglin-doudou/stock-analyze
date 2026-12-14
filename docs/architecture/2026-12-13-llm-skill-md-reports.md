@@ -1,0 +1,383 @@
+# 开发设计：LLM 驱动的可定制报告（月报/年报）
+
+- 日期：2026-12-13
+- 状态：设计 v1.0（依据已批准 spec/tasks r2，评审见 `docs/prd/llm-skill-md-reports/review.md`）
+- 需求来源：[spec.md](../prd/llm-skill-md-reports/spec.md)、[tasks.md](../prd/llm-skill-md-reports/tasks.md)
+- 取代：[2026-10-28-monthly-report.md](./2026-10-28-monthly-report.md)（确定性模板，已 superseded）
+
+---
+
+## 1. 需求来源与验收标准
+
+| 项 | 内容 |
+|---|---|
+| 目标 | 月报/年报各一份可编辑 `skill.md`，LLM 按指令 + 只读工具取数自由生成 Markdown；每用户每 period 多份、界面只展示最新 2 份；`load_report` 工具（报告生成 + 聊天均可用）；自动月报/年报（默认关，最后交易日 16:30 后、先 rebuild 再生成） |
+| 验收 | 以 spec AC-1~AC-19 为准：13 条 API/行为 rule、2 条 rubric（AC-14 前端、AC-16 模板质量）、AC-15 门禁、AC-17/18/19 执行过程与隔离 |
+| 硬约束 | 禁用 float（数字来自工具定点串）；仓储显式 `user_id`；只能 `ApiError(ErrorCode.X)`；分层 L1–L5；新表 RLS + 迁移可 downgrade |
+| 明确不做 | 原生 PDF/导出、报告分享/匿名、删除/保留策略、跨用户模板市场、正文逐字复现 |
+
+验收责任：AC-14/AC-16 由人签署（rubric）；其余 rule 由自动化测试取证。
+
+---
+
+## 2. 当前实现事实与文档冲突
+
+> 本节为设计的前置事实校正。凡与 tasks 表述不一致处，以实现事实为准，tasks 相应表述按此处修正。
+
+| 事实 | 证据 | 与文档的冲突 / 处理 |
+|---|---|---|
+| `JobType.REPORT_GENERATE = "report_generate"` **已存在** | `backend/packages/contracts/src/stock_contracts/enums.py:36` | tasks Task9“注册 JobType”应改为“复用已存在枚举” |
+| `ErrorCode.REPORT_NOT_READY`（409）**已存在** | `stock_contracts/errors.py:65,260` | tasks Task1“新增 REPORT_NOT_READY”应改为“复用”；仅 `REPORT_TEMPLATE_CONFLICT` 需新增 |
+| chat 是**单会话**模型，无会话列表 | `models.py:421` `UniqueConstraint("user_id")`；`chat.py:441 GET /chat/conversation`；前端 `ChatHistory.tsx:35` 用单会话+messages | tasks 原“GET /chat/conversations 过滤”不可执行，已按 review P0-3 改为单数接口 |
+| 会话“清空”会硬删该用户**全部**会话 | `repositories/chat.py:518` `where user_id==user_id` + FK cascade；入口 `chat.py:657 DELETE /chat/conversation` | 必须按 `kind='chat'` 限定，否则报告被删（review P0-2） |
+| `ChatRepository` 创建/读取只按 `user_id` | `chat.py:96`/`116` | 需增加 `kind` 维度，否则报告会话串到聊天（review P0-1） |
+| `ToolExecutor` 默认单轮上限 6 | `chat/tools/executor.py:33` | 报告用独立 executor（8），不复用聊天实例 |
+| `rebuild_period_job` 是 **job handler**（入参 `job`） | `worker/handlers.py:135`；`review/application/rebuild_period.py:43` | 不可直接“先调”；需抽取 `build_period(...)` 供两者共用 |
+| `chat_turn_event` 有 180 天 TTL | `models.py:516` 注释 + `delete_events_before` | 报告 trace 需按 kind 排除 TTL，否则 AC-17 老报告失效 |
+| delivery **已可**依赖 `stock_platform`（含 `ChatRepository`） | `delivery/chat/runtime.py:35`、`context.py:14`；import-linter 无 delivery→platform 禁令 | 设计沿用；delivery **不得**依赖 review/ledger/api/worker |
+| `review` schema 已存在，模型集中在 `stock_review/models.py`（`SCHEMA="review"`） | `review/src/stock_review/models.py:40` | `review.report*` 模型放此处 |
+| 无 cron/调度器，worker 仅 `_loop` + `_reaper` | `worker/runner.py:80-97` | 需新增独立 `_scheduler` 协程 |
+| 迁移头 `0028_retire_import_legacy`，`SCHEMA_VERSION="0028..."` | 版本目录 + `stock_api/version.py:4` | 新迁移 = `0029_report`，同步 bump `SCHEMA_VERSION` |
+| `/reports` 前端为占位 | `frontend/apps/web/src/router.tsx:96` | 替换为真实页 |
+
+---
+
+## 3. 业务口径、公式、状态与边界
+
+### 3.1 不改写数字（零口径）
+
+报告正文中的所有数值必须来自工具返回的**定点字符串**（`Money/Price/Qty` 序列化结果）。LLM 只做叙述与对比，**不得**自行计算/换算/近似。前端只渲染 `content`，不做 `Number()/parseFloat`。
+
+> 判定：若正文出现工具结果中不存在的数值，视为可疑；CI 不做语义校验（LLM 非确定），但 trace 保留工具输入输出供人工复核。
+
+### 3.2 period 与 data_as_of
+
+| 概念 | 规则 |
+|---|---|
+| period | monthly=`YYYY-MM`，annual=`YYYY`（同一 `text` 列，应用层校验） |
+| 期末最后交易日 `T` | 交易日历（`hs300_tr` 日线日期集合）中 ≤ 期末的最大交易日 |
+| `data_as_of` | `min(期末最后交易日, 最近已收盘且盘后就绪交易日, 工具结果最新日)`；**期中生成不得指向未来日**（如 12 月月报在 12-13 生成 → 截止 12-11） |
+| 生成时点合法区间 | 手动：任意 period；自动：`[T 16:30, T + 宽限 3 天]`，窗口可跨月 |
+
+### 3.3 状态机
+
+```
+pending ──claim──▶ running ──成功──▶ succeeded
+   │                  │
+   │                  ├─LLM/校验失败─▶ failed（写 error）
+   │                  └─取消────────▶ failed（error=CANCELLED）
+   └─入队后未执行且超时清理──────────▶ failed（reaper）
+```
+
+- 报告状态**唯一来源**：`review.report.status`。
+- `chat_turn.status` 仅映射 `running/failed/ok`，不承载报告自定义枚举。
+- `succeeded` 的充要条件：assistant `chat_message` 已写入且非空；否则不得置 succeeded（避免半截）。
+
+### 3.4 自动触发判定（无 wall-clock 直判）
+
+```
+for type in {monthly, annual}:
+    P = 上一个已结束 period（相对 now）
+    T = last_trading_day(P)
+    if now < T@16:30 or now > T+grace: continue
+    if not bars_synced(P): continue            # 日历含 T
+    for user in enabled_users(type):
+        try insert review.report(trigger='auto', status='pending', ...)
+             on conflict (user_id,type,period) where trigger='auto' and status<>'failed' do nothing
+        if inserted: queue.enqueue(report_generate, scope=f"{user}:report:{type}:{period}:auto")
+    if now > T+grace and not handled: record missed
+```
+
+纯函数 `last_trading_day_of_month/year(calendar, y, m)` 置于 `stock_core`（零 I/O、无时间）。
+
+---
+
+## 4. 架构边界与数据流
+
+### 4.1 分层
+
+```
+stock_api        routers/reports.py, report_templates.py  ── 装配：ReportStore 实现、LLM、ChatRepository、时钟
+stock_worker     handlers(report_generate) + runner(_scheduler) ── 装配同上
+stock_delivery   reports/generator.py（plan-execute 图，checkpointer=None）
+                 reports/ports.py?（复用 contracts 端口）  ── 只依赖 contracts + platform
+stock_review     models.py(Report/ReportTemplate/ScheduleEvent) + repositories/report.py + application/report_build.py
+                 application/chat/provider.py（load_report handler）
+stock_platform   ChatRepository（写 chat 表 trace）、JobQueue、Settings
+stock_contracts  Report DTO、ReportStore 端口、load_report 工具契约、错误码
+stock_core       last_trading_day_of_month/year
+```
+
+- delivery **禁止** import `stock_review`/`stock_ledger`/`stock_api`/`stock_worker`；ReportStore 实现由 api/worker 注入。
+- review **禁止** import delivery/api/worker；只实现端口与仓储。
+
+### 4.2 手动生成数据流
+
+```
+POST /reports {type,period}  (Idempotency-Key)
+  → 校验 type/period；写 review.report(status=pending)（幂等键冲突则回同一 report_id）
+  → JobQueue.enqueue(kind=report_generate, scope={user}:report:{type}:{period}:manual, payload={report_id,...})
+  → 202 {report_id, job_id, Location:/jobs/{job_id}}
+
+worker report_generate:
+  claim → status=running, started_at
+  → build_period(user_id, period)            # 抽取自 rebuild_period_job
+  → resolve LLM provider（用户 llm_prefs）
+  → get_or_create_conversation(user_id, kind='report')
+  → create_turn(conversation, question="生成 YYYY-MM 月报")
+  → bind_turn(turn_id)
+  → ReportGenerator.generate:
+        plan → execute(load_report/指标/资产/回合...) → [replan] → compose → validate
+        → append_message(role=assistant, content=markdown)
+  → status=succeeded, data_as_of, skill_hash, skill_content, finished_at
+  → job.result_ref=report_id
+```
+
+### 4.3 plan-execute 图（delivery，无 checkpoint）
+
+```
+StateGraph(ReportState)
+  plan     : LLM 读 skill.md 渲染提示 → {steps:[{tool,params,rationale}], done?}
+  execute  : 逐个 ToolExecutor.execute（独立实例 max_calls=8）；写 trace（record_tool_call/event）
+  replan   : 取数不足（not_found/LLM 自报）且未超一轮 → 回 plan
+  compose  : LLM 基于 skill.md + 工具结果产出 Markdown
+  validate : chat 同源校验器（禁投资建议/脚本）；失败重试 1 次→失败返回 failed
+  persist  : ChatRepository.append_message + ReportStore.mark_succeeded
+  compile(checkpointer=None)   # 不接 chat_checkpointer，无暂停/恢复
+```
+
+有界：工具步数 ≤8、总超时 ≤120s（settings）；任一超限 → failed，不写正文。
+
+### 4.4 load_report 数据流
+
+```
+LLM/规则 → ToolExecutor.invoke(load_report)
+  handler(user_id, type, period|latest|last_month|prev_year)
+  → 解析 period（注入 Clock）
+  → ReportRepository.get_latest_succeeded(user_id, type, period)
+  → 读该 turn 的 assistant chat_message.content
+  → 超 max_content_chars(8000) → 返回摘要（关键指标 + 段落标题）
+  → {found:true, period, generated_at, skill_hash, content} | {found:false, reason:"not_found"}
+```
+
+聊天可见：`BUILTIN_SPECS` + `TOOL_CONTRACTS['load_report']` + `INTENT_ROUTES[Intent.REPORT]` 三处同时登记，保证 `TOOL_PLATFORM_ENABLED` true/false 与 LLM 不可用兜底都能选中。
+
+---
+
+## 5. API / DB / 前端契约差异
+
+### 5.1 端点
+
+| ID | 方法/路径 | 状态 | 变化 |
+|---|---|---|---|
+| API-039 | `POST /reports` | 修订 | 入参 `{type,period}`；202 + `{report_id,job_id}`；`Idempotency-Key` 重放同 `report_id` |
+| API-040 | `GET /reports` | 修订 | `type` 必填；`period?`；默认每 period 最新 2 份 + 最近 N period；`include_all=true` 需带 `period` |
+| API-041 | `GET /reports/{id}` | 修订 | 元数据 + `content` + `turn_id` + `data_as_of` |
+| ~~API-042~~ | `GET /reports/{id}/download` | **移除** | Catalog §1/§4 详情/§6/§13 同步删除；sdk 同步 |
+| API-125 | `GET /report-templates/{type}` | 新增 | 返回 `{content, skill_hash, is_default}` |
+| API-126 | `PUT /report-templates/{type}` | 新增 | `If-Match: skill_hash`；冲突 412 `REPORT_TEMPLATE_CONFLICT`；超长 422 |
+| API-127 | `POST /report-templates/{type}/revert` | 新增 | 恢复默认 |
+| API-128 | `GET /reports/auto/status` | 新增 | 上次 tick / 下次预计 / 最近 missed（用户维度） |
+
+错误码：跨租户复用 `NOT_FOUND`（404）；未完成 `REPORT_NOT_READY`（409，已存在）；模板冲突 `REPORT_TEMPLATE_CONFLICT`（412，新增）；admin 读业务 `ADMIN_CANNOT_READ_TRADES`（403，已存在）。
+
+### 5.2 DB（迁移 `0029_report` + `0030_report_auto_prefs`，SCHEMA_VERSION `0028`→`0030_report_auto_prefs`）
+
+```sql
+-- platform.chat_conversation
+ALTER TABLE platform.chat_conversation ADD COLUMN kind text NOT NULL DEFAULT 'chat';
+ALTER TABLE platform.chat_conversation DROP CONSTRAINT uq_chat_conversation_user;
+ALTER TABLE platform.chat_conversation ADD CONSTRAINT uq_chat_conversation_user_kind UNIQUE (user_id, kind);
+ALTER TABLE platform.chat_conversation ADD CONSTRAINT ck_chat_conversation_kind CHECK (kind IN ('chat','report'));
+
+-- review.report（薄元数据）
+CREATE TABLE review.report (
+  report_id      text PRIMARY KEY,
+  user_id        uuid NOT NULL REFERENCES platform."user"(id) ON DELETE CASCADE,
+  conversation_id text NOT NULL REFERENCES platform.chat_conversation(id) ON DELETE RESTRICT,
+  turn_id        text REFERENCES platform.chat_turn(id) ON DELETE RESTRICT,
+  type           text NOT NULL CHECK (type IN ('monthly','annual')),
+  period         text NOT NULL,
+  trigger        text NOT NULL CHECK (trigger IN ('manual','auto')),
+  status         text NOT NULL CHECK (status IN ('pending','running','succeeded','failed')),
+  skill_hash     text,
+  skill_content  text,
+  data_as_of     date,
+  error          text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  started_at     timestamptz,
+  finished_at    timestamptz
+);
+CREATE INDEX ix_report_user_type_period_at ON review.report(user_id, type, period, created_at DESC);
+CREATE UNIQUE INDEX uq_report_turn ON review.report(user_id, turn_id) WHERE turn_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_report_auto ON review.report(user_id, type, period)
+  WHERE trigger='auto' AND status <> 'failed';
+
+-- review.report_template
+CREATE TABLE review.report_template (
+  user_id    uuid NOT NULL REFERENCES platform."user"(id) ON DELETE CASCADE,
+  type       text NOT NULL CHECK (type IN ('monthly','annual')),
+  skill_hash text NOT NULL,
+  content    text NOT NULL,
+  is_default boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, type)
+);
+
+-- review.report_schedule_event（FR-4.6 missed 可见性）
+CREATE TABLE review.report_schedule_event (
+  id         bigserial PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES platform."user"(id) ON DELETE CASCADE,
+  type       text NOT NULL, period text NOT NULL,
+  event      text NOT NULL CHECK (event IN ('enqueued','missed')),
+  reason     text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 0030_report_auto_prefs：自动报告开关（偏好组 report_auto，缺键=关闭）
+ALTER TABLE platform.user_setting
+  ADD COLUMN report_auto_prefs jsonb NOT NULL DEFAULT '{}'::jsonb;
+```
+
+`review.report`、`review.report_template`、`review.report_schedule_event` 均启用 `tenant_isolation` RLS，加入 `scripts/ci/gate_rls_coverage.py` 清单。FK 用 `ON DELETE RESTRICT` 防止会话误删级联（fail-closed）。
+
+### 5.3 前端
+
+| 视图 | 契约 |
+|---|---|
+| `/reports` | 月报/年报 Tab；按 period 倒序卡片，每 period 最新 2 份；默认最近 N period；卡片含 period/生成时间/trigger 徽章/状态/预览 |
+| 报告详情 | 渲染 `content`（净化 HTML/脚本）；`turn_id` 调 `GET /chat/turns/{id}/trace`，**只复用 `TimelineList`** + trace hook，不整页复用 `ChatHistory` |
+| 模板编辑器 | 月报/年报切换、文本编辑、默认对照、恢复默认；保存带 `If-Match`，412 提示冲突 |
+| 设置 | 「自动月报/自动年报」开关（默认关），说明 16:30 触发 |
+| 数值 | 一律渲染后端字符串；禁止 `Number()/parseFloat` |
+
+状态轮询：生成中轮询 `GET /reports/{id}`（或 `GET /jobs/{job_id}`），终态停止。
+
+---
+
+## 6. 权限、隔离、幂等、并发与审计
+
+### 6.1 隔离
+
+- RLS：chat 5 表已有；新增 3 张 review 表启用 `tenant_isolation`。
+- 应用层：所有仓储方法显式 `user_id`；跨租户 → 404 `NOT_FOUND`；admin 读业务 → 403 `ADMIN_CANNOT_READ_TRADES`。
+- 会话隔离：报告会话 `kind='report'`；聊天侧 `get_or_create_conversation/get_conversation/delete_conversation/reset_conversation/increment_turn_count` 全部 `kind='chat'` 过滤。`DELETE /chat/conversation` 不得触及报告。
+
+### 6.2 幂等与并发
+
+| 场景 | 机制 |
+|---|---|
+| 手动生成重放 | `Idempotency-Key`（既有 `idempotency_key` 表）→ 同 `report_id` |
+| 自动生成重复 | 部分唯一索引 `uq_report_auto` + `insert on conflict do nothing` 先占位 |
+| 同 scope 并发 | `JobQueue.enqueue(scope_key={user}:report:{type}:{period}:{trigger})` 单飞（`jobs.py:66`） |
+| 调度多副本 | 部分唯一索引做硬去重；`_scheduler` 每副本可跑，重复 insert 被吞 |
+| 生成超限 | 步数 8 / 超时 120s → failed |
+
+### 6.3 审计与可追溯
+
+- `chat_llm_call`：每次 LLM 调用留痕（tokens/耗时/provider）。
+- `chat_tool_call`：每次工具调用留痕（tool_id/参数摘要/状态）。
+- `chat_turn_event`：plan/execute/compose/validate 阶段事件。
+- `review.report`：`skill_hash` + `skill_content`（生成瞬间指令全文）+ `data_as_of`。
+- `audit_log`：创建/清空模板、生成触发（不含敏感明文）。
+- TTL：report turn 的 `chat_turn_event` **不参与** 180 天清理（按 `kind` 排除），随报告长期保留。
+
+---
+
+## 7. 测试用例设计
+
+| 层 | 用例（对应 AC） |
+|---|---|
+| 契约 | `make api-check`/`api-snapshot`/`sdk`：API-125~128 存在、API-042 不存在；错误码在 §3（AC-15） |
+| 单测·模板 | 默认回退/`is_default`/`skill_hash`（AC-1）；PUT 乐观锁冲突 412、revert（AC-2/3）；超长 422 |
+| 单测·纯函数 | `last_trading_day_of_month/year`：月末非交易日、闰年 2 月、空日历→None（AC-10/11 基础） |
+| 单测·工具 | `load_report`：取本人最新/越权取不到/relative 解析/无报告 not_found/超字符预算摘要（AC-7、TR-6.4/6.5） |
+| 集成·生成 | FakeProvider e2e：succeeded、`content` 非空、`skill_hash`/`turn_id`/`data_as_of` 落库、rebuild 被调（AC-4） |
+| 集成·对比 | 默认模板驱动 `load_report` 且正文含对比片段（AC-9） |
+| 集成·降级 | LLM 失败→failed 无半截；违规正文被拦截（AC-12/13） |
+| API·列表 | 每 period 最新 2 份；`include_all` 全量；`limit` 生效（AC-5） |
+| 隔离 | 跨租户 404、admin 403、RLS 0 行（AC-6） |
+| 隔离·会话 | 报告 turn 不入 `GET /chat/conversation`（AC-18）；清空对话后报告仍可读（AC-19） |
+| 调度 | 最后交易日 16:30 后入队且不重复；未开启/非窗口不触发（AC-10） |
+| 调度·跨月 | bars 未同步跨入次月仍评估上期；超窗记 missed 不补跑（AC-11） |
+| 前端 | `/reports` 非占位、卡片≤2、Markdown 净化、`TimelineList` 渲染执行过程、模板编辑冲突提示、自动开关（AC-14/17） |
+| 门禁 | `lint/typecheck/test-p2/api-check/sdk/golden-structure` 全绿（AC-15） |
+
+CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
+
+---
+
+## 8. 金标 / 手算向量
+
+| 对象 | 期望值来源 | 独立复算 |
+|---|---|---|
+| 报告内数字 | **工具返回的定点值**（唯一来源，LLM 不算） | 与 `test-metrics` 指标金标、资产/净值对账一致；抽查 trace 中工具输出 == 正文数字串 |
+| `last_trading_day_of_month/year` | 业务定义（日历集合 ≤ 期末最大值） | 用独立朴素实现 `max(d for d in cal if d<=end)` 对拍 fixture；含 2026-11（月末 11-30 周日→11-28）、闰年 2026-02 |
+| `data_as_of` | `min(T, 最新可用交易日)` | 构造“期中生成”fixture（now=11-15）断言 ≤ 11-14，不得为 11-28 |
+| 列表“最新 2 份” | `ORDER BY created_at DESC LIMIT 2 per period` | 造 5 份不同时间戳，断言返回 top2 且顺序正确 |
+
+金标不得由生产输出回填；rubric（AC-14/16）由人按 anchors 打分。
+
+---
+
+## 9. 灰度、迁移、兼容、回滚与旧版本退出
+
+### 9.1 迁移
+
+- 迁移两条：`0029_report`（加 `kind` + 改唯一约束 + 3 张表 + RLS，完整 `downgrade`）；`0030_report_auto_prefs`（`platform.user_setting.report_auto_prefs jsonb`，`downgrade` 删列）。
+- `SCHEMA_VERSION` 0028→`0030_report_auto_prefs`；`docs/DATABASE.md` 表清单同步。
+
+### 9.2 兼容
+
+- `chat_conversation.kind` 有默认 `'chat'`，存量行为不变；聊天查询加 `kind='chat'` 对存量等价。
+- `load_report` 双路径：`TOOL_PLATFORM_ENABLED` true（工具平台）/false（legacy `ToolName`）同步登记，避免开关导致功能缺失。
+- API-042 从未实现，无外部消费者，直接移除不构成破坏（按 review 判定“公共契约可保持且测试充分→直接演进”）。
+
+### 9.3 回滚
+
+1. 停止 `_scheduler`（配置开关关闭）。
+2. `alembic downgrade` 依次回滚 `0030_report_auto_prefs`（删 `report_auto_prefs` 列）→ `0029_report`：drop 3 表 → 恢复 `uq_chat_conversation_user`(user_id) → drop `kind`（前提：无 report 会话，迁移脚本内校验并 fail-fast）。
+3. 前端 `/reports` 回退占位、`/report-templates` 隐藏。
+4. 旧 `2026-10-28` 设计文档保持 superseded，不复活。
+
+### 9.4 旧路径退出
+
+| 旧路径 | 退出动作 |
+|---|---|
+| `2026-10-28` 确定性月报设计 | 文档顶部标 superseded（保留历史，不实现） |
+| `review.report` 旧字段（content/tool_trace 等） | 不采用；以本设计薄表为准 |
+| API-042 下载 | 从 Catalog/sdk/前端彻底删除 |
+
+---
+
+## 10. 文档同步清单、HITL 决策、明确 SKIP
+
+### 10.1 文档同步
+
+- [x] `docs/architecture/v2/API-Catalog.md` §1/§3/§4 详情/§6/§13（API-039~042 修订/移除，API-125~128 新增）
+- [x] `contracts/openapi.json`（`make api-snapshot`）+ 前端 TS（`make sdk`）
+- [x] `docs/DATABASE.md`（3 表 + chat.kind + 迁移 0029/0030）
+- [x] `docs/DEV-PLAN-v2.md` §0.6 进度、Period2-09/13 状态
+- [x] 根 `AGENTS.md` 阶段快照 + `backend/packages/delivery/AGENTS.md`（新增 `reports/` 模块边界）
+- [x] `frontend/AGENTS.md` / `apps/web/AGENTS.md`（/reports 非占位、只复用 TimelineList）
+- [x] 旧 `2026-10-28-monthly-report.md` 顶部 superseded
+
+### 10.2 HITL 决策（人工签署）
+
+| 决策 | 状态 |
+|---|---|
+| 复用 chat 表 + `kind` 隔离（含改唯一约束、清空排除 report） | 2026-12-13 已签署 |
+| `data_as_of` = 该期已同步最新交易日 | 已签署 |
+| 自动触发跨月宽限 + 部分唯一索引硬去重 + scope 含 trigger | 已签署 |
+| trace 不参与 180 天 TTL | 已签署 |
+| 默认模板文本质量（AC-16 rubric ≥4） | **待人工验收时签署** |
+| 前端可用性（AC-14 rubric ≥4） | **待人工验收时签署** |
+
+### 10.3 明确 SKIP
+
+- SKIP：原生 PDF/Excel 导出（仅 Markdown + 浏览器打印）。
+- SKIP：报告分享/匿名链接/跨设备同步（Period3）。
+- SKIP：报告删除与保留策略（历史全保留，清理另立任务）。
+- SKIP：跨用户模板市场。
+- SKIP：正文逐字可复现（仅保证取数可追溯）。
+- SKIP：自动报告历史月份补跑（仅记 missed）。

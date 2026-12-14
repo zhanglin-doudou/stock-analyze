@@ -11,6 +11,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from stock_contracts.clock import FrozenClock
 from stock_ledger.models import Trade
 from stock_platform.ports import Bar
@@ -28,6 +29,7 @@ from stock_review.application.assets import (
     _session_notice,
     align_to_trading_day,
     compute_daily_valuations,
+    market_data_cutoff,
     valuation_end,
 )
 from stock_review.application.rebuild import rights_resolution
@@ -1351,3 +1353,33 @@ async def test_pull_stale_quotes_batches_all_symbols_into_one_call() -> None:
     assert symbols == ("000938", "600519")
     assert start == date(2026, 11, 25)  # 最早「最近收盘次日」
     assert end == target
+
+
+class TestMarketDataCutoff:
+    """报告数据截止：先折到已收盘就绪工作日，再用行情表最后收盘行对齐。"""
+
+    async def test_uses_valuation_end_then_latest_bar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from stock_review.application import assets as assets_module
+
+        seen: dict[str, date] = {}
+
+        async def fake_prefs(session: object, user_id: uuid.UUID) -> tuple[int, str, bool]:
+            return (15, "16:30", True)
+
+        async def fake_last_trading_day(session: object, day: date) -> date:
+            seen["day"] = day
+            return date(2026, 12, 11)
+
+        monkeypatch.setattr(assets_module, "_load_market_prefs", fake_prefs)
+        monkeypatch.setattr(assets_module, "last_trading_day", fake_last_trading_day)
+
+        # 周日 12-13 → valuation_end 回退到周五 12-11，行情表最后收盘日也是 12-11。
+        cutoff = await market_data_cutoff(
+            None,  # type: ignore[arg-type]
+            user_id=_USER,
+            clock=FrozenClock("2026-12-13T10:00:00+08:00"),
+        )
+        assert seen["day"] == date(2026, 12, 11)
+        assert cutoff == date(2026, 12, 11)

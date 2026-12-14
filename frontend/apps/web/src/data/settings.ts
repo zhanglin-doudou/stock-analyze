@@ -9,19 +9,39 @@
  */
 
 import { isApiProblemError, newIdempotencyKey } from "@sa/api-client";
-import type { SettingsOut, SettingsPatchIn } from "@sa/api-client";
+import type { ReportAutoPrefsOut, SettingsOut, SettingsPatchIn } from "@sa/api-client";
 import { api } from "../client";
 import { isAuthenticated } from "../store/session";
 import { loadPreferences, updatePreferences, type Preferences } from "../theme/theme";
 
 let cache: SettingsOut | null = null;
 
+const REPORT_AUTO_DEFAULTS: ReportAutoPrefsOut = {
+  monthly_enabled: false,
+  annual_enabled: false,
+};
+
+/**
+ * 补齐新增偏好组：新增字段不会 bump `version`，浏览器命中 ETag/304 时可能拿到
+ * 缺字段的旧响应体；在缓存边界兜底，避免页面按旧形状渲染时报 TypeError。
+ */
+function normalizeSettings(settings: SettingsOut): SettingsOut {
+  const reportAuto = settings.report_auto ?? REPORT_AUTO_DEFAULTS;
+  return {
+    ...settings,
+    report_auto: {
+      monthly_enabled: reportAuto.monthly_enabled ?? false,
+      annual_enabled: reportAuto.annual_enabled ?? false,
+    },
+  };
+}
+
 /** 读取偏好（未登录返回 null；默认命中进程内缓存）。 */
 export async function fetchSettings(force = false): Promise<SettingsOut | null> {
   if (!isAuthenticated()) return null;
   if (!force && cache) return cache;
   const { settings } = await api.settings.get();
-  if (settings) cache = settings;
+  if (settings) cache = normalizeSettings(settings);
   return cache;
 }
 
@@ -48,12 +68,12 @@ export async function saveSettings(patch: SettingsPatchIn): Promise<SettingsOut 
   let current = cache ?? (await fetchSettings());
   if (!current) return null;
   try {
-    cache = await patchOnce(current.version);
+    cache = normalizeSettings(await patchOnce(current.version));
   } catch (err) {
     if (!(isApiProblemError(err) && err.status === 409)) throw err;
     current = await fetchSettings(true);
     if (!current) return null;
-    cache = await patchOnce(current.version);
+    cache = normalizeSettings(await patchOnce(current.version));
   }
   return cache;
 }

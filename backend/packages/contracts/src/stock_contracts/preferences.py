@@ -21,6 +21,7 @@ GROUP_BILL_FLAGS: Final = "bill_flags"
 GROUP_MARKET_SESSIONS: Final = "market_sessions"
 GROUP_CONCEPT_FILTERS: Final = "concept_filters"
 GROUP_LLM: Final = "llm"
+GROUP_REPORT_AUTO: Final = "report_auto"
 
 GROUPS: Final[tuple[str, ...]] = (
     GROUP_APPEARANCE,
@@ -28,6 +29,7 @@ GROUPS: Final[tuple[str, ...]] = (
     GROUP_MARKET_SESSIONS,
     GROUP_CONCEPT_FILTERS,
     GROUP_LLM,
+    GROUP_REPORT_AUTO,
 )
 
 # ── 枚举 ───────────────────────────────────────────────────
@@ -100,6 +102,13 @@ LLM_ID_MAX_LEN: Final = 64
 #: 空字符串 = 跟随部署默认（`config/llm_providers.json` 的 default_*）。
 DEFAULT_LLM_PREFS: Final[dict[str, Any]] = {"provider": "", "model": ""}
 
+# ── 自动报告（存 report_auto_prefs JSONB，2026-12-13 报告设计）──
+#: 月报/年报自动生成开关；默认关闭。
+DEFAULT_REPORT_AUTO_PREFS: Final[dict[str, Any]] = {
+    "monthly_enabled": False,
+    "annual_enabled": False,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class FieldSpec:
@@ -160,6 +169,12 @@ FIELD_SPECS: Final[tuple[FieldSpec, ...]] = (
     FieldSpec(GROUP_CONCEPT_FILTERS, "excluded", "jsonb", "concept_filter_prefs", ()),
     FieldSpec(GROUP_LLM, "provider", "jsonb", "llm_prefs", "", unit="enum"),
     FieldSpec(GROUP_LLM, "model", "jsonb", "llm_prefs", "", unit="enum"),
+    FieldSpec(
+        GROUP_REPORT_AUTO, "monthly_enabled", "jsonb", "report_auto_prefs", False, unit="bool"
+    ),
+    FieldSpec(
+        GROUP_REPORT_AUTO, "annual_enabled", "jsonb", "report_auto_prefs", False, unit="bool"
+    ),
 )
 
 #: 组 → 可写 JSONB 键白名单（typed 组由 BILL_FLAG_* 承担）。
@@ -168,6 +183,7 @@ JSONB_WRITABLE_KEYS: Final[dict[str, frozenset[str]]] = {
     GROUP_MARKET_SESSIONS: frozenset({"sessions", "data_ready_after", "session_notice_enabled"}),
     GROUP_CONCEPT_FILTERS: frozenset({"mode", "excluded"}),
     GROUP_LLM: frozenset({"provider", "model"}),
+    GROUP_REPORT_AUTO: frozenset({"monthly_enabled", "annual_enabled"}),
 }
 
 #: 组 → JSONB 列名。
@@ -176,6 +192,7 @@ JSONB_COLUMNS: Final[dict[str, str]] = {
     GROUP_MARKET_SESSIONS: "market_session_prefs",
     GROUP_CONCEPT_FILTERS: "concept_filter_prefs",
     GROUP_LLM: "llm_prefs",
+    GROUP_REPORT_AUTO: "report_auto_prefs",
 }
 
 #: 组 → 只读 API 键（PATCH 传入 → 422）。
@@ -185,6 +202,7 @@ READONLY_KEYS: Final[dict[str, frozenset[str]]] = {
     GROUP_MARKET_SESSIONS: MARKET_SESSIONS_READONLY,
     GROUP_CONCEPT_FILTERS: frozenset(),
     GROUP_LLM: frozenset(),
+    GROUP_REPORT_AUTO: frozenset(),
 }
 
 #: 顶层只读回显键（本期不开放写入口）。
@@ -209,6 +227,7 @@ __all__ = [
     "DEFAULT_FLAGS_HASH",
     "DEFAULT_LLM_PREFS",
     "DEFAULT_MARKET_SESSIONS",
+    "DEFAULT_REPORT_AUTO_PREFS",
     "DENSITIES",
     "FIELD_SPECS",
     "GROUPS",
@@ -217,6 +236,7 @@ __all__ = [
     "GROUP_CONCEPT_FILTERS",
     "GROUP_LLM",
     "GROUP_MARKET_SESSIONS",
+    "GROUP_REPORT_AUTO",
     "JSONB_COLUMNS",
     "JSONB_WRITABLE_KEYS",
     "LLM_ID_MAX_LEN",

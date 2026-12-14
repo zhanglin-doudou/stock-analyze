@@ -1,0 +1,26 @@
+# Checklist
+
+- [ ] API-Catalog 已登记 API-126 `GET /market/trend-similarity` 与 `getStockTrendSimilarity`，OpenAPI/SDK 同源且 `make api-check` 通过
+- [ ] 当前窗口严格取该 symbol 缓存最后 20 根不复权实际交易日 bar，不按自然日补位
+- [ ] 历史候选只来自同一 symbol，且候选结束位置严格早于当前窗口开始位置
+- [ ] Pearson 使用规定的整数和/平方和公式，内部无 float，最终 scale=8 ROUND_HALF_UP
+- [ ] 完全正线性、完全负线性、非平凡独立金标均通过，相似度范围与负零处理正确
+- [ ] 当前窗口零方差返回不可计算；历史零方差候选被跳过且不污染其他结果
+- [ ] Top3 按未舍入分数降序、结束日降序、开始日降序，并以贪心方式保证彼此不重叠
+- [ ] 有效结果不足 3 个时只返回实际结果，不复制当前窗口或伪造候选
+- [ ] target/match 均返回 20 个带实际日期的点；normalized 首日=1，后端提供展示串和标度整数
+- [ ] 响应包含 scope/window/method_version/adjust/data_as_of/窗口计数/missing/caveats，持续说明不复权限制
+- [ ] no_data、1~19、20~39、无有效候选均返回规定的 200 状态、空结果和缺失原因，不把缺失显示为 0 分
+- [ ] API 只读本地行情，不调用 akshare/sync、不写 market.*、不新增迁移；缓存较旧只透出 data_as_of
+- [ ] 401、admin 403、非法 symbol 422、不支持 symbol 404、未知 query 400 均符合现有错误契约
+- [ ] 普通用户使用相同公共行情得到相同结果，未引入用户私有数据或隐式 tenant 上下文
+- [ ] api-client 只消费 generated 类型，generated 文件未手改，页面未另写 fetch 或第二份 DTO
+- [ ] `/market/trend-similarity` 页面、深链、懒加载路由和「分析 / 走势相似」导航可用
+- [ ] 页面正确处理空输入、加载、成功、无数据、历史不足、不可计算及 RFC 7807 错误，不错误保留旧结果
+- [ ] Top3 表格与叠加图的日期、排名、相似度和 API 一致；图例/tooltip 可区分当前与各历史区间
+- [ ] 前端未重新计算 Pearson/归一化/排名，未用 Number/parseFloat 等转换业务定点串，零口径测试通过
+- [ ] 页面明确非实时数据截至日和“历史形态不代表未来走势”，不提供预测、胜率或买卖建议
+- [ ] 键盘、非颜色唯一编码、移动端、light/dark 主题和现有设计 token 验收通过
+- [ ] core 新代码 100% 覆盖；后端分层、API、隔离、契约及前端 lint/typecheck/test/build 门禁有真实结果
+- [ ] 使用固定本地账号和真实缓存完成至少一只股票的人工复算与功能验收，SKIP/限制如实记录
+- [ ] 未意外交付全市场比较、复权缓存、自定义窗口/算法、未来收益分析或异步批处理

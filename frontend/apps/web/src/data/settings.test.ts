@@ -35,6 +35,7 @@ function makeSettings(overrides: Partial<SettingsOut> & { updated_at: string | n
       timezone: "Asia/Shanghai",
     },
     concept_filters: { mode: "off", excluded: [] },
+    report_auto: { monthly_enabled: false, annual_enabled: false },
     llm: {
       provider: "",
       model: "",

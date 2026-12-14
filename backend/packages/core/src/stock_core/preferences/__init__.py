@@ -16,6 +16,7 @@ from stock_core.preferences.resolve import (
     effective_concept_filters,
     effective_llm,
     effective_market_sessions,
+    effective_report_auto,
     resolve,
 )
 from stock_core.preferences.units import (
@@ -40,6 +41,7 @@ __all__ = [
     "effective_concept_filters",
     "effective_llm",
     "effective_market_sessions",
+    "effective_report_auto",
     "flags_hash",
     "format_bps",
     "format_window",

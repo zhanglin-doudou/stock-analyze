@@ -101,8 +101,9 @@
   --content-max: 1440px;
   --rail-width: 220px;
   --rail-width-compact: 68px;
+  --rail-width-compact-min: 48px;
   --side-col: 400px;
-  --topbar-h: 64px;
+  --topbar-h: 58px;
   --control-h: 34px;
   --touch-min: 44px;
 

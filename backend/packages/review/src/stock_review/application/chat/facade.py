@@ -17,7 +17,18 @@ from stock_contracts.clock import Clock
 from stock_platform.config import Settings
 from stock_platform.ports import MarketDataSource, SectorDataSource
 
-from . import assets, attribution, metrics, nav, portfolio, quality, rounds, sectors, trades
+from . import (
+    assets,
+    attribution,
+    metrics,
+    nav,
+    portfolio,
+    quality,
+    reports,
+    rounds,
+    sectors,
+    trades,
+)
 from ._common import ToolContext, failed
 
 
@@ -71,6 +82,8 @@ class ChatQueryFacade:
                 return await quality.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.METRIC_EXPLAIN:
                 return await metrics.run_explain(self._ctx, args, prefix=prefix)
+            if tool is ToolName.LOAD_REPORT:
+                return await reports.run(self._ctx, args, prefix=prefix)
             raise ValueError(f"未注册的工具: {tool}")
         except Exception as exc:
             return failed(tool, exc)

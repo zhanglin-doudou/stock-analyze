@@ -56,6 +56,17 @@ export type ChatCapabilityToolOut = ApiSchemas["ChatCapabilityToolOut"];
 /** API-122 停止在途对话响应。 */
 export type ChatStopOut = ApiSchemas["ChatStopOut"];
 
+// ── 报告（2026-12-13 报告设计，API-039~041 / 125~128）──────────
+export type ReportCreateIn = ApiSchemas["ReportCreateIn"];
+export type ReportAcceptedOut = ApiSchemas["ReportAcceptedOut"];
+export type ReportListItemOut = ApiSchemas["ReportListItemOut"];
+export type ReportListOut = ApiSchemas["ReportListOut"];
+export type ReportDetailOut = ApiSchemas["ReportDetailOut"];
+export type ReportTemplateOut = ApiSchemas["ReportTemplateOut"];
+export type ReportTemplatePutIn = ApiSchemas["ReportTemplatePutIn"];
+export type ReportAutoStatusOut = ApiSchemas["ReportAutoStatusOut"];
+export type ReportAutoPrefsOut = ApiSchemas["ReportAutoPrefsOut"];
+
 export type ErrorDocument = ApiSchemas["Error"];
 export type ProblemFieldError = NonNullable<ErrorDocument["errors"]>[number];
 export type ErrorCatalogOut = ApiSchemas["ErrorCatalogOut"];

@@ -12,15 +12,18 @@ from typing import Any
 from stock_contracts.clock import Clock, SystemClock
 from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode
+from stock_delivery.chat.provider import LlmProviderFactory, build_provider
 from stock_ledger.market import create_market_source
 from stock_platform import jobs as jobs_module
 from stock_platform.config import Settings, get_settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
+from stock_platform.llm_registry import load_llm_registry
 from stock_platform.obs import configure_logging, get_logger
-from stock_platform.ports import MarketDataSource
+from stock_platform.ports import MarketDataSource, SectorDataSource
+from stock_platform.sector_source import create_sector_source
 
-from stock_worker.handlers import HANDLERS
+from stock_worker.handlers import HANDLERS, WorkerServices
 
 log = get_logger("stock_worker")
 
@@ -49,6 +52,9 @@ class WorkerRunner:
         # 行情端口**懒装配**（D11）：replay 只读夹具、无网络；live 分支需要 akshare，
         # 不应在 worker 进程启动时就因缺依赖失败——只有真的执行行情相关任务才装配。
         self._market_data: MarketDataSource | None = None
+        # 板块端口同口径懒装配（报告生成需要 sector_exposure）。
+        self._sector_data: SectorDataSource | None = None
+        self._services: WorkerServices | None = None
         self.queue = JobQueue(self.db, self.clock)
         self.concurrency = concurrency
         self._stopping = False
@@ -65,6 +71,31 @@ class WorkerRunner:
             )
         return self._market_data
 
+    @property
+    def sector_data(self) -> SectorDataSource:
+        """板块源（懒装配；报告 `sector_exposure` 用）。"""
+        if self._sector_data is None:
+            self._sector_data = create_sector_source(
+                self.settings,
+                session_factory=self.db.session,
+                clock=self.clock,
+            )
+        return self._sector_data
+
+    @property
+    def services(self) -> WorkerServices:
+        """handler 共享端口（懒装配一次；LLM 目录启动期不联网）。"""
+        if self._services is None:
+            registry = load_llm_registry(self.settings)
+            self._services = WorkerServices(
+                settings=self.settings,
+                market_data=self.market_data,
+                sector_data=self.sector_data,
+                llm=build_provider(self.settings, registry),
+                llm_factory=LlmProviderFactory(self.settings, registry),
+            )
+        return self._services
+
     async def stop(self) -> None:
         self._stopping = True
 
@@ -78,6 +109,8 @@ class WorkerRunner:
         log.info("worker.start", worker=self.worker_id, concurrency=self.concurrency)
         tasks = [asyncio.create_task(self._loop()) for _ in range(self.concurrency)]
         tasks.append(asyncio.create_task(self._reaper()))
+        if self.settings.auto_report_scheduler_enabled:
+            tasks.append(asyncio.create_task(self._scheduler()))
         try:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.gather(*tasks)
@@ -93,6 +126,32 @@ class WorkerRunner:
                 reaped = await self.queue.reap_expired_leases(session)
             if reaped:
                 log.warning("worker.lease_reaped", count=reaped)
+
+    async def scheduler_once(self) -> dict[str, int]:
+        """单次自动报告评估（独立协程/测试入口；owner 会话跨租户）。"""
+        from stock_review.application.report_scheduler import run_auto_reports
+
+        async with self.queue_db.session(begin=True) as session:
+            return await run_auto_reports(
+                session=session,
+                clock=self.clock,
+                market_data=self.market_data,
+                queue=self.queue,
+                settings=self.settings,
+            )
+
+    async def _scheduler(self) -> None:
+        """自动报告调度循环：独立协程，绝不阻塞主消费循环（Task 11）。"""
+        while not self._stopping:
+            try:
+                counts = await self.scheduler_once()
+                if counts.get("enqueued") or counts.get("missed"):
+                    log.info("worker.scheduler_tick", **counts)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # pragma: no cover - 调度失败不影响消费
+                log.error("worker.scheduler_failed", error=str(exc))
+            await asyncio.sleep(max(1, self.settings.auto_report_tick_seconds))
 
     async def _loop(self) -> None:
         while not self._stopping:
@@ -194,7 +253,7 @@ class WorkerRunner:
             # 必须带租户上下文：ledger 业务表都启用了 RLS，会话未 SET LOCAL app.user_id
             # 时仓储查询会看不到任何行（表现为 IMPORT_PREVIEW_NOT_FOUND 之类的假 404）。
             async with self.db.tenant_tx(uuid.UUID(str(job["user_id"]))) as session:
-                await handler(self.queue, session, job, self.clock, self.market_data)
+                await handler(self.queue, session, job, self.clock, self.services)
         except asyncio.CancelledError:
             raise
         except ApiError as exc:

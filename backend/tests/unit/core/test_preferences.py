@@ -493,3 +493,28 @@ def test_llm_patch_validation() -> None:
 
     with pytest.raises(PreferenceValidationError):
         apply_patch({}, {"llm": {"unknown": "x"}})
+
+
+# ── report_auto（2026-12-13 报告设计）────────────────────────
+def test_report_auto_patch_and_reset() -> None:
+    result = apply_patch({}, {"report_auto": {"monthly_enabled": True}})
+    assert result.changed == ["report_auto.monthly_enabled"]
+    assert result.columns == {"report_auto_prefs": {"monthly_enabled": True}}
+    assert resolve(result.stored).report_auto == {
+        "monthly_enabled": True,
+        "annual_enabled": False,
+    }
+
+    reset = apply_patch({"report_auto_prefs": {"monthly_enabled": True}}, {"report_auto": None})
+    assert reset.columns == {"report_auto_prefs": {}}
+    assert resolve(reset.stored).report_auto == {
+        "monthly_enabled": False,
+        "annual_enabled": False,
+    }
+
+
+def test_report_auto_rejects_non_bool() -> None:
+    assert (
+        _patch_error("report_auto.monthly_enabled", report_auto={"monthly_enabled": "yes"})
+        == "必须是布尔值"
+    )

@@ -244,6 +244,7 @@
 .guide-footer-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--s3); }
 .guide-footer a:hover { color: var(--accent); }
 .guide-footer-compliance { margin: var(--s3) 0 0; color: var(--faint); font-size: var(--fs-xs); text-align: center; }
+.guide-footer-sep { margin: 0 var(--s2); color: var(--faint); }
 
 @media (prefers-reduced-motion: reduce) {
   .guide-flow-node, .guide-fcard { transition: none; }

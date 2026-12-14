@@ -3,11 +3,12 @@
 > 状态：**v0.2 — 已完成交叉评审并关闭 P0（3 名独立评审，记录见 [交叉评审](../reviews/2026-10-28-DevDesign-Review-dashboard.md)）；待人工拍板 A 类口径；本阶段只出文档，不写生产代码、不改 API/数据库**
 > 日期：2026-10-28 ｜ 作者：AI（Team Lead）
 > **2026-11-19 复核**：本文件是 Period2-12 的设计/验收快照；其中「G8 22 个 COVERAGE 骨架 + fee_breakeven」已细化为 **approval 红 23 项**（structure 已绿），`API-Catalog` 头已更新为 **110 端点 / 79 已实现**；其余暂停项不变：2-09/10/11-056/057/13/14 未完成，2-15 仅有数值转换基础门禁、完整规则待补。
+> **2026-12-13 复核**：`/reports` 已真实化（[LLM 可定制报告](2026-12-13-llm-skill-md-reports.md)），下文的 `/reports` 占位/D-07/DASH-10 条目仅保留为历史验收记录；当前仅 `/exports` 仍为占位。Period2-09/13（报告部分）已交付，2-10/11-056/057/2-14/2-15 仍未完成。
 > 需求来源：用户本轮诉求（Dashboard 两板块 + 未完成验收入口预留/缺失清单）；`docs/DEV-PLAN-v2.md` §3.1/Period2-12；`docs/prd/PRD-v2.md` FR-D1；`docs/architecture/v2/API-Catalog.md` API-027/029/032/033/081/083；`docs/architecture/v2/Testing.md` §7。
 > 事实基线（2026-10-28）：
 > - 前端**没有** `Dashboard` 页面；`/` 目前重定向 `/trades`（`frontend/apps/web/src/router.tsx`）。
 > - 后端已有 `GET /nav`、`GET /metrics`、`GET /rounds`、`GET /reconciliation/bridge`、`GET /assets`、`POST /jobs/rebuild-period`（API-083）；**没有** Dashboard 聚合端点。
-> - Period2-08（归因）**已交付并验收**（08a~08g，2026-11-02；2026-11-04 口径收口）；Period2-11（设置）已被 **Period2-19** 取代——`GET/PATCH /settings`（API-055/096）与账单旗标重建（API-097）已交付，但基准切换（API-056）、隐私设置（API-057）仍未实现；Period2-09（月报）、Period2-10（导出）、Period2-13（报告/导出页）、Period2-14/15（验收/零口径门禁）未完成；`make rebuild`、`make demo-broken`、`make verify-p2` 不存在。
+> - Period2-08（归因）**已交付并验收**（08a~08g，2026-11-02；2026-11-04 口径收口）；Period2-11（设置）已被 **Period2-19** 取代——`GET/PATCH /settings`（API-055/096）与账单旗标重建（API-097）已交付，但基准切换（API-056）、隐私设置（API-057）仍未实现；Period2-09（月报，2026-12-13 以 LLM 可定制报告交付）、Period2-10（导出）、Period2-13（导出页；报告页已交付）、Period2-14/15（验收/零口径门禁）未完成；`make rebuild`、`make demo-broken`、`make verify-p2` 不存在。
 > - 因此本设计同时交付：**Dashboard 页面 + 验收剧本修订 + 未完成功能的前端入口预留 + 缺失内容清单**；剩余二期任务不实现。
 
 ---

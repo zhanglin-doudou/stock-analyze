@@ -54,14 +54,18 @@ async def test_get_settings_defaults_without_row(client: httpx.AsyncClient, user
     }
     assert body["market_sessions"]["timezone"] == "Asia/Shanghai"
     assert body["concept_filters"] == {"mode": "off", "excluded": []}
+    assert body["report_auto"] == {"monthly_enabled": False, "annual_enabled": False}
     assert body["benchmark_id"] == "hs300_tr"
     assert resp.headers["ETag"] == 'W/"1"'
+    # 偏好体随 schema 演进（新增偏好组）但 version/ETag 不变；禁止浏览器缓存旧体。
+    assert resp.headers["Cache-Control"] == "no-store"
 
 
 async def test_get_settings_not_modified(client: httpx.AsyncClient, user: Any) -> None:
     resp = await client.get(_SETTINGS, headers={**user.headers, "If-None-Match": 'W/"1"'})
     assert resp.status_code == 304
     assert resp.content == b""
+    assert resp.headers["Cache-Control"] == "no-store"
 
 
 # ── PATCH：外观 / 版本 / ETag ───────────────────────────────

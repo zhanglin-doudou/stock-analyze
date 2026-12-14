@@ -4,6 +4,7 @@ import { AppShell } from "./layout/AppShell";
 import { OnboardingGate } from "./layout/OnboardingGate";
 import { useIsAuthenticated } from "./store/session";
 import { FeaturePlaceholder } from "./pages/ComingSoon";
+import { Reports } from "./pages/Reports";
 import { ForgotPassword } from "./pages/ForgotPassword";
 import { Login } from "./pages/Login";
 import { Register } from "./pages/Register";
@@ -92,16 +93,7 @@ export const appRoutes: RouteObject[] = [
       { path: "import", element: <Import /> },
       { path: "imports", element: <Imports /> },
       { path: "chat/history", element: <ChatHistory /> },
-      {
-        path: "reports",
-        element: (
-          <FeaturePlaceholder
-            title="报告"
-            dependency="Period2-13 报告/导出页（依赖 Period2-09 月报）"
-            description="月报与可下载报告尚未实现；此处仅预留入口。"
-          />
-        ),
-      },
+      { path: "reports", element: <Reports /> },
       {
         path: "exports",
         element: (

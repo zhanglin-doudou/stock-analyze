@@ -28,6 +28,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -602,6 +603,133 @@ class TradeFlag(Base):
     )
 
 
+# 报告枚举（text 存储 + 应用层校验；不建 Enum 列）。
+REPORT_TYPES: tuple[str, ...] = ("monthly", "annual")
+REPORT_TRIGGERS: tuple[str, ...] = ("manual", "auto")
+REPORT_STATUSES: tuple[str, ...] = ("pending", "running", "succeeded", "failed")
+REPORT_EVENTS: tuple[str, ...] = ("enqueued", "missed")
+
+
+class Report(Base):
+    """报告薄元数据（2026-12-13）：一行 = 一次月报/年报生成。
+
+    正文 Markdown 不在此表——存在该 turn 的 assistant `chat_message`；执行 trace 存
+    `chat_tool_call`/`chat_llm_call`/`chat_turn_event`（复用 chat 表，不新建内容表）。
+    本表只承载列表/详情/去重需要的元数据，`skill_content` 是生成时的模板快照。
+
+    去重：`uq_report_auto` 部分唯一 `(user_id, type, period)`（trigger='auto' 且
+    非 failed），`uq_report_turn` 部分唯一 `(user_id, turn_id)`（turn_id 非空）。
+    """
+
+    __tablename__ = "report"
+    __table_args__ = (
+        Index(
+            "ix_report_user_type_period_at",
+            "user_id",
+            "type",
+            "period",
+            text("created_at DESC"),
+        ),
+        Index(
+            "uq_report_turn",
+            "user_id",
+            "turn_id",
+            unique=True,
+            postgresql_where=text("turn_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_report_auto",
+            "user_id",
+            "type",
+            "period",
+            unique=True,
+            postgresql_where=text("trigger = 'auto' AND status <> 'failed'"),
+        ),
+        CheckConstraint("type in ('monthly','annual')", name="ck_report_type"),
+        CheckConstraint("trigger in ('manual','auto')", name="ck_report_trigger"),
+        CheckConstraint(
+            "status in ('pending','running','succeeded','failed')", name="ck_report_status"
+        ),
+        {"schema": SCHEMA},
+    )
+
+    report_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("platform.chat_conversation.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    turn_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("platform.chat_turn.id", ondelete="RESTRICT")
+    )
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    skill_hash: Mapped[str | None] = mapped_column(String(80))
+    skill_content: Mapped[str | None] = mapped_column(Text)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReportTemplate(Base):
+    """用户报告模板副本（2026-12-13）：`(user_id, type)` 主键；无副本即用默认模板。
+
+    `is_default=True` 表示当前使用的是内置默认模板（写入副本后置 false）。
+    `skill_hash` 供模板 API 的 `If-Match` 乐观锁使用。
+    """
+
+    __tablename__ = "report_template"
+    __table_args__ = (
+        CheckConstraint("type in ('monthly','annual')", name="ck_report_template_type"),
+        {"schema": SCHEMA},
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(USER_FK, ondelete="CASCADE"),
+        primary_key=True,
+    )
+    type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    skill_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ReportScheduleEvent(Base):
+    """自动报告调度事件（FR-4.6）：记录 enqueued / missed，供状态接口展示 missed。"""
+
+    __tablename__ = "report_schedule_event"
+    __table_args__ = (
+        CheckConstraint("event in ('enqueued','missed')", name="ck_report_event_event"),
+        Index("ix_report_schedule_event_user_at", "user_id", "created_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    event: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
 REVIEW_TABLES: tuple[str, ...] = (
     Round.__tablename__,
@@ -615,6 +743,9 @@ REVIEW_TABLES: tuple[str, ...] = (
     TradeReason.__tablename__,
     TradeForwardReturn.__tablename__,
     TradeFlag.__tablename__,
+    Report.__tablename__,
+    ReportTemplate.__tablename__,
+    ReportScheduleEvent.__tablename__,
 )
 
 __all__ = [
@@ -624,6 +755,10 @@ __all__ = [
     "METRIC_STATUSES",
     "METRIC_UNITS",
     "NAV_STATUSES",
+    "REPORT_EVENTS",
+    "REPORT_STATUSES",
+    "REPORT_TRIGGERS",
+    "REPORT_TYPES",
     "REVIEW_TABLES",
     "ROUND_STATUSES",
     "SAMPLE_STATUSES",
@@ -632,6 +767,9 @@ __all__ = [
     "MetricDependency",
     "MetricResult",
     "NavDaily",
+    "Report",
+    "ReportScheduleEvent",
+    "ReportTemplate",
     "Round",
     "RoundBuildState",
     "RoundFill",

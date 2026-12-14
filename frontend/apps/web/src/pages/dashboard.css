@@ -513,6 +513,7 @@
   align-items: baseline;
   gap: var(--s2);
   color: var(--text);
+  flex-wrap: wrap;
 }
 
 .dash-holding-code {

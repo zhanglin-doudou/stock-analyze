@@ -81,6 +81,7 @@ function makeSettings(overrides: DeepPartial<SettingsOut> = {}): SettingsOut {
       timezone: "Asia/Shanghai",
     },
     concept_filters: { mode: "off", excluded: [] },
+    report_auto: { monthly_enabled: false, annual_enabled: false },
     llm: {
       provider: "",
       model: "",
@@ -107,6 +108,7 @@ function makeSettings(overrides: DeepPartial<SettingsOut> = {}): SettingsOut {
     market_sessions: { ...base.market_sessions, ...overrides.market_sessions },
     concept_filters: { ...base.concept_filters, ...overrides.concept_filters },
     appearance: { ...base.appearance, ...overrides.appearance },
+    report_auto: { ...base.report_auto, ...overrides.report_auto },
     llm: { ...base.llm, ...overrides.llm },
   };
 }
@@ -288,6 +290,18 @@ describe("Settings（偏好四组，API-055/096）", () => {
     expect(screen.getByText("当前为默认阈值")).toBeTruthy();
   });
 
+  it("服务端返回缺 report_auto 的旧缓存体（304 旧响应）时不崩，按关闭渲染", async () => {
+    const stale = makeSettings();
+    delete (stale as { report_auto?: unknown }).report_auto;
+    getSettings.mockResolvedValue({ settings: stale, etag: 'W/"16"', notModified: false } as never);
+
+    render(<Settings />);
+
+    expect(await screen.findByRole("heading", { name: "自动报告" })).toBeTruthy();
+    expect(screen.queryByText("UNEXPECTED_ERROR")).toBeNull();
+    expect((screen.getByLabelText("自动生成月报") as HTMLInputElement).checked).toBe(false);
+  });
+
   it("只提交脏字段（阈值）并在非默认时提示重建账单旗标", async () => {
     const next = makeSettings({
       version: 3,
@@ -355,6 +369,28 @@ describe("Settings（偏好四组，API-055/096）", () => {
     await waitFor(() => expect(patchSettings).toHaveBeenCalled());
     expect(patchSettings).toHaveBeenCalledWith(
       { market_sessions: { data_ready_after: "17:00" } },
+      expect.objectContaining({ version: 2 }),
+    );
+  });
+
+  it("自动报告开关保存 report_auto 组", async () => {
+    patchSettings.mockResolvedValue({
+      settings: makeSettings({
+        version: 3,
+        report_auto: { monthly_enabled: true, annual_enabled: false },
+      }),
+      etag: 'W/"3"',
+    } as never);
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: "自动报告" });
+
+    fireEvent.click(screen.getByLabelText("自动生成月报"));
+    fireEvent.click(screen.getByRole("button", { name: "保存自动报告" }));
+
+    await waitFor(() => expect(patchSettings).toHaveBeenCalled());
+    expect(patchSettings).toHaveBeenCalledWith(
+      { report_auto: { monthly_enabled: true, annual_enabled: false } },
       expect.objectContaining({ version: 2 }),
     );
   });

@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import TYPE_CHECKING, cast
@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
 from stock_contracts.constants import SCALE_RATIO
+from stock_contracts.errors import ApiError
+from stock_core.insights.calendar import holding_trading_days
 from stock_core.stats.drawdown import DrawdownFamily, drawdown_family
 from stock_core.values import Money
 from stock_ledger.models import Trade
@@ -48,6 +50,7 @@ from stock_review.application.money_fund import (
 from stock_review.application.portfolio import (
     HOLDINGS_MAX,
     Holding,
+    current_streak_first_buys,
     holdings_at,
     ratio_units,
 )
@@ -55,6 +58,7 @@ from stock_review.application.valuation import (
     CASHFLOW_CATEGORIES,
     category,
 )
+from stock_review.metrics.datasets import DEFAULT_BENCHMARK, benchmark_fetch_symbol
 from stock_review.metrics.defs._common import fee_breakdown
 from stock_review.metrics.views import TradeView
 from stock_review.models import AssetDaily, Round
@@ -324,6 +328,57 @@ async def _holdings_at(
 ) -> tuple[list[DashboardHolding], list[str], list[str], bool]:
     """薄包装（兼容既有单测）；实现与 ``/sectors/overview`` 共用 ``portfolio.holdings_at``。"""
     return await holdings_at(trades, as_of=as_of, market_data=market_data)
+
+
+async def _load_trading_calendar(
+    market_data: MarketDataSource,
+    *,
+    start: date,
+    end: date,
+) -> tuple[date, ...]:
+    """真实 A 股交易日历（基准 ``hs300_tr`` 日线日期集合，升序去重）。
+
+    与回合洞察 ``holding_trading_days`` 同源；基准取数失败时降级为空日历
+    （持仓天数全 null，不伪造 0、不阻断看板其余字段）。
+    """
+    bench_symbol = benchmark_fetch_symbol(DEFAULT_BENCHMARK, market_data)
+    try:
+        bars = await market_data.get_daily_bars([bench_symbol], start, end)
+    except ApiError:
+        return ()
+    return tuple(sorted({bar.trade_date for bar in bars}))
+
+
+async def _enrich_holding_days(
+    holdings: list[DashboardHolding],
+    *,
+    trades: list[Trade],
+    bond_alias: dict[str, str],
+    as_of: date,
+    market_data: MarketDataSource,
+) -> list[DashboardHolding]:
+    """给每只持仓补 ``holding_trading_days``（真实日历，从当前持仓首买计到快照日）。
+
+    与回合洞察的 ``holding_trading_days`` 同一计数逻辑；首买日由流水同口径推导
+    （``current_streak_first_buys``），不依赖回合是否已重建。日历或首买缺失 → None。
+    """
+    if not holdings or not trades:
+        return holdings
+    first_buys = current_streak_first_buys(trades, as_of=as_of, bond_alias=bond_alias)
+    if not first_buys:
+        return holdings
+    calendar = await _load_trading_calendar(market_data, start=trades[0].trade_date, end=as_of)
+    return [
+        replace(
+            item,
+            holding_trading_days=(
+                holding_trading_days(calendar, first_buys[item.security_code], as_of)
+                if item.security_code in first_buys
+                else None
+            ),
+        )
+        for item in holdings
+    ]
 
 
 def _next_workday(day: date) -> date:
@@ -732,6 +787,16 @@ async def build_dashboard(
                     what_to_do="到资产页重新构建资产表后再刷新。",
                 )
             )
+        # 持仓交易日数：与回合洞察 holding_trading_days 同口径（真实基准日历，
+        # (首买, 快照日] 计数、同日=1）；首买从流水推导、不依赖回合重建。
+        # 日历/首买缺失 → None（不伪造 0）。
+        holdings = await _enrich_holding_days(
+            holdings,
+            trades=trades,
+            bond_alias=bond_alias,
+            as_of=latest.trade_date,
+            market_data=market_data,
+        )
 
     total_fees_units: int | None = None
     if not asset_blocked:

@@ -1737,6 +1737,111 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "INSUFFICIENT_SCOPE",
         ],
     },
+    "getReportTemplate": {
+        "api_id": "API-125",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "putReportTemplate": {
+        "api_id": "API-126",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "REPORT_TEMPLATE_CONFLICT",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "revertReportTemplate": {
+        "api_id": "API-127",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "createReport": {
+        "api_id": "API-039",
+        "scope": "write",
+        "idempotent": True,
+        "async": True,
+        "error_codes": [
+            "INVALID_PERIOD",
+            "VALIDATION_ERROR",
+            "IDEMPOTENCY_KEY_REUSED",
+            "IDEMPOTENCY_IN_PROGRESS",
+            "JOB_ALREADY_RUNNING",
+            "QUOTA_EXCEEDED",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "listReports": {
+        "api_id": "API-040",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "INVALID_PERIOD",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getReport": {
+        "api_id": "API-041",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "REPORT_NOT_READY",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getReportAutoStatus": {
+        "api_id": "API-128",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
 }
 
 # 非 JSON 的 2xx 手工示例：SSE（API-063）与 Prometheus 文本（API-074）。
@@ -2097,6 +2202,62 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
             },
         }
     },
+    # 2026-12-13（API-039~041）：报告生成/列表/详情。
+    "createReport": {
+        "202": {
+            "report_id": "rpt_" + _ID_SUFFIX,
+            "job_id": "job_" + _ID_SUFFIX,
+            "type": "report_generate",
+            "status": "pending",
+            "links": {
+                "self": f"/api/v1/jobs/job_{_ID_SUFFIX}",
+                "events": f"/api/v1/jobs/job_{_ID_SUFFIX}/events",
+            },
+        }
+    },
+    "listReports": {
+        "200": {
+            "items": [
+                {
+                    "report_id": "rpt_" + _ID_SUFFIX,
+                    "type": "monthly",
+                    "period": "2026-06",
+                    "trigger": "manual",
+                    "status": "succeeded",
+                    "generated_at": _DATETIME,
+                    "data_as_of": _DATE,
+                    "preview": "## 本月概览\n本期账户运行平稳……",
+                }
+            ],
+            "next_cursor": None,
+        }
+    },
+    "getReport": {
+        "200": {
+            "report_id": "rpt_" + _ID_SUFFIX,
+            "type": "monthly",
+            "period": "2026-06",
+            "trigger": "manual",
+            "status": "succeeded",
+            "skill_hash": "sha256:" + "a" * 64,
+            "data_as_of": _DATE,
+            "generated_at": _DATETIME,
+            "content": "## 本月概览\n本期账户运行平稳……",
+            "turn_id": "trn_" + _ID_SUFFIX,
+            "error": None,
+        }
+    },
+    "getReportAutoStatus": {
+        "200": {
+            "enabled": {"monthly_enabled": True, "annual_enabled": False},
+            "next_triggers": [
+                {"type": "monthly", "period": "2026-06", "trigger_at": _DATETIME},
+                {"type": "annual", "period": "2026", "trigger_at": None},
+            ],
+            "last_tick_at": _DATETIME,
+            "last_missed": None,
+        }
+    },
     # 2026-10-28（API-085）：资产日线 chart-ready 视图；v 为后端归一化字符串。
     "getAssetsChart": {
         "200": {
@@ -2164,6 +2325,7 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                         "cost_display": "150,000.00",
                         "market_value_display": "160,000.00",
                         "weight_display": "100.00%",
+                        "holding_trading_days": 45,
                     }
                 ],
                 "market_value": "160000.00",

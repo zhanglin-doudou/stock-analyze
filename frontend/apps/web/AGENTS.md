@@ -36,7 +36,7 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 
 - `src/router.tsx` 的 `RequireAuth` 只负责登录态：未登录访问根路径跳 `/guide`，访问深层受保护页跳 `/login?next=...`；当前没有角色 403 路由守卫。
 - `/rounds/insights` 必须先于 `/rounds/:roundId` 注册，激活匹配也不能被 `/rounds` 前缀吞掉。
-- 未完成的报告/导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载。
+- 未完成的导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载；`/reports` 已真实化（2026-12-13），不得回退占位。
 
 ### Vite 开发代理
 

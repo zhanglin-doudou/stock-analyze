@@ -46,6 +46,9 @@ class Holding:
     cost_units: int
     market_value_units: int | None
     weight_ratio_units: int | None
+    # 当前持仓的「持仓交易日数」（真实日历，与回合洞察 holding_trading_days 同口径）；
+    # 无回合/无日历可覆盖时为 None（不伪造 0）。仅看板消费，板块路径恒为 None。
+    holding_trading_days: int | None = None
 
 
 def ratio_units(numerator: int, denominator: int) -> int | None:
@@ -206,6 +209,52 @@ async def holdings_at(
     )
 
 
+def current_streak_first_buys(
+    trades: list[Trade],
+    *,
+    as_of: date,
+    bond_alias: dict[str, str],
+) -> dict[str, date]:
+    """每个仍持有标的「当前持仓 streak 的首次买入日」。
+
+    与 ``holdings_at`` 完全同口径（canonical code 归一、货基剔除、rights 分类、
+    超卖按 0 截断），逐笔正向 walk：持仓从 0 翻正时记录该笔交易日为首买日，
+    回到 0 时清除。因此只反映**当前未平仓**持仓的首次买入——历史已清仓轮次的
+    买入不计入，清仓后重新建仓以重新买入日为准。
+
+    用于看板「持仓天数」：与回合洞察的 ``holding_trading_days`` 同一计数逻辑，
+    只是 open_date 不再取自回合（避免依赖回合是否已重建），而从流水直接推导。
+    ``trades`` 必须按交易日升序（``TradeRepository.balances_ordered`` 即此序），
+    ``trade_date > as_of`` 的行在 ``holdings_at`` 中也会被截断，这里保持一致。
+    """
+    resolution = rights_resolution(trades, bond_alias=bond_alias)
+    fund_codes = money_fund_codes(trades)
+    position: dict[str, int] = {}
+    streak_start: dict[str, date] = {}
+    for trade in trades:
+        if trade.trade_date > as_of:
+            break
+        raw_code = (trade.security_code or "").strip()
+        if not raw_code or raw_code in fund_codes:
+            continue
+        code = canonical_code(bond_alias, raw_code)
+        delta = holding_delta(
+            resolution.category(trade), trade.quantity_units, amount_units=trade.amount_units
+        )
+        if not delta:
+            continue
+        old = position.get(code, 0)
+        new = old + delta
+        if new < 0:
+            new = 0  # 超卖截断：与 holdings_at 一致，负持仓按 0 处理
+        position[code] = new
+        if old <= 0 < new:
+            streak_start[code] = trade.trade_date
+        elif new <= 0:
+            streak_start.pop(code, None)
+    return {code: day for code, day in streak_start.items() if position.get(code, 0) > 0}
+
+
 async def holdings_from_rounds(
     open_rounds: list[Round],
     *,
@@ -265,6 +314,7 @@ __all__ = [
     "HOLDINGS_MAX",
     "PRICE_WINDOW_DAYS",
     "Holding",
+    "current_streak_first_buys",
     "holdings_at",
     "holdings_from_rounds",
     "ratio_units",

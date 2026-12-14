@@ -82,7 +82,7 @@ describe("AppShell 两级菜单", () => {
     expect(screen.getByRole("button", { name: "数据" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "分析" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("link", { name: "资产" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "月报（占位）" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "月报" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "核心" }));
     expect(screen.getByRole("button", { name: "核心" }).getAttribute("aria-expanded")).toBe("true");

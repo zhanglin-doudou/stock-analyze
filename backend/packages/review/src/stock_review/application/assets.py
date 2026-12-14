@@ -878,6 +878,17 @@ async def last_trading_day(session: AsyncSession, day: date) -> date:
     return align_to_trading_day(day, latest)
 
 
+async def market_data_cutoff(session: AsyncSession, *, user_id: uuid.UUID, clock: Clock) -> date:
+    """「最近已收盘且盘后数据就绪」的交易日（报告/期中口径共用）。
+
+    先用 `valuation_end` 按用户行情偏好（`data_ready_after`，默认 16:30）把今天折到
+    已收盘工作日（周末回退、盘前/盘中回退前一日），再用行情表最后收盘行对齐
+    （节假日或未同步 → 更早的真实交易日）。
+    """
+    _, data_ready_after, _ = await _load_market_prefs(session, user_id)
+    return await last_trading_day(session, valuation_end(clock, data_ready_after=data_ready_after))
+
+
 async def _market_as_of(session: AsyncSession, market_data: MarketDataSource, clock: Clock) -> date:
     """行情覆盖日（构建与状态判定必须同口径，跨进程一致）。
 
@@ -1782,6 +1793,7 @@ __all__ = [
     "compute_daily_valuations",
     "last_trading_day",
     "list_assets",
+    "market_data_cutoff",
     "precheck_market_data",
     "valuation_end",
 ]

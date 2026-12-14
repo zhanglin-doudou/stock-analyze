@@ -262,7 +262,12 @@ async def list_trades_endpoint(
                 # has_reason=True / reason_code 过滤但无匹配：直接空页
                 filters.dedupe_keys = ("__none__",)
         dtos, next_cursor, _ = await list_trades(
-            session, user_id=user_id, cursor=cursor, limit=limit, filters=filters
+            session,
+            user_id=user_id,
+            cursor=cursor,
+            limit=limit,
+            filters=filters,
+            sort=sort or "-trade_date",
         )
         reason_map: dict[str, ReasonDTO] = {}
         if dtos:

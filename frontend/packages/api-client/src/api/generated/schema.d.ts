@@ -1100,6 +1100,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/report-templates/{type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report Template Endpoint
+         * @description API-125：取当前生效模板（用户副本 or 系统默认）。
+         */
+        get: operations["getReportTemplate"];
+        /**
+         * Put Report Template Endpoint
+         * @description API-126：保存模板（`If-Match` 乐观锁；冲突 412，超长/缺头 422）。
+         */
+        put: operations["putReportTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/report-templates/{type}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Report Template Endpoint
+         * @description API-127：删除用户副本，恢复系统默认（幂等）。
+         */
+        post: operations["revertReportTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports Endpoint
+         * @description API-040：报告列表（默认每 period 最新 2 份；`include_all` 需带 period）。
+         */
+        get: operations["listReports"];
+        put?: never;
+        /**
+         * Create Report Endpoint
+         * @description API-039：异步生成月报/年报（LLM 按 skill.md + 只读工具自由生成 Markdown）。
+         */
+        post: operations["createReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/auto/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report Auto Status Endpoint
+         * @description API-128：自动报告开关、下次预计触发、最近 tick 与 missed（Q2）。
+         */
+        get: operations["getReportAutoStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report Endpoint
+         * @description API-041：报告详情（元数据 + Markdown 正文 + `turn_id`）。
+         */
+        get: operations["getReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rounds": {
         parameters: {
             query?: never;
@@ -3054,6 +3162,8 @@ export interface components {
             cost: string;
             /** Cost Display */
             cost_display?: string | null;
+            /** Holding Trading Days */
+            holding_trading_days?: number | null;
             /** Market Value */
             market_value?: string | null;
             /** Market Value Display */
@@ -5174,6 +5284,202 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * ReportAcceptedOut
+         * @description API-039 202：`report_id` 用于后续详情/列表，`job_id` 用于进度轮询。
+         */
+        ReportAcceptedOut: {
+            /** Job Id */
+            job_id: string;
+            links: components["schemas"]["JobLinks"];
+            /** Report Id */
+            report_id: string;
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Type
+             * @default report_generate
+             * @constant
+             */
+            type: "report_generate";
+        };
+        /** ReportAutoMissedOut */
+        ReportAutoMissedOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Period */
+            period: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+        };
+        /** ReportAutoPatch */
+        ReportAutoPatch: {
+            /** Annual Enabled */
+            annual_enabled?: boolean | null;
+            /** Monthly Enabled */
+            monthly_enabled?: boolean | null;
+        };
+        /**
+         * ReportAutoPrefsOut
+         * @description 自动报告开关（默认关闭；开启后最后交易日 16:30 后生成）。
+         */
+        ReportAutoPrefsOut: {
+            /** Annual Enabled */
+            annual_enabled: boolean;
+            /** Monthly Enabled */
+            monthly_enabled: boolean;
+        };
+        /**
+         * ReportAutoStatusOut
+         * @description API-128：自动报告状态（开关 / 下次触发 / 最近 tick 与 missed）。
+         */
+        ReportAutoStatusOut: {
+            /** Enabled */
+            enabled: {
+                [key: string]: boolean;
+            };
+            last_missed?: components["schemas"]["ReportAutoMissedOut"] | null;
+            /** Last Tick At */
+            last_tick_at?: string | null;
+            /** Next Triggers */
+            next_triggers?: components["schemas"]["ReportAutoTriggerOut"][];
+        };
+        /** ReportAutoTriggerOut */
+        ReportAutoTriggerOut: {
+            /** Period */
+            period: string;
+            /** Trigger At */
+            trigger_at?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+        };
+        /**
+         * ReportCreateIn
+         * @description 生成请求：type 决定月报/年报；period 必须与之匹配（monthly=`YYYY-MM`、annual=`YYYY`）。
+         */
+        ReportCreateIn: {
+            /** Period */
+            period: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+        };
+        /** ReportDetailOut */
+        ReportDetailOut: {
+            /** Content */
+            content?: string | null;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Period */
+            period: string;
+            /** Report Id */
+            report_id: string;
+            /** Skill Hash */
+            skill_hash?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "failed";
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "manual" | "auto";
+            /** Turn Id */
+            turn_id?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+        };
+        /** ReportListItemOut */
+        ReportListItemOut: {
+            /** Data As Of */
+            data_as_of?: string | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Period */
+            period: string;
+            /** Preview */
+            preview?: string | null;
+            /** Report Id */
+            report_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "failed";
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "manual" | "auto";
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+        };
+        /** ReportListOut */
+        ReportListOut: {
+            /** Items */
+            items?: components["schemas"]["ReportListItemOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** ReportTemplateOut */
+        ReportTemplateOut: {
+            /** Content */
+            content: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Skill Hash */
+            skill_hash: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "monthly" | "annual";
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * ReportTemplatePutIn
+         * @description PUT 请求体：仅正文；乐观锁走 `If-Match: <skill_hash>` 头。
+         */
+        ReportTemplatePutIn: {
+            /** Content */
+            content: string;
+        };
         /** RevokeIn */
         RevokeIn: {
             /** Reason */
@@ -5947,6 +6253,7 @@ export interface components {
             privacy_flags?: {
                 [key: string]: unknown;
             };
+            report_auto: components["schemas"]["ReportAutoPrefsOut"];
             /** Updated At */
             updated_at?: string | null;
             /** Version */
@@ -5962,6 +6269,7 @@ export interface components {
             concept_filters?: components["schemas"]["ConceptFiltersPatch"] | null;
             llm?: components["schemas"]["LlmPatch"] | null;
             market_sessions?: components["schemas"]["MarketSessionsPatch"] | null;
+            report_auto?: components["schemas"]["ReportAutoPatch"] | null;
         };
         /**
          * SummaryRuleCreateIn
@@ -10226,6 +10534,431 @@ export interface operations {
             };
             /** @description 权限不足 */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getReportTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                type: "monthly" | "annual";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putReportTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                type: "monthly" | "annual";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportTemplatePutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revertReportTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                type: "monthly" | "annual";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listReports: {
+        parameters: {
+            query: {
+                type: "monthly" | "annual";
+                period?: string | null;
+                include_all?: boolean;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportListOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportAcceptedOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getReportAutoStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportAutoStatusOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

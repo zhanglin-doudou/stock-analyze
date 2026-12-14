@@ -218,6 +218,21 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         ),
         max_calls_per_turn=2,
     ),
+    _spec(
+        "load_report",
+        "复盘报告",
+        "读取本人某期月报/年报正文（Markdown）与生成时点。",
+        "用户问上个月月报、去年年报、和上期报告对比时使用。",
+        ("reports.read",),
+        _schema(
+            {
+                "type": {"type": "string", "enum": ["monthly", "annual"]},
+                "period": {"type": "string"},
+            },
+            required=("type", "period"),
+        ),
+        max_calls_per_turn=3,
+    ),
 )
 
 # P1：挂上 Tool Data Contract（§4），让 Planner/能力发现看到工具输入输出语义。
