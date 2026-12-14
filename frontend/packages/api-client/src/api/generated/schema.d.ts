@@ -2809,6 +2809,66 @@ export interface components {
             /** Turn Id */
             turn_id?: string | null;
         };
+        /**
+         * ChatLlmCallTraceOut
+         * @description LLM 调用留痕（API-113）；request/response 保留原始输入与输出。
+         */
+        ChatLlmCallTraceOut: {
+            /** Completion Tokens */
+            completion_tokens?: number | null;
+            /**
+             * Completion Tokens Estimated
+             * @default 0
+             */
+            completion_tokens_estimated: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /** Model */
+            model: string;
+            /** Prompt Tokens */
+            prompt_tokens?: number | null;
+            /**
+             * Prompt Tokens Estimated
+             * @default 0
+             */
+            prompt_tokens_estimated: number;
+            /** Prompt Version */
+            prompt_version?: string | null;
+            /** Provider */
+            provider: string;
+            /** Purpose */
+            purpose: string;
+            /** Request */
+            request?: {
+                [key: string]: unknown;
+            };
+            /** Response */
+            response?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Retry Count
+             * @default 0
+             */
+            retry_count: number;
+            /** Seq */
+            seq: number;
+            /** Status */
+            status: string;
+            /** Total Tokens */
+            total_tokens?: number | null;
+        };
         /** ChatMessageIn */
         ChatMessageIn: {
             context?: components["schemas"]["ChatContextIn"] | null;
@@ -2998,6 +3058,59 @@ export interface components {
             /** Total Ms */
             total_ms: number;
         };
+        /**
+         * ChatToolCallTraceOut
+         * @description 工具调用留痕（API-113）；token 估算为整数近似口径。
+         */
+        ChatToolCallTraceOut: {
+            /** Args */
+            args?: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Latency Ms
+             * @default 0
+             */
+            latency_ms: number;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Result Bytes
+             * @default 0
+             */
+            result_bytes: number;
+            /**
+             * Result Tokens
+             * @default 0
+             */
+            result_tokens: number;
+            /**
+             * Retry Count
+             * @default 0
+             */
+            retry_count: number;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /** Seq */
+            seq: number;
+            /** Status */
+            status: string;
+            /** Tool */
+            tool: string;
+        };
         /** ChatTraceOut */
         ChatTraceOut: {
             /** Answer */
@@ -3007,13 +3120,9 @@ export interface components {
             /** Events */
             events?: components["schemas"]["ChatTimelineEventOut"][];
             /** Llm Calls */
-            llm_calls?: {
-                [key: string]: unknown;
-            }[];
+            llm_calls?: components["schemas"]["ChatLlmCallTraceOut"][];
             /** Tool Calls */
-            tool_calls?: {
-                [key: string]: unknown;
-            }[];
+            tool_calls?: components["schemas"]["ChatToolCallTraceOut"][];
             /** Turn */
             turn: {
                 [key: string]: unknown;

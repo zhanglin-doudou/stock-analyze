@@ -14,7 +14,7 @@ import { formatChatDateTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
-import { TimelineList } from "../assistant/timeline";
+import { TraceDetailTimeline } from "../assistant/timeline";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
 import {
   STATUS_LABELS,
@@ -494,8 +494,8 @@ export function Reports() {
               )}
               <details className="reports-trace">
                 <summary>生成过程（工具与模型调用）</summary>
-                {trace?.events?.length ? (
-                  <TimelineList events={trace.events} />
+                {trace ? (
+                  <TraceDetailTimeline trace={trace} />
                 ) : (
                   <p className="muted">无过程记录。</p>
                 )}

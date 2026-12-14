@@ -325,8 +325,11 @@ class ChatRepository:
         result: dict[str, Any],
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
         row_count: int = 0,
         result_bytes: int = 0,
+        result_tokens: int = 0,
         latency_ms: int = 0,
     ) -> str:
         row = ChatToolCall(
@@ -339,8 +342,11 @@ class ChatRepository:
             result=result,
             status=status,
             error_code=error_code,
+            error_message=error_message,
+            retry_count=retry_count,
             row_count=row_count,
             result_bytes=result_bytes,
+            result_tokens=result_tokens,
             latency_ms=latency_ms,
         )
         self.session.add(row)
@@ -365,6 +371,10 @@ class ChatRepository:
         latency_ms: int,
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
+        prompt_tokens_estimated: int = 0,
+        completion_tokens_estimated: int = 0,
     ) -> str:
         row = ChatLlmCall(
             id=new_id("llm"),
@@ -380,9 +390,13 @@ class ChatRepository:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            prompt_tokens_estimated=prompt_tokens_estimated,
+            completion_tokens_estimated=completion_tokens_estimated,
+            retry_count=retry_count,
             latency_ms=latency_ms,
             status=status,
             error_code=error_code,
+            error_message=error_message,
         )
         self.session.add(row)
         await self.session.flush()
@@ -472,8 +486,11 @@ class ChatRepository:
                     "result": row.result,
                     "status": row.status,
                     "error_code": row.error_code,
+                    "error_message": row.error_message,
+                    "retry_count": row.retry_count,
                     "row_count": row.row_count,
                     "result_bytes": row.result_bytes,
+                    "result_tokens": row.result_tokens,
                     "latency_ms": row.latency_ms,
                     "created_at": row.created_at,
                 }
@@ -492,9 +509,13 @@ class ChatRepository:
                     "prompt_tokens": row.prompt_tokens,
                     "completion_tokens": row.completion_tokens,
                     "total_tokens": row.total_tokens,
+                    "prompt_tokens_estimated": row.prompt_tokens_estimated,
+                    "completion_tokens_estimated": row.completion_tokens_estimated,
+                    "retry_count": row.retry_count,
                     "latency_ms": row.latency_ms,
                     "status": row.status,
                     "error_code": row.error_code,
+                    "error_message": row.error_message,
                     "created_at": row.created_at,
                 }
                 for row in llms

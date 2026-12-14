@@ -393,6 +393,50 @@
 .sa-timeline-label { flex: 1; min-width: 0; }
 .sa-timeline-meta { color: var(--faint); font-variant-numeric: tabular-nums; }
 
+/* 生成过程明细：工具 / LLM 调用条目（可展开） */
+.sa-trace-list { padding-top: 4px; }
+.sa-trace-item { align-items: flex-start; }
+.sa-trace-call { flex: 1; min-width: 0; }
+.sa-trace-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.sa-trace-summary:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.sa-trace-summary .sa-timeline-label { flex: 0 1 auto; }
+.sa-trace-error { color: var(--danger); font-size: 11px; }
+.sa-trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0 8px 4px;
+}
+.sa-trace-meta { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.sa-trace-meta-row { display: flex; gap: 8px; font-size: 11px; line-height: 1.45; }
+.sa-trace-meta dt { flex: 0 0 84px; color: var(--muted); }
+.sa-trace-meta dd { margin: 0; color: var(--text-2); word-break: break-word; }
+.sa-trace-payload h4 {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sa-trace-json {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font: 11px/1.5 var(--font-mono);
+}
+
 /* ── 能力介绍（API-120，星星助手标题旁入口） ───────────────── */
 .sa-assistant-title-row {
   display: flex;

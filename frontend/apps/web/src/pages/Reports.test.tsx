@@ -86,6 +86,53 @@ const TRACE = {
   llm_calls: [],
 } as unknown as ChatTraceOut;
 
+const TRACE_WITH_CALLS: ChatTraceOut = {
+  turn: { id: "trn_1", status: "succeeded" },
+  events: [
+    {
+      kind: "report.started",
+      seq: 1,
+      phase: "plan",
+      at: "2026-06-01T08:00:00Z",
+      payload: {},
+    },
+  ],
+  tool_calls: [
+    {
+      id: "call_1",
+      seq: 1,
+      tool: "load_report",
+      args: { period: "2026-05" },
+      result: { ok: true },
+      status: "ok",
+      latency_ms: 42,
+      retry_count: 0,
+      result_tokens: 64,
+      created_at: "2026-06-01T08:00:01Z",
+    },
+  ],
+  llm_calls: [
+    {
+      id: "llm_1",
+      seq: 1,
+      purpose: "compose",
+      provider: "zhipu",
+      model: "glm-4-flash",
+      request: { messages: [{ role: "user", content: "写月报" }] },
+      response: { choices: [{ message: { content: "月报正文" } }] },
+      prompt_tokens_estimated: 300,
+      prompt_tokens: 280,
+      completion_tokens_estimated: 80,
+      completion_tokens: 76,
+      total_tokens: 356,
+      latency_ms: 1200,
+      retry_count: 1,
+      status: "ok",
+      created_at: "2026-06-01T08:00:02Z",
+    },
+  ],
+};
+
 const STATUS_OFF: ReportAutoStatusOut = {
   enabled: { monthly_enabled: false, annual_enabled: false },
   next_triggers: [],
@@ -291,5 +338,25 @@ describe("Reports", () => {
         period: currentPeriodOf("annual"),
       }),
     );
+  });
+
+  it("生成过程明细可展开工具/模型调用，展示入参、结果与 token 估算", async () => {
+    getTrace.mockResolvedValue(TRACE_WITH_CALLS);
+    render(<Reports />);
+
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    fireEvent.click(screen.getByText("生成过程（工具与模型调用）"));
+
+    fireEvent.click(screen.getByText(/工具 · load_report/));
+    expect(screen.getByText(/"period": "2026-05"/)).toBeTruthy();
+    expect(screen.getByText("约 64 tokens")).toBeTruthy();
+    expect(screen.getByText(/42ms/)).toBeTruthy();
+
+    fireEvent.click(screen.getByText(/模型 · compose/));
+    expect(screen.getByText(/"content": "写月报"/)).toBeTruthy();
+    expect(screen.getByText(/"content": "月报正文"/)).toBeTruthy();
+    expect(screen.getByText("≈300（实际 280）")).toBeTruthy();
+    expect(screen.getByText("≈80（实际 76）")).toBeTruthy();
+    expect(screen.getByText("356")).toBeTruthy();
   });
 });

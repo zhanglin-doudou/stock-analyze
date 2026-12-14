@@ -4,7 +4,12 @@ import json
 
 import pytest
 from stock_contracts.chat.dto import ContextUsage
-from stock_delivery.chat.context import ContextBundle, ContextManager, estimate_tokens
+from stock_delivery.chat.context import (
+    ContextBundle,
+    ContextManager,
+    estimate_json_tokens,
+    estimate_tokens,
+)
 
 pytestmark = pytest.mark.no_db
 
@@ -24,6 +29,14 @@ class _Repo:
 def test_estimate_tokens_counts_cjk_and_ascii() -> None:
     assert estimate_tokens("本月收益 1234.56") > 5
     assert estimate_tokens("hello world") > 0
+
+
+def test_estimate_json_tokens_is_integer_and_handles_structures() -> None:
+    value = {"tool": "performance_metrics", "data": {"win_ratio_pct": "55.00%"}}
+    tokens = estimate_json_tokens(value)
+    assert isinstance(tokens, int)
+    assert tokens > 0
+    assert estimate_json_tokens({}) >= 0
 
 
 async def test_build_keeps_recent_and_truncates(settings) -> None:

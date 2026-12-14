@@ -13,6 +13,7 @@
 
 - Web 必须通过 `@sa/api-client` 访问后端，禁止在页面/组件中另写 `fetch`、axios 或重复 DTO。
 - 金额、价格、数量、比率的定点字符串禁止转换为 `number` 参与业务算术；Web 零口径细节与例外见 `apps/web/AGENTS.md`。
+- **图标优先使用 `@radix-ui/react-icons`**；页面/功能代码禁止直接 `import "@radix-ui/*"`，需要新图标时先在 `apps/web/src/components/ui/radix-icons.ts` 按需重导出，再按子模块路径消费。导航图标仍使用 `apps/web/src/ui/icons.tsx` 的自研线性图标集（形状唯一性门禁）。
 
 ## 1. SDK 类型只从后端契约生成
 

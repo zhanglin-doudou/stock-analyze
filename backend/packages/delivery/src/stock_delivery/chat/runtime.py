@@ -35,7 +35,12 @@ from stock_platform.obs import CHAT_PLANNER_DURATION, CHAT_PLANNER_TOTAL, get_lo
 from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
-from .context import ContextBundle, ContextManager
+from .context import (
+    ContextBundle,
+    ContextManager,
+    estimate_json_tokens,
+    estimate_tokens,
+)
 from .prompts import ANSWER_NO_CITATIONS, ANSWER_SYSTEM, COMPRESS_SYSTEM
 from .provider import LlmError, LlmProvider
 from .state import ChatState
@@ -1356,7 +1361,14 @@ class ChatRuntime:
                     json_mode=True,
                 )
             except LlmError as exc:
-                self._record_llm_error(purpose, exc, prompt_version=prompt_version)
+                attempt_latency = int((time.monotonic() - thinking_started) * 1000)
+                self._record_llm_error(
+                    purpose,
+                    exc,
+                    prompt_version=prompt_version,
+                    retry_count=attempt,
+                    latency_ms=attempt_latency,
+                )
                 self._emit(
                     "model.thinking.completed",
                     "think",
@@ -1364,7 +1376,7 @@ class ChatRuntime:
                         "purpose": purpose,
                         "status": "error",
                         "error_code": exc.reason.value,
-                        "latency_ms": int((time.monotonic() - thinking_started) * 1000),
+                        "latency_ms": attempt_latency,
                     },
                 )
                 if not self._retryable(exc) or attempt >= max_retries:
@@ -1386,7 +1398,9 @@ class ChatRuntime:
                 )
                 await asyncio.sleep(delay)
                 continue
-            self._record_llm(purpose, result, prompt_version=prompt_version, status="ok")
+            self._record_llm(
+                purpose, result, prompt_version=prompt_version, status="ok", retry_count=attempt
+            )
             self._emit(
                 "model.thinking.completed",
                 "think",
@@ -1413,7 +1427,9 @@ class ChatRuntime:
             max_tokens=2048,
             json_mode=True,
         )
-        self._record_llm("compression", result, prompt_version="chat.compress.v1", status="ok")
+        self._record_llm(
+            "compression", result, prompt_version="chat.compress.v1", status="ok", retry_count=0
+        )
         try:
             parsed = json.loads(result.content)
         except json.JSONDecodeError:
@@ -1425,24 +1441,36 @@ class ChatRuntime:
     ) -> None:
         # 先在内存留痕，graph 结束后由 persist 统一短事务落库，避免 LLM 等待期间持有长事务。
         self._tool_logs = getattr(self, "_tool_logs", [])
+        payload = to_jsonable(result)
         self._tool_logs.append(
             {
                 "seq": self._tool_seq,
                 "tool_name": getattr(tool, "value", str(tool)),
                 "args": to_jsonable(args),
-                "result": to_jsonable(result),
+                "result": payload,
                 "status": result.status.value,
                 "error_code": result.error_code,
+                "error_message": result.error_message,
+                "retry_count": 0,
                 "row_count": result.row_count,
-                "result_bytes": len(
-                    json.dumps(to_jsonable(result), ensure_ascii=False).encode("utf-8")
-                ),
+                "result_bytes": len(json.dumps(payload, ensure_ascii=False).encode("utf-8")),
+                "result_tokens": estimate_json_tokens(payload),
                 "latency_ms": latency,
             }
         )
 
-    def _record_llm(self, purpose: str, result: Any, *, prompt_version: str, status: str) -> None:
+    def _record_llm(
+        self,
+        purpose: str,
+        result: Any,
+        *,
+        prompt_version: str,
+        status: str,
+        retry_count: int = 0,
+    ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
+        request = to_jsonable(result.raw_request)
+        messages = request.get("messages") if isinstance(request, Mapping) else None
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1450,19 +1478,33 @@ class ChatRuntime:
                 "provider": result.provider,
                 "model": result.model,
                 "prompt_version": prompt_version,
-                "request": to_jsonable(result.raw_request),
+                "request": request,
                 "response": to_jsonable(result.raw_response),
                 "prompt_tokens": result.prompt_tokens,
                 "completion_tokens": result.completion_tokens,
                 "total_tokens": result.total_tokens,
+                "prompt_tokens_estimated": estimate_json_tokens(messages or request),
+                "completion_tokens_estimated": estimate_tokens(str(result.content or "")),
+                "retry_count": retry_count,
                 "latency_ms": result.latency_ms or 0,
                 "status": status,
                 "error_code": None,
+                "error_message": None,
             }
         )
 
-    def _record_llm_error(self, purpose: str, exc: LlmError, *, prompt_version: str) -> None:
+    def _record_llm_error(
+        self,
+        purpose: str,
+        exc: LlmError,
+        *,
+        prompt_version: str,
+        retry_count: int = 0,
+        latency_ms: int = 0,
+    ) -> None:
         self._llm_logs = getattr(self, "_llm_logs", [])
+        request = to_jsonable(exc.raw_request)
+        messages = request.get("messages") if isinstance(request, Mapping) else None
         self._llm_logs.append(
             {
                 "seq": self._llm_seq,
@@ -1470,14 +1512,18 @@ class ChatRuntime:
                 "provider": self.llm.provider,
                 "model": self.llm.model,
                 "prompt_version": prompt_version,
-                "request": to_jsonable(exc.raw_request),
+                "request": request,
                 "response": to_jsonable(exc.raw_response),
                 "prompt_tokens": None,
                 "completion_tokens": None,
                 "total_tokens": None,
-                "latency_ms": 0,
+                "prompt_tokens_estimated": estimate_json_tokens(messages or request),
+                "completion_tokens_estimated": 0,
+                "retry_count": retry_count,
+                "latency_ms": latency_ms,
                 "status": "error",
                 "error_code": exc.reason.value,
+                "error_message": exc.message,
             }
         )
 

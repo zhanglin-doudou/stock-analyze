@@ -18,6 +18,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { JsonPre } from "@/components/ui/json-pre";
 import { formatChatTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
 import { ProblemView } from "../ui/Problem";
@@ -101,7 +102,7 @@ function TraceSection({ trace }: { trace: ChatTraceOut }) {
         </div>
         <details>
           <summary className="chat-trace-key">understanding JSON</summary>
-          <pre className="chat-detail-pre">{JSON.stringify(understanding ?? {}, null, 2)}</pre>
+          <JsonPre className="chat-detail-pre" value={understanding ?? {}} />
         </details>
       </div>
       <div className="chat-detail-section">
@@ -121,7 +122,7 @@ function TraceSection({ trace }: { trace: ChatTraceOut }) {
               {String(call.tool)} · {String(call.status)} · {String(call.row_count ?? 0)} 行 ·{" "}
               {String(call.latency_ms ?? 0)}ms
             </summary>
-            <pre className="chat-detail-pre">{JSON.stringify({ args: call.args, result: call.result }, null, 2)}</pre>
+            <JsonPre className="chat-detail-pre" value={{ args: call.args, result: call.result }} />
           </details>
         ))}
       </div>
@@ -134,7 +135,7 @@ function TraceSection({ trace }: { trace: ChatTraceOut }) {
               {String(call.purpose)} · {String(call.model)} · {String(call.status)} ·{" "}
               {String(call.total_tokens ?? "—")} tokens
             </summary>
-            <pre className="chat-detail-pre">{JSON.stringify(call, null, 2)}</pre>
+            <JsonPre className="chat-detail-pre" value={call} />
           </details>
         ))}
       </div>
@@ -349,7 +350,7 @@ export function ChatHistory() {
                   ) : (
                     <div className="chat-replay-diff">
                       <strong>回放存在差异</strong>
-                      <pre className="chat-detail-pre">{JSON.stringify(replay.diffs, null, 2)}</pre>
+                      <JsonPre className="chat-detail-pre" value={replay.diffs} />
                     </div>
                   )
                 ) : null}

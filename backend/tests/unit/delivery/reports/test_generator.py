@@ -86,11 +86,25 @@ class _FakeChat:
         result: dict[str, Any],
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
         row_count: int = 0,
         result_bytes: int = 0,
+        result_tokens: int = 0,
         latency_ms: int = 0,
     ) -> str:
-        self.tool_calls.append({"tool_name": tool_name, "args": args, "status": status})
+        self.tool_calls.append(
+            {
+                "tool_name": tool_name,
+                "args": args,
+                "status": status,
+                "error_code": error_code,
+                "error_message": error_message,
+                "retry_count": retry_count,
+                "result_tokens": result_tokens,
+                "latency_ms": latency_ms,
+            }
+        )
         return f"tcl_{len(self.tool_calls)}"
 
     async def record_llm_call(
@@ -111,8 +125,22 @@ class _FakeChat:
         latency_ms: int,
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
+        prompt_tokens_estimated: int = 0,
+        completion_tokens_estimated: int = 0,
     ) -> str:
-        self.llm_calls.append({"purpose": purpose, "status": status})
+        self.llm_calls.append(
+            {
+                "purpose": purpose,
+                "status": status,
+                "error_code": error_code,
+                "error_message": error_message,
+                "retry_count": retry_count,
+                "prompt_tokens_estimated": prompt_tokens_estimated,
+                "completion_tokens_estimated": completion_tokens_estimated,
+            }
+        )
         return f"llm_{len(self.llm_calls)}"
 
     async def append_event(
@@ -370,6 +398,14 @@ async def test_default_template_triggers_comparison(settings: Settings) -> None:
     assert "与上期相比" in result.content
     assert any(item["tool_name"] == "load_report" for item in chat.tool_calls)
     assert any(item["tool_name"] == "performance_metrics" for item in chat.tool_calls)
+    tool_call = next(item for item in chat.tool_calls if item["tool_name"] == "performance_metrics")
+    assert tool_call["retry_count"] == 0
+    assert tool_call["error_message"] is None
+    assert tool_call["result_tokens"] > 0
+    compose = next(item for item in chat.llm_calls if item["purpose"] == "report.compose")
+    assert compose["retry_count"] == 0
+    assert compose["prompt_tokens_estimated"] > 0
+    assert compose["completion_tokens_estimated"] > 0
     assert any(kind == "report.completed" for kind in (e["kind"] for e in chat.events))
     succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
     assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 30)
@@ -406,3 +442,85 @@ async def test_report_content_validation(settings: Settings) -> None:
     assert result.error and "banned_advice" in result.error
     assert not [m for m in chat.messages if m["role"] == "assistant"]
     assert any(call[0] == "mark_failed" for call in store.calls)
+
+
+class _RetryThenOkProvider:
+    """首次返回可重试错误，之后按脚本返回；用于验证重试留痕。"""
+
+    provider = "fake"
+    model = "fake-chat"
+
+    def __init__(self, responses: Sequence[str]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+
+    async def complete_messages(
+        self,
+        *,
+        purpose: str,
+        messages: Sequence[Mapping[str, str]],
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        self.calls += 1
+        if self.calls == 1:
+            raise LlmError(DegradeReason.LLM_RATE_LIMITED, "rate limited", retryable=True)
+        content = self._responses.pop(0)
+        return LlmResult(
+            content=content,
+            provider=self.provider,
+            model=self.model,
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            latency_ms=1,
+            raw_request={
+                "purpose": purpose,
+                "messages": [dict(item) for item in messages],
+            },
+            raw_response={"content": content},
+        )
+
+    async def complete(
+        self,
+        *,
+        purpose: str,
+        system: str,
+        user: str,
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        return await self.complete_messages(
+            purpose=purpose,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            max_tokens=max_tokens,
+            json_mode=json_mode,
+        )
+
+
+async def test_llm_retry_and_error_are_traced(settings: Settings) -> None:
+    settings.llm_retry_on_429 = 1
+    settings.llm_retry_backoff_seconds = 0.0
+    llm = _RetryThenOkProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "succeeded"
+    errors = [item for item in chat.llm_calls if item["status"] == "error"]
+    assert errors
+    assert errors[0]["retry_count"] == 0
+    assert errors[0]["error_code"] == DegradeReason.LLM_RATE_LIMITED.value
+    assert errors[0]["error_message"] == "rate limited"
+    succeeded = [item for item in chat.llm_calls if item["status"] == "ok"]
+    assert succeeded[0]["retry_count"] == 1
+    assert succeeded[0]["prompt_tokens_estimated"] > 0
+    assert succeeded[0]["completion_tokens_estimated"] > 0

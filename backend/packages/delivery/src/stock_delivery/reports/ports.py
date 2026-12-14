@@ -61,8 +61,11 @@ class ReportChatStore(Protocol):
         result: dict[str, Any],
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
         row_count: int = 0,
         result_bytes: int = 0,
+        result_tokens: int = 0,
         latency_ms: int = 0,
     ) -> str: ...
 
@@ -84,6 +87,10 @@ class ReportChatStore(Protocol):
         latency_ms: int,
         status: str,
         error_code: str | None = None,
+        error_message: str | None = None,
+        retry_count: int = 0,
+        prompt_tokens_estimated: int = 0,
+        completion_tokens_estimated: int = 0,
     ) -> str: ...
 
     async def append_event(

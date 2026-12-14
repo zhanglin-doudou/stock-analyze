@@ -2579,6 +2579,153 @@
         "title": "ChatHistoryMessageOut",
         "type": "object"
       },
+      "ChatLlmCallTraceOut": {
+        "description": "LLM 调用留痕（API-113）；request/response 保留原始输入与输出。",
+        "properties": {
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "completion_tokens_estimated": {
+            "default": 0,
+            "title": "Completion Tokens Estimated",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "prompt_tokens_estimated": {
+            "default": 0,
+            "title": "Prompt Tokens Estimated",
+            "type": "integer"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": true,
+            "title": "Request",
+            "type": "object"
+          },
+          "response": {
+            "additionalProperties": true,
+            "title": "Response",
+            "type": "object"
+          },
+          "retry_count": {
+            "default": 0,
+            "title": "Retry Count",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "purpose",
+          "provider",
+          "model",
+          "status"
+        ],
+        "title": "ChatLlmCallTraceOut",
+        "type": "object"
+      },
       "ChatMessageIn": {
         "additionalProperties": false,
         "properties": {
@@ -3012,6 +3159,104 @@
         "title": "ChatTimelineSummaryOut",
         "type": "object"
       },
+      "ChatToolCallTraceOut": {
+        "description": "工具调用留痕（API-113）；token 估算为整数近似口径。",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "default": 0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "result": {
+            "additionalProperties": true,
+            "title": "Result",
+            "type": "object"
+          },
+          "result_bytes": {
+            "default": 0,
+            "title": "Result Bytes",
+            "type": "integer"
+          },
+          "result_tokens": {
+            "default": 0,
+            "title": "Result Tokens",
+            "type": "integer"
+          },
+          "retry_count": {
+            "default": 0,
+            "title": "Retry Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "default": 0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "tool",
+          "status"
+        ],
+        "title": "ChatToolCallTraceOut",
+        "type": "object"
+      },
       "ChatTraceOut": {
         "properties": {
           "answer": {
@@ -3028,16 +3273,14 @@
           },
           "llm_calls": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ChatLlmCallTraceOut"
             },
             "title": "Llm Calls",
             "type": "array"
           },
           "tool_calls": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/ChatToolCallTraceOut"
             },
             "title": "Tool Calls",
             "type": "array"
@@ -19210,8 +19453,60 @@
                   "answer": {
                     "answer_markdown": "本月已实现收益 -1,234.56 元。"
                   },
-                  "llm_calls": [],
-                  "tool_calls": [],
+                  "llm_calls": [
+                    {
+                      "completion_tokens": 80,
+                      "completion_tokens_estimated": 88,
+                      "created_at": "2026-09-30T09:30:00Z",
+                      "error_code": null,
+                      "error_message": null,
+                      "id": "llm_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "latency_ms": 3200,
+                      "model": "glm-4.7-flash",
+                      "prompt_tokens": 1200,
+                      "prompt_tokens_estimated": 1320,
+                      "prompt_version": "chat.answer.v1",
+                      "provider": "zhipu",
+                      "purpose": "answer",
+                      "request": {
+                        "messages": [
+                          {
+                            "content": "…",
+                            "role": "system"
+                          }
+                        ]
+                      },
+                      "response": {
+                        "content": "本月已实现收益 -1,234.56 元。"
+                      },
+                      "retry_count": 0,
+                      "seq": 1,
+                      "status": "ok",
+                      "total_tokens": 1280
+                    }
+                  ],
+                  "tool_calls": [
+                    {
+                      "args": {
+                        "period": "2026-06"
+                      },
+                      "created_at": "2026-09-30T09:30:00Z",
+                      "error_code": null,
+                      "error_message": null,
+                      "id": "tcl_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "latency_ms": 35,
+                      "result": {
+                        "status": "ok"
+                      },
+                      "result_bytes": 128,
+                      "result_tokens": 64,
+                      "retry_count": 0,
+                      "row_count": 1,
+                      "seq": 1,
+                      "status": "ok",
+                      "tool": "performance_metrics"
+                    }
+                  ],
                   "turn": {
                     "id": "trn_01J9Z6ABCDEFGHJKMNPQRSTVWX",
                     "question": "本月赚了多少？",

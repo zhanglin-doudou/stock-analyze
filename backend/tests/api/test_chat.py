@@ -120,6 +120,21 @@ async def test_chat_llm_path_with_fake_provider(client: httpx.AsyncClient, user,
     assert body["llm_used"] is True
     assert body["fallback"] is False
 
+    trace = await client.get(f"/api/v1/chat/turns/{body['turn_id']}/trace", headers=user.headers)
+    assert trace.status_code == 200, trace.text
+    llm_calls = trace.json()["llm_calls"]
+    assert llm_calls
+    for call in llm_calls:
+        assert {
+            "model",
+            "request",
+            "response",
+            "prompt_tokens_estimated",
+            "completion_tokens_estimated",
+            "retry_count",
+            "error_message",
+        } <= set(call)
+
 
 async def test_chat_stream_sse(client: httpx.AsyncClient, user, app) -> None:
     """API-078 的 SSE 变体：meta/delta/done 事件完整，done 带最终消息。"""

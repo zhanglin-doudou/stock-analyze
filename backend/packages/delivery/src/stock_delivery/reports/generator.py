@@ -25,6 +25,7 @@ from stock_contracts.clock import Clock
 from stock_platform.config import Settings
 from stock_platform.obs import get_logger
 
+from ..chat.context import estimate_json_tokens, estimate_tokens
 from ..chat.provider import LlmError, LlmProvider
 from ..chat.runtime import to_jsonable
 from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink
@@ -638,33 +639,85 @@ class ReportGenerator:
         prompt_version: str,
         json_mode: bool,
     ) -> LlmResult:
-        self._llm_seq += 1
-        seq = self._llm_seq
-        self._emit("model.thinking.started", "think", {"purpose": purpose, "model": self.llm.model})
-        started = time.monotonic()
-        try:
-            result = await self.llm.complete_messages(
-                purpose=purpose,
-                messages=messages,
-                max_tokens=max_tokens,
-                json_mode=json_mode,
+        """调用 LLM 并逐次留痕；可重试失败按 `LLM_RETRY_ON_429` 退避重试。
+
+        每次真实调用写一条 `chat_llm_call`（`retry_count` = 第几次重试），
+        同时记录输入/输出 token 估算，供 trace 与前端明细展示。
+        """
+        max_retries = max(0, int(self.settings.llm_retry_on_429))
+        prompt_tokens_estimated = estimate_json_tokens([dict(item) for item in messages])
+        for attempt in range(max_retries + 1):
+            self._llm_seq += 1
+            seq = self._llm_seq
+            self._emit(
+                "model.thinking.started",
+                "think",
+                {"purpose": purpose, "model": self.llm.model, "retry": attempt > 0},
             )
-        except LlmError as exc:
+            started = time.monotonic()
+            try:
+                result = await self.llm.complete_messages(
+                    purpose=purpose,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    json_mode=json_mode,
+                )
+            except LlmError as exc:
+                latency = int((time.monotonic() - started) * 1000)
+                self._llm_logs.append(
+                    {
+                        "seq": seq,
+                        "purpose": purpose,
+                        "provider": self.llm.provider,
+                        "model": self.llm.model,
+                        "prompt_version": prompt_version,
+                        "request": to_jsonable(exc.raw_request),
+                        "response": to_jsonable(exc.raw_response),
+                        "prompt_tokens": None,
+                        "completion_tokens": None,
+                        "total_tokens": None,
+                        "prompt_tokens_estimated": prompt_tokens_estimated,
+                        "completion_tokens_estimated": 0,
+                        "retry_count": attempt,
+                        "latency_ms": latency,
+                        "status": "error",
+                        "error_code": exc.reason.value,
+                        "error_message": exc.message,
+                    }
+                )
+                self._emit(
+                    "model.thinking.completed",
+                    "think",
+                    {
+                        "purpose": purpose,
+                        "status": "error",
+                        "error_code": exc.reason.value,
+                        "latency_ms": latency,
+                    },
+                )
+                if not exc.retryable or attempt >= max_retries:
+                    raise
+                await asyncio.sleep(self.settings.llm_retry_backoff_seconds * (2**attempt))
+                continue
             self._llm_logs.append(
                 {
                     "seq": seq,
                     "purpose": purpose,
-                    "provider": self.llm.provider,
-                    "model": self.llm.model,
+                    "provider": result.provider,
+                    "model": result.model,
                     "prompt_version": prompt_version,
-                    "request": to_jsonable(exc.raw_request),
-                    "response": to_jsonable(exc.raw_response),
-                    "prompt_tokens": None,
-                    "completion_tokens": None,
-                    "total_tokens": None,
-                    "latency_ms": int((time.monotonic() - started) * 1000),
-                    "status": "error",
-                    "error_code": exc.reason.value,
+                    "request": to_jsonable(result.raw_request),
+                    "response": to_jsonable(result.raw_response),
+                    "prompt_tokens": result.prompt_tokens,
+                    "completion_tokens": result.completion_tokens,
+                    "total_tokens": result.total_tokens,
+                    "prompt_tokens_estimated": prompt_tokens_estimated,
+                    "completion_tokens_estimated": estimate_tokens(str(result.content or "")),
+                    "retry_count": attempt,
+                    "latency_ms": result.latency_ms or 0,
+                    "status": "ok",
+                    "error_code": None,
+                    "error_message": None,
                 }
             )
             self._emit(
@@ -672,56 +725,37 @@ class ReportGenerator:
                 "think",
                 {
                     "purpose": purpose,
-                    "status": "error",
-                    "error_code": exc.reason.value,
+                    "status": "ok",
                     "latency_ms": int((time.monotonic() - started) * 1000),
+                    "tokens": result.total_tokens,
                 },
             )
-            raise
-        self._llm_logs.append(
-            {
-                "seq": seq,
-                "purpose": purpose,
-                "provider": result.provider,
-                "model": result.model,
-                "prompt_version": prompt_version,
-                "request": to_jsonable(result.raw_request),
-                "response": to_jsonable(result.raw_response),
-                "prompt_tokens": result.prompt_tokens,
-                "completion_tokens": result.completion_tokens,
-                "total_tokens": result.total_tokens,
-                "latency_ms": result.latency_ms or 0,
-                "status": "ok",
-                "error_code": None,
-            }
-        )
-        self._emit(
-            "model.thinking.completed",
-            "think",
-            {
-                "purpose": purpose,
-                "status": "ok",
-                "latency_ms": int((time.monotonic() - started) * 1000),
-                "tokens": result.total_tokens,
-            },
-        )
-        return result
+            return result
+        raise AssertionError("unreachable")
 
     def _record_tool(
-        self, tool: str, args: Mapping[str, Any], result: ToolResult, latency: int
+        self,
+        tool: str,
+        args: Mapping[str, Any],
+        result: ToolResult,
+        latency: int,
+        *,
+        retry_count: int = 0,
     ) -> None:
+        payload = to_jsonable(result)
         self._tool_logs.append(
             {
                 "seq": self._tool_seq,
                 "tool_name": tool,
                 "args": to_jsonable(args),
-                "result": to_jsonable(result),
+                "result": payload,
                 "status": result.status.value,
                 "error_code": result.error_code,
+                "error_message": result.error_message,
+                "retry_count": retry_count,
                 "row_count": result.row_count,
-                "result_bytes": len(
-                    json.dumps(to_jsonable(result), ensure_ascii=False).encode("utf-8")
-                ),
+                "result_bytes": len(json.dumps(payload, ensure_ascii=False).encode("utf-8")),
+                "result_tokens": estimate_json_tokens(payload),
                 "latency_ms": latency,
             }
         )

@@ -2560,10 +2560,53 @@ class ChatConversationOut(BaseModel):
     pending_turn: ChatPendingTurnOut | None = None
 
 
+class ChatToolCallTraceOut(BaseModel):
+    """工具调用留痕（API-113）；token 估算为整数近似口径。"""
+
+    id: str
+    seq: int
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    retry_count: int = 0
+    row_count: int = 0
+    result_bytes: int = 0
+    result_tokens: int = 0
+    latency_ms: int = 0
+    created_at: datetime | None = None
+
+
+class ChatLlmCallTraceOut(BaseModel):
+    """LLM 调用留痕（API-113）；request/response 保留原始输入与输出。"""
+
+    id: str
+    seq: int
+    purpose: str
+    provider: str
+    model: str
+    prompt_version: str | None = None
+    request: dict[str, Any] = Field(default_factory=dict)
+    response: dict[str, Any] = Field(default_factory=dict)
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    prompt_tokens_estimated: int = 0
+    completion_tokens_estimated: int = 0
+    retry_count: int = 0
+    latency_ms: int = 0
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
+
+
 class ChatTraceOut(BaseModel):
     turn: dict[str, Any]
-    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
-    llm_calls: list[dict[str, Any]] = Field(default_factory=list)
+    tool_calls: list[ChatToolCallTraceOut] = Field(default_factory=list)
+    llm_calls: list[ChatLlmCallTraceOut] = Field(default_factory=list)
     events: list[ChatTimelineEventOut] = Field(default_factory=list)
     answer: dict[str, Any] = Field(default_factory=dict)
 
