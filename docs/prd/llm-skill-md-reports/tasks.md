@@ -256,7 +256,7 @@
 - **Priority**: high
 - **Depends On**: Task 10, Task 1（sdk）
 - **Description**:
-  - 替换 `frontend/apps/web/src/router.tsx` 的 `/reports` 占位为真实页面；月报/年报 Tab；按 period 倒序卡片，每 period 默认最新 2 份，默认取最近 N 个 period（limit 可配）；卡片含 period/生成时间/trigger 徽章/预览/状态；「查看全文」渲染 Markdown（复用 assistant 渲染器，净化脚本）；「重新生成」调 POST；轮询/刷新状态。
+  - 替换 `frontend/apps/web/src/router.tsx` 的 `/reports` 占位为真实页面；月报/年报 Tab；按 period 倒序卡片，每 period 默认最新 2 份，默认取最近 N 个 period（limit 可配）；卡片含 period/生成时间/trigger 徽章/预览/状态；「查看全文」渲染 Markdown（复用 assistant 渲染器，净化脚本）；「重新生成」调 POST；生成状态优先 SSE（API-129，2026-12-15 补），不可用时轮询兜底。
   - **详情展示执行过程（AC-17）**：报告详情页用 `turn_id` 调 `GET /chat/turns/{turn_id}/trace`，**只复用 `TimelineList`（`assistant/timeline.tsx`）+ trace 数据 hook**，渲染 planner/工具调用/LLM 调用时间线；**不要整页复用 `ChatHistory`**（含标题/清除按钮等无关 UI）。
   - sdk 类型对齐；`tsc` 通过。
 - **Acceptance Criteria Addressed**: AC-14, AC-17

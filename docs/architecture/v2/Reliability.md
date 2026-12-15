@@ -48,7 +48,7 @@ A_服务 = A_副本 × A_口径 × A_新鲜 = 0.9995 × 0.9999 × 0.9996 ≈ 0.9
 | 已提交流水 `ledger.*` | 崩溃 **0**；主机丢失 ≤**120s** | ≤30min | `synchronous_commit=on`；`archive_timeout=60s`+上传 ≤60s = 120s < 300s（余量 2.5×） | 云盘谎报 flush；无跨 AZ |
 | 派生指标 `review.*` | **0**（`inputs_hash` 校验重算 diff=0） | 30min 内可读旧快照；全量重建 ≤4h ⚠ | 恢复后按需重算，被访问租户优先入队（100×60s/3 worker ≈33min，峰值上限 4h） | 期间看旧值（已标注，不算违约） |
 | 原始账单 `data` 卷 | ≤24h（卷快照） | 不阻塞服务 | 每日快照 + 用户本地原件可重传 | 快照与库不同刻，重放按批次号对齐 |
-| 报告/导出产物 | 不适用（可重生成） | ≤10min/份 | `tmp+rename` 原子写、DB 记录后写 | 无 |
+| 导出产物 | 不适用（可重生成） | ≤10min/份 | `tmp+rename` 原子写、DB 记录后写 | 无 |
 | 异地备份 | 恢复点 age ≤1h（PITR 任意秒，WAL 14 天） | ≤30min | 每日 basebackup + 连续 WAL | 对象存储凭据/欠费 |
 
 > RTO 刻意区分"服务可用"与"派生数据就位"：**30min 内能登录、能读、能看到带标注的旧值**；全量重算后台完成。否则 RTO 只能靠虚假承诺达标。
@@ -76,7 +76,7 @@ Internet ──TLS──▶ [云主机 · 单可用区] nginx:443 ─▶ SPA(dis
 | SP-4 | worker 进程 | 单死降吞吐；全死异步停摆 | 导入/重算/报告/导出排队 | **缓解** | M=3，滚动时仍 2 个；积压靠背压 + `--scale` |
 | SP-5 | postgres 单实例 | 全部数据 | 全站不可用 | **接受（限时）** | 首版最大单点；缓解=快速重建（§4.7）+ WAL 异地；消除=M2 流复制热备（骨架已预留 `wal_level=replica`） |
 | SP-6 | `pgdata` 卷 | 库 + WAL 本地副本 | 重建后回滚到最近备份 | **缓解** | 每日 basebackup 异地 + WAL 连续归档（RPO ≤120s）；不做 RAID（云盘已有副本） |
-| SP-7 | `data` 卷 | 归档/报告/导出 | 产物丢失、导出不可用 | **缓解** | 产物可重生成、原件在用户手里；消除=对象存储（M3，OQ-2 已预留） |
+| SP-7 | `data` 卷 | 归档/导出 | 产物丢失、导出不可用 | **缓解** | 产物可重生成、原件在用户手里；报告正文在 DB（chat 表）不受影响；消除=对象存储（M3，OQ-2 已预留） |
 | SP-8 | `logs` 卷 / Docker 引擎 | 日志 / 全部容器 | 可观测缺口 / 全站中断 | **接受** | `docker logs` 兜底 + 轮转；引擎死 = `systemctl restart docker`（SOP-1） |
 | SP-9 | 域名 DNS + TLS 证书 | 入站 | 无法访问 / 全员 HTTPS 失败 | **缓解** | TTL 300s、双商冗余；自动续期 + 21/14/7 天三级告警 + 提前 reload（SOP-5） |
 | SP-10 | 云可用区 | 主机+卷+网络 | 全站中断 | **接受（明确不做多 AZ）** | 需托管 PG/对象存储，与单机 Compose 骨架冲突（§13） |
@@ -274,7 +274,7 @@ UPDATE platform.job j SET status='running', attempt=attempt+1, heartbeat_at=now(
 |---|---|---|
 | 导入 commit | `(user_id, dedupe_key)` bag 去重（A27）+ `Idempotency-Key` 映射同一 job | 第二次 inserted=0（FR-L3） |
 | 回合/指标重算 | `(user_id, period, definition_version, inputs_hash)`；窗口内 `DELETE+INSERT` 同事务 | diff=0（NFR-5） |
-| 报告 / 导出 | `(user_id, period, spec_hash)` 复用 `report_id` / `(user_id, scope_hash)`+文件名含 hash | 同一文件，不重复计费/不产生两份 |
+| 报告 / 导出 | 报告：`Idempotency-Key` 重放同一 `report_id`（同一 period 允许多份；自动任务按 `(user,type,period,trigger=auto)` 部分唯一索引硬去重）。导出：`(user_id, scope_hash)`+文件名含 hash | 重放不产生第二份；导出同一文件不重复计费 |
 | 单飞 | 部分唯一索引（见上） | 并发提交返回同一 `job_id`（FR-A3） |
 
 ### 5.5 背压（拒绝 vs 排队）
@@ -387,7 +387,7 @@ M=2 → ρ = 0.44 → Wq ≈ 40s                            ⚠ 仅够冗余
 | PT-2 | 批量指标 | 10 并发 × 30 指标 × 12 月 | p95 ≤500ms、无 `statement_timeout` | 加物化/缓存 |
 | PT-3 | 导入 5,000 行 | 20 并发 commit | job ≤40s ⚠、无锁等待 >1s、重复导入 inserted=0 | 调事务粒度 |
 | PT-4 | 全量重算 | 5 万行 × 5 并发 | 单租户 ≤60s（NFR-10）、diff=0、无 OOM | 分批窗口化 |
-| PT-5 | 报告生成 | 50 并发 | p95 ≤45s、sha256 稳定、无孤儿文件 | 限流/排队 |
+| PT-5 | 报告生成 | 50 并发 | p95 ≤45s、trace 完整（工具/LLM/事件可回放）、正文数字均可追溯 | 限流/排队 |
 | PT-6 | 发布叠加压测 | PT-1 + 滚动升级 api | **5xx <0.1%**（NFR-13）、无 502 尖刺 | 修 SIGTERM/nginx resolve |
 | PT-7 | Soak 72h | 稳态+每小时导入 | RSS 斜率≈0、无连接泄漏、备份/WAL 正常 | 定位泄漏版本 |
 

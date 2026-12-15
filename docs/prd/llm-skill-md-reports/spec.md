@@ -1,5 +1,7 @@
 # LLM 驱动的可定制报告（月报/年报）- Product Requirements Document
 
+> **交付状态（2026-12-16）**：已交付并验收。API-039~041 / 125~128 / 129（生成进度 SSE）；前端 `/reports` 为真实页（期间选择、SSE 状态、详情 trace、模板编辑器、自动开关）。默认模板首屏四段 + 附录、收益桥接与工具收口见[设计 §13](../../architecture/2026-12-13-llm-skill-md-reports.md)。下文“现状/未实现/占位”均为 **2026-12-13 设计基线**，仅作历史记录。
+
 ## Overview
 - **Summary**：把报告功能从「确定性模板」转向「LLM 按可编辑 skill.md 指令 + 工具取数自由生成」。月报、年报各一份可保存/修改的 skill.md 模板（系统提供默认值，用户未编辑前用默认）；每用户每月/每年可生成多份报告，界面默认只展示每个 period 最新 2 份；新增只读工具 `load_report`，报告生成与星星助手聊天均可用，支持按 skill.md 指令加载上月/某年报告做对比总结；用户可开启自动月报/年报（默认关闭），在每个自然月/年最后一个交易日收盘后（16:30 起）触发，生成前先 `rebuild-period` 保证数据新鲜。
 - **Purpose**：让用户用自然语言指令自由定义报告内容与对比视角，复用已有指标/资产/回合/归因等只读工具与 LLM 编排能力，替代未落地的旧模板化月报设计。
@@ -32,7 +34,7 @@
   - JobQueue / worker：`stock_platform.jobs.JobQueue`（单飞/心跳/租约）+ `stock_worker.runner` 持续消费；**无 cron 调度器**（[DEPLOYMENT.md](file:///Users/bean/Documents/AI/stock-analyze/docs/DEPLOYMENT.md) §P1 定时任务未开始），需新增调度循环。
   - API-083 `POST /jobs/rebuild-period`（`rebuild_period_job`）已落地，生成报告前复用其构建链。
   - 用户偏好声明式注册表：`stock_contracts/preferences.py`（加组/键顺），已有迁移模式（如 `0024_user_llm_prefs`）。
-  - 前端 `/reports` 现为 `FeaturePlaceholder`（[router.tsx](file:///Users/bean/Documents/AI/stock-analyze/frontend/apps/web/src/router.tsx) L95-103）；assistant 已有 Markdown 渲染能力可复用。
+  - 前端 `/reports` 在 2026-12-13 前为 `FeaturePlaceholder`（[router.tsx](file:///Users/bean/Documents/AI/stock-analyze/frontend/apps/web/src/router.tsx) L95-103）；**现已替换为真实页**；assistant 已有 Markdown 渲染能力可复用。
   - **chat trace 持久化与前端组件可复用**：`ChatRepository.get_trace`、`GET /chat/turns/{id}/trace`（`ChatTraceOut`）、前端 `ChatHistory`/`TimelineList`，报告执行过程直接复用（见下方架构决策）。
 - **架构决策（用户反馈 2026-12-13 确认，优先级最高）**：
   - **新编排 = plan-execute 模式**：报告生成使用 `stock_delivery/reports/` 下的**全新编排**（planner 节点产出工具调用计划 → executor 按计划执行取数，可一轮 re-plan → compose 生成 Markdown → validate → persist），**不复用聊天固定图**。
@@ -41,7 +43,7 @@
   - **薄元数据表**：新增 `review.report`（`report_id, user_id, conversation_id, turn_id, type, period, trigger, skill_hash, status, data_as_of, 时间戳`）做列表索引与元数据；正文与 trace 仍在 chat 表。`review.report_template` 独立存 skill.md（非 chat）。
   - **详情展示执行过程**：报告详情返回 `turn_id`，前端复用 `GET /chat/turns/{turn_id}/trace` + `ChatHistory`/`TimelineList`（[ChatHistory.tsx](file:///Users/bean/Documents/AI/stock-analyze/frontend/apps/web/src/pages/ChatHistory.tsx)、[timeline.tsx](file:///Users/bean/Documents/AI/stock-analyze/frontend/apps/web/src/assistant/timeline.tsx)）渲染执行时间线，体验等同问答历史详情。
   - **报告会话与问答历史隔离（2026-12-13 评审修订 r2）**：为 `chat_conversation` 新增 discriminator 列 `kind text not null default 'chat'`，报告生成写入**独立** report 会话（`kind='report'`）。存量唯一约束 `uq_chat_conversation_user` 由 `(user_id)` 改为 `(user_id, kind)`（迁移 drop/recreate）。`ChatRepository` 的 `get_or_create_conversation` / `get_conversation` / `delete_conversation` / `reset_conversation` / `increment_turn_count` **全部按 `kind='chat'` 限定**：报告会话不参与问答历史读取，"清空对话"（API-115）不删除报告正文与 trace。报告只在 `/reports` 展示；`GET /chat/conversation` 返回的 messages 不含 report turn。
-- **API 契约现状**：API-Catalog §1 已登记 API-039~042（报告）但 OpenAPI 无操作（未实现）。本设计**修订** API-039~041 语义、**移除/重定义** API-042（不再需要 HTML 下载，正文在详情里），并新增模板端点 API-125~127。最大现有编号 API-124。
+- **API 契约现状（2026-12-13 基线）**：API-Catalog 当时已登记 API-039~042 但 OpenAPI 无操作；本设计**修订** API-039~041 语义、**移除** API-042（不再需要 HTML 下载），新增模板端点 API-125~127。**实现后实际登记**：API-039~041、125~128、129（SSE）；API-042 已从 Catalog 删除。
 
 ## Functional Requirements
 

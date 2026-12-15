@@ -191,15 +191,18 @@
 
 **⑦ 报告（FR-D2/D8）**
 
+> 实现状态（2026-12-16）：已按 [LLM 可定制报告设计](architecture/2026-12-13-llm-skill-md-reports.md) 交付；不再有 HTML/PDF 下载与自包含文件，正文为 Markdown 存报告专用会话。分享仍属三期。
+
 | 方法 | 路径 | 用途 | 优先级 |
 |---|---|---|---|
-| POST | `/api/v1/reports` | 生成月报（期间幂等） | P0 |
-| GET | `/api/v1/reports` | 报告列表 | P0 |
-| GET | `/api/v1/reports/{id}` | 报告元数据 | P0 |
-| GET | `/api/v1/reports/{id}/download` | 下载 HTML/PDF | P0 |
-| POST | `/api/v1/reports/{id}/shares` | 创建分享链接 | P2 |
-| GET | `/api/v1/shares/{share_token}` | 匿名访问分享（受限） | P2 |
-| DELETE | `/api/v1/shares/{share_id}` | 撤销分享 | P2 |
+| POST | `/api/v1/reports` | 生成月报/年报（`{type,period}`，异步 202） | P0（已实现 API-039） |
+| GET | `/api/v1/reports` | 报告列表（每 period 最新 2 份） | P0（API-040） |
+| GET | `/api/v1/reports/{id}` | 报告详情（元数据 + Markdown 正文 + `turn_id`） | P0（API-041） |
+| GET | `/api/v1/reports/{id}/events` | 生成进度 SSE（meta/step/progress/done/error） | P0（API-129） |
+| GET/PUT | `/api/v1/report-templates/{type}`（+`/revert`） | 模板读取/保存/恢复默认 | P0（API-125~127） |
+| GET | `/api/v1/reports/auto/status` | 自动报告状态 | P0（API-128） |
+| ~~GET~~ | ~~`/api/v1/reports/{id}/download`~~ | ~~下载 HTML/PDF~~ | 已移除（原 API-042） |
+| POST | `/api/v1/reports/{id}/shares` | 创建分享链接 | P2（未实现，Period3-04） |
 
 **⑧ 日志与提醒（FR-D4/D6）**
 
@@ -332,7 +335,7 @@ openapi/openapi.json（仓库快照，CI 校验 diff）
 | 新增指标 | `review/metrics/defs/*.py` 1 文件 | core 引擎、API、前端 | 0 处既有文件改动 |
 | 新增券商账单 | `ledger/parsers/*.py` + 注册 1 行 | 导入主流程 | ≤1 文件 / ≤1 人日 |
 | 新增数据源 | 1 个 Protocol 实现 | 计算层 | ≤1 文件 / ≤2 人日 |
-| 新增报告区块 | 1 个 `ReportBlock` + 1 个模板 | 渲染框架 | ≤2 文件 |
+| 新增报告内容 | 默认模板或只读工具（LLM 生成） | 渲染框架 | ≤2 文件 |
 | 新增前端页面 | `apps/web/src/pages/` + 路由注册 | 后端 | 不改后端 |
 | API 破坏性变更 | 新版本路由 + 迁移说明 | 改 `/v1` 语义 | 走 ADR + 版本 |
 
@@ -412,7 +415,7 @@ stock-analyze/
 │   │   ├── core/                  # ★ 纯计算内核：values/fifo/nav/metrics/attribution/stats
 │   │   ├── ledger/                # 数据底座：domain/application/infrastructure
 │   │   ├── review/                # 度量层
-│   │   ├── delivery/              # 报告区块、对话、导出
+│   │   ├── delivery/              # 报告生成（LLM 编排）、对话、导出
 │   │   └── platform/              # 认证、租户、队列、outbox、配置、观测、备份
 │   ├── services/
 │   │   ├── api/                   # FastAPI：routers/middlewares/deps/errors
@@ -457,7 +460,7 @@ services/api ─▶ application ─▶ domain ◀── infrastructure
 | **Ledger** | 导入两阶段（含全零金额噪音行隔离）、去重、分类、软删、对账（断链自动补差）、批次撤销、导出 | `ImportBatch`、`Trade` | 同租户 `(dedupe_key, occurrence_idx)` 唯一；软删不参与下游 |
 | **Review** | 期初、FIFO 回合、净值、三域指标、归因、可信度 | `Round`、`MetricResult` | 桥接恒等式；`blocked` 不出结论 |
 | **Platform** | 用户/Token/会话、租户上下文、任务队列、限流、审计、配置、备份 | `User`、`Job` | 任何业务读写必须带 `user_id`；admin 不可读明细 |
-| **Delivery** | 报告区块、对话编排、导出包 | `Report` | 只消费结构化产物，零口径 |
+| **Delivery** | 报告生成（LLM 编排）、对话编排、导出包 | `Report` | 只消费结构化产物，零口径 |
 | **Core** | 纯计算内核（被 ledger/review 复用） | — | 确定性、无 I/O、标度整数 |
 
 ---
