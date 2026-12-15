@@ -10,8 +10,6 @@
    - `nav_summary`（period=目标年份）：TWR / XIRR / 全年回撤等净值摘要。
    - `rounds_query`（period=目标年份，sort=pnl）：全年回合数量与最赚 / 最亏回合。
    - `trades_query`（period=目标年份）：全年买卖笔数与主要操作。
-   - `attribution_summary`（period=目标年份）：全年收益的因子贡献 / 拖累。
-   - `sector_exposure`（period=目标年份）：行业 / 概念集中度。
    - `data_quality`（period=目标年份）：全年数据是否完整、有无断链或降级。
 2. **对比上年**：调用 `load_report`，参数 `type="annual"`、`period="prev_year"`，读取上一年年报正文。
    - 若返回 `found=true`，在「与上年对比」中比较本期与上年的关键指标变化（收益、回撤、胜率、回合数等）。

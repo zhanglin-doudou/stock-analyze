@@ -624,6 +624,57 @@ async def test_unknown_tool_still_emits_skipped(settings: Settings) -> None:
     assert skipped[0]["payload"]["reason"] == "not_in_catalog"
 
 
+async def test_unregistered_steps_do_not_consume_tool_budget(settings: Settings) -> None:
+    """计划里混入已下线工具时不占预算；排在末尾的 load_report 必须执行。"""
+    settings.chat_timeline_enabled = True
+    steps: list[tuple[str, dict[str, Any]]] = [
+        ("attribution_summary", {"period": "2026-06"}),
+        ("sector_exposure", {"period": "2026-06"}),
+    ]
+    steps += [("performance_metrics", {"period": "2026-06"})] * 6
+    steps.append(("load_report", {"type": "monthly", "period": "last_month"}))
+    llm = FakeProvider([_plan(*steps), "本月胜率 55.00%。"])
+    chat = _FakeChat()
+    tools = _Tools()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[-1].tool_id == "builtin.load_report"
+    reasons = {
+        e["payload"]["tool"]: e["payload"]["reason"]
+        for e in chat.events
+        if e["kind"] == "report.plan.tool_skipped"
+    }
+    assert reasons == {
+        "attribution_summary": "not_in_catalog",
+        "sector_exposure": "not_in_catalog",
+    }
+
+
+async def test_budget_exhausted_is_reported(settings: Settings) -> None:
+    settings.chat_timeline_enabled = True
+    settings.report_generate_max_tool_calls = 1
+    llm = FakeProvider(
+        [
+            _plan(
+                ("performance_metrics", {"period": "2026-06"}),
+                ("load_report", {"type": "monthly", "period": "last_month"}),
+            ),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    skipped = [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert [e["payload"] for e in skipped] == [
+        {"tool": "load_report", "reason": "budget_exhausted"}
+    ]
+
+
 async def test_relative_period_anchored_to_report_period(settings: Settings) -> None:
     """生成 2026-06 月报时 `last_month` 必须锚定 2026-05，而不是按今天解析。"""
     llm = FakeProvider(

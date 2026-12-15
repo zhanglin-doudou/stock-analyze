@@ -10,8 +10,6 @@
    - `nav_summary`（period=目标月份）：TWR / XIRR / 回撤等净值摘要。
    - `rounds_query`（period=目标月份，sort=pnl）：本期回合数量与最赚 / 最亏回合。
    - `trades_query`（period=目标月份）：本期买卖笔数与主要操作。
-   - `attribution_summary`（period=目标月份）：收益的因子贡献 / 拖累。
-   - `sector_exposure`（period=目标月份）：行业 / 概念集中度。
    - `data_quality`（period=目标月份）：数据是否完整、有无断链或降级。
 2. **对比上期**：调用 `load_report`，参数 `type="monthly"`、`period="last_month"`，读取上个月月报正文。
    - 若返回 `found=true`，在「与上期对比」中比较本期与上期的关键指标变化（收益、回撤、胜率、回合数等）。

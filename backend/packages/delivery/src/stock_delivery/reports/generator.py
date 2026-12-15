@@ -484,7 +484,7 @@ class ReportGenerator:
         steps = [item for item in plan.get("steps") or [] if isinstance(item, Mapping)]
         remaining = max(0, self.max_tool_calls - self._tool_calls_used)
         calls: list[ToolCall] = []
-        for step in steps[:remaining]:
+        for step in steps:
             tool_id = str(step.get("tool") or "")
             registered = self._catalog.resolve(tool_id)
             if registered is None:
@@ -492,6 +492,14 @@ class ReportGenerator:
                     "report.plan.tool_skipped",
                     "plan",
                     {"tool": tool_id, "reason": "not_in_catalog"},
+                )
+                continue
+            if len(calls) >= remaining:
+                # 预算只统计「可解析」的调用；被目录裁掉的步骤不占额度，这里如实记录截断。
+                await self._emit(
+                    "report.plan.tool_skipped",
+                    "plan",
+                    {"tool": tool_id, "reason": "budget_exhausted"},
                 )
                 continue
             spec = registered.spec

@@ -174,7 +174,7 @@ class Settings(BaseSettings):
     report_load_max_content_chars: int = Field(8000, alias="REPORT_LOAD_MAX_CONTENT_CHARS")
     # 报告生成编排边界（spec NFR-4 / Q1）：独立 ToolExecutor 步数上限与总超时。
     report_generate_max_tool_calls: int = Field(
-        8, alias="REPORT_GENERATE_MAX_TOOL_CALLS", ge=1, le=32
+        12, alias="REPORT_GENERATE_MAX_TOOL_CALLS", ge=1, le=32
     )
     report_generate_timeout_seconds: float = Field(
         120.0, alias="REPORT_GENERATE_TIMEOUT_SECONDS", gt=0
