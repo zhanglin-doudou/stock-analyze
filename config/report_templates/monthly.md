@@ -5,7 +5,8 @@
 ## 一、取数要求（先取数，后写作）
 
 1. 先取本期（目标月份）数据，再动笔：
-   - `portfolio_snapshot`（period=目标月份）：期末总资产、现金、市值、仓位、累计盈亏概览。
+   - `period_summary`（period=目标月份）：期初 / 期末总资产、现金、市值、仓位与期末持仓。
+   - `portfolio_snapshot`：当前最新资产快照（仅用于说明「当前」状态，不用于期末口径）。
    - `performance_metrics`（period=目标月份）：收益率、胜率、最大回撤、夏普、盈亏比等指标。
    - `nav_summary`（period=目标月份）：TWR / XIRR / 回撤等净值摘要。
    - `rounds_query`（period=目标月份，sort=pnl）：本期回合数量与最赚 / 最亏回合。
@@ -19,7 +20,7 @@
 ## 二、输出结构（严格按顺序，使用二级标题）
 
 ## 本月概览
-用 2–4 句概述本期账户结果（取自 `portfolio_snapshot` / `performance_metrics`），不做主观预测。
+用 2–4 句概述本期账户结果（取自 `period_summary` / `performance_metrics`），不做主观预测。
 
 ## 收益表现
 列出本期收益类指标（收益率、净值、盈亏、最大回撤、夏普等），每项注明数值及其来源工具。

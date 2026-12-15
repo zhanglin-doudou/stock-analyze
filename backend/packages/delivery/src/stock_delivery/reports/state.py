@@ -22,6 +22,8 @@ class ReportState(TypedDict, total=False):
     validation_errors: list[str]
     #: 校验失败次数（首次失败=1，重试后仍失败=2）。
     retry_count: int
+    #: 本次正文是否因模型输出长度被截断（finish_reason=length）。
+    truncated: bool
     #: succeeded / failed。
     status: str
     error: str

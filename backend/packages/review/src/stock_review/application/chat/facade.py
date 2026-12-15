@@ -22,6 +22,7 @@ from . import (
     attribution,
     metrics,
     nav,
+    period_summary,
     portfolio,
     quality,
     reports,
@@ -70,6 +71,8 @@ class ChatQueryFacade:
                 return await rounds.run_detail(self._ctx, args, prefix=prefix)
             if tool is ToolName.PORTFOLIO_SNAPSHOT:
                 return await portfolio.run(self._ctx, args, prefix=prefix)
+            if tool is ToolName.PERIOD_SUMMARY:
+                return await period_summary.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.PERFORMANCE_METRICS:
                 return await metrics.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.ATTRIBUTION_SUMMARY:

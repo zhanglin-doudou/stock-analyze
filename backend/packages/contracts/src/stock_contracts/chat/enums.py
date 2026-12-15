@@ -46,6 +46,7 @@ class ToolName(StrEnum):
     ROUNDS_QUERY = "rounds_query"
     ROUND_DETAIL = "round_detail"
     PORTFOLIO_SNAPSHOT = "portfolio_snapshot"
+    PERIOD_SUMMARY = "period_summary"
     PERFORMANCE_METRICS = "performance_metrics"
     ATTRIBUTION_SUMMARY = "attribution_summary"
     NAV_SUMMARY = "nav_summary"

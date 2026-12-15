@@ -298,7 +298,7 @@ async def test_disabled_tools_absent_from_catalog_and_rejected() -> None:
     ids = {item.spec.id for item in catalog.all()}
     assert "builtin.sector_exposure" not in ids
     assert "builtin.attribution_summary" not in ids
-    assert len(ids) == 10
+    assert len(ids) == 11
 
     results = await ToolExecutor().execute(
         (ToolCall(call_id="c1", tool_id="builtin.sector_exposure", args={}),),
