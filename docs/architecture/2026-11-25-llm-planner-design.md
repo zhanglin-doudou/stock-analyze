@@ -303,8 +303,8 @@ class ToolDataContract:
 #### `builtin.rounds_query` 回合列表
 - **answers**：一批交易回合概览、最赚最亏、回合计数。**user_examples**：「最赚的回合」「交易了几次」。
 - **excludes**：单回合明细（round_detail）、单笔流水（trades_query）。
-- **params**：`period`/`security`/`flag`/`bucket`(`scalp|short|position|long`)/**`sort`**(`pnl|return_rate|holding_days`)/**`sort_dir`**/`limit`。
-- **outputs**：`items[].index/security_code/name/status/open_date/close_date/holding_trading_days/bucket/pnl/return_rate_pct/flags[]/rank`（`index` 为 0 基数组下标，替代 `round_id`）；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display}`；`flag_glossary`（仅 `code/label_zh/description_zh`）。
+- **params**：`period`/`security`/`flag`/`bucket`(`scalp|short|position|long`)/**`sort`**(`pnl|return_rate|holding_days`)/**`sort_dir`**（明细工具不暴露 `limit`，内部取满 `MAX_TOOL_ROWS=1000`）。
+- **outputs**：`items[]` 严格 7 个字段 `pnl/rank/index/open_date/security_name/return_rate_pct/holding_trading_days`（`index` 为 0 基数组下标，替代 `round_id`）；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display,flag_round_counts}`；`flag_glossary`（仅 `code/label_zh/description_zh`，按本页命中 code 裁剪）。单回合其余属性（`security_code/status/close_date/bucket/flags/status_counts/quality`）走 `round_detail`。
 - **key_fields**：`items[].pnl`、`items[].return_rate_pct`、`summary.win_rate_pct`。
 
 #### `builtin.round_detail` 回合详情

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from collections import Counter
 from collections.abc import Mapping
@@ -173,37 +174,33 @@ def test_trades_items_flags_are_code_strings() -> None:
     assert counts == {"addon_dip": 1}
 
 
-async def test_rounds_query_uses_index_and_minimal_glossary(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """回合列表：items 用 index 取代 round_id，flag_glossary 只留中文字段，引用来源同步。"""
-    from stock_review.application.chat import rounds as rounds_module
-    from stock_review.application.chat._common import ToolContext as ReviewToolContext
+ROUND_ITEM_KEYS = {
+    "pnl",
+    "rank",
+    "index",
+    "open_date",
+    "security_name",
+    "return_rate_pct",
+    "holding_trading_days",
+}
 
-    page = SimpleNamespace(
-        items=[
-            SimpleNamespace(
-                round_id="rnd_1",
-                security_code="600000",
-                security_name="浦发银行",
-                status="closed",
-                open_date=date(2026, 11, 3),
-                close_date=date(2026, 11, 10),
-                holding_trading_days=6,
-                bucket="short",
-                pnl_units=12345,
-                return_rate_units=1_234_567,
-                flags=["first_entry"],
-                status_counts={"hit": 1},
-                quality=None,
-                rank=1,
-            )
-        ],
-        period="2026-11",
+
+def _round_page(items: list[Any]) -> SimpleNamespace:
+    return SimpleNamespace(
+        items=items,
+        period="2026-05",
         definition_version="v1",
         bucket_basis="days",
-        data_as_of=date(2026, 11, 30),
+        data_as_of=date(2026, 5, 31),
         flag_glossary=[
+            SimpleNamespace(
+                code="chase",
+                label_zh="追涨",
+                label_en="Chase",
+                description_zh="盘中追高买入",
+                description_en="Buy high",
+                kind="item_flag",
+            ),
             SimpleNamespace(
                 code="first_entry",
                 label_zh="首次建仓",
@@ -211,7 +208,7 @@ async def test_rounds_query_uses_index_and_minimal_glossary(
                 description_zh="首次买入",
                 description_en="First buy",
                 kind="item_flag",
-            )
+            ),
         ],
         flag_config=None,
         summary=None,
@@ -220,11 +217,32 @@ async def test_rounds_query_uses_index_and_minimal_glossary(
         missing=[],
     )
 
-    async def _fake_page(*args: Any, **kwargs: Any) -> Any:
-        return page
 
-    monkeypatch.setattr(rounds_module, "get_insights_page", _fake_page)
-    ctx = ReviewToolContext(
+def _round_item(**overrides: Any) -> SimpleNamespace:
+    values: dict[str, Any] = {
+        "round_id": "rnd_1",
+        "security_code": "600201",
+        "security_name": "N惠康",
+        "status": "closed",
+        "open_date": date(2026, 5, 18),
+        "close_date": date(2026, 5, 22),
+        "holding_trading_days": 4,
+        "bucket": "scalp",
+        "pnl_units": 4_082_781,
+        "return_rate_units": 153_320_000,
+        "flags": ["chase", "first_entry"],
+        "status_counts": {"chase": 1},
+        "quality": None,
+        "rank": 2,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _review_ctx() -> Any:
+    from stock_review.application.chat._common import ToolContext as ReviewToolContext
+
+    return ReviewToolContext(
         session=None,  # type: ignore[arg-type]
         user_id=uuid.uuid4(),
         clock=None,  # type: ignore[arg-type]
@@ -232,14 +250,114 @@ async def test_rounds_query_uses_index_and_minimal_glossary(
         sector_data=None,  # type: ignore[arg-type]
         settings=None,  # type: ignore[arg-type]
     )
-    result = await rounds_module.run_list(ctx, {"period": "2026-11"}, prefix="c1_")
 
-    data = result.data
-    item = data["items"][0]
-    assert "round_id" not in item
-    assert item["index"] == 0
-    assert data["flag_glossary"] == [
-        {"code": "first_entry", "label_zh": "首次建仓", "description_zh": "首次买入"}
+
+async def test_rounds_query_items_have_exactly_seven_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回合列表：items 严格 7 字段，index 为 0 基下标、rank 保持排名、展示格式不变。"""
+    from stock_review.application.chat import rounds as rounds_module
+
+    page = _round_page(
+        [
+            _round_item(),
+            _round_item(
+                round_id="rnd_2",
+                security_code="600000",
+                security_name="浦发银行",
+                open_date=date(2026, 5, 6),
+                close_date=None,
+                holding_trading_days=None,
+                bucket="short",
+                pnl_units=-50_000,
+                return_rate_units=-1_000_000,
+                flags=[],
+                status_counts={},
+                rank=1,
+            ),
+        ]
+    )
+
+    async def _fake_page(*args: Any, **kwargs: Any) -> Any:
+        return page
+
+    monkeypatch.setattr(rounds_module, "get_insights_page", _fake_page)
+    result = await rounds_module.run_list(_review_ctx(), {"period": "2026-05"}, prefix="c1_")
+
+    items = result.data["items"]
+    assert [set(item) for item in items] == [ROUND_ITEM_KEYS, ROUND_ITEM_KEYS]
+    first, second = items
+    assert first == {
+        "pnl": "40827.81",
+        "rank": 2,
+        "index": 0,
+        "open_date": "2026-05-18",
+        "security_name": "N惠康",
+        "return_rate_pct": "153.32%",
+        "holding_trading_days": 4,
+    }
+    assert second["index"] == 1
+    assert second["rank"] == 1
+    assert second["return_rate_pct"] == "-1.00%"
+
+    # 聚合统计仍从内部完整回合数据计算，不随 items 收敛而丢失。
+    assert result.data["flag_glossary"] == [
+        {"code": "chase", "label_zh": "追涨", "description_zh": "盘中追高买入"},
+        {"code": "first_entry", "label_zh": "首次建仓", "description_zh": "首次买入"},
     ]
-    assert result.citations[0].citation_id == "c1_1"
-    assert result.citations[0].source_params == {"period": "2026-11", "index": 0}
+    assert [citation.citation_id for citation in result.citations] == ["c1_1", "c1_2"]
+    assert [citation.source_params["index"] for citation in result.citations] == [0, 1]
+
+
+async def test_rounds_query_empty_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """空结果：items/flag_glossary/citations 都为空，不报错。"""
+    from stock_review.application.chat import rounds as rounds_module
+
+    async def _fake_page(*args: Any, **kwargs: Any) -> Any:
+        return _round_page([])
+
+    monkeypatch.setattr(rounds_module, "get_insights_page", _fake_page)
+    result = await rounds_module.run_list(_review_ctx(), {"period": "2026-05"}, prefix="c1_")
+
+    assert result.data["items"] == []
+    assert result.data["flag_glossary"] == []
+    assert result.citations == ()
+    assert result.row_count == 0
+
+
+async def test_rounds_query_items_are_smaller_than_legacy_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """输出字符数下降：7 字段投影明显小于旧版逐回合全字段。"""
+    from stock_review.application.chat import rounds as rounds_module
+
+    page = _round_page([_round_item(), _round_item(round_id="rnd_2", rank=1)])
+
+    async def _fake_page(*args: Any, **kwargs: Any) -> Any:
+        return page
+
+    monkeypatch.setattr(rounds_module, "get_insights_page", _fake_page)
+    result = await rounds_module.run_list(_review_ctx(), {"period": "2026-05"}, prefix="c1_")
+
+    legacy_items = [
+        {
+            "index": index,
+            "security_code": item.security_code,
+            "security_name": item.security_name,
+            "status": item.status,
+            "open_date": item.open_date.isoformat(),
+            "close_date": item.close_date.isoformat() if item.close_date else None,
+            "holding_trading_days": item.holding_trading_days,
+            "bucket": item.bucket,
+            "pnl": "40827.81",
+            "return_rate_pct": "153.32%",
+            "flags": item.flags,
+            "status_counts": item.status_counts,
+            "quality": item.quality,
+            "rank": item.rank,
+        }
+        for index, item in enumerate(page.items)
+    ]
+    new_chars = len(json.dumps(result.data["items"], ensure_ascii=False))
+    legacy_chars = len(json.dumps(legacy_items, ensure_ascii=False))
+    assert new_chars < legacy_chars

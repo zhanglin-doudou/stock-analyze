@@ -175,6 +175,24 @@ def test_render_metric_catalog() -> None:
     assert "## 可选指标 id" in text
 
 
+def test_rounds_query_contract_items_are_minimal() -> None:
+    """rounds_query 契约与实现同源：items[] 只声明 7 个展示字段，聚合字段保留。"""
+    contract = get_tool_contract("builtin.rounds_query")
+    assert contract is not None
+    item_paths = {field.path for field in contract.outputs if field.path.startswith("items[].")}
+    assert item_paths == {
+        "items[].pnl",
+        "items[].rank",
+        "items[].index",
+        "items[].open_date",
+        "items[].security_name",
+        "items[].return_rate_pct",
+        "items[].holding_trading_days",
+    }
+    summary_paths = {field.path for field in contract.outputs if field.path.startswith("summary.")}
+    assert {"summary.closed", "summary.win_rate_pct"} <= summary_paths
+
+
 def test_render_capability_catalog_consistency() -> None:
     """API-120：建议提问 → 意图示例、工具 → 数据契约，三份 catalog 同源一致。"""
     payload = render_capability_catalog(())
