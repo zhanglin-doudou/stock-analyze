@@ -12,18 +12,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from typing import Annotated, Literal
+import time
+from collections.abc import AsyncIterator
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_core.preferences import effective_report_auto
 from stock_platform.idempotency import IdempotencyStore
 from stock_platform.ids import new_id
+from stock_platform.jobs import JobQueue
 from stock_platform.report_templates import (
     ReportTemplate,
     load_default_template,
@@ -44,8 +49,8 @@ from stock_review.repositories.report import (
     ReportTemplateRepository,
 )
 
-from stock_api.deps import get_state, get_tenant
-from stock_api.routing import StrictQueryRoute
+from stock_api.deps import AppState, get_state, get_tenant
+from stock_api.routing import StrictQueryRoute, parse_last_event_id
 from stock_api.schemas import (
     JobLinks,
     ReportAcceptedOut,
@@ -95,6 +100,32 @@ async def _skill_snapshot(
     if row is not None and not row["is_default"]:
         return str(row["content"]), str(row["skill_hash"])
     return default.content, default.skill_hash
+
+
+async def _effective_report_state(
+    queue: JobQueue,
+    session: AsyncSession,
+    user_id: UUID,
+    report_id: str,
+    status: str,
+    error: str | None,
+) -> tuple[str, str | None]:
+    """读取时对齐终态任务：报告 pending/running 但任务已失败/取消 → 展示终态。
+
+    历史缺陷（2026-12-15 前）：handler 事务回滚会让 `review.report` 永远停在
+    pending。这里只做只读映射，不改写数据库，保证旧数据和新数据都能显示真实状态。
+    """
+    if status not in {"pending", "running"}:
+        return status, error
+    job = await queue.get_latest_for_report(session, user_id, report_id)
+    if job is None:
+        return status, error
+    if job.status == JobStatus.FAILED.value:
+        detail = str((job.error or {}).get("detail") or "")
+        return "failed", error or detail or "报告生成失败"
+    if job.status == JobStatus.CANCELLED.value:
+        return "failed", error or "报告生成已取消"
+    return status, error
 
 
 @router.post(
@@ -246,8 +277,16 @@ async def list_reports_endpoint(
         chat = ChatRepository(session)
         items: list[ReportListItemOut] = []
         for row in rows:
+            status, _error = await _effective_report_state(
+                state.queue,
+                session,
+                user_id,
+                row["report_id"],
+                row["status"],
+                row["error"],
+            )
             preview: str | None = None
-            if row["status"] == "succeeded" and row["turn_id"]:
+            if status == "succeeded" and row["turn_id"]:
                 message = await chat.assistant_message_for_turn(user_id, str(row["turn_id"]))
                 if message is not None:
                     preview = str(message["content"])[:_PREVIEW_CHARS]
@@ -257,7 +296,7 @@ async def list_reports_endpoint(
                     type=row["type"],
                     period=row["period"],
                     trigger=row["trigger"],
-                    status=row["status"],
+                    status=status,
                     generated_at=row["created_at"],
                     data_as_of=row["data_as_of"],
                     preview=preview,
@@ -333,6 +372,14 @@ async def get_report_endpoint(
         row = await ReportRepository(session).get_for_user(user_id, report_id)
         if row is None:
             raise ApiError(ErrorCode.NOT_FOUND, detail=f"report {report_id} 不存在")
+        status, error = await _effective_report_state(
+            state.queue,
+            session,
+            user_id,
+            report_id,
+            row["status"],
+            row["error"],
+        )
         content: str | None = None
         if row["turn_id"]:
             message = await ChatRepository(session).assistant_message_for_turn(
@@ -340,21 +387,303 @@ async def get_report_endpoint(
             )
             if message is not None:
                 content = str(message["content"])
-        if content is None and row["status"] in {"pending", "running"}:
+        if content is None and status in {"pending", "running"}:
             raise ApiError(ErrorCode.REPORT_NOT_READY, detail="报告还在生成中，请稍后重试")
     return ReportDetailOut(
         report_id=row["report_id"],
         type=row["type"],
         period=row["period"],
         trigger=row["trigger"],
-        status=row["status"],
+        status=status,
         skill_hash=row["skill_hash"],
         data_as_of=row["data_as_of"],
         generated_at=row["created_at"],
         content=content,
         turn_id=row["turn_id"],
-        error=row["error"],
+        error=error,
     )
+
+
+SSE_POLL_SECONDS = 1.0
+SSE_KEEPALIVE_SECONDS = 15.0
+_TERMINAL_STATUSES = (
+    JobStatus.SUCCEEDED.value,
+    JobStatus.FAILED.value,
+    JobStatus.CANCELLED.value,
+)
+
+
+def _sse_frame(event: str, data: dict[str, Any], *, event_id: int | None = None) -> str:
+    """与 chat SSE 同格式：`id` 可选、`event` 名称、单行 JSON `data`。"""
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{prefix}event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.get("/reports/{report_id}/events", operation_id="streamReportEvents")
+async def stream_report_events(
+    report_id: Annotated[str, Path(min_length=1, max_length=40)],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    last_event_id_query: Annotated[str | None, Query(alias="Last-Event-ID")] = None,
+) -> Response:
+    """API-129：报告生成进度 SSE（`text/event-stream`）。
+
+    与 `GET /jobs/{job_id}/events` 同源（读 `platform.job_event`），但按 `report_id`
+    聚合报告相关事件；跨账号/无任务一律 404 且**不建立事件流**。续传游标以
+    `Last-Event-ID` 头为准（兼容同名 query），非法值在建立流之前 400 `INVALID_CURSOR`。
+    既有轮询接口（`GET /jobs/{job_id}`、`GET /reports/{report_id}`）保持不变。
+    """
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    after_seq = parse_last_event_id(last_event_id, last_event_id_query)
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        row = await ReportRepository(session).get_for_user(user_id, report_id)
+        if row is None:
+            raise ApiError(ErrorCode.NOT_FOUND, detail=f"report {report_id} 不存在")
+        job = await state.queue.get_latest_for_report(session, user_id, report_id)
+
+    meta = {
+        "report_id": row["report_id"],
+        "type": row["type"],
+        "period": row["period"],
+        # 读取时对齐终态任务：任务已失败/取消时 meta 不再报 pending。
+        "status": (
+            "failed"
+            if row["status"] in {"pending", "running"}
+            and job is not None
+            and job.status in {JobStatus.FAILED.value, JobStatus.CANCELLED.value}
+            else row["status"]
+        ),
+        "turn_id": row["turn_id"],
+        "job_id": job.id if job is not None else None,
+        "latest_message": None,
+        "timeline_version": 1,
+    }
+    if job is None:
+        # 有报告无任务：不建立长连接，直接 404（与 job SSE 的“先校验再流”一致）。
+        raise ApiError(ErrorCode.NOT_FOUND, detail=f"report {report_id} 没有生成任务")
+
+    return StreamingResponse(
+        _report_event_stream(state, user_id, meta, job.id, job.status, after_seq),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 反代不缓冲
+        },
+    )
+
+
+async def _report_event_stream(
+    state: AppState,
+    user_id: UUID,
+    meta: dict[str, Any],
+    job_id: str,
+    initial_status: str,
+    after_seq: int,
+) -> AsyncIterator[str]:
+    """轮询 job_event 转 SSE：`report`→step，终态→done/error，其余→progress。"""
+    queue: JobQueue = state.queue
+    report_id = str(meta["report_id"])
+    period = meta["period"]
+    last_seq = after_seq
+    last_keepalive = time.monotonic()
+    status = initial_status
+    latest_message: str | None = None
+
+    yield _sse_frame("meta", dict(meta), event_id=0)
+
+    while True:
+        emitted_terminal = False
+        job_status = status
+        result: dict[str, Any] = {}
+        error_code: str | None = None
+        error_body: dict[str, Any] | None = None
+        async with state.db.session(user_id=user_id, begin=True) as session:
+            job = await queue.get_for_user(session, user_id, job_id)
+            if job is None:
+                yield _sse_frame(
+                    "error",
+                    {
+                        "report_id": report_id,
+                        "period": period,
+                        "code": ErrorCode.NOT_FOUND.value,
+                        "user_message": "报告生成任务不存在",
+                        "latest_message": latest_message,
+                    },
+                )
+                return
+            job_status = job.status
+            status = job.status
+            result = dict(job.result or {})
+            error_code = job.error_code
+            error_body = dict(job.error or {}) if job.error else None
+            if job.message:
+                latest_message = job.message
+            events = await queue.events_since(session, job_id, after_seq=last_seq)
+            for ev in events:
+                last_seq = ev.seq
+                payload = dict(ev.payload or {})
+                at = ev.at.isoformat()
+                if ev.type == "report":
+                    if payload.get("message"):
+                        latest_message = str(payload["message"])
+                    yield _sse_frame(
+                        "step",
+                        {
+                            "report_id": report_id,
+                            "period": period,
+                            "seq": ev.seq,
+                            "kind": payload.get("kind"),
+                            "phase": payload.get("phase"),
+                            "payload": payload.get("payload") or {},
+                            "message": payload.get("message"),
+                            "latest_message": latest_message,
+                            "status": job.status,
+                            "at": at,
+                        },
+                        event_id=ev.seq,
+                    )
+                    continue
+                if ev.type in (JobStatus.SUCCEEDED.value, JobStatus.CANCELLED.value):
+                    emitted_terminal = True
+                    yield _sse_frame(
+                        "done",
+                        _done_payload(
+                            report_id=report_id,
+                            period=period,
+                            status=ev.type,
+                            result=result,
+                            latest_message=latest_message,
+                            at=at,
+                        ),
+                        event_id=ev.seq,
+                    )
+                    continue
+                if ev.type == JobStatus.FAILED.value:
+                    emitted_terminal = True
+                    yield _sse_frame(
+                        "error",
+                        _error_payload(
+                            report_id=report_id,
+                            period=period,
+                            status=job.status,
+                            error_code=error_code or payload.get("code"),
+                            error_body=error_body,
+                            latest_message=latest_message,
+                            at=at,
+                        ),
+                        event_id=ev.seq,
+                    )
+                    continue
+                if payload.get("message"):
+                    latest_message = str(payload["message"])
+                yield _sse_frame(
+                    "progress",
+                    {
+                        "report_id": report_id,
+                        "period": period,
+                        "seq": ev.seq,
+                        "progress": payload.get("progress", job.progress),
+                        "stage": payload.get("stage", job.stage),
+                        "message": payload.get("message"),
+                        "latest_message": latest_message,
+                        "status": job.status,
+                        "at": at,
+                    },
+                    event_id=ev.seq,
+                )
+
+        if job_status in _TERMINAL_STATUSES:
+            if not emitted_terminal:
+                # 重连落在终态之后：补发一次终态，保证客户端能收尾。
+                if job_status == JobStatus.FAILED.value:
+                    yield _sse_frame(
+                        "error",
+                        _error_payload(
+                            report_id=report_id,
+                            period=period,
+                            status=job_status,
+                            error_code=error_code,
+                            error_body=error_body,
+                            latest_message=latest_message,
+                            at=None,
+                        ),
+                    )
+                else:
+                    yield _sse_frame(
+                        "done",
+                        _done_payload(
+                            report_id=report_id,
+                            period=period,
+                            status=job_status,
+                            result=result,
+                            latest_message=latest_message,
+                            at=None,
+                        ),
+                    )
+            return
+        if time.monotonic() - last_keepalive >= SSE_KEEPALIVE_SECONDS:
+            yield ":keep-alive\n\n"
+            last_keepalive = time.monotonic()
+        await asyncio.sleep(SSE_POLL_SECONDS)
+
+
+def _done_payload(
+    *,
+    report_id: str,
+    period: str,
+    status: str,
+    result: dict[str, Any],
+    latest_message: str | None,
+    at: str | None,
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "report_id": report_id,
+        "period": period,
+        "status": status,
+        "turn_id": result.get("turn_id"),
+        "data_as_of": result.get("data_as_of"),
+        "message": "报告生成完成" if status == JobStatus.SUCCEEDED.value else "报告生成已取消",
+        "latest_message": latest_message,
+    }
+    if at is not None:
+        data["at"] = at
+    return data
+
+
+def _error_payload(
+    *,
+    report_id: str,
+    period: str,
+    status: str,
+    error_code: str | None,
+    error_body: dict[str, Any] | None,
+    latest_message: str | None,
+    at: str | None,
+) -> dict[str, Any]:
+    body = error_body or {}
+    code = error_code or str(body.get("code") or ErrorCode.INTERNAL_ERROR.value)
+    detail = str(body.get("detail") or "") or None
+    data: dict[str, Any] = {
+        "report_id": report_id,
+        "period": period,
+        "status": status,
+        "code": code,
+        "user_message": "报告生成失败，请稍后重试",
+        "what_to_do": "可重新发起生成；若持续失败请联系管理员",
+        "retryable": True,
+        "detail": detail,
+        "error": detail,
+        "message": "报告生成失败",
+        "latest_message": latest_message,
+    }
+    if at is not None:
+        data["at"] = at
+    return data
 
 
 __all__ = ["router"]

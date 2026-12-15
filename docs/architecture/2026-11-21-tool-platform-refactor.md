@@ -448,7 +448,7 @@ class ToolExecutor:
 | 现有 `ToolName` | 新 `ToolSpec.id` | capabilities | 上限/备注 |
 |---|---|---|---|
 | `assets_query` | `builtin.assets_query` | `assets.read` | 1000 行，保留现有参数 |
-| `trades_query` | `builtin.trades_query` | `trades.read` | 1000 行；旗标/glossary 原样 |
+| `trades_query` | `builtin.trades_query` | `trades.read` | 1000 行；旗标/glossary 原样；**2026-12-15 起默认 `mode=summary`（无 items/citations，含 `category_label_summary`），`mode=full` 保留原结构** |
 | `rounds_query` | `builtin.rounds_query` | `rounds.read` | 1000 行；`sort/sort_dir` 来自 constraints |
 | `round_detail` | `builtin.round_detail` | `rounds.detail` | 单回合 |
 | `portfolio_snapshot` | `builtin.portfolio_snapshot` | `portfolio.read` | 单条 |

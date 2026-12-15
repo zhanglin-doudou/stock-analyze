@@ -250,7 +250,7 @@ app = graph.compile()  # 2026-12-07 起：启用 checkpointer 时注入 AsyncPos
 | `GLM_BASE_URL` | `https://open.bigmodel.cn/api/paas/v4` | 已在本地 `.env` 配置；可换代理/兼容网关 |
 | `GLM_API_KEY` | 空 | 已在本地 `.env` 配置；只从环境/密钥注入，禁止入库/日志 |
 | `GLM_MODEL` | `glm-4.7-flash` | 已在本地 `.env` 配置；免费验证模型；`glm-4-flash` 也已实测可用 |
-| `LLM_TIMEOUT_SECONDS` | `60` | 总超时；连接 5s；免费模型冷启动可能 >30s |
+| `LLM_TIMEOUT_SECONDS` | `90` | 单次调用超时；连接 5s；报告长上下文 compose 常接近旧 60s 上限（2026-12-15 由 60 上调） |
 | `LLM_MAX_OUTPUT_TOKENS` | `4096` | 回答上限；理解 2048 |
 | `LLM_TEMPERATURE` | `0.2` | 低温度，减少漂移 |
 | `LLM_THINKING` | `disabled` | 免费验证优先低延迟；复杂问题可切 `enabled` |
@@ -272,7 +272,7 @@ LLM_PROVIDER=none
 GLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
 GLM_MODEL=glm-4.7-flash  # 也可用 glm-4-flash（已实测 200）
 GLM_API_KEY=
-LLM_TIMEOUT_SECONDS=60
+LLM_TIMEOUT_SECONDS=90
 LLM_MAX_OUTPUT_TOKENS=4096
 LLM_TEMPERATURE=0.2
 LLM_THINKING=disabled
@@ -445,8 +445,8 @@ llm = ChatOpenAI(
 | 工具 | 用途 | 关键参数 | 数据源 | 上限 |
 |---|---|---|---|---|
 | `assets_query` | **直接查资产表** | `date_from/date_to/status/limit/cursor/sort` | `list_assets` | 100 行 |
-| `trades_query` | 流水查询 + **旗标 + 旗标解释** | `period/security/side/category/limit/cursor` | `list_trades` + `load_trade_flags` | 50 行 |
-| `rounds_query` | 回合列表 + **旗标 + 解释** | `period/security/flag/bucket/sort/limit` | `list_round_insights` | 20 行 |
+| `trades_query` | 流水查询 + **旗标 + 旗标解释** | `period/security/side/category/flags/mode(summary\|full)/cursor` | `list_trades` + `load_trade_flags` | 1000 行（仅 full 返回 items） |
+| `rounds_query` | 回合列表 + **旗标 + 解释** | `period/security/flag/bucket/sort/sort_dir` | `list_round_insights` | 1000 行 |
 | `round_detail` | 回合详情 + **旗标 + 解释** | `round_id` | `get_round_insight` | 1 回合 |
 | `portfolio_snapshot` | 资产/持仓/仓位/盈亏概览 | `period?` | `build_dashboard` | 1 |
 | `performance_metrics` | 18 指标 | `period/ids/domain` | `batch_metrics` | 18 |
@@ -504,6 +504,8 @@ llm = ChatOpenAI(
 
 ### 5.4 `trades_query`：旗标 + 顶层解释
 
+**2026-12-15 起默认 `mode=summary`**：只返回 `period/summary/category_label_summary/flag_summary/flag_hit_counts/...`，不含逐笔 `items` 与 `citations`；`category_label_summary` 由 SQL 按 `category` 聚合，计数覆盖全部命中行（不受明细截断影响）。需要逐笔证据时显式传 `mode=full`（报告编排会强制 `mode=full`），返回结构如下（节选）：
+
 ```json
 {
   "tool": "trades_query",
@@ -540,6 +542,7 @@ llm = ChatOpenAI(
 - 2026-12-15 起 `items[].flags` 只放 `flag.code` 字符串数组；解释统一在顶层 `flag_glossary`（仅 `code/label_zh/description_zh`，`lookahead=true` 时才带该字段），避免逐条重复。
 - 仅返回当前 `definition_version` + 当前 `flags_hash` 的旗标；旧指纹行不混入，另给 `flag_stale` 提示。
 - 旗标读取复用 `load_trade_flags` / `trade_flag_glossary` / `config_view`，不复制判定逻辑。
+- `mode` 非法值（非 `summary|full`）按参数错误拒绝：executor 侧为 `TOOL_ARGUMENT_INVALID`，handler 侧抛 `VALIDATION_ERROR`，不静默回退。
 
 ### 5.5 `rounds_query` 与 `round_detail`
 
@@ -550,11 +553,8 @@ llm = ChatOpenAI(
   "tool": "rounds_query",
   "data": {
     "items": [
-      {"index":0,"security_code":"600000","security_name":"浦发银行",
-       "status":"closed","open_date":"2026-10-01","close_date":"2026-10-20",
-       "holding_trading_days":12,"bucket":"short","pnl":"1,234.56",
-       "return_rate_pct":"5.00%","flags":["bottom_buy","swing_t"],
-       "status_counts":{"bottom_buy":1,"stop_loss_sold_early":0},"quality":[]}
+      {"pnl":"1,234.56","rank":1,"index":0,"open_date":"2026-10-01",
+       "security_name":"浦发银行","return_rate_pct":"5.00%","holding_trading_days":12}
     ],
     "flag_glossary": [
       {"code":"bottom_buy","label_zh":"抄底","description_zh":"……"}
@@ -564,7 +564,7 @@ llm = ChatOpenAI(
 }
 ```
 
-> 2026-12-15：`rounds_query.items` 不再返回 `round_id`，改用 **0 基 `index`**（数组下标）；引用 `source_params` 同步改为 `{"period","index"}`，减少模型上下文 token。
+> 2026-12-15：`rounds_query.items` 不再返回 `round_id`，改用 **0 基 `index`**（数组下标）；引用 `source_params` 同步改为 `{"period","index"}`，减少模型上下文 token。同时 `items[]` **严格只保留 7 个字段**（`pnl/rank/index/open_date/security_name/return_rate_pct/holding_trading_days`），删除 `security_code/status/close_date/bucket/flags/status_counts/quality`；顶层 `flag_glossary`（按本页命中 code 裁剪）与 `summary` 等聚合统计口径不变，单回合其余属性走 `round_detail`。
 
 `round_detail`：
 

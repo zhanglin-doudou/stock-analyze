@@ -19,7 +19,8 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
-from stock_contracts.chat.dto import LlmResult, ToolResult
+from stock_contracts.chat.dto import Citation, LlmResult, ToolResult
+from stock_contracts.chat.enums import ChatStatus
 from stock_contracts.chat.tools import ToolCall, ToolContext
 from stock_contracts.clock import Clock
 from stock_platform.config import Settings
@@ -29,7 +30,7 @@ from ..chat.provider import LlmError, LlmProvider
 from ..chat.runtime import to_jsonable
 from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink, prune_empty_fields
 from ..chat.validator import normalize_number, sanitize, validate
-from .ports import ReportChatStore, ReportStore
+from .ports import ReportChatStore, ReportProgressSink, ReportStore
 from .prompts import COMPOSE_SYSTEM, PLAN_SYSTEM, compose_user_prompt, plan_user_prompt
 from .state import ReportState
 
@@ -83,6 +84,64 @@ def _period_end(period: str) -> date | None:
     return None
 
 
+def _previous_period(report_type: str, period: str) -> str | None:
+    """报告期的上一期（月报 `YYYY-MM`→上月、年报 `YYYY`→上一年）；非法返回 None。"""
+    try:
+        if report_type == "monthly" and len(period) == 7:
+            year, month = (int(item) for item in period.split("-"))
+            if not 1 <= month <= 12:
+                return None
+            return f"{year - 1:04d}-12" if month == 1 else f"{year:04d}-{month - 1:02d}"
+        if report_type == "annual" and len(period) == 4:
+            return f"{int(period) - 1:04d}"
+    except ValueError:
+        return None
+    return None
+
+
+_RELATIVE_PERIODS = frozenset({"latest", "last_month", "prev_year"})
+#: 报告证据包只取结论所需字段的工具；工具侧据此关闭序列明细/跨期历史/全量词表。
+_REPORT_VIEW_TOOLS = frozenset(
+    {"nav_summary", "portfolio_snapshot", "rounds_query", "trades_query"}
+)
+
+
+def _event_message(kind: str, payload: Mapping[str, Any]) -> str:
+    """事件的可展示文案（前端直接渲染，不必自行拼词）。"""
+    if kind == "report.started":
+        return f"开始生成 {payload.get('period') or ''} 报告"
+    if kind == "report.plan.created":
+        steps = payload.get("steps") or []
+        count = len(steps) if isinstance(steps, (list, tuple)) else 0
+        return f"计划完成（第 {payload.get('round') or 1} 轮，{count} 个取数步骤）"
+    if kind == "report.plan.tool_skipped":
+        return f"跳过不可用工具：{payload.get('tool') or '未知'}"
+    if kind == "tool.call.started":
+        return f"正在取数：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "tool.call.succeeded":
+        return f"取数完成：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "tool.call.failed":
+        return f"取数失败：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "model.thinking.started":
+        purpose = payload.get("purpose")
+        label = "规划" if purpose == "report.plan" else "撰写"
+        return f"模型{label}中…"
+    if kind == "model.thinking.completed":
+        if str(payload.get("status") or "ok") == "ok":
+            return "模型响应完成"
+        return f"模型调用失败：{payload.get('error_code') or '未知错误'}"
+    if kind == "report.compose.started":
+        return "正在撰写报告正文"
+    if kind == "report.validation.failed":
+        retry = payload.get("retry")
+        return f"正文校验未通过，重试第 {retry} 次" if retry else "正文校验未通过"
+    if kind == "report.completed":
+        return "报告生成完成"
+    if kind == "report.failed":
+        return f"报告生成失败：{payload.get('error') or '未知原因'}"
+    return kind
+
+
 def _as_date(value: Any) -> date | None:
     if isinstance(value, date):
         return value
@@ -92,6 +151,85 @@ def _as_date(value: Any) -> date | None:
         except ValueError:
             return None
     return None
+
+
+def _as_citations(items: Sequence[Mapping[str, Any]]) -> list[Citation]:
+    """state 里的引用快照 → `Citation`（只保留校验需要的字段）。"""
+    out: list[Citation] = []
+    for item in items:
+        value = item.get("value_display")
+        if value is None:
+            continue
+        params = item.get("source_params")
+        number = item.get("number")
+        out.append(
+            Citation(
+                citation_id=str(item.get("citation_id") or ""),
+                label=str(item.get("label") or ""),
+                value_display=str(value),
+                source_endpoint=str(item.get("source_endpoint") or ""),
+                source_params=dict(params) if isinstance(params, Mapping) else {},
+                definition_version=(
+                    str(item["definition_version"])
+                    if item.get("definition_version") is not None
+                    else None
+                ),
+                data_as_of=_as_date(item.get("data_as_of")),
+                number=number if isinstance(number, int) else None,
+            )
+        )
+    return out
+
+
+def _collect_tokens(value: Any, sink: set[str]) -> None:
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, str):
+        for match in _NUMBER_RE.finditer(value):
+            sink.add(normalize_number(match.group(0)))
+        return
+    if isinstance(value, (int, float)):
+        sink.add(normalize_number(str(value)))
+        return
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _collect_tokens(item, sink)
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_tokens(item, sink)
+
+
+def _allowed_tokens(
+    request: ReportRequest,
+    results: Sequence[Mapping[str, Any]],
+    citations: Sequence[Citation],
+) -> set[str]:
+    """数字白名单：工具结果（含 citations/data_as_of）+ 报告期间 token。"""
+    tokens: set[str] = set()
+    for item in results:
+        _collect_tokens(item.get("data"), tokens)
+        _collect_tokens(item.get("data_as_of"), tokens)
+        _collect_tokens(item.get("citations"), tokens)
+    for citation in citations:
+        _collect_tokens(citation.value_display, tokens)
+        if citation.data_as_of is not None:
+            _collect_tokens(citation.data_as_of.isoformat(), tokens)
+    _collect_tokens(request.period, tokens)
+    return tokens
+
+
+def _is_truncated(result: LlmResult) -> bool:
+    """模型因长度截断（finish_reason=length / max_tokens）视为可重试失败。"""
+    raw = result.raw_response
+    metadata = raw.get("metadata")
+    for source in (metadata, raw):
+        if not isinstance(source, Mapping):
+            continue
+        for key in ("finish_reason", "stop_reason"):
+            if str(source.get(key) or "").lower() in {"length", "max_tokens"}:
+                return True
+    return False
 
 
 def _capped_as_of(value: Any, cutoff: date | None) -> Any:
@@ -166,25 +304,149 @@ def _tool_lines(catalog: ToolCatalog) -> str:
     return "\n".join(lines)
 
 
+#: 单个工具结果进入 compose 上下文的 JSON 字符预算；超出按列表长度收缩。
+#: 与旧实现（6000 字截断）一致，保证 `load_report` 的上期正文不被额外砍短。
+_COMPACT_DATA_MAX_CHARS = 6000
+#: 列表类证据字段的保留条数（正文只叙述结论，不需要全量明细）。
+_COMPACT_LIST_LIMITS: dict[str, int] = {
+    "items": 10,
+    "points": 8,
+    "series": 8,
+    "holdings": 8,
+    "fills": 6,
+    "top_rounds": 3,
+    "bottom_rounds": 3,
+    "top_holding_rounds": 3,
+    "flag_glossary": 12,
+    "missing": 8,
+}
+#: 按工具的列表保留条数覆盖（指标是报告正文的主证据，不能缺口径）。
+_COMPACT_TOOL_LIST_LIMITS: dict[str, dict[str, int]] = {
+    "performance_metrics": {"items": 24},
+    "assets_query": {"items": 8},
+}
+#: 零结果（row_count=0）时不进上下文的明细/词表/阈值字段。
+_COMPACT_DETAIL_KEYS = frozenset(
+    {
+        "items",
+        "points",
+        "series",
+        "holdings",
+        "fills",
+        "flag_glossary",
+        "flag_config",
+        "trade_flag_glossary",
+        "top_rounds",
+        "bottom_rounds",
+        "top_holding_rounds",
+        "max_profit_round",
+    }
+)
+
+
+def _shrink_detail(
+    value: Any, *, drop_detail: bool, limits: Mapping[str, int] = _COMPACT_LIST_LIMITS
+) -> Any:
+    """递归收缩证据明细：零结果剔除明细/词表，列表按上限截断并标记 `*_truncated`。"""
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            if drop_detail and name in _COMPACT_DETAIL_KEYS:
+                continue
+            if isinstance(item, (list, tuple)):
+                sequence = list(item)
+                limit = limits.get(name)
+                if limit is not None and len(sequence) > limit:
+                    out[name] = [
+                        _shrink_detail(entry, drop_detail=drop_detail, limits=limits)
+                        for entry in sequence[:limit]
+                    ]
+                    out[f"{name}_truncated"] = True
+                    continue
+                out[name] = [
+                    _shrink_detail(entry, drop_detail=drop_detail, limits=limits)
+                    for entry in sequence
+                ]
+                continue
+            out[name] = _shrink_detail(item, drop_detail=drop_detail, limits=limits)
+        return out
+    return value
+
+
+def _json_chars(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _fit_budget(data: dict[str, Any], *, budget: int = _COMPACT_DATA_MAX_CHARS) -> dict[str, Any]:
+    """单个工具结果的字符预算兜底：优先对最长列表对半收缩，仍超限才退化为文本预览。"""
+    shrinkable = {
+        key: value for key, value in data.items() if isinstance(value, list) and len(value) > 1
+    }
+    while shrinkable and _json_chars(data) > budget:
+        key = max(shrinkable, key=lambda name: len(shrinkable[name]))
+        data[key] = data[key][: max(1, len(data[key]) // 2)]
+        data[f"{key}_truncated"] = True
+        if len(data[key]) <= 1:
+            shrinkable.pop(key, None)
+    if _json_chars(data) > budget:
+        # 极端情况（超长单条文本）才退化为字符串预览；正常证据包不会走到这里。
+        preview = json.dumps(data, ensure_ascii=False, default=str)
+        return {"_truncated": True, "_preview": preview[:budget]}
+    return data
+
+
+def _missing_summary(items: Any) -> list[dict[str, str]]:
+    """`missing[]` 只保留 code/message，降级信息不丢但也不重复 what_to_do。"""
+    out: list[dict[str, str]] = []
+    for item in items or []:
+        if isinstance(item, Mapping):
+            code = str(item.get("code") or item.get("field") or "").strip()
+            message = str(
+                item.get("message") or item.get("reason") or item.get("what_to_do") or ""
+            ).strip()
+            out.append({"code": code, "message": message})
+        else:
+            out.append({"code": str(item), "message": ""})
+    return out[:8]
+
+
 def _compact_results(
     results: Sequence[Mapping[str, Any]], *, data_cutoff: date | None = None
 ) -> list[dict[str, Any]]:
+    """compose 证据包：结构化 data + 显式降级信息，零结果只回摘要。
+
+    - `data` 保持 JSON 对象（不再先 `json.dumps` 成字符串），避免整包二次转义；
+    - `missing[]`/`truncated`/`error_code`/`row_count` 原样透出，降级不被吞掉；
+    - `row_count=0` 时剔除 items/points/词表等明细，只留 summary/status 等摘要字段。
+    """
     compact: list[dict[str, Any]] = []
     for item in results:
-        data = prune_empty_fields(item.get("data") or {})
-        text = json.dumps(data, ensure_ascii=False, default=str)
-        if len(text) > 6000:
-            text = text[:6000] + "…（已截断）"
-        compact.append(
-            prune_empty_fields(
-                {
-                    "tool": item.get("tool"),
-                    "status": item.get("status"),
-                    "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
-                    "data": text,
-                }
-            )
-        )
+        row_count = int(item.get("row_count") or 0)
+        raw_data = item.get("data")
+        data = dict(raw_data) if isinstance(raw_data, Mapping) else {}
+        limits = {
+            **_COMPACT_LIST_LIMITS,
+            **_COMPACT_TOOL_LIST_LIMITS.get(str(item.get("tool") or ""), {}),
+        }
+        shrunk = _shrink_detail(data, drop_detail=row_count <= 0, limits=limits)
+        entry: dict[str, Any] = {
+            "tool": item.get("tool"),
+            "status": item.get("status"),
+            "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
+            "data": _fit_budget(dict(shrunk)),
+        }
+        # 只在真的有内容时出现，避免每条证据都带 `missing: []` / `truncated: false`。
+        if row_count:
+            entry["row_count"] = row_count
+        if item.get("truncated"):
+            entry["truncated"] = True
+        if item.get("error_code"):
+            entry["error_code"] = item.get("error_code")
+        missing = _missing_summary(item.get("missing"))
+        if missing:
+            entry["missing"] = missing
+        compact.append(prune_empty_fields(entry))
     return compact
 
 
@@ -201,7 +463,7 @@ class _ReportToolTrace(ToolTraceSink):
     async def emit(self, event: Mapping[str, Any]) -> None:
         kind = str(event.get("kind") or "tool.call")
         payload = {key: value for key, value in event.items() if key != "kind"}
-        self.generator._emit(kind, "execute", payload)
+        await self.generator._emit(kind, "execute", payload)
 
 
 class ReportGenerator:
@@ -219,6 +481,7 @@ class ReportGenerator:
         tool_executor: ToolExecutor,
         max_tool_calls: int | None = None,
         timeout_seconds: float | None = None,
+        event_sink: ReportProgressSink | None = None,
     ) -> None:
         self.chat = chat
         self.report_store = report_store
@@ -227,6 +490,7 @@ class ReportGenerator:
         self.settings = settings
         self.tool_registry = tool_registry
         self.tool_executor = tool_executor
+        self.event_sink = event_sink
         self.max_tool_calls = (
             settings.report_generate_max_tool_calls if max_tool_calls is None else max_tool_calls
         )
@@ -251,6 +515,11 @@ class ReportGenerator:
         self._failure_recorded = False
         self._error: str | None = None
         self._data_as_of: date | None = None
+        #: 资产表口径截止日（最近已收盘且盘后就绪交易日），封顶 compose 证据与 data_as_of。
+        self._data_cutoff: date | None = None
+        #: 部分覆盖时的账单/回合数据截止日（账单止日），只用于口径标注，不收窄资产口径。
+        self._bill_cutoff: date | None = None
+        self._partial_coverage = False
         self._graph = self._build_graph()
 
     # ── 对外入口 ────────────────────────────────────────────
@@ -282,7 +551,7 @@ class ReportGenerator:
         )
         self._started = time.monotonic()
         self._deadline = self._started + self.timeout_seconds
-        self._emit(
+        await self._emit(
             "report.started",
             "start",
             {
@@ -295,6 +564,7 @@ class ReportGenerator:
         final: dict[str, Any] = {}
         try:
             async with asyncio.timeout(self.timeout_seconds):
+                await self._ensure_period_covered()
                 final = dict(await self._graph.ainvoke({}))
         except TimeoutError:
             await self._fail("报告生成超时")
@@ -337,11 +607,74 @@ class ReportGenerator:
         self._failure_recorded = False
         self._error = None
         self._data_as_of = None
+        self._data_cutoff = request.data_cutoff
+        self._bill_cutoff = None
+        self._partial_coverage = False
 
     def _instruction(self) -> str:
         assert self._request is not None
         label = "月报" if self._request.report_type == "monthly" else "年报"
         return f"生成 {self._request.period} {label}"
+
+    async def _ensure_period_covered(self) -> None:
+        """plan 前校验本期账单覆盖：无本期账单才失败，部分覆盖按账单止日降级生成。
+
+        只依赖注入的工具（`builtin.data_quality`）；目录里没有该工具时跳过（测试/降级
+        部署不阻断），有工具但执行失败也跳过，交由后续校验与工具缺失项兜底。
+        """
+        assert self._request is not None and self._turn_id
+        if self._catalog is None:
+            self._catalog = await self.tool_registry.snapshot(
+                self._tool_context(), include_external=False
+            )
+        registered = self._catalog.resolve("builtin.data_quality")
+        if registered is None:
+            log.warning("report.coverage.tool_missing", report_id=self._request.report_id)
+            return
+        call = ToolCall(
+            call_id="coverage_check",
+            tool_id=registered.spec.id,
+            args={"period": self._request.period},
+            step=0,
+            reason="period coverage precheck",
+        )
+        results = await self.tool_executor.execute(
+            (call,), self._catalog, self._tool_context(), trace=_ReportToolTrace(self)
+        )
+        if not results or results[0].status is ChatStatus.ERROR:
+            log.warning(
+                "report.coverage.check_failed",
+                report_id=self._request.report_id,
+                error_code=results[0].error_code if results else None,
+            )
+            return
+        data = results[0].data or {}
+        coverage = data.get("coverage") if isinstance(data, Mapping) else None
+        if not isinstance(coverage, Mapping) or coverage.get("period_covered") is not False:
+            return
+        bill_end = _as_date(coverage.get("bill_end"))
+        period_start = _as_date(coverage.get("period_start"))
+        has_period_data = coverage.get("has_period_data")
+        if has_period_data is None:
+            # 兼容旧工具负载：账单止日不早于本期开始即视为本期有数据。
+            has_period_data = bill_end is not None and (
+                period_start is None or bill_end >= period_start
+            )
+        cutoff = _as_date(coverage.get("data_cutoff")) or bill_end
+        if has_period_data is False or cutoff is None:
+            reason = str(coverage.get("reason") or "本期没有任何账单数据。")
+            what_to_do = str(coverage.get("what_to_do") or "先导入本期账单后重新生成。")
+            raise ReportGenerationError(f"本期没有账单数据：{reason} {what_to_do}")
+        # 部分覆盖：账单/回合数据天然止于账单止日（之后没有交易），有多少用多少；
+        # 资产表/收益仍用资产表 data_as_of（最近收盘日），不被账单止日收窄。
+        self._bill_cutoff = cutoff
+        self._partial_coverage = True
+        log.info(
+            "report.coverage.partial",
+            report_id=self._request.report_id,
+            bill_cutoff=cutoff.isoformat(),
+            asset_cutoff=self._data_cutoff.isoformat() if self._data_cutoff else None,
+        )
 
     # ── 图 ──────────────────────────────────────────────────
     def _build_graph(self) -> Any:
@@ -375,9 +708,17 @@ class ReportGenerator:
     def route_after_validate(self, state: ReportState) -> str:
         if state.get("status") == "succeeded":
             return "persist"
-        if int(state.get("retry_count") or 0) < 2:
-            return "retry"
-        return "failed"
+        # 校验重试对齐为 1 次（首次 compose + 1 次重试 = 最多 2 次生成）。
+        if int(state.get("retry_count") or 0) >= 2:
+            return "failed"
+        if not self._retry_budget_available():
+            return "failed"
+        return "retry"
+
+    def _retry_budget_available(self) -> bool:
+        """剩余预算不足一次完整 LLM 调用时不再重试，避免重试必撞总超时。"""
+        remaining = self._deadline - time.monotonic()
+        return remaining >= float(self.settings.llm_timeout_seconds)
 
     # ── 节点 ────────────────────────────────────────────────
     async def plan(self, state: ReportState) -> dict[str, Any]:
@@ -405,7 +746,7 @@ class ReportGenerator:
         )
         plan = _parse_plan(result.content)
         plan_round = int(state.get("plan_round") or 0) + 1
-        self._emit(
+        await self._emit(
             "report.plan.created",
             "plan",
             {
@@ -428,21 +769,32 @@ class ReportGenerator:
         steps = [item for item in plan.get("steps") or [] if isinstance(item, Mapping)]
         remaining = max(0, self.max_tool_calls - self._tool_calls_used)
         calls: list[ToolCall] = []
-        for step in steps[:remaining]:
+        for step in steps:
             tool_id = str(step.get("tool") or "")
-            if self._catalog.get(tool_id) is None:
-                self._emit(
+            registered = self._catalog.resolve(tool_id)
+            if registered is None:
+                await self._emit(
                     "report.plan.tool_skipped",
                     "plan",
                     {"tool": tool_id, "reason": "not_in_catalog"},
                 )
                 continue
-            params = step.get("params")
+            if len(calls) >= remaining:
+                # 预算只统计「可解析」的调用；被目录裁掉的步骤不占额度，这里如实记录截断。
+                await self._emit(
+                    "report.plan.tool_skipped",
+                    "plan",
+                    {"tool": tool_id, "reason": "budget_exhausted"},
+                )
+                continue
+            spec = registered.spec
+            raw_params = step.get("params")
+            args = dict(raw_params) if isinstance(raw_params, Mapping) else {}
             calls.append(
                 ToolCall(
                     call_id=f"call_{self._tool_calls_used + len(calls) + 1}",
-                    tool_id=tool_id,
-                    args=dict(params) if isinstance(params, Mapping) else {},
+                    tool_id=spec.id,
+                    args=self._rewrite_report_args(spec.name, args),
                     step=len(calls) + 1,
                     reason=str(step.get("rationale") or "") or None,
                 )
@@ -467,19 +819,53 @@ class ReportGenerator:
             "replan_reason": reason,
         }
 
+    def _rewrite_report_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """把规划里的相对期间锚定到本次报告期（当前只对 `load_report` 生效）。
+
+        生成 2026-11 月报时若把 `last_month` 交给工具，handler 会按「今天」解析成
+        2026-11——正是待生成的这一期，于是查不到上期报告（`found=false`）。
+        这里统一改写成报告期的上一期；显式期间（如 `2026-09`）保持原样。
+        """
+        assert self._request is not None
+        if tool_name in _REPORT_VIEW_TOOLS:
+            # 报告 compose 只要结论字段：nav 关闭 points、portfolio 关闭跨期 history、
+            # rounds/trades 词表只留命中 code（工具侧按 view 裁剪）。
+            args["view"] = "report"
+        if tool_name == "trades_query":
+            # 报告「行为特征/主要操作」依赖逐笔流水；trades_query 默认已改为 summary，
+            # 这里显式要 full，避免默认值变更后报告静默丢失明细证据。
+            args["mode"] = "full"
+        if tool_name != "load_report":
+            return args
+        args.setdefault("type", self._request.report_type)
+        args_type = str(args.get("type") or "").strip()
+        token = str(args.get("period") or "").strip()
+        if args_type == self._request.report_type and token in _RELATIVE_PERIODS:
+            previous = _previous_period(self._request.report_type, self._request.period)
+            if previous:
+                args["period"] = previous
+        return args
+
     async def compose(self, state: ReportState) -> dict[str, Any]:
         assert self._request is not None
-        self._emit("report.compose.started", "answer", {"results": len(state.get("results") or [])})
+        await self._emit(
+            "report.compose.started", "answer", {"results": len(state.get("results") or [])}
+        )
+        repair = list(state.get("validation_errors") or []) or None
+        previous_draft = str(state.get("content") or "") if repair else None
         user = compose_user_prompt(
             report_type=self._request.report_type,
             period=self._request.period,
             skill=self._request.skill_content,
             results=json.dumps(
-                _compact_results(state.get("results") or [], data_cutoff=self._request.data_cutoff),
+                _compact_results(state.get("results") or [], data_cutoff=self._data_cutoff),
                 ensure_ascii=False,
                 default=str,
             ),
-            repair=list(state.get("validation_errors") or []) or None,
+            repair=repair,
+            previous_draft=previous_draft,
+            data_cutoff=self._bill_cutoff,
+            partial_data=self._partial_coverage,
         )
         result = await self._complete(
             purpose="report.compose",
@@ -488,19 +874,30 @@ class ReportGenerator:
                 {"role": "user", "content": user},
             ],
             max_tokens=self.settings.llm_max_output_tokens,
-            prompt_version="report.compose.v1",
+            prompt_version="report.compose.v3",
             json_mode=False,
         )
         content = _strip_fences(str(result.content or ""))
-        return {"content": content, "validation_errors": []}
+        return {
+            "content": content,
+            "validation_errors": [],
+            "truncated": _is_truncated(result),
+        }
 
     async def validate(self, state: ReportState) -> dict[str, Any]:
         content = str(state.get("content") or "")
-        errors = self._validate_content(content)
+        errors = ["truncated_output"] if state.get("truncated") else []
+        errors.extend(
+            self._validate_content(
+                content,
+                state.get("results") or [],
+                state.get("citations") or [],
+            )
+        )
         if not errors:
             return {"status": "succeeded", "validation_errors": []}
         retry = int(state.get("retry_count") or 0) + 1
-        self._emit("report.validation.failed", "validate", {"errors": errors, "retry": retry})
+        await self._emit("report.validation.failed", "validate", {"errors": errors, "retry": retry})
         return {"status": "failed", "validation_errors": errors, "retry_count": retry}
 
     async def persist(self, state: ReportState) -> dict[str, Any]:
@@ -514,9 +911,17 @@ class ReportGenerator:
         self._data_as_of = _compute_data_as_of(
             self._request.period,
             state.get("results") or [],
-            self._request.data_cutoff,
+            self._data_cutoff,
         )
-        self._emit(
+        if self._partial_coverage and self._bill_cutoff is not None:
+            # 部分覆盖必须在正文标注账单/回合数据截止日；资产表/收益仍按 data_as_of。
+            note = (
+                f"\n\n> 数据说明：本期账单与回合数据截至 {self._bill_cutoff.isoformat()}，"
+                "之后无交易记录；资产表与收益指标以资产表 data_as_of（最近收盘日）为准。"
+            )
+            if "本期账单与回合数据截至" not in content:
+                content += note
+        await self._emit(
             "report.completed",
             "done",
             {
@@ -572,7 +977,7 @@ class ReportGenerator:
             return
         assert self._request is not None and self._turn_id
         self._error = error[:1000]
-        self._emit("report.failed", "done", {"error": self._error})
+        await self._emit("report.failed", "done", {"error": self._error})
         await self._flush_trace()
         await self.chat.update_turn(
             self._request.user_id,
@@ -611,14 +1016,24 @@ class ReportGenerator:
         self._trace_flushed = True
 
     # ── 校验 / 留痕 / LLM ───────────────────────────────────
-    def _validate_content(self, content: str) -> list[str]:
+    def _validate_content(
+        self,
+        content: str,
+        results: Sequence[Mapping[str, Any]],
+        citations: Sequence[Mapping[str, Any]],
+    ) -> list[str]:
         if _SCRIPT_RE.search(content):
             return ["script_not_allowed"]
-        # 报告口径：数值来自工具但允许 LLM 组织文本；这里只拦截空正文/投资建议/脚本。
-        allow = {normalize_number(match.group(0)) for match in _NUMBER_RE.finditer(content)}
+        # 白名单只来自工具结果/引用/报告期间；正文自身不再自证，编造数字会被拦截。
         assert self._request is not None
-        allow |= {self._request.period, self._request.period[:4]}
-        result = validate(answer=content, claims=(), citations=(), allow_tokens=allow)
+        citation_objs = _as_citations(citations)
+        allow = _allowed_tokens(self._request, results, citation_objs)
+        result = validate(
+            answer=content,
+            claims=(),
+            citations=citation_objs,
+            allow_tokens=allow,
+        )
         return list(result.errors)
 
     def _tool_context(self) -> ToolContext:
@@ -649,7 +1064,7 @@ class ReportGenerator:
         for attempt in range(max_retries + 1):
             self._llm_seq += 1
             seq = self._llm_seq
-            self._emit(
+            await self._emit(
                 "model.thinking.started",
                 "think",
                 {"purpose": purpose, "model": self.llm.model, "retry": attempt > 0},
@@ -681,7 +1096,7 @@ class ReportGenerator:
                         "error_code": exc.reason.value,
                     }
                 )
-                self._emit(
+                await self._emit(
                     "model.thinking.completed",
                     "think",
                     {
@@ -712,7 +1127,7 @@ class ReportGenerator:
                     "error_code": None,
                 }
             )
-            self._emit(
+            await self._emit(
                 "model.thinking.completed",
                 "think",
                 {
@@ -747,18 +1162,38 @@ class ReportGenerator:
             }
         )
 
-    def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> None:
-        if not self.settings.chat_timeline_enabled:
-            return
+    async def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> None:
+        """产生一个进度事件：有 timeline 时落内存留痕，有 sink 时立刻外推。
+
+        `seq` 始终递增（即使关闭 timeline），保证 SSE 的 `id` 单调、可重放。
+        sink 是 best-effort：推送失败不影响报告生成主流程。
+        """
         self._event_seq += 1
-        self._events.append(
-            {
-                "seq": self._event_seq,
-                "kind": kind,
-                "phase": phase,
-                "payload": to_jsonable(dict(payload)),
-            }
-        )
+        seq = self._event_seq
+        body = to_jsonable(dict(payload))
+        message = _event_message(kind, body)
+        if self.settings.chat_timeline_enabled:
+            self._events.append({"seq": seq, "kind": kind, "phase": phase, "payload": body})
+        if self.event_sink is None:
+            return
+        event = {
+            "seq": seq,
+            "kind": kind,
+            "phase": phase,
+            "payload": body,
+            "message": message,
+        }
+        if self._request is not None:
+            event["report_id"] = self._request.report_id
+            event["period"] = self._request.period
+        try:
+            await self.event_sink.emit_event(event)
+        except Exception as exc:
+            log.warning(
+                "report.progress.emit_failed",
+                report_id=str(event.get("report_id")),
+                error=str(exc)[:200],
+            )
 
     def _latency_ms(self) -> int:
         return int((time.monotonic() - self._started) * 1000) if self._started else 0

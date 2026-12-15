@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.chat.dto import Citation, MissingEntry, ToolResult
@@ -18,6 +18,10 @@ from stock_platform.config import Settings
 from stock_platform.ports import MarketDataSource, SectorDataSource
 
 from stock_review.metrics.context import Period, resolve_period
+
+#: 明细类工具（流水/回合/资产表）的内部取数上限：不作为工具参数暴露，
+#: 只用于防止异常数据量拖垮请求；正常单账户全年明细远低于此值。
+MAX_TOOL_ROWS: Final[int] = 1000
 
 
 @dataclass(slots=True)

@@ -219,7 +219,7 @@ class WorkerRunner:
                 if current is None or JobStatus(current.status).is_terminal:
                     return
                 if retryable:
-                    await self.queue.fail_or_retry(
+                    outcome = await self.queue.fail_or_retry(
                         session, job_id, error_code=error_code, error=error
                     )
                 else:
@@ -230,8 +230,37 @@ class WorkerRunner:
                         error_code=error_code,
                         error=error,
                     )
+                    outcome = JobStatus.FAILED
+                if outcome is JobStatus.FAILED:
+                    await self._finalize_report_failure(session, job, error)
         except Exception as exc:  # pragma: no cover - 数据库不可用时仅记录
             log.error("worker.failure_record_failed", job=job_id, error=str(exc))
+
+    async def _finalize_report_failure(
+        self, session: Any, job: dict[str, Any], error: dict[str, Any]
+    ) -> None:
+        """报告任务终态失败时同步收口 `review.report`（handler 事务已回滚）。
+
+        报告 handler 在事务内先写 failed 再抛错触发重试；重试耗尽后这些写入会随
+        事务回滚，若不补写，列表会永远停在 pending。这里在独立的收口事务里补一次。
+        """
+        if str(job.get("kind") or "") != "report_generate":
+            return
+        params = job.get("params") or {}
+        report_id = str(params.get("report_id") or "")
+        if not report_id:
+            return
+        from stock_review.repositories.report import ReportRepository
+
+        user_id = uuid.UUID(str(job["user_id"]))
+        repo = ReportRepository(session)
+        row = await repo.get_for_user(user_id, report_id)
+        if row is None or row["status"] in {"succeeded", "failed"}:
+            return
+        detail = str(error.get("detail") or error.get("code") or "报告生成失败")
+        await repo.mark_failed(
+            user_id, report_id, error=detail[:1000], finished_at=self.clock.now()
+        )
 
     async def _execute(self, job: dict[str, Any]) -> None:  # pragma: no cover - 集成测试覆盖
         job_id = str(job["id"])

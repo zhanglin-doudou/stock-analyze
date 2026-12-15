@@ -1,4 +1,4 @@
-"""内置工具 Provider：11 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
+"""内置工具 Provider：12 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
 
 本模块是工具元数据的单一来源；MCP Server 复用同一批 ToolSpec，新增工具只需
 在这里加 spec + handler（handler 可继续复用 ChatQueryFacade）。
@@ -38,8 +38,21 @@ def _schema(
 _PERIOD = {"type": "string", "pattern": r"^[0-9]{4}(-[0-9]{2})?$"}
 _SECURITY = {"type": "string", "pattern": r"^[0-9A-Za-z.]{1,16}$"}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 1000}
-#: 流水明细只作证据，最多 50 行；全区间统计放 summary，不靠翻页拉全量。
-_TRADES_LIMIT = {"type": "integer", "minimum": 1, "maximum": 50}
+#: 证据视图：`report` 只回报告正文需要的结论字段（工具侧裁剪明细/词表）。
+#: 仅报告编排会注入；对话侧不要设置（缺省=完整证据）。
+_VIEW = {
+    "type": "string",
+    "enum": ["default", "report"],
+    "description": "仅报告编排使用；对话回答不要设置。",
+}
+#: 流水返回模式：summary（默认，仅汇总 + 类别计数，不含逐笔明细/citations）；
+#: full 保留逐笔 items + citations，供明确需要明细的问题或报告编排使用。
+_TRADES_MODE = {
+    "type": "string",
+    "enum": ["summary", "full"],
+    "default": "summary",
+    "description": "summary=汇总（默认）；full=逐笔明细 + citations。",
+}
 
 
 def _spec(
@@ -88,7 +101,6 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "date_from": {"type": "string"},
                 "date_to": {"type": "string"},
                 "status": {"type": "string"},
-                "limit": _LIMIT,
                 "cursor": {"type": "string"},
                 "sort": {"type": "string"},
             }
@@ -97,7 +109,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "trades_query",
         "流水查询",
-        "查询指定期间/证券的交易流水，返回旗标与旗标解释。",
+        "查询指定期间/证券的交易流水；默认返回汇总与类别计数，mode=full 返回逐笔明细、旗标与解释。",
         "用户问交易、操作、买卖、成交、流水、旗标时使用。",
         ("trades.read",),
         _schema(
@@ -110,8 +122,9 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                     "type": "array",
                     "items": {"type": "string", "enum": list(TRADE_FLAG_FILTER_VALUES)},
                 },
-                "limit": _TRADES_LIMIT,
                 "cursor": {"type": "string"},
+                "view": _VIEW,
+                "mode": _TRADES_MODE,
             }
         ),
     ),
@@ -129,7 +142,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "bucket": {"type": "string"},
                 "sort": {"type": "string"},
                 "sort_dir": {"type": "string", "enum": ["asc", "desc"]},
-                "limit": _LIMIT,
+                "view": _VIEW,
             }
         ),
     ),
@@ -145,8 +158,17 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "portfolio_snapshot",
         "资产概览",
-        "资产/持仓/仓位/盈亏概览。",
-        "用户问总资产、仓位、累计盈亏概览时使用。",
+        "当前资产/持仓/仓位/盈亏概览（最新快照）。",
+        "用户问现在总资产、仓位、累计盈亏概览时使用。",
+        ("portfolio.read",),
+        _schema({"view": _VIEW}),
+        max_calls_per_turn=2,
+    ),
+    _spec(
+        "period_summary",
+        "期间资产摘要",
+        "某期的期初/期末总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益。",
+        "报告或对比某期资产、期初/期末桥接、期间银证净转入时使用；period 为 YYYY 或 YYYY-MM（缺省=当月）。",
         ("portfolio.read",),
         _schema({"period": _PERIOD}),
         max_calls_per_turn=2,
@@ -178,10 +200,10 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "nav_summary",
         "净值摘要",
-        "返回 TWR/XIRR/回撤等净值摘要。",
-        "用户问净值、年化、TWR、XIRR 时使用。",
+        "返回 TWR/回撤等净值摘要，以及金额口径期间净收益与银证净转入。",
+        "用户问净值、年化、TWR、XIRR、某期净赚多少时使用。",
         ("nav.read",),
-        _schema({"period": _PERIOD}),
+        _schema({"period": _PERIOD, "view": _VIEW}),
         max_calls_per_turn=2,
     ),
     _spec(

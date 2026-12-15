@@ -287,6 +287,52 @@ class JobQueue:
         async with self._db.tenant_tx(user_id) as session:
             await self.progress(session, job_id, percent=percent, stage=stage, message=message)
 
+    async def emit_committed(
+        self,
+        user_id: uuid.UUID,
+        job_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        percent: int | None = None,
+        stage: str | None = None,
+        message: str | None = None,
+    ) -> None:
+        """独立短事务写一条自定义事件（提交后 SSE 立即可见）。
+
+        与 `progress_committed` 同源：worker 的长事务里 `emit()` 只 flush 不提交，
+        实时进度必须另开连接立即提交。`percent` 给出时顺带推进 job 进度（含续租）。
+        """
+        async with self._db.tenant_tx(user_id) as session:
+            if percent is not None:
+                await self.progress(
+                    session, job_id, percent=percent, stage=stage or "generate", message=message
+                )
+            await self.emit(session, job_id, event_type, payload)
+
+    async def get_latest_for_report(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        report_id: str,
+        *,
+        kind: str = "report_generate",
+    ) -> Job | None:
+        """按 `params.report_id` 反查该报告最近一次生成任务（SSE 订阅入口）。
+
+        报告与 job 之间没有外键，任务参数里带 `report_id` 是唯一稳定关联。
+        """
+        return await session.scalar(
+            select(Job)
+            .where(
+                Job.user_id == user_id,
+                Job.kind == kind,
+                Job.params["report_id"].astext == report_id,
+            )
+            .order_by(Job.created_at.desc(), Job.id.desc())
+            .limit(1)
+        )
+
     async def request_cancel(self, session: AsyncSession, job_id: str) -> JobStatus | None:
         """请求取消：PENDING 直接终态 cancelled（立即可见）；RUNNING 仅置 flag。
 

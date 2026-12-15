@@ -85,8 +85,8 @@ def test_covers_all_registered_operations(spec: dict[str, Any]) -> None:
     """94 个 operation（P2-12 API-084 + 2026-10-28 API-085/086 + 2026-10-31 API-087/088 + 2026-11-02 API-036 + 2026-11-05 API-090~094 + 2026-11-09 API-095 + 2026-11-13 API-055/096/097 + 2026-11-13 导入映射 v2 API-098~106 + 2026-11-15 API-107~109 + 2026-11-19 API-110/111 + 2026-11-20 API-077/078/112~116、2026-11-22 API-117~119、2026-11-29 API-120、2026-12-03 API-121、2026-12-07 API-122/124/125）全部登记且与 OPERATION_META 一致。"""
     operations = _operations(spec)
     operation_ids = [operation["operationId"] for _, _, operation in operations]
-    assert len(operations) == 101
-    assert len(set(operation_ids)) == 101
+    assert len(operations) == 102
+    assert len(set(operation_ids)) == 102
     assert set(operation_ids) == set(OPERATION_META), "OPERATION_META 与实现端点漂移"
     paths = {path for _, path, _ in operations}
     # 探针/元数据端点（/api/v1/openapi.json 由 FastAPI 自引用，不在 paths 中）。
@@ -126,13 +126,15 @@ def test_every_2xx_has_example(spec: dict[str, Any]) -> None:
                     json_count += 1
                 else:
                     text_count += 1
-    # 101 个 operation：2 个文本响应（SSE / Prometheus），204 无 body 若干；
+    # 102 个 operation：3 个文本响应（SSE×2 / Prometheus），204 无 body 若干；
     # 其余 91 个 2xx JSON 响应必须各带确定性示例（新增端点漏示例即失败）。
     # 91 = 84 + 报告模板 API-125~127 + 报告生成/列表/详情 API-039~041 + 自动状态 API-128。
     assert json_count == 91
-    assert text_count == 2  # SSE（API-063）+ Prometheus 文本（API-074）
+    assert text_count == 3  # SSE（API-063 / API-129）+ Prometheus 文本（API-074）
     stream = _find_operation(spec, "streamJobEvents")["responses"]["200"]["content"]
     assert "text/event-stream" in stream
+    report_stream = _find_operation(spec, "streamReportEvents")["responses"]["200"]["content"]
+    assert "text/event-stream" in report_stream
     metrics = _find_operation(spec, "metricsText")["responses"]["200"]["content"]
     assert "text/plain" in metrics
 

@@ -188,7 +188,7 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
                 json.dumps(
                     {
                         "tool_calls": [
-                            {"tool_id": "builtin.portfolio_snapshot", "args": {"period": "2026-11"}}
+                            {"tool_id": "builtin.period_summary", "args": {"period": "2026-11"}}
                         ]
                     }
                 ),
@@ -249,7 +249,7 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
     assert plan_created["payload"]["repairs"] == 0
 
     # 只执行 LLM 规划的工具，不回落到 legacy 工具集
-    assert {item["tool_name"] for item in repo.tool_calls} == {"portfolio_snapshot"}
+    assert {item["tool_name"] for item in repo.tool_calls} == {"period_summary"}
 
     # plan / planner 落库到 chat_turn
     assert repo.turn_updates, "update_turn 未被调用"
@@ -257,7 +257,7 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
     assert persisted["planner"] == "llm"
     assert persisted["plan"] is not None
     assert persisted["plan"]["action"] == "call"
-    assert persisted["plan"]["calls"][0]["tool_id"] == "builtin.portfolio_snapshot"
+    assert persisted["plan"]["calls"][0]["tool_id"] == "builtin.period_summary"
 
 
 async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> None:

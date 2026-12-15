@@ -11,11 +11,19 @@ from stock_contracts.chat.enums import ToolName
 
 from stock_review.application.assets import list_assets
 
-from ._common import ToolContext, iso, make_citation, money, ok, pct, period_of
+from ._common import (
+    MAX_TOOL_ROWS,
+    ToolContext,
+    iso,
+    make_citation,
+    money,
+    ok,
+    pct,
+    period_of,
+)
 
 
 async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> ToolResult:
-    limit = max(1, min(int(args.get("limit") or 50), 100))
     status = args.get("status")
     sort = str(args.get("sort") or "-trade_date")
     date_from = _date(args.get("date_from"))
@@ -29,12 +37,13 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         user_id=ctx.user_id,
         clock=ctx.clock,
         market_data=ctx.market_data,
-        limit=limit,
+        limit=MAX_TOOL_ROWS,
         cursor=args.get("cursor"),
         date_from=date_from,
         date_to=date_to,
         status=str(status) if status else None,
         sort=sort,
+        fetch_all=True,
     )
     citations = []
     items: list[dict[str, Any]] = []

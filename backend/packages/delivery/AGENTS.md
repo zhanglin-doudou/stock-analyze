@@ -101,7 +101,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 
 - Intent / Capability / Constraints / 工具 Data Contract 的唯一来源是 `stock_contracts.chat.catalog`；理解 prompt、Planner prompt、能力发现 API 都由它渲染，**禁止在 delivery 里另写一份 intent→工具映射**。
 - `understanding` 的 `_FIXED`/`_explicit_intents` 等规则只是**兜底修正**，不替代 catalog。
-- 改 prompt 内容必须升 `prompt_version`（当前 `chat.understand.v4` / `chat.plan.v3` / `chat.answer.v2`），并跑 golden。
+- 改 prompt 内容必须升 `prompt_version`（当前 `chat.understand.v5` / `chat.plan.v3` / `chat.answer.v2`），并跑 golden。
 
 ### 7. 执行过程事件
 
@@ -113,8 +113,11 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 ### 8. reports：只编排不取数（2026-12-13）
 
 - `reports/generator.py` 是固定 plan-execute 图：`plan → execute →（至多一轮 replan）→ compose → validate（失败重试 1 次）→ persist/failed`，**无 checkpoint**；取消/超时由调用方传入的 checkpoint 回调与 `Settings` 上限控制。
+- 预算（2026-12-15 P1）：单次 LLM `LLM_TIMEOUT_SECONDS=90`、报告总超时 `REPORT_GENERATE_TIMEOUT_SECONDS=240`；校验失败最多重试 1 次（最多 2 次 compose），且剩余预算不足一次调用时直接 failed；重试只回传错误项 + 上一版正文。
+- compose 证据包由 `_compact_results` 生成：`data` 保持 JSON 对象（不二次转义）、保留 `missing[]/truncated/error_code/row_count`、零结果只回摘要、列表按字段上限截断；报告路径用 `view=report` 关闭 nav points / portfolio 跨期 history、词表只留命中 code；`trades_query` 还强制 `mode=full`（正文依赖逐笔流水，不能吃 summary 默认值）。
 - 取数只走注入的 `ToolRegistry`/`ToolExecutor`（`load_report` 等只读工具）与 `ReportStore`/`ReportChatStore` 端口；delivery 不 import review/api/worker，不碰 DB。
 - 正文是 Markdown：数字必须来自工具结果（`validator` 白名单），禁用原始 `<script>`；失败统一 `ReportGenerationError`，由 worker 落 `failed`。
+- 正文与「用户口径说明」面向用户：不得出现工具名、字段路径、snake_case / 点号标识或反引号包裹的取值字段；口径用中文业务名与中文括号备注。首屏固定四段（一句话结论 / 核心指标 / 做得好与要改进 / 下月动作），字段路径、截断/缺失与口径细节只允许出现在「附录：数据来源与口径」（`report.compose.v3`，约束见 `COMPOSE_SYSTEM`）。
 - `prompts.py` 的 `PLAN_SYSTEM`/`COMPOSE_SYSTEM` 改动必须同步报告 golden/集成测试，不新增第二份意图映射。
 
 ## 目录清单

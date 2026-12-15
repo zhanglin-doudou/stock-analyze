@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -16,7 +17,11 @@ from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.provider import FakeProvider, LlmError
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
 from stock_delivery.reports import ReportGenerator, ReportRequest
-from stock_delivery.reports.generator import _compact_results, _compute_data_as_of
+from stock_delivery.reports.generator import (
+    _compact_results,
+    _compute_data_as_of,
+    _previous_period,
+)
 from stock_platform.config import Settings
 
 pytestmark = pytest.mark.no_db
@@ -219,15 +224,52 @@ _PERF_SPEC = ToolSpec(
         "properties": {"period": {"type": "string"}},
     },
 )
+_DQ_SPEC = ToolSpec(
+    id="builtin.data_quality",
+    name="data_quality",
+    title="数据质量",
+    description="数据覆盖",
+    when_to_use="覆盖检查",
+    input_schema={
+        "type": "object",
+        "properties": {"period": {"type": "string"}},
+    },
+)
+_TRADES_SPEC = ToolSpec(
+    id="builtin.trades_query",
+    name="trades_query",
+    title="流水查询",
+    description="交易流水",
+    when_to_use="交易操作",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "period": {"type": "string"},
+            "mode": {"type": "string", "enum": ["summary", "full"]},
+            "view": {"type": "string", "enum": ["default", "report"]},
+        },
+    },
+)
 
 
 class _Tools:
     source = ToolSource.BUILTIN
 
+    def __init__(
+        self,
+        *,
+        found: bool = True,
+        coverage: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.found = found
+        self.coverage = coverage
+        self.calls: list[ToolCall] = []
+
     async def list_tools(self, ctx: ToolContext) -> Sequence[ToolSpec]:
         return (_LOAD_SPEC, _PERF_SPEC)
 
     async def invoke(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
+        self.calls.append(call)
         citation = Citation(
             citation_id=f"c_{call.call_id}",
             label="指标",
@@ -235,7 +277,24 @@ class _Tools:
             source_endpoint="GET /api/v1/performance",
             data_as_of=date(2026, 6, 30),
         )
+        if call.tool_id == "builtin.data_quality":
+            return ToolResult(
+                tool="data_quality",
+                status=ChatStatus.OK,
+                data={"coverage": self.coverage or {"period_covered": True}},
+                citations=(),
+                data_as_of=date(2026, 6, 30),
+                row_count=1,
+            )
         if call.tool_id == "builtin.load_report":
+            if not self.found:
+                return ToolResult(
+                    tool="load_report",
+                    status=ChatStatus.OK,
+                    data={"found": False, "type": "monthly", "reason": "not_found"},
+                    citations=(),
+                    row_count=0,
+                )
             return ToolResult(
                 tool="load_report",
                 status=ChatStatus.OK,
@@ -301,12 +360,21 @@ def _plan(*steps: tuple[str, dict[str, Any]]) -> str:
 
 
 def _generator(
-    settings: Settings, llm: Any, chat: _FakeChat, store: _FakeReportStore
+    settings: Settings,
+    llm: Any,
+    chat: _FakeChat,
+    store: _FakeReportStore,
+    *,
+    tools: _Tools | None = None,
+    event_sink: Any = None,
+    extra_specs: Sequence[ToolSpec] = (),
 ) -> ReportGenerator:
-    tools = _Tools()
+    tools = tools or _Tools()
     registry = ToolRegistry()
     registry.register(_LOAD_SPEC, tools)  # type: ignore[arg-type]
     registry.register(_PERF_SPEC, tools)  # type: ignore[arg-type]
+    for spec in extra_specs:
+        registry.register(spec, tools)  # type: ignore[arg-type]
     return ReportGenerator(
         chat=chat,  # type: ignore[arg-type]
         report_store=store,  # type: ignore[arg-type]
@@ -315,6 +383,7 @@ def _generator(
         settings=settings,
         tool_registry=registry,
         tool_executor=ToolExecutor(max_calls_per_turn=8),
+        event_sink=event_sink,
     )
 
 
@@ -400,6 +469,31 @@ async def test_default_template_triggers_comparison(settings: Settings) -> None:
     assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 30)
     assistant = [m for m in chat.messages if m["role"] == "assistant"]
     assert assistant and assistant[-1]["content"] == result.content
+
+
+async def test_report_forces_trades_full_mode(settings: Settings) -> None:
+    """报告正文依赖逐笔流水：重写参数时必须显式 mode=full，不能吃 summary 默认值。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.trades_query", {"period": "2026-06"})),
+            "## 本月概览\n本月收益 1,234.56 元，胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings,
+        llm,
+        _FakeChat(),
+        store,
+        tools=tools,
+        extra_specs=(_TRADES_SPEC,),
+    ).generate(_request())
+
+    assert result.status == "succeeded"
+    call = next(item for item in tools.calls if item.tool_id == "builtin.trades_query")
+    assert call.args["mode"] == "full"
+    assert call.args["view"] == "report"
 
 
 async def test_report_generation_llm_failure_degrades(settings: Settings) -> None:
@@ -536,3 +630,693 @@ def test_plan_prompt_prioritizes_previous_report() -> None:
     assert "builtin.load_report" in PLAN_SYSTEM
     assert "优先" in PLAN_SYSTEM
     assert "与上期报告的对比" in PLAN_SYSTEM
+
+
+# ── 2026-12-15：tool_skipped 根因回归 + 实时进度出口 ──────────────────────
+
+
+class _FakeSink:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def emit_event(self, event: Mapping[str, Any]) -> None:
+        self.events.append(dict(event))
+
+
+def test_previous_period_handles_monthly_and_annual() -> None:
+    assert _previous_period("monthly", "2026-06") == "2026-05"
+    assert _previous_period("monthly", "2026-01") == "2025-12"
+    assert _previous_period("annual", "2026") == "2025"
+    assert _previous_period("monthly", "bad") is None
+    assert _previous_period("annual", "2026-06") is None
+
+
+async def test_short_name_tools_are_resolved_not_skipped(settings: Settings) -> None:
+    """默认模板写短名 `load_report`：必须解析到 `builtin.load_report`，不得 skip。"""
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(
+                ("load_report", {"type": "monthly", "period": "last_month"}),
+                ("performance_metrics", {"period": "2026-06"}),
+            ),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    tools = _Tools()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert [call.tool_id for call in tools.calls] == [
+        "builtin.load_report",
+        "builtin.performance_metrics",
+    ]
+    assert not [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+
+
+async def test_unknown_tool_still_emits_skipped(settings: Settings) -> None:
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(("not_a_real_tool", {})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    skipped = [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert skipped and skipped[0]["payload"]["tool"] == "not_a_real_tool"
+    assert skipped[0]["payload"]["reason"] == "not_in_catalog"
+
+
+async def test_unregistered_steps_do_not_consume_tool_budget(settings: Settings) -> None:
+    """计划里混入已下线工具时不占预算；排在末尾的 load_report 必须执行。"""
+    settings.chat_timeline_enabled = True
+    steps: list[tuple[str, dict[str, Any]]] = [
+        ("attribution_summary", {"period": "2026-06"}),
+        ("sector_exposure", {"period": "2026-06"}),
+    ]
+    steps += [("performance_metrics", {"period": "2026-06"})] * 6
+    steps.append(("load_report", {"type": "monthly", "period": "last_month"}))
+    llm = FakeProvider([_plan(*steps), "本月胜率 55.00%。"])
+    chat = _FakeChat()
+    tools = _Tools()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[-1].tool_id == "builtin.load_report"
+    reasons = {
+        e["payload"]["tool"]: e["payload"]["reason"]
+        for e in chat.events
+        if e["kind"] == "report.plan.tool_skipped"
+    }
+    assert reasons == {
+        "attribution_summary": "not_in_catalog",
+        "sector_exposure": "not_in_catalog",
+    }
+
+
+async def test_budget_exhausted_is_reported(settings: Settings) -> None:
+    settings.chat_timeline_enabled = True
+    settings.report_generate_max_tool_calls = 1
+    llm = FakeProvider(
+        [
+            _plan(
+                ("performance_metrics", {"period": "2026-06"}),
+                ("load_report", {"type": "monthly", "period": "last_month"}),
+            ),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    skipped = [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert [e["payload"] for e in skipped] == [
+        {"tool": "load_report", "reason": "budget_exhausted"}
+    ]
+
+
+async def test_relative_period_anchored_to_report_period(settings: Settings) -> None:
+    """生成 2026-06 月报时 `last_month` 必须锚定 2026-05，而不是按今天解析。"""
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[0].args["period"] == "2026-05"
+    assert tools.calls[0].args["type"] == "monthly"
+
+
+async def test_relative_period_crosses_year_boundary(settings: Settings) -> None:
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "prev_year"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    request = ReportRequest(
+        user_id=uuid.uuid4(),
+        report_id="rpt_1",
+        report_type="monthly",
+        period="2026-01",
+        trigger="manual",
+        skill_content=_MONTHLY_TEMPLATE,
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore(), tools=tools).generate(
+        request
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[0].args["period"] == "2025-12"
+
+
+async def test_missing_previous_report_is_not_skipped(settings: Settings) -> None:
+    """无上期报告：工具正常执行返回 found=false，语义上不得误报 skipped。"""
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    tools = _Tools(found=False)
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls and tools.calls[0].tool_id == "builtin.load_report"
+    assert not [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert any(item["tool_name"] == "load_report" for item in chat.tool_calls)
+
+
+async def test_progress_sink_receives_events_even_without_timeline(settings: Settings) -> None:
+    settings.chat_timeline_enabled = False
+    sink = _FakeSink()
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), event_sink=sink).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    kinds = [event["kind"] for event in sink.events]
+    assert "report.started" in kinds
+    assert "report.plan.created" in kinds
+    assert "report.completed" in kinds
+    assert all(event["message"] for event in sink.events)
+    assert all(event["report_id"] == "rpt_1" for event in sink.events)
+    assert all(event["period"] == "2026-06" for event in sink.events)
+    # 关闭 timeline 时只外推、不落内存留痕
+    assert chat.events == []
+
+
+# ── P0：覆盖闸门 / 真数字校验 / 截断重试 ─────────────────────────
+
+
+async def test_fabricated_number_is_rejected(settings: Settings) -> None:
+    """正文出现工具结果之外的数字 → unknown_number，重试 1 次仍失败则 failed。"""
+    bad = "## 本月概览\n本月胜率 77.00%，与工具结果不符。"
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            bad,
+            bad,
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "unknown_number" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    assert any(call[0] == "mark_failed" for call in store.calls)
+
+
+async def test_fabricated_number_can_be_repaired_on_retry(settings: Settings) -> None:
+    """第一次编造数字失败，第二次改为工具结果内数字 → 成功（仅重试 1 次）。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    assert "55.00%" in result.content
+
+
+class _FinishReasonProvider:
+    """返回带 finish_reason 的 LlmResult（模拟输出被 max_tokens 截断）。"""
+
+    provider = "fake"
+    model = "fake-chat"
+
+    def __init__(self, responses: Sequence[tuple[str, str | None]]) -> None:
+        self._responses = list(responses)
+
+    async def complete_messages(
+        self,
+        *,
+        purpose: str,
+        messages: Sequence[Mapping[str, str]],
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        content, finish_reason = self._responses.pop(0)
+        return LlmResult(
+            content=content,
+            provider=self.provider,
+            model=self.model,
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            latency_ms=1,
+            raw_request={"purpose": purpose, "messages": [dict(item) for item in messages]},
+            raw_response={
+                "content": content,
+                "metadata": {"finish_reason": finish_reason} if finish_reason else {},
+            },
+        )
+
+    async def complete(self, **kwargs: Any) -> LlmResult:
+        raise NotImplementedError
+
+
+async def test_truncated_output_is_retried_then_fails(settings: Settings) -> None:
+    llm = _FinishReasonProvider(
+        [
+            (_plan(("builtin.performance_metrics", {"period": "2026-06"})), None),
+            ("## 本月概览\n本月胜率 55.00%", "length"),
+            ("## 本月概览\n本月胜率 55.00%", "length"),
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "truncated_output" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    assert any(call[0] == "mark_failed" for call in store.calls)
+
+
+async def test_period_coverage_gate_fails_before_plan(settings: Settings) -> None:
+    """本期账单未覆盖 → 在 plan 前直接 failed，不调用 LLM 生成空壳报告。"""
+    coverage = {
+        "period": "2026-06",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "period_covered": False,
+        "status": "insufficient",
+        "reason": "账单止于 2026-05-20，未覆盖本期开始 2026-06-01。",
+        "what_to_do": "先导入 2026-06 账单（需覆盖 2026-06-01 至 2026-06-30），再重新生成报告。",
+    }
+    tools = _Tools(coverage=coverage)
+    llm = FakeProvider([])
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings, llm, chat, store, tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "本期没有账单数据" in result.error
+    assert "2026-06" in result.error
+    assert llm.calls == []
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    failed = [call for call in store.calls if call[0] == "mark_failed"]
+    assert failed and "本期没有账单数据" in failed[0][1]["error"]
+
+
+async def test_period_coverage_gate_allows_covered_period(settings: Settings) -> None:
+    tools = _Tools(coverage={"period_covered": True, "status": "ok"})
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    result = await _generator(
+        settings, llm, _FakeChat(), _FakeReportStore(), tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request())
+
+    assert result.status == "succeeded"
+    assert tools.calls and tools.calls[0].tool_id == "builtin.data_quality"
+
+
+async def test_partial_coverage_uses_bill_cutoff_and_notes_it(settings: Settings) -> None:
+    """本期有账单但未覆盖期末 → 正常生成；正文标注账单止日，data_as_of 仍按资产表口径。"""
+    coverage = {
+        "period": "2026-06",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "period_covered": False,
+        "status": "insufficient",
+        "has_period_data": True,
+        "data_cutoff": "2026-06-15",
+        "bill_end": "2026-06-15",
+        "reason": "账单止于 2026-06-15，本期需覆盖到 2026-06-30。",
+        "what_to_do": "先导入 2026-06 账单（需覆盖到 2026-06-30）。",
+    }
+    tools = _Tools(coverage=coverage)
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings, llm, chat, store, tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request(cutoff=date(2026, 6, 28)))
+
+    assert result.status == "succeeded"
+    # 资产表口径不被账单止日收窄：data_as_of = min(期末, 资产表截止日, 工具最新日)。
+    assert result.data_as_of == date(2026, 6, 28)
+    assistant = next(item for item in chat.messages if item["role"] == "assistant")
+    assert "2026-06-15" in assistant["content"]
+    assert "数据说明" in assistant["content"]
+    compose = next(call for call in llm.calls if call["purpose"] == "report.compose")
+    assert "2026-06-15" in compose["messages"][-1]["content"]
+    succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
+    assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 28)
+
+
+# ── 2026-12-15 P1：证据包去噪 / 重试预算 ──────────────────────────
+
+
+def test_compact_results_keeps_degradation_and_avoids_double_escaping() -> None:
+    results = [
+        {
+            "tool": "rounds_query",
+            "status": "degraded",
+            "data_as_of": "2026-06-30",
+            "row_count": 2,
+            "truncated": True,
+            "error_code": "TOOL_TIMEOUT",
+            "missing": [{"code": "FLAG_STALE", "message": "旧阈值", "what_to_do": "重算"}],
+            "data": {
+                "period": "2026-06",
+                "items": [{"security_name": "浦发银行", "flags": ["chase"]}],
+            },
+        }
+    ]
+    entry = _compact_results(results)[0]
+
+    assert isinstance(entry["data"], dict)
+    assert entry["missing"] == [{"code": "FLAG_STALE", "message": "旧阈值"}]
+    assert entry["truncated"] is True
+    assert entry["error_code"] == "TOOL_TIMEOUT"
+    assert entry["row_count"] == 2
+    # data 是对象而不是 JSON 字符串：整包序列化后不应出现 \" 转义。
+    assert '\\"' not in json.dumps(entry, ensure_ascii=False)
+
+
+def test_compact_results_zero_row_only_returns_summary() -> None:
+    results = [
+        {
+            "tool": "trades_query",
+            "status": "ok",
+            "row_count": 0,
+            "data": {
+                "period": "2026-06",
+                "items": [],
+                "flag_glossary": [{"code": "chase", "label_zh": "追涨"}],
+                "flag_config": {"window_trading_days": "5"},
+                "summary": {"count": 0, "buy_amount": "0.00"},
+            },
+        }
+    ]
+    data = _compact_results(results)[0]["data"]
+
+    assert "items" not in data
+    assert "flag_glossary" not in data
+    assert "flag_config" not in data
+    assert data["summary"] == {"count": 0, "buy_amount": "0.00"}
+
+
+def _legacy_compact(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """改前实现（data 先 `json.dumps` 成字符串、6000 字截断），用于对比输入体积。"""
+    out: list[dict[str, Any]] = []
+    for item in results:
+        text = json.dumps(item.get("data") or {}, ensure_ascii=False, default=str)
+        if len(text) > 6000:
+            text = text[:6000] + "…（已截断）"
+        out.append({"tool": item.get("tool"), "status": item.get("status"), "data": text})
+    return out
+
+
+def _report_evidence() -> list[dict[str, Any]]:
+    """典型月报证据包：净值逐日、持仓、回合/流水明细与词表、18 指标。"""
+    points = [
+        {
+            "trade_date": f"2026-06-{day:02d}",
+            "total_assets": f"{100_000 + day * 113}.45",
+            "daily_return_pct": "0.12%",
+            "daily_pnl": "113.45",
+            "status": "ok",
+        }
+        for day in range(1, 31)
+    ]
+    glossary = [
+        {"code": f"flag_{index}", "label_zh": f"旗标{index}", "description_zh": "说明文本" * 3}
+        for index in range(10)
+    ]
+    rounds = [
+        {
+            "index": index,
+            "security_code": f"60000{index}",
+            "security_name": f"证券{index}",
+            "status": "closed",
+            "open_date": "2026-06-01",
+            "close_date": "2026-06-20",
+            "holding_trading_days": 12,
+            "bucket": "short",
+            "pnl": "1,234.56",
+            "return_rate_pct": "5.00%",
+            "flags": ["flag_0"],
+            "status_counts": {"hit": 1},
+        }
+        for index in range(20)
+    ]
+    trades = [
+        {
+            "trade_date": f"2026-06-{index % 28 + 1:02d}",
+            "security_code": f"60000{index % 10}",
+            "security_name": f"证券{index % 10}",
+            "side": "buy",
+            "category_label": "买入",
+            "quantity": "100",
+            "price": "12.34",
+            "amount": "1,234.00",
+            "flags": ["flag_0"],
+        }
+        for index in range(50)
+    ]
+    metrics = [
+        {
+            "metric_id": f"perf.metric_{index}",
+            "domain": "perf",
+            "display_zh": f"指标{index}",
+            "metric_hint_zh": "口径提示文本" * 2,
+            "period": "2026-06",
+            "window": {"kind": "month", "days": None, "label_zh": "本期（2026-06）"},
+            "status": "ok",
+            "sample_status": "ok",
+            "value": "12.34%",
+            "unit": "ratio",
+            "n": 20,
+            "n_pending": 0,
+            "reason": None,
+            "data_as_of": "2026-06-30",
+        }
+        for index in range(18)
+    ]
+    return [
+        {
+            "tool": "nav_summary",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(points),
+            "data": {
+                "period": "2026-06",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "points": points,
+                "summary": {"latest_total_assets": "103,403.45", "days": len(points)},
+                "data_as_of": "2026-06-30",
+            },
+        },
+        {
+            "tool": "portfolio_snapshot",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": 6,
+            "data": {
+                "asset": {
+                    "total_assets": "103,403.45",
+                    "holdings": [
+                        {
+                            "security_code": f"60000{index}",
+                            "security_name": f"证券{index}",
+                            "quantity": "100",
+                            "cost": "1,000.00",
+                            "market_value": "1,100.00",
+                            "weight_pct": "10.00%",
+                        }
+                        for index in range(6)
+                    ],
+                },
+                "history": {
+                    "win_ratio_pct": "55.00%",
+                    "top_rounds": [
+                        {"round_id": f"r{index}", "pnl": "500.00"} for index in range(8)
+                    ],
+                    "bottom_rounds": [
+                        {"round_id": f"b{index}", "pnl": "-200.00"} for index in range(8)
+                    ],
+                },
+            },
+        },
+        {
+            "tool": "rounds_query",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(rounds),
+            "data": {
+                "period": "2026-06",
+                "items": rounds,
+                "flag_glossary": glossary,
+                "summary": {"swing": {"closed": 20, "win_rate_pct": "55.00%"}},
+            },
+        },
+        {
+            "tool": "trades_query",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(trades),
+            "data": {
+                "period": "2026-06",
+                "items": trades,
+                "flag_glossary": glossary,
+                "summary": {"count": 50, "buy_amount": "61,700.00"},
+            },
+        },
+        {
+            "tool": "performance_metrics",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(metrics),
+            "data": {"period": "2026-06", "items": metrics},
+        },
+    ]
+
+
+def test_compact_results_reduces_compose_input(capsys: pytest.CaptureFixture[str]) -> None:
+    """改前后 compose 输入字符数：目标降幅 ≥ 35%。"""
+    evidence = _report_evidence()
+    before = len(json.dumps(_legacy_compact(evidence), ensure_ascii=False, default=str))
+    after = len(json.dumps(_compact_results(evidence), ensure_ascii=False, default=str))
+    with capsys.disabled():
+        print(f"[evidence] compose input chars: before={before} after={after}")
+    assert after <= before * 0.65, (before, after)
+
+
+async def test_validation_retry_is_capped_at_two_composes(settings: Settings) -> None:
+    """校验失败只重试 1 次：最多 2 次 compose，不会出现第 3 次。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 78.00%。",
+            "本月胜率 79.00%。",
+        ]
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore()).generate(_request())
+
+    assert result.status == "failed"
+    compose_calls = [call for call in llm.calls if call["purpose"] == "report.compose"]
+    assert len(compose_calls) == 2
+
+
+async def test_retry_sends_only_errors_and_previous_draft(settings: Settings) -> None:
+    """重试不整包重发证据：只回错误项 + 上一版正文。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 55.00%。",
+        ]
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    compose_calls = [call for call in llm.calls if call["purpose"] == "report.compose"]
+    assert len(compose_calls) == 2
+    first_user = compose_calls[0]["messages"][-1]["content"]
+    retry_user = compose_calls[1]["messages"][-1]["content"]
+    assert "工具结果（JSON）" in first_user
+    assert "工具结果（JSON）" not in retry_user
+    assert "上一版正文" in retry_user
+    assert "本月胜率 77.00%" in retry_user
+    assert "unknown_number" in retry_user
+
+
+def test_retry_skipped_when_budget_insufficient(settings: Settings) -> None:
+    """剩余预算不足一次 LLM 调用时不再重试，避免重试必撞总超时。"""
+    generator = _generator(settings, FakeProvider([]), _FakeChat(), _FakeReportStore())
+    settings.llm_timeout_seconds = 90.0
+
+    generator._deadline = time.monotonic() + 10
+    assert generator.route_after_validate({"status": "failed", "retry_count": 1}) == "failed"
+    assert generator._retry_budget_available() is False
+
+    generator._deadline = time.monotonic() + 180
+    assert generator.route_after_validate({"status": "failed", "retry_count": 1}) == "retry"
+
+
+def test_default_timeout_budget_allows_two_composes() -> None:
+    """默认单次 90s、总 240s：至少容纳 plan + 一次重试 compose。"""
+    fields = Settings.model_fields
+    llm_timeout = fields["llm_timeout_seconds"].default
+    report_timeout = fields["report_generate_timeout_seconds"].default
+
+    assert llm_timeout == 90.0
+    assert report_timeout == 240.0
+    assert report_timeout >= llm_timeout * 2
+
+
+def test_compose_prompt_forbids_internal_identifiers() -> None:
+    """compose 提示词硬约束：正文不得泄露工具名与字段路径，附录集中承载。"""
+    from stock_delivery.reports.prompts import COMPOSE_SYSTEM
+
+    assert "工具名" in COMPOSE_SYSTEM
+    assert "字段路径" in COMPOSE_SYSTEM
+    assert "反引号" in COMPOSE_SYSTEM
+    assert "中文括号备注" in COMPOSE_SYSTEM
+    assert "滚动窗口 60 交易日" in COMPOSE_SYSTEM
+
+
+def test_compose_prompt_requires_first_screen_and_appendix() -> None:
+    """首屏四段固定顺序 + 附录承载字段路径/截断，正文不得出现内部标识。"""
+    from stock_delivery.reports.prompts import COMPOSE_SYSTEM
+
+    for heading in ("一句话结论", "核心指标", "做得好与要改进", "下月动作"):
+        assert heading in COMPOSE_SYSTEM
+    assert COMPOSE_SYSTEM.index("一句话结论") < COMPOSE_SYSTEM.index("做得好与要改进")
+    assert "净收益" in COMPOSE_SYSTEM
+    assert "区间 TWR" in COMPOSE_SYSTEM
+    assert "期末仓位" in COMPOSE_SYSTEM
+    assert "附录：数据来源与口径" in COMPOSE_SYSTEM
+    assert "只允许出现在附录" in COMPOSE_SYSTEM
+    assert "截断/缺失" in COMPOSE_SYSTEM or "截断" in COMPOSE_SYSTEM
+    assert "桥接" in COMPOSE_SYSTEM

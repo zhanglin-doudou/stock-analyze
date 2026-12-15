@@ -12,6 +12,7 @@ from stock_core.values import Money, Ratio
 from stock_review.insights.service import get_insights_page, get_round_insight
 
 from ._common import (
+    MAX_TOOL_ROWS,
     ToolContext,
     compact_flag_glossary_entry,
     flag_config_entry,
@@ -30,6 +31,17 @@ def _flag_glossary(entries: Any) -> list[dict[str, Any]]:
 def _list_flag_glossary(entries: Any) -> list[dict[str, Any]]:
     """列表给模型看的最小词表：只保留 code/label_zh/description_zh。"""
     return [compact_flag_glossary_entry(item) for item in entries]
+
+
+def _hit_flag_glossary(entries: Any, page_items: Any) -> list[dict[str, Any]]:
+    """只保留本页回合实际命中的旗标 code 释义；无命中/零结果返回空词表。
+
+    `items[]` 已收敛为 7 个展示字段，词表命中要从内部完整回合数据（`page.items`）判定。
+    """
+    hit = {str(flag) for item in page_items for flag in item.flags or []}
+    if not hit:
+        return []
+    return [item for item in _list_flag_glossary(entries) if item.get("code") in hit]
 
 
 def _trade_flag_glossary(entries: Any) -> list[dict[str, Any]]:
@@ -75,30 +87,24 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         sort=sort,
         sort_dir=sort_dir,
         include_summary=True,
-        limit=max(1, min(int(args.get("limit") or 20), 20)),
+        limit=MAX_TOOL_ROWS,
         cursor=args.get("cursor"),
     )
     items = []
     citations = []
     for index, item in enumerate(page.items):
-        flags = list(item.flags)
-        # round_id 对回答无用且占 token；用数组下标让模型按位置引用，引用来源同步用 index。
+        # 只保留 7 个展示字段：round_id/security_code/flags 等对回答无用且占 token；
+        # 用数组下标让模型按位置引用，引用来源同步用 index。其余属性仍可从 round_detail
+        # 或顶层聚合（summary/flag_glossary）取得，统计口径不变。
         items.append(
             {
-                "index": index,
-                "security_code": item.security_code,
-                "security_name": item.security_name,
-                "status": item.status,
-                "open_date": iso(item.open_date),
-                "close_date": iso(item.close_date),
-                "holding_trading_days": item.holding_trading_days,
-                "bucket": item.bucket,
                 "pnl": str(Money(item.pnl_units)),
-                "return_rate_pct": Ratio(item.return_rate_units).as_pct(2),
-                "flags": flags,
-                "status_counts": item.status_counts,
-                "quality": item.quality,
                 "rank": item.rank,
+                "index": index,
+                "open_date": iso(item.open_date),
+                "security_name": item.security_name,
+                "return_rate_pct": Ratio(item.return_rate_units).as_pct(2),
+                "holding_trading_days": item.holding_trading_days,
             }
         )
         citation = make_citation(
@@ -119,7 +125,8 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         "bucket_basis": page.bucket_basis,
         "data_as_of": iso(page.data_as_of),
         "items": items,
-        "flag_glossary": _list_flag_glossary(page.flag_glossary),
+        # 词表只保留命中 flags 实际用到的 code；零结果不带整份词表。
+        "flag_glossary": _hit_flag_glossary(page.flag_glossary, page.items),
         "flag_config": flag_config_entry(page.flag_config),
         "summary": _summary(page.summary),
         "next_cursor": page.next_cursor,

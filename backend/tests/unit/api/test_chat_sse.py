@@ -220,7 +220,7 @@ class _FakeGraph:
     def __init__(self, runtime: _FakeRuntime) -> None:
         self.runtime = runtime
 
-    async def ainvoke(self, _state: Any) -> dict[str, Any]:
+    async def ainvoke(self, _state: Any, config: Any | None = None) -> dict[str, Any]:
         self.runtime.emit("understanding.started")
         self.runtime.emit("turn.completed")
         return {"answer": {"answer_markdown": "回答", "status": "ok"}, "status": "ok"}
@@ -235,7 +235,9 @@ async def test_stream_live_turn_emits_step_before_done(monkeypatch: Any) -> None
         return runtime
 
     monkeypatch.setattr(chat_router, "_make_runtime", _make_runtime)
-    monkeypatch.setattr(chat_router, "build_graph", lambda runtime: _FakeGraph(runtime))
+    monkeypatch.setattr(
+        chat_router, "build_graph", lambda runtime, checkpointer=None: _FakeGraph(runtime)
+    )
 
     class _State:
         db = _FakeDb()

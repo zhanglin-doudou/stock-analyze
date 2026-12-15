@@ -922,7 +922,8 @@ export interface paths {
          * Stream Job Events
          * @description API-063：SSE 进度流（`text/event-stream`）。
          *
-         *     先校验归属，跨账号直接 404，**不建立事件流**。
+         *     先校验归属，跨账号直接 404，**不建立事件流**。续传游标以 `Last-Event-ID` 头
+         *     为准（兼容同名 query）；非法值在建立流之前 400 `INVALID_CURSOR`，避免挂住。
          */
         get: operations["streamJobEvents"];
         put?: never;
@@ -1200,6 +1201,31 @@ export interface paths {
          * @description API-041：报告详情（元数据 + Markdown 正文 + `turn_id`）。
          */
         get: operations["getReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{report_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Report Events
+         * @description API-129：报告生成进度 SSE（`text/event-stream`）。
+         *
+         *     与 `GET /jobs/{job_id}/events` 同源（读 `platform.job_event`），但按 `report_id`
+         *     聚合报告相关事件；跨账号/无任务一律 404 且**不建立事件流**。续传游标以
+         *     `Last-Event-ID` 头为准（兼容同名 query），非法值在建立流之前 400 `INVALID_CURSOR`。
+         *     既有轮询接口（`GET /jobs/{job_id}`、`GET /reports/{report_id}`）保持不变。
+         */
+        get: operations["streamReportEvents"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10099,6 +10125,7 @@ export interface operations {
                 "Last-Event-ID"?: string | null;
             };
             header?: {
+                "Last-Event-ID"?: string | null;
                 authorization?: string | null;
                 "x-api-key"?: string | null;
             };
@@ -10116,6 +10143,15 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
                 };
             };
             /** @description 未认证或凭证无效 */
@@ -11114,6 +11150,80 @@ export interface operations {
             };
             /** @description 资源状态冲突 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamReportEvents: {
+        parameters: {
+            query?: {
+                "Last-Event-ID"?: string | null;
+            };
+            header?: {
+                "Last-Event-ID"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSE 事件流（meta / step / progress / done / error / 心跳，见报告设计 §8） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

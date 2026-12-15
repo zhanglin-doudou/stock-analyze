@@ -92,7 +92,7 @@ class _FakeLlm:
 
 
 def test_builtin_specs_all_have_contracts() -> None:
-    """P1 接线：11 个内置工具全部挂上数据契约，TOOL_CONTRACTS 不缺不漏。"""
+    """P1 接线：12 个内置工具全部挂上数据契约，TOOL_CONTRACTS 不缺不漏。"""
     assert {spec.id for spec in BUILTIN_SPECS} == set(TOOL_CONTRACTS)
     assert all(spec.contract is not None for spec in BUILTIN_SPECS)
     assert MAX_PLAN_CALLS == 3
@@ -103,17 +103,13 @@ async def test_parse_plan_validation_cases() -> None:
     # 合法
     plan, err = _parse_plan(
         json.dumps(
-            {
-                "tool_calls": [
-                    {"tool_id": "builtin.portfolio_snapshot", "args": {"period": "2026-11"}}
-                ]
-            }
+            {"tool_calls": [{"tool_id": "builtin.period_summary", "args": {"period": "2026-11"}}]}
         ),
         cat,
     )
     assert err is None
     assert plan is not None and plan.action == "call"
-    assert plan.calls[0].tool_id == "builtin.portfolio_snapshot"
+    assert plan.calls[0].tool_id == "builtin.period_summary"
     assert plan.calls[0].args == {"period": "2026-11"}
 
     # 未知工具
@@ -184,7 +180,7 @@ async def test_llm_planner_success_first_try() -> None:
             json.dumps(
                 {
                     "tool_calls": [
-                        {"tool_id": "builtin.portfolio_snapshot", "args": {"period": "2026-11"}}
+                        {"tool_id": "builtin.period_summary", "args": {"period": "2026-11"}}
                     ]
                 }
             )
@@ -195,7 +191,7 @@ async def test_llm_planner_success_first_try() -> None:
         _understanding(), cat, metric_catalog=(), on_event=lambda k, p: events.append((k, dict(p)))
     )
     assert plan.action == "call"
-    assert [call.tool_id for call in plan.calls] == ["builtin.portfolio_snapshot"]
+    assert [call.tool_id for call in plan.calls] == ["builtin.period_summary"]
     assert events == []  # 一次成功，无 repair/fallback
     assert len(fake.calls) == 1
     assert fake.calls[0]["prompt_version"] == "chat.plan.v3"

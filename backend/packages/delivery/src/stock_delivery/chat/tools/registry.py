@@ -24,6 +24,23 @@ class ToolCatalog:
     def get(self, tool_id: str) -> RegisteredTool | None:
         return next((item for item in self.tools if item.spec.id == tool_id), None)
 
+    def resolve(self, tool_id: str) -> RegisteredTool | None:
+        """按 id 或短名解析工具（LLM 规划常输出 `load_report`，目录里是 `builtin.load_report`）。
+
+        精确 id 优先；否则比对 `spec.name` 与 id 最后一段。找不到返回 None，
+        调用方据此判定“真的不在目录里”。
+        """
+        exact = self.get(tool_id)
+        if exact is not None:
+            return exact
+        needle = tool_id.strip()
+        if not needle:
+            return None
+        for item in self.tools:
+            if item.spec.name == needle or item.spec.id.rsplit(".", 1)[-1] == needle:
+                return item
+        return None
+
     def all(self) -> tuple[RegisteredTool, ...]:
         return self.tools
 

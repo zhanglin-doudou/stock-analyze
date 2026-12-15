@@ -34,6 +34,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import SHANGHAI, Clock
+from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_contracts.preferences import DEFAULT_MARKET_SESSIONS
@@ -1669,21 +1670,45 @@ async def list_assets(
     date_to: date | None,
     status: str | None,
     sort: str = "-trade_date",
+    fetch_all: bool = False,
 ) -> tuple[list[AssetPoint], str | None, AssetBuildState]:
-    """纯读资产表（不落库、不触发构建）；返回（行, 下一页游标, build 摘要）。"""
+    """纯读资产表（不落库、不触发构建）；返回（行, 下一页游标, build 摘要）。
+
+    `fetch_all=True` 时按游标翻页取满 `limit` 行（工具侧不再暴露 limit，
+    用于避免少读数据导致分析口径不全）；构建摘要只计算一次。
+    """
     repo = AssetRepository(session)
     state = await repo.get_state(user_id)
     definition_version = state.definition_version if state is not None else ASSET_DEFINITION_VERSION
-    rows, next_cursor = await repo.page(
-        user_id,
-        definition_version=definition_version,
-        limit=limit,
-        cursor=cursor,
-        date_from=date_from,
-        date_to=date_to,
-        status=status,
-        sort=sort,
-    )
+    page_cursor = cursor
+    if fetch_all:
+        rows: list[Any] = []
+        while len(rows) < limit:
+            batch, page_cursor = await repo.page(
+                user_id,
+                definition_version=definition_version,
+                limit=min(CURSOR_MAX_LIMIT, limit - len(rows)),
+                cursor=page_cursor,
+                date_from=date_from,
+                date_to=date_to,
+                status=status,
+                sort=sort,
+            )
+            rows.extend(batch)
+            if not page_cursor:
+                break
+        next_cursor = None
+    else:
+        rows, next_cursor = await repo.page(
+            user_id,
+            definition_version=definition_version,
+            limit=limit,
+            cursor=page_cursor,
+            date_from=date_from,
+            date_to=date_to,
+            status=status,
+            sort=sort,
+        )
     close_hour, data_ready_after, notice_enabled = await _load_market_prefs(session, user_id)
     build = await _build_state_view(
         repo,

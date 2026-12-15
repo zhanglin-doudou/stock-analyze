@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 import pytest_asyncio
@@ -23,6 +23,7 @@ from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.provider import FakeProvider, LlmError
 from stock_ledger.market import create_market_source
+from stock_ledger.models import ImportBatch
 from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
@@ -112,6 +113,40 @@ async def _seed_report(
     return report_id
 
 
+async def _seed_bill_range(
+    db: Database,
+    user_id: uuid.UUID,
+    *,
+    start: date = date(2026, 1, 1),
+    end: date = date(2026, 5, 31),
+) -> str:
+    """写入一条成功导入批次，声明账单覆盖 `start..end`（覆盖闸门读取 ranges）。"""
+    batch_id = f"bat_{uuid.uuid4().hex[:12]}"
+    async with db.tenant_tx(user_id) as session:
+        session.add(
+            ImportBatch(
+                id=batch_id,
+                user_id=user_id,
+                preview_id=None,
+                status="succeeded",
+                mode="full",
+                broker="huatai",
+                file_name="bill.csv",
+                file_sha256=uuid.uuid4().hex * 2,
+                file_bytes=128,
+                parsed_count=0,
+                inserted_count=0,
+                skipped_count=0,
+                quarantined_count=0,
+                columns={},
+                warnings=[],
+                assumptions={},
+                ranges={"from": start.isoformat(), "to": end.isoformat()},
+            )
+        )
+    return batch_id
+
+
 async def _enqueue_report(
     db: Database,
     clock: FrozenClock,
@@ -168,6 +203,7 @@ async def test_report_generate_runs_build_then_succeeds(
 ) -> None:
     user_id = user.user_id  # type: ignore[attr-defined]
     report_id = await _seed_report(app_db, user_id)
+    await _seed_bill_range(app_db, user_id)
     job_id = await _enqueue_report(app_db, clock, user_id, report_id)
     queue = JobQueue(app_db, clock)
 
@@ -292,6 +328,7 @@ async def test_report_generate_llm_failure_is_retryable_up_to_three(
 ) -> None:
     user_id = user.user_id  # type: ignore[attr-defined]
     report_id = await _seed_report(app_db, user_id)
+    await _seed_bill_range(app_db, user_id)
     job_id = await _enqueue_report(app_db, clock, user_id, report_id)
     queue = JobQueue(app_db, clock)
 

@@ -3,6 +3,7 @@ import type { ReportListItemOut } from "@sa/api-client";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { formatChatDateTime } from "../lib/datetime";
+import { ReportGenerationStatus } from "./reportGeneration";
 import {
   STATUS_LABELS,
   TYPE_LABELS,
@@ -32,11 +33,16 @@ interface ReportPeriodPickerProps {
   items: ReportListItemOut[];
   loading: boolean;
   generating: boolean;
-  /** 正在生成中的期间（来自报告列表的活动记录）；有值时生成按钮禁用并显示进度文案。 */
-  activePeriod: string | null;
+  /** 正在生成中的按钮文案（状态 + 期间 + 类型；排队中/生成中由页面级 SSE 决定）。 */
+  activeLabel: string | null;
+  /** 弹层开关提升到页面级：报告详情变化不会导致选择器卸载/重建。 */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 当前正在查看详情的报告（期间格子/报告条目高亮边框）。 */
+  viewing: { reportId: string; type: ReportType; period: string } | null;
   onSelect: (period: string) => void;
   onGenerate: (period: string) => void;
-  onOpenReport: (reportId: string) => void;
+  onOpenReport: (reportId: string, period: string) => void;
   onViewYear: (year: number) => void;
 }
 
@@ -63,13 +69,15 @@ export function ReportPeriodPicker({
   items,
   loading,
   generating,
-  activePeriod,
+  activeLabel,
+  open,
+  onOpenChange,
+  viewing,
   onSelect,
   onGenerate,
   onOpenReport,
   onViewYear,
 }: ReportPeriodPickerProps) {
-  const [open, setOpen] = useState(false);
   const [view, setView] = useState<PickerView>("months");
   const [viewYear, setViewYear] = useState(() => periodYear(period));
 
@@ -109,7 +117,6 @@ export function ReportPeriodPicker({
   const selectedLabel = periodLabel(type, period);
   const firstVisible = items[0];
   const canGenerate = (!earliest || period >= earliest) && period <= current;
-  const activeLabel = activePeriod ? `正在生成 ${activePeriod} ${TYPE_LABELS[type]}` : null;
 
   /** 年份即期间（年报）或跳转到该年月份（月报）：平铺网格与按年浏览共用同一选择逻辑。 */
   const selectYear = useCallback(
@@ -132,10 +139,12 @@ export function ReportPeriodPicker({
     // 年份按「年份区间」判断：月报起始期间是 2021-10 时，2021 年仍可选。
     const inRange = year >= earliestYear && year <= currentYear;
     const selected = type === "monthly" ? year === viewYear : value === period;
+    const isViewing = viewing?.type === type && viewing.period === value;
     const className = [
       "reports-period-year-cell",
       hasReport ? "has-report" : "",
       selected ? "is-selected" : "",
+      isViewing ? "is-viewing" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -157,7 +166,7 @@ export function ReportPeriodPicker({
 
   return (
     <div className="reports-period-card">
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -258,10 +267,12 @@ export function ReportPeriodPicker({
                 const hasReport = marked.has(value);
                 const inRange = (!earliest || value >= earliest) && value <= current;
                 const selected = value === period;
+                const isViewing = viewing?.type === type && viewing.period === value;
                 const className = [
                   "reports-period-month",
                   hasReport ? "has-report" : "",
                   selected ? "is-selected" : "",
+                  isViewing ? "is-viewing" : "",
                 ]
                   .filter(Boolean)
                   .join(" ");
@@ -293,34 +304,36 @@ export function ReportPeriodPicker({
             <p className="reports-period-section-title">
               {TYPE_LABELS[type]} · {selectedLabel} 最新报告
             </p>
+            <ReportGenerationStatus compact />
             {loading ? <p className="reports-period-empty">加载中…</p> : null}
             {!loading && items.length === 0 ? (
               <p className="reports-period-empty">还没有该期报告，可以直接生成。</p>
             ) : null}
             {!loading
-              ? items.slice(0, 2).map((item) => (
-                  <button
-                    key={item.report_id}
-                    type="button"
-                    className="reports-period-report"
-                    aria-label={`打开 ${periodLabel(type, item.period)} ${
-                      STATUS_LABELS[item.status] ?? item.status
-                    } 报告`}
-                    onClick={() => {
-                      setOpen(false);
-                      onOpenReport(item.report_id);
-                    }}
-                  >
-                    <span className="reports-period-report-head">
-                      <span className={`reports-badge ${statusClass(item.status)}`}>
-                        {STATUS_LABELS[item.status] ?? item.status}
+              ? items.slice(0, 2).map((item) => {
+                  const isViewing =
+                    viewing?.type === item.type && viewing.reportId === item.report_id;
+                  return (
+                    <button
+                      key={item.report_id}
+                      type="button"
+                      className={`reports-period-report${isViewing ? " is-viewing" : ""}`}
+                      aria-label={`打开 ${periodLabel(type, item.period)} ${
+                        STATUS_LABELS[item.status] ?? item.status
+                      } 报告`}
+                      onClick={() => onOpenReport(item.report_id, item.period)}
+                    >
+                      <span className="reports-period-report-head">
+                        <span className={`reports-badge ${statusClass(item.status)}`}>
+                          {STATUS_LABELS[item.status] ?? item.status}
+                        </span>
+                        <span>{formatChatDateTime(item.generated_at)}</span>
+                        {item.data_as_of ? <span>截至 {item.data_as_of}</span> : null}
                       </span>
-                      <span>{formatChatDateTime(item.generated_at)}</span>
-                      {item.data_as_of ? <span>截至 {item.data_as_of}</span> : null}
-                    </span>
-                    <span className="reports-period-report-preview">{previewOf(item)}</span>
-                  </button>
-                ))
+                      <span className="reports-period-report-preview">{previewOf(item)}</span>
+                    </button>
+                  );
+                })
               : null}
             <button
               type="button"
@@ -345,6 +358,7 @@ export function ReportPeriodPicker({
           </div>
         </PopoverContent>
       </Popover>
+      <ReportGenerationStatus />
       <p className="reports-period-caption">
         {loading
           ? "加载报告…"

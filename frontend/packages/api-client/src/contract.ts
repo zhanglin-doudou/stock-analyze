@@ -80,6 +80,16 @@ export type ReportTemplatePutIn = ApiSchemas["ReportTemplatePutIn"];
 export type ReportAutoStatusOut = ApiSchemas["ReportAutoStatusOut"];
 export type ReportAutoPrefsOut = ApiSchemas["ReportAutoPrefsOut"];
 
+/** API-129 报告生成进度 SSE：端点/操作必须仍存在于契约（后端移除 → tsc 失败）。
+ * SSE 帧体是 `text/event-stream`，payload 形状由 http.ts 的事件类型手工维护。
+ */
+export type AssertReportEventsOperation = Assert<
+  "streamReportEvents" extends keyof ApiOperations ? true : false
+>;
+export type AssertReportEventsPath = Assert<
+  "/api/v1/reports/{report_id}/events" extends keyof ApiPaths ? true : false
+>;
+
 export type ErrorDocument = ApiSchemas["Error"];
 export type ProblemFieldError = NonNullable<ErrorDocument["errors"]>[number];
 export type ErrorCatalogOut = ApiSchemas["ErrorCatalogOut"];

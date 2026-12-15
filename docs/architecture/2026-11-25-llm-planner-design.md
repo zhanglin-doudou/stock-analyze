@@ -1,6 +1,7 @@
 # LLM Planner 开发设计 v1.1
 
 > 状态：**已实现（P1 与 P2 均于 2026-11-29 交付）**；设计评审修订稿 v1.1，落地范围与代码清单一节见 §10。
+> **2026-12-15 变更**：`assets_query` / `trades_query` / `rounds_query` 取消 `limit` 参数（契约、input_schema、Constraints 白名单同步移除），避免模型少取数据导致分析口径不全；工具内部按游标翻页取满 `MAX_TOOL_ROWS=1000`。本文 §3、§7 工具参数表、§14 示例中的 `limit` 均为历史记录，现状以下文注记与 [chat/AGENTS.md](../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md) §2 为准。
 > 关联：[工具平台重构设计](2026-11-21-tool-platform-refactor.md)（§7 Planner 骨架）、[智能分析助手](2026-11-20-intelligent-assistant-design.md)、[模型供应商切换](2026-11-22-llm-provider-switching.md)。
 > 一句话：把「intent 只是一个英文标签、工具语义靠 LLM 猜」升级为「Intent Catalog + Capability Catalog + Tool Data Contract 三份可发现的语义契约 + 确定性选择策略」，让 LLM 在看到**工具能给什么数据、字段什么含义、什么场景该用**之后再决定调用哪个工具、传什么参数；同时把这套契约**复用为对用户的能力发现**（P2 已实现：API-120 + 星星助手「能力介绍」弹窗）。
 
@@ -293,17 +294,17 @@ class ToolDataContract:
 以下为 11 个内置工具的关键契约（完整放 `stock_contracts.chat.catalog.TOOL_CONTRACTS`）。**输出字段路径统一以工具返回 `data` 为根**；`citable` 标注是否可作回答引用数字。
 
 #### `builtin.trades_query` 流水查询
-- **answers**：指定期间/证券的单笔交易流水与账单级旗标。**user_examples**：「本月有哪些操作」「买卖记录」。
+- **answers**：指定期间/证券的单笔交易流水与账单级旗标。默认 `mode=summary` 只返回汇总（笔数/金额/`category_label_summary` 类别计数）与旗标汇总，不含逐笔 `items`/`citations`；需要逐笔明细时显式 `mode=full`。**user_examples**：「本月有哪些操作」「买卖记录」。
 - **excludes**：回合级汇总（rounds_query）、总资产（portfolio_snapshot）。
-- **params**：`period`(YYYY/YYYY-MM)、`security`、`side`(`buy|sell`)、`category`、`limit`(1~1000,默认 20)。
-- **outputs**：`items[].trade_id/trade_date/security_code/name/side/category/quantity/price/amount/commission/stamp_tax/other_fee`（amount 等 currency，**citable**）、`items[].flags[]`（旗标 code 字符串数组）、`flag_glossary[]`（仅 `code/label_zh/description_zh`，`lookahead=true` 才带该字段）、`flag_summary`。
-- **key_fields**：`items[].amount`、`items[].trade_date`、`flag_summary`。
+- **params**：`period`(YYYY/YYYY-MM)、`security`、`side`(`buy|sell`)、`category`、`flags`、**`mode`**(`summary|full`，默认 `summary`)、`cursor`、`view`。
+- **outputs**：`summary{count,buy_count,sell_count,buy_amount,sell_amount,net_amount}`；`category_label_summary[]{category,category_label,count}`（SQL 聚合，覆盖全部命中行）；`flag_summary`/`flag_hit_counts`/`flag_hit_total`；`items[]{trade_date,security_code,security_name,side,category_label,quantity,price,amount,flags}` 与 `citations` **仅 `mode=full`**。
+- **key_fields**：`summary.count`、`summary.buy_amount`、`summary.sell_amount`、`category_label_summary`、`items[].amount`、`items[].trade_date`、`flag_summary`、`flag_hit_counts`。
 
 #### `builtin.rounds_query` 回合列表
 - **answers**：一批交易回合概览、最赚最亏、回合计数。**user_examples**：「最赚的回合」「交易了几次」。
 - **excludes**：单回合明细（round_detail）、单笔流水（trades_query）。
-- **params**：`period`/`security`/`flag`/`bucket`(`scalp|short|position|long`)/**`sort`**(`pnl|return_rate|holding_days`)/**`sort_dir`**/`limit`。
-- **outputs**：`items[].index/security_code/name/status/open_date/close_date/holding_trading_days/bucket/pnl/return_rate_pct/flags[]/rank`（`index` 为 0 基数组下标，替代 `round_id`）；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display}`；`flag_glossary`（仅 `code/label_zh/description_zh`）。
+- **params**：`period`/`security`/`flag`/`bucket`(`scalp|short|position|long`)/**`sort`**(`pnl|return_rate|holding_days`)/**`sort_dir`**（明细工具不暴露 `limit`，内部取满 `MAX_TOOL_ROWS=1000`）。
+- **outputs**：`items[]` 严格 7 个字段 `pnl/rank/index/open_date/security_name/return_rate_pct/holding_trading_days`（`index` 为 0 基数组下标，替代 `round_id`）；`summary{closed,scalp,short,position,long,avg_holding_trading_days,win_rate_pct,total_pnl_display,flag_round_counts}`；`flag_glossary`（仅 `code/label_zh/description_zh`，按本页命中 code 裁剪）。单回合其余属性（`security_code/status/close_date/bucket/flags/status_counts/quality`）走 `round_detail`。
 - **key_fields**：`items[].pnl`、`items[].return_rate_pct`、`summary.win_rate_pct`。
 
 #### `builtin.round_detail` 回合详情
@@ -337,10 +338,10 @@ class ToolDataContract:
 - **key_fields**：`total_pnl`、`factors[].contrib`、`residual`。
 
 #### `builtin.nav_summary` 净值摘要
-- **answers**：TWR/XIRR/净值回撤。**user_examples**：「净值/年化多少」。
-- **params**：`period`。
-- **outputs**：`points[]`、`summary{latest_total_assets,twr_pct,max_drawdown_pct,max_drawdown_peak_date,max_drawdown_trough_date,days}`。
-- **key_fields**：`summary.twr_pct`、`summary.max_drawdown_pct`。
+- **answers**：TWR/净值回撤，以及金额口径期间净收益与银证净转入。**user_examples**：「净值/年化多少」「这个月净赚多少」。
+- **params**：`period`、`view`。
+- **outputs**：`points[]`、`summary{latest_total_assets,twr_pct,max_drawdown_pct,max_drawdown_peak_date,max_drawdown_trough_date,days,pnl,net_transfer,net_other_cashflow,pnl_begin_source,pnl_twr_consistent}`、`missing[]`。
+- **key_fields**：`summary.twr_pct`、`summary.max_drawdown_pct`、`summary.pnl`（2026-12-15 增补，公式与桥接见 2026-12-13 报告设计 §13）。
 - ⚠️ 注意：这里的 `twr_pct/max_drawdown_pct` 是 **nav 字段**，不是 metric_id；与 §4.4 的指标 id 区分。
 
 #### `builtin.sector_exposure` 板块暴露

@@ -109,7 +109,9 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 - 每轮最多 3 个工具；`_dedupe()` 必须保留。
 - 工具参数唯一生成点是 `runtime._tools_for()`：
   - `period` 只在 `understanding.period.value` 非空时写入 `args`；不要在各工具里另造默认区间。
-  - 意图 → 工具、`limit`、`sort`/`sort_dir` 都在这里集中约束；工具实现只读 `args`。
+  - 意图 → 工具、`sort`/`sort_dir` 都在这里集中约束；工具实现只读 `args`。
+  - **明细类工具不设 `limit`（2026-12-15）**：`assets_query` / `trades_query` / `rounds_query` 的契约和 input_schema 都不再暴露 `limit`，理解层也不再产出该约束；实现按游标翻页取满内部上限 `MAX_TOOL_ROWS=1000`，避免模型少取数据导致统计口径不全。
+  - **`trades_query.mode`（2026-12-15）**：`summary` 是默认值，只回 `summary` / `category_label_summary` / 旗标汇总，不含逐笔 `items` 与 `citations`；`full` 保留原逐笔结构。`category_label_summary` 走 SQL 按 category 聚合，计数覆盖全部命中行。报告编排在 `_rewrite_report_args` 中显式注入 `mode=full`（正文依赖逐笔流水），对话默认走 summary；非法 mode 由 schema/handler 按参数错误拒绝。
   - “操作/交易/买卖/成交”必须归 `TRADES`；“本月/这个月”由 `_rule_period` 或模型 period 归一化保证有 `YYYY-MM`。
 - 工具只能只读；写操作/任务提交不属于聊天工具。
 - 工具返回 `status`、`citations`、`data_as_of`、`missing`、`error_code` 必须原样传递到回答与 trace。

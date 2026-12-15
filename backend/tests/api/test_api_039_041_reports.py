@@ -16,8 +16,11 @@ from datetime import UTC, date, datetime
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import update
+from stock_contracts.enums import JobStatus
 from stock_platform.config import Settings
 from stock_platform.db import Database
+from stock_platform.models import Job
 from stock_platform.repositories.chat import ChatRepository
 from stock_review.repositories.report import ReportRepository
 
@@ -203,6 +206,41 @@ async def test_list_reports_latest_two_per_period(
     )
     assert bad.status_code == 422
     assert bad.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_report_list_and_detail_reflect_terminal_job_failure(
+    client: httpx.AsyncClient,
+    api_prefix: str,
+    user: object,
+    app_db: Database,
+) -> None:
+    """历史 pending 行 + 已失败任务 → 列表/详情按 failed 展示（无需改写数据库）。"""
+    created = await _create_report(client, api_prefix, user.headers)  # type: ignore[attr-defined]
+    async with app_db.tenant_tx(user.user_id) as session:
+        await session.execute(
+            update(Job)
+            .where(Job.id == str(created["job_id"]))
+            .values(
+                status=JobStatus.FAILED.value,
+                error_code="INTERNAL_ERROR",
+                error={"code": "INTERNAL_ERROR", "detail": "本期没有账单数据：账单止于 2025-12-31"},
+            )
+        )
+
+    listed = await client.get(f"{api_prefix}/reports?type=monthly", headers=user.headers)  # type: ignore[attr-defined]
+    assert listed.status_code == 200, listed.text
+    item = listed.json()["items"][0]
+    assert item["report_id"] == created["report_id"]
+    assert item["status"] == "failed"
+
+    detail = await client.get(
+        f"{api_prefix}/reports/{created['report_id']}",
+        headers=user.headers,  # type: ignore[attr-defined]
+    )
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["status"] == "failed"
+    assert "本期没有账单数据" in body["error"]
 
 
 # ── TR-10.3：详情 / 未就绪 / 清空对话保留 ─────────────────────

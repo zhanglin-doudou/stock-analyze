@@ -203,8 +203,9 @@ def _rounds(
     if block.get("flag_glossary"):
         lines.append("回合旗标解释已随结果返回。")
     for item in items[:8]:
-        flags = "、".join(item.get("flags") or []) or "无旗标"
-        lines.append(f"{item['security_name']}：盈亏 {item['pnl']}，旗标 {flags}。")
+        rate = item.get("return_rate_pct")
+        suffix = f"，收益率 {rate}" if rate else ""
+        lines.append(f"{item['security_name']}：盈亏 {item['pnl']}{suffix}。")
     if not items:
         lines.append("该区间没有符合条件的回合。")
     return lines, claims
@@ -226,6 +227,18 @@ def _trades(
         lines.append(
             f"{item['trade_date']} {item['security_name']} {item['side']} {item['amount']}，旗标 {flags}。"
         )
+    if not items:
+        # 默认 mode=summary 不返回逐笔明细，用类别计数给出可读汇总。
+        category_summary = block.get("category_label_summary") or []
+        parts = [
+            f"{row.get('category_label') or '未分类'} {row.get('count')} 笔"
+            for row in category_summary
+            if row.get("count")
+        ]
+        if parts:
+            lines.append("按类别：" + "、".join(parts) + "。")
+        elif summary.get("count"):
+            lines.append("本次只返回汇总，未包含逐笔明细（如需逐笔请指定 mode=full）。")
     return lines, claims
 
 
@@ -239,10 +252,14 @@ def _nav(
     summary = block.get("summary") or {}
     if summary.get("latest_total_assets"):
         lines.append(f"期末总资产 {summary['latest_total_assets']}。")
+    if summary.get("pnl") is not None:
+        lines.append(f"期间净收益 {summary['pnl']}。")
     if summary.get("twr_pct"):
         lines.append(f"区间 TWR {summary['twr_pct']}。")
     if summary.get("max_drawdown_pct"):
         lines.append(f"最大回撤 {summary['max_drawdown_pct']}。")
+    if summary.get("net_transfer") is not None:
+        lines.append(f"期间银证净转入 {summary['net_transfer']}。")
     if not lines:
         lines.append("资产序列暂不可用。")
     return lines, claims

@@ -90,6 +90,22 @@ for type in {monthly, annual}:
 
 纯函数 `last_trading_day_of_month/year(calendar, y, m)` 置于 `stock_core`（零 I/O、无时间）。
 
+### 3.5 正文与口径说明的命名规范（2026-12-15）
+
+报告正文面向用户，不得把取数实现细节暴露给用户。默认模板与撰写提示词共同约束：
+
+| 禁止进入正文/口径说明 | 应改为 |
+|---|---|
+| 工具名、字段路径、snake_case / 点号标识、反引号包裹的取值字段 | 用户能理解的中文业务名 |
+| `修复 399 天（portfolio_snapshot.history.max_drawdown.mdd_pct）` | `全历史最大回撤修复 399 天` 或 `最大回撤修复 399 天` |
+| `时间加权收益率 TWR（...）：7.69%（nav_summary.summary.twr_pct）` | `时间加权收益率 7.69%`（区间口径在括号中说明） |
+| 口径说明逐项罗列 `data_as_of` / `definition_version` / `legacy_period` / `metrics_period` | 中文归纳数据来源与口径 |
+
+- **允许的中文括号备注**：「最大回撤（滚动窗口 60 交易日）」「全历史最大回撤（历史口径）」「本期最大回撤（区间口径）」。
+- **口径说明写法**：用中文归纳，例如「资产与持仓来自期间资产汇总，收益与回撤来自净值区间统计，回合与流水来自交易统计」；同时说明区间 / 滚动 / 全历史口径差异、交易日与休市日处理、数据截止日期，以及降级或缺失项（missing/truncated 也用中文业务语言说明）。
+- **落点**：`config/report_templates/{monthly,annual}.md` 用 `<!-- report-skill:call-instructions:* -->`（取数指令区，允许工具名/参数）与 `<!-- report-skill:writing-rules:* -->`（写作规范区，禁止内部标识）分区；写作区不出现工具名、字段路径、下划线/点号标识与反引号。`reports/prompts.py` 的 `COMPOSE_SYSTEM` 增加第 6 条硬约束，`prompt_version` 升为 `report.compose.v2`（同日后续再升 `report.compose.v3`，首屏四段与附录见 §13.3）。
+- **测试**：`backend/tests/unit/platform/test_report_templates.py` 按分区扫描（仅对写作区断言禁用标识、中文来源与正确示例）；`backend/tests/unit/delivery/reports/test_generator.py` 断言 `COMPOSE_SYSTEM` 含硬约束。
+
 ---
 
 ## 4. 架构边界与数据流
@@ -178,6 +194,7 @@ LLM/规则 → ToolExecutor.invoke(load_report)
 | API-126 | `PUT /report-templates/{type}` | 新增 | `If-Match: skill_hash`；冲突 412 `REPORT_TEMPLATE_CONFLICT`；超长 422 |
 | API-127 | `POST /report-templates/{type}/revert` | 新增 | 恢复默认 |
 | API-128 | `GET /reports/auto/status` | 新增 | 上次 tick / 下次预计 / 最近 missed（用户维度） |
+| API-129 | `GET /reports/{report_id}/events` | 新增（2026-12-15） | 报告生成进度 SSE；`meta/step/progress/done/error`，`Last-Event-ID` 续传 |
 
 错误码：跨租户复用 `NOT_FOUND`（404）；未完成 `REPORT_NOT_READY`（409，已存在）；模板冲突 `REPORT_TEMPLATE_CONFLICT`（412，新增）；admin 读业务 `ADMIN_CANNOT_READ_TRADES`（403，已存在）。
 
@@ -253,6 +270,42 @@ ALTER TABLE platform.user_setting
 
 状态轮询：生成中轮询 `GET /reports/{id}`（或 `GET /jobs/{job_id}`），终态停止。
 
+### 5.4 报告生成进度 SSE（API-129，2026-12-15）
+
+生成进度通过 `GET /reports/{report_id}/events` 实时推送，与 jobs SSE 同源（都读
+`platform.job_event`），worker 用独立短事务 `JobQueue.emit_committed` 写入，因此主事务
+未提交时前端也能看到进度。既有轮询（`GET /reports/{id}`、`GET /jobs/{job_id}`）不变。
+
+| 事件 | id | payload 关键字段 |
+|---|---|---|
+| `meta` | 0 | `report_id` / `type` / `period` / `status` / `turn_id` / `job_id` / `timeline_version=1` |
+| `step` | job_event.seq | `report_id` / `period` / `seq` / `kind` / `phase` / `payload` / `message` / `latest_message` / `status` / `at` |
+| `progress` | job_event.seq | `report_id` / `period` / `seq` / `progress` / `stage` / `message` / `latest_message` / `status` / `at` |
+| `done` | job_event.seq | `report_id` / `period` / `status` / `turn_id` / `data_as_of` / `message` / `latest_message` |
+| `error` | job_event.seq | `report_id` / `period` / `status` / `code` / `user_message` / `what_to_do` / `retryable` / `detail` / `latest_message` |
+
+`step.kind` 覆盖：`report.started`、`report.plan.created`、`report.plan.tool_skipped`、
+`tool.call.started/succeeded/failed`、`model.thinking.started/completed`、
+`report.compose.started`、`report.validation.failed`、`report.completed`、`report.failed`。
+连接方式：浏览器 `fetch` 流（`Authorization: Bearer`，EventSource 不能带自定义头）；
+断线用 `Last-Event-ID`（**HTTP 头优先**，兼容同名 query；非法/负值在建立流之前 400
+`INVALID_CURSOR`，不挂起），只补发更大 `seq`，心跳 `:keep-alive` 15s。`GET /jobs/{job_id}/events`
+（API-063）采用同一解析规则，两个 SSE 端点行为一致。
+
+### 5.5 `report.plan.tool_skipped` 修复（2026-12-15）
+
+两个根因叠加导致“查不到上期报告”：
+
+1. **工具名未解析**：默认模板写 `load_report`（短名），目录里的 id 是
+   `builtin.load_report`；执行前 `catalog.get(tool_id)` 精确匹配失败 → 直接跳过并报
+   `not_in_catalog`。修复：`ToolCatalog.resolve` 先精确 id、再按 `spec.name`/id 末段兜底，
+   真正不存在的工具才 skip；调用统一用目录 `spec.id`。
+2. **相对期间按“今天”解析**：`load_report` 的 `last_month` 由 handler 按 `Clock.today()`
+   解析；生成 2026-11 月报时解析结果正是 2026-11（待生成本身），自然 `found=false`。
+   修复：生成器在执行前把 `load_report` 的相对期间（`latest/last_month/prev_year`）
+   锚定到 `ReportRequest.period` 的上一期（月报跨年、年报 Y-1）；聊天侧解析语义不变。
+   无上期报告时工具仍正常返回 `found=false`，**不**产生 `tool_skipped`。
+
 ---
 
 ## 6. 权限、隔离、幂等、并发与审计
@@ -291,7 +344,7 @@ ALTER TABLE platform.user_setting
 | 层 | 用例（对应 AC） |
 |---|---|
 | 契约 | `make api-check`/`api-snapshot`/`sdk`：API-125~128 存在、API-042 不存在；错误码在 §3（AC-15） |
-| 单测·模板 | 默认回退/`is_default`/`skill_hash`（AC-1）；PUT 乐观锁冲突 412、revert（AC-2/3）；超长 422 |
+| 单测·模板 | 默认回退/`is_default`/`skill_hash`（AC-1）；模板分区（取数指令区 vs 写作规范区）、写作区禁用工具名/字段路径/反引号、示例无内部标识、口径说明中文来源（AC-16）；PUT 乐观锁冲突 412、revert（AC-2/3）；超长 422 |
 | 单测·纯函数 | `last_trading_day_of_month/year`：月末非交易日、闰年 2 月、空日历→None（AC-10/11 基础） |
 | 单测·工具 | `load_report`：取本人最新/越权取不到/relative 解析/无报告 not_found/超字符预算摘要（AC-7、TR-6.4/6.5） |
 | 集成·生成 | FakeProvider e2e：succeeded、`content` 非空、`skill_hash`/`turn_id`/`data_as_of` 落库、rebuild 被调（AC-4） |
@@ -383,3 +436,183 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 - SKIP：跨用户模板市场。
 - SKIP：正文逐字可复现（仅保证取数可追溯）。
 - SKIP：自动报告历史月份补跑（仅记 missed）。
+
+---
+
+## 11. P0 修正（2026-12-15）：期间口径、覆盖闸门与真数字校验
+
+本节是 v1.0 的增量修正，不改变第 3/4 节的分层与状态机，只收口四个已确认缺陷。
+
+### 11.1 期间口径：`period_summary` 是唯一权威
+
+| 工具 | 语义 | 参数 |
+|---|---|---|
+| `period_summary`（新增） | 某期**期初/期末**总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益（§13） | `period`（YYYY / YYYY-MM，缺省=当月） |
+| `portfolio_snapshot`（收窄） | 只表示**当前最新**资产快照 | **删除 `period`**（schema / Tool Data Contract 均不再接受） |
+
+- 期初 = `period_start` 之前最后一个可用 `asset_daily` 行；期末 = `min(period_end, today)`
+  之前最后一个可用行（期中生成不指向未来）。
+- blocked 行数值一律 `null`，缺失写 `missing[]`（`PERIOD_SUMMARY_BEGIN_MISSING` /
+  `PERIOD_SUMMARY_END_MISSING` / `..._BLOCKED`），绝不用 0 冒充。
+- 月报/年报默认模板改用 `period_summary` 取期末口径；`portfolio_snapshot` 仅用于「当前」
+  状态说明。模板/契约/实现三方一致性由单测门禁（见 11.4）。
+
+### 11.2 覆盖闸门：本期没账单就不生成空壳
+
+`data_quality` 响应新增 `coverage`：
+
+```json
+{
+  "period": "2026-10",
+  "period_start": "2026-10-01",
+  "period_end": "2026-10-31",
+  "effective_end": "2026-10-31",
+  "bill_start": "2026-01-01",
+  "bill_end": "2026-09-23",
+  "first_trade_date": "2026-01-05",
+  "last_trade_date": "2026-09-23",
+  "period_covered": false,
+  "status": "insufficient",
+  "reason": "账单止于 2026-09-23，未覆盖本期开始 2026-10-01。",
+  "what_to_do": "先导入 2026-10 账单（需覆盖 2026-10-01 至 2026-10-31），再重新生成报告。"
+}
+```
+
+- `bill_start/bill_end` 取成功导入批次的 `ranges.from/to` 并集；旧批次无 ranges 时回落
+  流水首末日。`first_trade_date/last_trade_date` 始终取流水。
+- `period_covered = bill_start <= period_start AND bill_end >= effective_end`，其中
+  `effective_end = min(period_end, 最近已收盘交易日)` 再对齐到 `≤` 该日的最后一个交易日
+  （周末/节假日不会把「账单止于最后交易日」误判为未覆盖）；未覆盖时同时写入
+  `missing[]=PERIOD_NOT_COVERED`。
+- `ReportGenerator` 在 **plan 之前**强制调用 `builtin.data_quality` 做覆盖检查；`period_covered=false`
+  直接 `failed`（error 以「本期数据不足：」开头并带 what_to_do），不再产出 `status=ok` 的空壳报告。
+- 报告状态枚举不变（failed/succeeded）；「insufficient」体现在 `coverage.status` 与 error 文案，
+  不新增数据库状态。
+
+### 11.3 真数字校验与截断重试
+
+- `validate` 的数字白名单**只来自**：工具结果（递归提取所有定点字符串/整数/日期）+
+  工具 `citations[].value_display` + 报告期间 token。正文自身不再自证。
+- 正文出现未知数字 → `unknown_number:<token>`；校验失败重试 compose **1 次**，仍失败 → `failed`。
+- `finish_reason ∈ {length, max_tokens}` 视为可重试失败：`truncated_output`，同样重试 1 次，
+  仍截断 → `failed`。
+- 保留既有禁建议词/脚本/空正文校验与 `[[n]]` 引用校验。
+
+### 11.4 一致性门禁（`backend/tests/unit/review/test_report_p0_consistency.py`）
+
+1. 扫描 `config/report_templates/*.md` 的反引号工具名，断言都在 `BUILTIN_SPECS` 且
+   `is_tool_enabled`（已下线的 `attribution_summary` / `sector_exposure` 不得再出现）。
+2. 断言 `portfolio_snapshot` 的 JSON Schema 与 Tool Data Contract 均无 `period` 参数。
+3. 断言 `period_summary` 的 `period` 参数在 schema 与 contract 中一致。
+4. 覆盖闸门纯函数用例：账单止于本期前 / 账单未到期末 / 账单晚于期初 / 完整覆盖 / 无期间。
+
+## 12. P1 修正（2026-12-15）：证据包去噪、指标口径与超时预算
+
+本节继续在 v1.0 上做增量收口，不改变状态机与 API/DB 契约（`contracts/openapi.json` 无漂移）。
+
+### 12.1 compose 证据包去噪（`reports/generator._compact_results`）
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| `data` | 先 `json.dumps` 成字符串再整包序列化（二次转义） | 保持 JSON 对象，只序列化一次 |
+| 降级信息 | 只有 tool/status/data_as_of | 追加 `row_count` / `truncated` / `error_code` / `missing[]`（code+message） |
+| 零结果（`row_count=0`） | 仍带整份 items/词表/阈值 | 剔除 `items/points/series/holdings/flag_glossary/flag_config/...`，只留 summary/status |
+| 列表上限 | 单结果 6000 字符硬截断 | 按字段保留条数（items 10、points 8、词表 12、回合榜单 3），超出标 `*_truncated`；单结果 6000 字符兜底 |
+| 报告视图 | 工具返回全量 | `view=report`：`nav_summary` 关闭 `points`、`portfolio_snapshot` 关闭跨期回合榜单与重复持仓表、`rounds_query`/`trades_query` 词表只留命中 code；`trades_query` 额外强制 `mode=full`（正文「行为特征/主要操作」依赖逐笔流水，不能吃 summary 默认值） |
+
+- `_rewrite_report_args` 会为 `nav_summary` / `portfolio_snapshot` / `rounds_query` / `trades_query`
+  自动注入 `view=report`（schema 与 Tool Data Contract 均新增该枚举参数，默认行为不变）；
+  `trades_query` 默认 `mode=summary`，报告路径显式改写为 `mode=full` 以保留逐笔 evidence。
+- 实测（`test_compact_results_reduces_compose_input` 的典型月报证据包：净值 30 日 + 持仓 6 +
+  回合 20 + 流水 50 + 18 指标）：compose 输入 **27832 → 12417 字符（-55.4%）**，
+  token 估算 **9156 → 4301（-53.0%）**，超过 35% 目标；
+  真实报告路径因 `view=report` 更小。降级信息不因去噪丢失。
+
+### 12.2 指标口径展示
+
+- `performance_metrics.items[]` 新增 `display_zh`、`metric_hint_zh`、`window`
+  （`kind`/`label_zh`/`days`/`period`）与 `window_days`；顶层新增 `period_kind`。
+  - `timing.drawdown` → `kind=trailing_60td`、`days=60`、`label_zh=滚动窗口（截至期末 60 个交易日）`；
+  - 月度/年度指标 → `kind=month|year`、`label_zh=本期（YYYY-MM）|全年（YYYY）`。
+- `nav_summary.summary` 新增 `trading_days` / `non_trading_days`：按真实 A 股日历
+  （基准日线日期集合，同 Dashboard 口径）拆分；日历不可用返回 `null`，不伪造 0。
+- 报告模板与 `COMPOSE_SYSTEM` 要求按口径标签引用指标，明确区分
+  「本期最大回撤（`nav_summary.summary.max_drawdown_pct`）/ 全历史最大回撤
+  （`portfolio_snapshot.history.max_drawdown.mdd_pct`）/ 滚动窗口回撤（`timing.drawdown`）」，
+  并要求交易日与休市日分开陈述（休市日 `0.00%` 不是交易日涨跌）。
+
+### 12.3 超时与重试预算
+
+- `LLM_TIMEOUT_SECONDS` 默认 **90s**（原 60s）、`REPORT_GENERATE_TIMEOUT_SECONDS` 默认 **240s**（原 120s）。
+- 校验失败仍然只重试 1 次（首次 compose + 1 次重试 = 最多 2 次生成）；重试前检查剩余预算
+  （`_retry_budget_available`：剩余 ≥ 一次 LLM 超时），不足直接 `failed`，避免重试必撞总超时。
+- 重试只回传「校验错误项 + 上一版正文」，不再整包重发证据（`compose_user_prompt(previous_draft=...)`）；
+  `finish_reason=length` 仍落 `truncated_output` 走可重试失败。
+- 版本：`report.compose.v2`（提示词新增口径要求）。
+
+### 12.4 测试
+
+| 用例 | 文件 |
+|---|---|
+| 证据包结构化/降级保留/零结果摘要/降噪比例/重试 2 次上限/重试载荷/预算不足跳过/默认超时 | `backend/tests/unit/delivery/reports/test_generator.py` |
+| 指标窗口字段、净值交易日拆分与报告视图、portfolio 跨期裁剪、回合词表命中裁剪 | `backend/tests/unit/review/test_chat_tool_evidence.py` |
+| 模板只引用启用工具（字段路径放行）、portfolio 无 period | `backend/tests/unit/review/test_report_p0_consistency.py` |
+
+## 13. 期间资金桥接与首屏结构（2026-12-15）
+
+本节为增量收口：不加迁移、不改 OpenAPI（`contracts/openapi.json` 无漂移），只扩展内置工具输出、
+默认模板与 compose 提示词。
+
+### 13.1 转账数据来源（真实流水，不靠资产差反推）
+
+| 项 | 口径 |
+|---|---|
+| 数据源 | `ledger.trade` 账单流水；`category=transfer` 且摘要命中银行/银证/存管/跨行关键词的行 |
+| 银证净转入 `net_transfer` | 窗口 `(期初快照日, 期末快照日]` 上签名的金额之和；正=净转入，负=净转出 |
+| 其他外部资金流 `net_other_cashflow` | 同窗口 `transfer`/`broker_action` 中未被识别为银证转账的资金腿（打新冻结/解冻/退款、券商行为回款等） |
+| 数据源缺失 | 全历史无任何账单流水 → `null` + `missing`（`PERIOD_SUMMARY_TRANSFER_SOURCE_MISSING` / `NAV_PNL_TRANSFER_SOURCE_MISSING`），不伪造 0 |
+| 实现单一来源 | `stock_review/application/chat/_flows.py`（`summarize_period_flows` / `compute_pnl_units` / `load_period_flows`） |
+
+- 转账关键词：`stock_ledger.parsers.columns.TRANSFER_SUMMARY_KEYWORDS` + 跨行转入/跨行转出；与解析器同源。
+- 窗口从**期初快照日次日**开始：期初快照已包含当日收盘后的资金变动，这样桥接恒等式才闭合。
+
+### 13.2 净收益 pnl 与桥接
+
+```
+pnl = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部资金流
+期初总资产 + 银证净转入 + 其他外部资金流 + pnl = 期末总资产
+```
+
+| 工具 | 新字段 |
+|---|---|
+| `period_summary` | `net_transfer` / `net_other_cashflow` / `pnl`（金额字符串，缺失为 `null`） |
+| `nav_summary` | `summary.pnl` / `summary.net_transfer` / `summary.net_other_cashflow` / `summary.pnl_begin_source` / `summary.pnl_twr_consistent`；顶层 `missing[]` |
+
+- `nav_summary` 的期初与 `period_summary` 同源：期间开始前最后一个可用资产日；该快照缺失时退回首行
+  `prev_total_assets`（`pnl_begin_source=prev_row`），保证 pnl 与 TWR 使用同一复合起点。
+- 方向一致性：`pnl_twr_consistent` 为 `null`（数据不足）/`true`/`false`；`false` 时追加
+  `NAV_PNL_TWR_DIVERGENCE`（金额口径 vs 时间加权口径，资金进出放大金额变化），由附录说明。
+- 停用/缺失时 `pnl` 一律 `null`：`NAV_PNL_BEGIN_MISSING` / `NAV_PNL_END_MISSING`。
+
+### 13.3 默认模板首屏与附录
+
+`config/report_templates/{monthly,annual}.md` 写作区改为固定结构：
+
+1. 首屏四段（顺序不可变）：`一句话结论`（≤60 字：赚/亏多少、主要来自哪里、最大隐患）→
+   `核心指标`（净收益、区间 TWR、本期最大回撤、期末仓位 4 个 KPI，缺数据「—」并说明）→
+   `做得好与要改进`（2 条做得好 + 2 条要改，每条带数字或回合名）→ `下月动作`（3 条，带阈值/条件）；
+2. 正文：收益表现、交易回合、行为特征、与上期/上年对比、总结；
+3. `附录：数据来源与口径`：数据来源、字段路径、截断/缺失、口径细节（含桥接公式与 TWR 口径差异）
+   全部收进附录，正文与用户口径说明保持中文、无内部标识。
+
+`reports/prompts.py` 的 `COMPOSE_SYSTEM` 同步首屏四段、附录唯一落点与桥接原值约束，
+`prompt_version` 升为 **`report.compose.v3`**。
+
+### 13.4 测试
+
+| 用例 | 文件 |
+|---|---|
+| 转账分类（银证 vs 打新资金腿/券商回款）、正/负/零净转入、无账单 missing | `backend/tests/unit/review/test_chat_tool_evidence.py` |
+| pnl 公式与桥接恒等式、期初缺失/退回首行、pnl 与 TWR 方向一致/不一致 | 同上 |
+| 首屏四段顺序、附录字段路径/截断、正文无内部标识 | `backend/tests/unit/platform/test_report_templates.py` |
+| `COMPOSE_SYSTEM` 首屏/附录/桥接约束 | `backend/tests/unit/delivery/reports/test_generator.py` |

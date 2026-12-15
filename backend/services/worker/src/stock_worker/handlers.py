@@ -15,9 +15,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
@@ -239,6 +239,47 @@ async def _report_fail(
     return {"job_id": job_id, "report_id": report_id, "status": "failed", "error": error[:500]}
 
 
+class _ReportJobReporter:
+    """把生成器进度事件转成 `report` 类型的 job_event（独立短事务，SSE 立即可见）。
+
+    worker 的 handler 主事务要等报告落库才提交；实时进度必须走
+    `JobQueue.emit_committed` 另开连接提交，否则前端只能看到终态。
+    """
+
+    _MILESTONES: ClassVar[dict[str, int]] = {
+        "report.started": 91,
+        "report.plan.created": 93,
+        "report.compose.started": 96,
+        "report.completed": 99,
+    }
+
+    def __init__(self, queue: JobQueue, user_id: uuid.UUID, job_id: str) -> None:
+        self.queue = queue
+        self.user_id = user_id
+        self.job_id = job_id
+
+    async def emit_event(self, event: Mapping[str, Any]) -> None:
+        kind = str(event.get("kind") or "")
+        message = str(event.get("message") or "")
+        await self.queue.emit_committed(
+            self.user_id,
+            self.job_id,
+            "report",
+            {
+                "kind": kind,
+                "phase": event.get("phase"),
+                "payload": event.get("payload") or {},
+                "seq": event.get("seq"),
+                "message": message,
+                "report_id": event.get("report_id"),
+                "period": event.get("period"),
+            },
+            percent=self._MILESTONES.get(kind),
+            stage="generate",
+            message=message or None,
+        )
+
+
 async def _report_generate(
     queue: JobQueue,
     session: AsyncSession,
@@ -383,6 +424,7 @@ async def _report_generate(
         settings=services.settings,
         tool_registry=registry,
         tool_executor=executor,
+        event_sink=_ReportJobReporter(queue, user_id, job_id),
     )
     result = await generator.generate(
         ReportRequest(

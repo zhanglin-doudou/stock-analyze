@@ -403,9 +403,6 @@ def _rule_constraints(question: str) -> dict[str, Any]:
         out["metric_id"] = "max_drawdown"
     elif "夏普" in question:
         out["metric_id"] = "sharpe"
-    match = re.search(r"前\s*(\d+)\s*(?:个|只|笔|条)?", question)
-    if match:
-        out["limit"] = max(1, min(int(match.group(1)), 1000))
     return out
 
 

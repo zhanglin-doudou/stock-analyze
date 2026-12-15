@@ -174,10 +174,12 @@ class Settings(BaseSettings):
     report_load_max_content_chars: int = Field(8000, alias="REPORT_LOAD_MAX_CONTENT_CHARS")
     # 报告生成编排边界（spec NFR-4 / Q1）：独立 ToolExecutor 步数上限与总超时。
     report_generate_max_tool_calls: int = Field(
-        8, alias="REPORT_GENERATE_MAX_TOOL_CALLS", ge=1, le=32
+        12, alias="REPORT_GENERATE_MAX_TOOL_CALLS", ge=1, le=32
     )
+    # 2026-12-15 P1：单次 LLM 90s（免费模型长上下文 compose 常接近 60s）+ 总超时 240s，
+    # 保证「plan + 至多 2 次 compose」有余量；重试前还会校验剩余预算（见 reports/generator）。
     report_generate_timeout_seconds: float = Field(
-        120.0, alias="REPORT_GENERATE_TIMEOUT_SECONDS", gt=0
+        240.0, alias="REPORT_GENERATE_TIMEOUT_SECONDS", gt=0
     )
     # 自动报告调度（2026-12-13 报告设计 Q2）：worker 独立协程；仅评估上一个已结束
     # period，最后交易日 T 的 `auto_report_trigger_time`（Asia/Shanghai）后入队，
@@ -186,7 +188,7 @@ class Settings(BaseSettings):
     auto_report_tick_seconds: int = Field(900, alias="AUTO_REPORT_TICK_SECONDS", ge=10)
     auto_report_grace_days: int = Field(3, alias="AUTO_REPORT_GRACE_DAYS", ge=0, le=30)
     auto_report_trigger_time: str = Field("16:30", alias="AUTO_REPORT_TRIGGER_TIME")
-    llm_timeout_seconds: float = Field(60.0, alias="LLM_TIMEOUT_SECONDS")
+    llm_timeout_seconds: float = Field(90.0, alias="LLM_TIMEOUT_SECONDS")
     llm_max_output_tokens: int = Field(4096, alias="LLM_MAX_OUTPUT_TOKENS")
     llm_understanding_max_tokens: int = Field(2048, alias="LLM_UNDERSTANDING_MAX_TOKENS")
     llm_temperature: float = Field(0.2, alias="LLM_TEMPERATURE")
