@@ -18,6 +18,7 @@ function Harness({
   onSelect: (period: string) => void;
 }) {
   const [period, setPeriod] = useState(() => currentPeriodOf(type));
+  const [open, setOpen] = useState(false);
   return (
     <ReportPeriodPicker
       type={type}
@@ -27,7 +28,10 @@ function Harness({
       items={[]}
       loading={false}
       generating={false}
-      activePeriod={null}
+      activeLabel={null}
+      open={open}
+      onOpenChange={setOpen}
+      viewing={null}
       onSelect={(next) => {
         onSelect(next);
         setPeriod(next);

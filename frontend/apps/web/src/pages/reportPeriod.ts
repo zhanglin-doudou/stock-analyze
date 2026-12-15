@@ -53,16 +53,15 @@ export function periodYear(period: string): number {
 
 /**
  * 从报告列表（不带 period 查询，后端返回最近若干个 period 的最新若干份）里挑出
- * 正在生成中的期间（`pending`/`running`）；多条取生成时间最新的一条。
+ * 正在生成中的报告（`pending`/`running`）；多条取生成时间最新的一条。
  * 没有正在生成的报告返回 null。
  */
-export function pickActivePeriod(items: readonly ReportListItemOut[]): string | null {
+export function pickActiveReport(items: readonly ReportListItemOut[]): ReportListItemOut | null {
   const active = items.filter((item) => isActive(item.status));
   if (active.length === 0) return null;
-  const latest = active.reduce((picked, item) =>
+  return active.reduce((picked, item) =>
     item.generated_at > picked.generated_at ? item : picked,
   );
-  return latest.period;
 }
 
 /** 首条账单日期 → 可选起始期间；无账单返回 null（不限制下限）。 */

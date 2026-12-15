@@ -170,6 +170,77 @@ export interface JobEvent {
   data: unknown;
 }
 
+/** API-129 报告生成进度 SSE 的事件名（与 jobs SSE 同源，但多了 `meta`/`step`）。 */
+export type ReportEventName = "meta" | "step" | "progress" | "done" | "error";
+
+export interface ReportMetaData {
+  report_id: string;
+  type: "monthly" | "annual";
+  period: string;
+  status: string;
+  turn_id: string | null;
+  job_id: string | null;
+  latest_message: string | null;
+  timeline_version?: number;
+}
+
+export interface ReportStepData {
+  report_id: string;
+  period: string;
+  seq: number;
+  kind: string;
+  phase?: string | null;
+  payload?: Record<string, unknown> | null;
+  message?: string | null;
+  latest_message?: string | null;
+  status?: string | null;
+  at?: string | null;
+}
+
+export interface ReportProgressData {
+  report_id: string;
+  period: string;
+  seq?: number;
+  progress?: number | null;
+  stage?: string | null;
+  message?: string | null;
+  latest_message?: string | null;
+  status?: string | null;
+  at?: string | null;
+}
+
+export interface ReportDoneData {
+  report_id: string;
+  period: string;
+  status: string;
+  turn_id?: string | null;
+  data_as_of?: string | null;
+  message?: string | null;
+  latest_message?: string | null;
+  at?: string | null;
+}
+
+export interface ReportErrorData {
+  report_id: string;
+  period: string;
+  status?: string | null;
+  code: string;
+  user_message?: string | null;
+  what_to_do?: string | null;
+  retryable?: boolean;
+  detail?: string | null;
+  error?: string | null;
+  message?: string | null;
+  latest_message?: string | null;
+  at?: string | null;
+}
+
+export interface ReportEvent {
+  id?: string;
+  event: ReportEventName;
+  data: unknown;
+}
+
 export interface ListTradesQuery {
   limit?: number;
   cursor?: string;
@@ -782,43 +853,9 @@ export function createClient(options: ClientOptions) {
       }
       if (res.status === 401) options.onUnauthorized?.();
       if (!res.ok) throw new ApiProblemError(await readProblem(res));
-      if (!res.body) return;
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let current: { event: JobEventName | ""; data: string; id: string } = { event: "", data: "", id: "" };
-
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let nl = buffer.indexOf("\n");
-          while (nl >= 0) {
-            let line = buffer.slice(0, nl);
-            buffer = buffer.slice(nl + 1);
-            if (line.endsWith("\r")) line = line.slice(0, -1);
-            if (line === "") {
-              if (current.data) {
-                const parsed = toJobEvent(current);
-                if (parsed) yield parsed;
-              }
-              current = { event: "", data: "", id: "" };
-            } else if (!line.startsWith(":")) {
-              const colon = line.indexOf(":");
-              const field = colon === -1 ? line : line.slice(0, colon);
-              let v = colon === -1 ? "" : line.slice(colon + 1);
-              if (v.startsWith(" ")) v = v.slice(1);
-              if (field === "event") current.event = v as JobEventName;
-              else if (field === "data") current.data = current.data ? `${current.data}\n${v}` : v;
-              else if (field === "id") current.id = v;
-            }
-            nl = buffer.indexOf("\n");
-          }
-        }
-      } finally {
-        reader.releaseLock();
+      for await (const frame of readSseFrames(res)) {
+        yield { id: frame.id || undefined, event: frame.event as JobEventName, data: frame.data };
       }
     },
   };
@@ -1320,6 +1357,36 @@ export function createClient(options: ClientOptions) {
     autoStatus() {
       return send<ReportAutoStatusOut>({ path: "/reports/auto/status" }).then((r) => r.data);
     },
+    /**
+     * API-129：报告生成进度 SSE（`meta/step/progress/done/error`）。
+     * 与 jobs SSE 同样是 `fetch` + `ReadableStream`（EventSource 无法携带 Bearer），
+     * 支持 `Last-Event-ID` 断线续传；15s 心跳由后端 `:keep-alive` 提供。
+     */
+    async *events(
+      reportId: string,
+      streamOptions: { lastEventId?: string; signal?: AbortSignal } = {},
+    ): AsyncGenerator<ReportEvent, void, void> {
+      const headers = new Headers({ Accept: "text/event-stream" });
+      const token = getToken();
+      if (token.access) headers.set("Authorization", `Bearer ${token.access}`);
+      if (streamOptions.lastEventId) headers.set("Last-Event-ID", streamOptions.lastEventId);
+
+      let res: Response;
+      try {
+        res = await fetchImpl(
+          buildUrl(baseUrl, `/reports/${encodeURIComponent(reportId)}/events`),
+          { headers, signal: streamOptions.signal },
+        );
+      } catch (err) {
+        throw new ApiProblemError(networkProblem(err instanceof Error ? err.message : String(err)));
+      }
+      if (res.status === 401) options.onUnauthorized?.();
+      if (!res.ok) throw new ApiProblemError(await readProblem(res));
+
+      for await (const frame of readSseFrames(res)) {
+        yield { id: frame.id || undefined, event: frame.event as ReportEventName, data: frame.data };
+      }
+    },
   };
 
   return {
@@ -1347,11 +1414,59 @@ export function createClient(options: ClientOptions) {
 
 export type ApiClient = ReturnType<typeof createClient>;
 
-function toJobEvent(current: { event: JobEventName | ""; data: string; id: string }): JobEvent | null {
+interface SseFrame {
+  event: string;
+  data: unknown;
+  id: string;
+}
+
+/**
+ * 通用 SSE 帧解析（jobs / reports 两条流共用）：
+ * `event`/`data`/`id` 字段、`:` 开头的注释（含 15s 心跳）直接跳过。
+ */
+async function* readSseFrames(res: Response): AsyncGenerator<SseFrame, void, void> {
+  if (!res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let current = { event: "", data: "", id: "" };
+
   try {
-    const parsed: unknown = JSON.parse(current.data);
-    return { id: current.id || undefined, event: (current.event || "progress") as JobEventName, data: parsed };
-  } catch {
-    return null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf("\n");
+      while (nl >= 0) {
+        let line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+        if (line === "") {
+          if (current.data) {
+            try {
+              yield {
+                event: current.event || "progress",
+                data: JSON.parse(current.data) as unknown,
+                id: current.id,
+              };
+            } catch {
+              // 单帧 JSON 损坏不终止整条流：跳过该帧，继续读后续事件。
+            }
+          }
+          current = { event: "", data: "", id: "" };
+        } else if (!line.startsWith(":")) {
+          const colon = line.indexOf(":");
+          const field = colon === -1 ? line : line.slice(0, colon);
+          let v = colon === -1 ? "" : line.slice(colon + 1);
+          if (v.startsWith(" ")) v = v.slice(1);
+          if (field === "event") current.event = v;
+          else if (field === "data") current.data = current.data ? `${current.data}\n${v}` : v;
+          else if (field === "id") current.id = v;
+        }
+        nl = buffer.indexOf("\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
   }
 }

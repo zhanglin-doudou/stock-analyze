@@ -17,13 +17,18 @@ import { toast } from "../ui/Toast";
 import { TraceDetailTimeline } from "../assistant/timeline";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
 import {
+  ReportGenerationProvider,
+  generationLabel,
+  useReportGeneration,
+} from "./reportGeneration";
+import {
   STATUS_LABELS,
   TYPE_LABELS,
   currentPeriodOf,
   isActive,
   periodLabel,
   periodYear,
-  pickActivePeriod,
+  pickActiveReport,
   previousPeriodOf,
   statusClass,
   type ReportType,
@@ -49,6 +54,16 @@ export function pickNewlyCompleted(
 }
 
 export function Reports() {
+  return (
+    <ReportGenerationProvider>
+      <ReportsContent />
+    </ReportGenerationProvider>
+  );
+}
+
+function ReportsContent() {
+  const { generations, completion, viewing, track, settle, selectViewing } =
+    useReportGeneration();
   const [type, setType] = useState<ReportType>("monthly");
   const [period, setPeriod] = useState(() => currentPeriodOf("monthly"));
   const [firstTradeDate, setFirstTradeDate] = useState<string | null>(null);
@@ -57,7 +72,7 @@ export function Reports() {
   const [listError, setListError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
-  const [activePeriod, setActivePeriod] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [detail, setDetail] = useState<ReportDetailOut | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -72,7 +87,9 @@ export function Reports() {
   const cacheRef = useRef<Map<string, ReportListItemOut[]>>(new Map());
   const statusRef = useRef<Map<string, string>>(new Map());
   const periodRef = useRef(period);
-  const previousActiveRef = useRef<string | null>(null);
+  const handledCompletionRef = useRef<typeof completion>(null);
+  /** 轮询看到的活动报告（report_id → period）：SSE 不可用时据此发现终态并刷新列表。 */
+  const watchedRef = useRef<Map<string, string>>(new Map());
 
   const current = currentPeriodOf(type);
   const earliest = useMemo(() => {
@@ -80,27 +97,38 @@ export function Reports() {
     return type === "monthly" ? firstTradeDate.slice(0, 7) : firstTradeDate.slice(0, 4);
   }, [firstTradeDate, type]);
 
-  const openReport = useCallback(async (reportId: string): Promise<void> => {
-    setDetailLoading(true);
-    setDetailError(null);
-    setTrace(null);
-    try {
-      const data = await api.reports.get(reportId);
-      setDetail(data);
-      if (data.turn_id) {
-        const traceData = await api.chat.getTrace(data.turn_id).catch(() => null);
-        setTrace(traceData);
+  const activeReport = generations.find((item) => item.type === type && !item.finished) ?? null;
+  const anyActive = generations.some((item) => !item.finished);
+  const activeLabel = activeReport
+    ? `${generationLabel(activeReport)} ${activeReport.period} ${TYPE_LABELS[type]}`
+    : null;
+
+  const openReport = useCallback(
+    async (reportId: string, reportPeriod: string, reportType: ReportType = type): Promise<void> => {
+      selectViewing({ reportId, type: reportType, period: reportPeriod });
+      setDetailLoading(true);
+      setDetailError(null);
+      setTrace(null);
+      try {
+        const data = await api.reports.get(reportId);
+        setDetail(data);
+        selectViewing({ reportId, type: data.type, period: data.period });
+        if (data.turn_id) {
+          const traceData = await api.chat.getTrace(data.turn_id).catch(() => null);
+          setTrace(traceData);
+        }
+      } catch (err) {
+        if (toProblem(err).code === "REPORT_NOT_READY") {
+          toast.info("报告还在生成中，请稍后刷新。");
+        } else {
+          setDetailError(err);
+        }
+      } finally {
+        setDetailLoading(false);
       }
-    } catch (err) {
-      if (toProblem(err).code === "REPORT_NOT_READY") {
-        toast.info("报告还在生成中，请稍后刷新。");
-      } else {
-        setDetailError(err);
-      }
-    } finally {
-      setDetailLoading(false);
-    }
-  }, []);
+    },
+    [selectViewing, type],
+  );
 
   const loadPeriod = useCallback(
     async (target: string, options: { autoOpen?: boolean } = {}): Promise<void> => {
@@ -122,20 +150,28 @@ export function Reports() {
         }
         if (target !== periodRef.current) return;
         setItems(next);
-        const completed = pickNewlyCompleted(statusRef.current, next);
+        const previous = statusRef.current;
+        for (const item of next) {
+          const before = previous.get(item.report_id);
+          if (before && isActive(before) && !isActive(item.status)) {
+            settle(item.report_id, item.status);
+          }
+        }
+        const completed = pickNewlyCompleted(previous, next);
         statusRef.current = new Map(next.map((item) => [item.report_id, item.status]));
         if (completed) {
           toast.success(`${TYPE_LABELS[type]} ${completed.period} 生成完成。`);
-          await openReport(completed.report_id);
+          await openReport(completed.report_id, completed.period);
           return;
         }
         if (options.autoOpen) {
           const latest = next.find((item) => item.status === "succeeded");
           if (latest) {
-            await openReport(latest.report_id);
+            await openReport(latest.report_id, latest.period);
           } else {
             setDetail(null);
             setTrace(null);
+            selectViewing(null);
           }
         }
       } catch (err) {
@@ -144,7 +180,7 @@ export function Reports() {
         if (target === periodRef.current) setLoading(false);
       }
     },
-    [type, openReport],
+    [type, openReport, settle, selectViewing],
   );
 
   /** 预取某个年份内各期间，用于日历「已生成」主题色背景（带缓存，重复调用无请求）。 */
@@ -188,15 +224,32 @@ export function Reports() {
     [type, earliest, current],
   );
 
-  /** 探测「是否有报告正在生成」：查最近若干期间，取 status=pending/running 的那条。 */
+  /** 探测「是否有报告正在生成」：查最近若干个期间，把 pending/running 的那条交给页面级 SSE。 */
   const refreshActivity = useCallback(async (): Promise<void> => {
     try {
       const data = await api.reports.list({ type, limit: ACTIVITY_LIMIT });
-      setActivePeriod(pickActivePeriod(data.items ?? []));
+      const active = pickActiveReport(data.items ?? []);
+      if (active) {
+        watchedRef.current.set(active.report_id, active.period);
+        track({
+          reportId: active.report_id,
+          type,
+          period: active.period,
+          status: active.status,
+        });
+        return;
+      }
+      // 活动记录消失：SSE 未收尾（断线/不可用）时由轮询兜底刷新列表与详情。
+      if (watchedRef.current.size > 0) {
+        const periods = new Set(watchedRef.current.values());
+        watchedRef.current.clear();
+        for (const item of periods) cacheRef.current.delete(item);
+        if (periods.has(periodRef.current)) void loadPeriod(periodRef.current);
+      }
     } catch {
       // 活动探测失败不打扰用户：保留上次已知状态，列表错误另由 ProblemView 呈现。
     }
-  }, [type]);
+  }, [type, track, loadPeriod]);
 
   const selectPeriod = useCallback(
     (next: string): void => {
@@ -205,9 +258,10 @@ export function Reports() {
       setItems(cacheRef.current.get(next) ?? []);
       setDetail(null);
       setTrace(null);
+      selectViewing(null);
       void loadPeriod(next, { autoOpen: true });
     },
-    [loadPeriod],
+    [loadPeriod, selectViewing],
   );
 
   // 首条账单日期 → 日历可选起始期间。
@@ -226,11 +280,11 @@ export function Reports() {
     };
   }, []);
 
-  // 月报/年报切换：重置选择并加载当期。
+  // 月报/年报切换：重置选择并加载当期；生成状态在页面级 Context，不随 tab 重置。
   useEffect(() => {
     cacheRef.current = new Map();
     statusRef.current = new Map();
-    previousActiveRef.current = null;
+    watchedRef.current = new Map();
     const next = currentPeriodOf(type);
     periodRef.current = next;
     setPeriod(next);
@@ -239,7 +293,7 @@ export function Reports() {
     setDetail(null);
     setTrace(null);
     setListError(null);
-    setActivePeriod(null);
+    selectViewing(null);
     void loadPeriod(next, { autoOpen: true });
     void refreshActivity();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -260,31 +314,41 @@ export function Reports() {
   useEffect(() => {
     const timer = window.setInterval(
       () => void refreshActivity(),
-      activePeriod ? POLL_MS : ACTIVITY_IDLE_MS,
+      anyActive ? POLL_MS : ACTIVITY_IDLE_MS,
     );
     return () => window.clearInterval(timer);
-  }, [activePeriod, refreshActivity]);
+  }, [anyActive, refreshActivity]);
 
-  // 生成结束（running/pending → 终态）：刷新该期间缓存与年份徽标，列表提示交给 loadPeriod。
+  // SSE 终态（或断线后由轮询发现终态）：刷新该期间缓存与年份徽标；成功提示/自动打开交给 loadPeriod。
   useEffect(() => {
-    const previous = previousActiveRef.current;
-    previousActiveRef.current = activePeriod;
-    if (!previous || activePeriod) return;
-    cacheRef.current.delete(previous);
-    if (previous === periodRef.current) {
-      void loadPeriod(previous);
-    } else {
-      void ensureYear(periodYear(previous));
+    if (!completion || handledCompletionRef.current === completion) return;
+    handledCompletionRef.current = completion;
+    cacheRef.current.delete(completion.period);
+    if (completion.failed) {
+      toast.error(completion.userMessage ?? completion.message ?? "报告生成失败，请稍后重试。");
     }
-  }, [activePeriod, loadPeriod, ensureYear]);
+    if (completion.type === type && completion.period === periodRef.current) {
+      void loadPeriod(completion.period);
+    } else if (completion.type === type) {
+      void ensureYear(periodYear(completion.period));
+    } else {
+      void refreshActivity();
+    }
+  }, [completion, type, loadPeriod, ensureYear, refreshActivity]);
 
   async function generate(target?: string): Promise<void> {
     const value = target ?? currentPeriodOf(type);
     setGenerating(true);
     try {
-      await api.reports.create({ type, period: value }, newIdempotencyKey());
+      const accepted = await api.reports.create({ type, period: value }, newIdempotencyKey());
+      track({
+        reportId: accepted.report_id,
+        type,
+        period: value,
+        jobId: accepted.job_id,
+        status: accepted.status,
+      });
       toast.success(`已开始生成 ${TYPE_LABELS[type]} ${value}。`);
-      setActivePeriod(value);
       periodRef.current = value;
       setPeriod(value);
       await loadPeriod(value);
@@ -356,9 +420,6 @@ export function Reports() {
     if (enabled.annual_enabled) parts.push("年报");
     return `自动生成：${parts.join(" / ")}已开启`;
   }, [autoStatus]);
-
-  /** 有报告正在生成时的按钮文案：`正在生成 2026-12 月报` / `正在生成 2026 年报`。 */
-  const activeLabel = activePeriod ? `正在生成 ${activePeriod} ${TYPE_LABELS[type]}` : null;
 
   return (
     <div className="reports-page">
@@ -475,10 +536,13 @@ export function Reports() {
             items={items}
             loading={loading}
             generating={generating}
-            activePeriod={activePeriod}
+            activeLabel={activeLabel}
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            viewing={viewing}
             onSelect={selectPeriod}
             onGenerate={(value) => void generate(value)}
-            onOpenReport={(reportId) => void openReport(reportId)}
+            onOpenReport={(reportId, reportPeriod) => void openReport(reportId, reportPeriod)}
             onViewYear={(year) => void ensureYear(year)}
           />
         </section>

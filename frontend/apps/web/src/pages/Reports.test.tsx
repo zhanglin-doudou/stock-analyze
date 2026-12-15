@@ -4,13 +4,14 @@ import type {
   ChatTraceOut,
   ReportAutoStatusOut,
   ReportDetailOut,
+  ReportEvent,
   ReportListItemOut,
   ReportTemplateOut,
 } from "@sa/api-client";
 import { Reports } from "./Reports";
 import { api } from "../client";
 import { Toaster } from "../ui/Toast";
-import { currentPeriodOf, periodLabel, previousPeriodOf } from "./reportPeriod";
+import { currentPeriodOf, periodLabel, periodYear, previousPeriodOf } from "./reportPeriod";
 
 vi.mock("../client", () => ({
   api: {
@@ -19,6 +20,7 @@ vi.mock("../client", () => ({
       get: vi.fn(),
       create: vi.fn(),
       autoStatus: vi.fn(),
+      events: vi.fn(),
     },
     reportTemplates: {
       get: vi.fn(),
@@ -38,6 +40,7 @@ const listReports = vi.mocked(api.reports.list);
 const getReport = vi.mocked(api.reports.get);
 const createReport = vi.mocked(api.reports.create);
 const autoStatus = vi.mocked(api.reports.autoStatus);
+const reportEvents = vi.mocked(api.reports.events);
 const getTemplate = vi.mocked(api.reportTemplates.get);
 const putTemplate = vi.mocked(api.reportTemplates.put);
 const revertTemplate = vi.mocked(api.reportTemplates.revert);
@@ -142,6 +145,23 @@ const STATUS_OFF: ReportAutoStatusOut = {
   last_missed: null,
 };
 
+/** 默认 SSE：保持连接但不推送事件（既有轮询测试走兜底路径）。 */
+function idleStream(_reportId: string, opts: { signal?: AbortSignal } = {}): AsyncGenerator<
+  ReportEvent,
+  void,
+  void
+> {
+  return (async function* () {
+    await new Promise<void>((resolve) => {
+      if (opts.signal?.aborted) {
+        resolve();
+        return;
+      }
+      opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+  })();
+}
+
 beforeEach(() => {
   listReports.mockResolvedValue({ items: [ITEM], next_cursor: null });
   getReport.mockResolvedValue(DETAIL);
@@ -158,6 +178,7 @@ beforeEach(() => {
   revertTemplate.mockResolvedValue(TEMPLATE);
   getTrace.mockResolvedValue(TRACE);
   listTrades.mockResolvedValue({ items: [], next_cursor: null, has_more: false } as never);
+  reportEvents.mockImplementation(idleStream);
 });
 
 afterEach(() => {
@@ -198,7 +219,7 @@ describe("Reports", () => {
     expect(await screen.findByText(/已开始生成/)).toBeTruthy();
   });
 
-  it("月份弹层：有报告的月份带主题色，点击后拉取该期并展示最新报告", async () => {
+  it("月份弹层：有报告的月份带主题色，点击报告后弹层保持打开并标记查看中", async () => {
     const previousItem: ReportListItemOut = {
       ...ITEM,
       report_id: "rpt_prev",
@@ -208,6 +229,7 @@ describe("Reports", () => {
       if (query.period === PREVIOUS) return { items: [previousItem], next_cursor: null };
       return { items: [], next_cursor: null };
     });
+    getReport.mockResolvedValue({ ...DETAIL, report_id: "rpt_prev", period: PREVIOUS });
     render(<Reports />);
 
     fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
@@ -215,6 +237,7 @@ describe("Reports", () => {
       name: periodLabel("monthly", PREVIOUS),
     });
     expect(cell.className).toContain("has-report");
+    expect(cell.className).not.toContain("is-viewing");
 
     fireEvent.click(cell);
     await waitFor(() =>
@@ -225,6 +248,16 @@ describe("Reports", () => {
     });
     fireEvent.click(reportButton);
     await waitFor(() => expect(getReport).toHaveBeenCalledWith("rpt_prev"));
+
+    // 选择报告查看详情不卸载/关闭 period 选择器。
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(
+      screen.getByRole("grid", { name: `${periodYear(PREVIOUS)}年月份` }),
+    ).toBeTruthy();
+    expect(reportButton.className).toContain("is-viewing");
+    expect(
+      screen.getByRole("gridcell", { name: periodLabel("monthly", PREVIOUS) }).className,
+    ).toContain("is-viewing");
   });
 
   it("年份弹层：首条账单前的年份不可选，起始年回到月份网格", async () => {
@@ -304,10 +337,12 @@ describe("Reports", () => {
     listReports.mockResolvedValue({ items: [running], next_cursor: null });
     render(<Reports />);
 
-    const button = await screen.findByRole("button", { name: `正在生成 ${CURRENT} 月报` });
+    const button = await screen.findByRole("button", { name: `生成中 ${CURRENT} 月报` });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
+    // 未收到 SSE queued 时展示「生成中」，不展示「排队中」。
+    expect(screen.queryByText("排队中")).toBeNull();
   });
 
   it("年报期间选择默认平铺年份，不出现月份", async () => {

@@ -473,4 +473,38 @@ describe("用户偏好（API-055/096）", () => {
     expect(JSON.parse(String(init.body))).toEqual({ appearance: { theme: "dark" } });
     expect(result.settings.version).toBe(3);
   });
+
+  it("reports.events 用 fetch 流携带 Bearer/Last-Event-ID 并解析 meta/step", async () => {
+    const body =
+      'id: 0\nevent: meta\ndata: {"report_id":"rpt_1","type":"monthly","period":"2026-11","status":"running","turn_id":null,"job_id":"job_1","latest_message":null}\n\n' +
+      ':keep-alive\n\n' +
+      'id: 2\nevent: step\ndata: {"report_id":"rpt_1","period":"2026-11","seq":2,"kind":"tool.call.succeeded","message":"取数完成"}\n\n';
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
+        new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    );
+    const client = createClient({
+      baseUrl: "/api/v1",
+      getToken: () => ({ access: "token" }),
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    const events = [];
+    for await (const event of client.reports.events("rpt_1", { lastEventId: "0" })) {
+      events.push(event);
+    }
+
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(init.headers);
+    expect(String(url)).toBe("/api/v1/reports/rpt_1/events");
+    expect(headers.get("Accept")).toBe("text/event-stream");
+    expect(headers.get("Authorization")).toBe("Bearer token");
+    expect(headers.get("Last-Event-ID")).toBe("0");
+    expect(events.map((event) => event.event)).toEqual(["meta", "step"]);
+    expect(events[0].id).toBe("0");
+    expect(events[1].data).toMatchObject({ kind: "tool.call.succeeded", message: "取数完成" });
+  });
 });
