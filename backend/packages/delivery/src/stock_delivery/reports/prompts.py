@@ -20,7 +20,15 @@ COMPOSE_SYSTEM = """你是严谨的投资复盘报告撰写助手。请严格依
 2. 不得出现投资建议或承诺（如建议买入/卖出、目标价、必涨、必跌、稳赚、保证收益、全仓）；
 3. 不得输出 HTML、<script>、外链或 Markdown 以外的解释；
 4. 按技能指令的结构组织标题与段落，口径说明放在结尾脚注；
-5. 直接输出 Markdown 正文，不要包裹代码块。"""
+5. 直接输出 Markdown 正文，不要包裹代码块。
+6. 指标必须带口径标签引用，不得只写指标名：
+   - 本期回撤用 `nav_summary.summary.max_drawdown_pct`（区间口径，写明期间）；
+   - 全历史回撤用 `portfolio_snapshot.history.max_drawdown.mdd_pct`（历史口径）；
+   - 滚动窗口回撤用 `performance_metrics` 中 `timing.drawdown`（`window.label_zh`，截至期末 60 个交易日），
+     并写明窗口天数；不得把三者混为「最大回撤」一个数字。
+   - 交易日与休市日分开陈述：`nav_summary.trading_days` 与 `nav_summary.non_trading_days`；
+     休市日没有收益，不得把休市日的 `0.00%` 当作交易日涨跌。
+7. 工具结果中的 `missing[]`/`truncated`/`error_code` 必须在「口径说明」如实反映，不得忽略降级。"""
 
 
 def plan_user_prompt(
@@ -53,17 +61,32 @@ def compose_user_prompt(
     skill: str,
     results: str,
     repair: list[str] | None = None,
+    previous_draft: str | None = None,
 ) -> str:
+    """compose 用户提示。
+
+    首次生成带完整（已瘦身）工具结果；校验失败重试时只回传「错误项 + 上一版正文」，
+    不整包重发证据，避免重试输入翻倍、把单次调用推到超时上限。
+    """
     lines = [
         f"报告类型：{report_type}",
         f"报告期间：{period}",
         "",
         "技能指令（skill.md）：",
         skill,
-        "",
-        "工具结果（JSON）：",
-        results,
     ]
+    if previous_draft is not None:
+        lines += [
+            "",
+            "上一版正文（未通过校验）：",
+            previous_draft,
+        ]
+    else:
+        lines += [
+            "",
+            "工具结果（JSON）：",
+            results,
+        ]
     if repair:
         lines += ["", "上次输出未通过校验：" + "; ".join(repair) + "。请修正后重写。"]
     return "\n".join(lines)

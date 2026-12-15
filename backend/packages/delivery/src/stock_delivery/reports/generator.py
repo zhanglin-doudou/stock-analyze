@@ -100,6 +100,10 @@ def _previous_period(report_type: str, period: str) -> str | None:
 
 
 _RELATIVE_PERIODS = frozenset({"latest", "last_month", "prev_year"})
+#: 报告证据包只取结论所需字段的工具；工具侧据此关闭序列明细/跨期历史/全量词表。
+_REPORT_VIEW_TOOLS = frozenset(
+    {"nav_summary", "portfolio_snapshot", "rounds_query", "trades_query"}
+)
 
 
 def _event_message(kind: str, payload: Mapping[str, Any]) -> str:
@@ -300,25 +304,149 @@ def _tool_lines(catalog: ToolCatalog) -> str:
     return "\n".join(lines)
 
 
+#: 单个工具结果进入 compose 上下文的 JSON 字符预算；超出按列表长度收缩。
+#: 与旧实现（6000 字截断）一致，保证 `load_report` 的上期正文不被额外砍短。
+_COMPACT_DATA_MAX_CHARS = 6000
+#: 列表类证据字段的保留条数（正文只叙述结论，不需要全量明细）。
+_COMPACT_LIST_LIMITS: dict[str, int] = {
+    "items": 10,
+    "points": 8,
+    "series": 8,
+    "holdings": 8,
+    "fills": 6,
+    "top_rounds": 3,
+    "bottom_rounds": 3,
+    "top_holding_rounds": 3,
+    "flag_glossary": 12,
+    "missing": 8,
+}
+#: 按工具的列表保留条数覆盖（指标是报告正文的主证据，不能缺口径）。
+_COMPACT_TOOL_LIST_LIMITS: dict[str, dict[str, int]] = {
+    "performance_metrics": {"items": 24},
+    "assets_query": {"items": 8},
+}
+#: 零结果（row_count=0）时不进上下文的明细/词表/阈值字段。
+_COMPACT_DETAIL_KEYS = frozenset(
+    {
+        "items",
+        "points",
+        "series",
+        "holdings",
+        "fills",
+        "flag_glossary",
+        "flag_config",
+        "trade_flag_glossary",
+        "top_rounds",
+        "bottom_rounds",
+        "top_holding_rounds",
+        "max_profit_round",
+    }
+)
+
+
+def _shrink_detail(
+    value: Any, *, drop_detail: bool, limits: Mapping[str, int] = _COMPACT_LIST_LIMITS
+) -> Any:
+    """递归收缩证据明细：零结果剔除明细/词表，列表按上限截断并标记 `*_truncated`。"""
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            if drop_detail and name in _COMPACT_DETAIL_KEYS:
+                continue
+            if isinstance(item, (list, tuple)):
+                sequence = list(item)
+                limit = limits.get(name)
+                if limit is not None and len(sequence) > limit:
+                    out[name] = [
+                        _shrink_detail(entry, drop_detail=drop_detail, limits=limits)
+                        for entry in sequence[:limit]
+                    ]
+                    out[f"{name}_truncated"] = True
+                    continue
+                out[name] = [
+                    _shrink_detail(entry, drop_detail=drop_detail, limits=limits)
+                    for entry in sequence
+                ]
+                continue
+            out[name] = _shrink_detail(item, drop_detail=drop_detail, limits=limits)
+        return out
+    return value
+
+
+def _json_chars(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _fit_budget(data: dict[str, Any], *, budget: int = _COMPACT_DATA_MAX_CHARS) -> dict[str, Any]:
+    """单个工具结果的字符预算兜底：优先对最长列表对半收缩，仍超限才退化为文本预览。"""
+    shrinkable = {
+        key: value for key, value in data.items() if isinstance(value, list) and len(value) > 1
+    }
+    while shrinkable and _json_chars(data) > budget:
+        key = max(shrinkable, key=lambda name: len(shrinkable[name]))
+        data[key] = data[key][: max(1, len(data[key]) // 2)]
+        data[f"{key}_truncated"] = True
+        if len(data[key]) <= 1:
+            shrinkable.pop(key, None)
+    if _json_chars(data) > budget:
+        # 极端情况（超长单条文本）才退化为字符串预览；正常证据包不会走到这里。
+        preview = json.dumps(data, ensure_ascii=False, default=str)
+        return {"_truncated": True, "_preview": preview[:budget]}
+    return data
+
+
+def _missing_summary(items: Any) -> list[dict[str, str]]:
+    """`missing[]` 只保留 code/message，降级信息不丢但也不重复 what_to_do。"""
+    out: list[dict[str, str]] = []
+    for item in items or []:
+        if isinstance(item, Mapping):
+            code = str(item.get("code") or item.get("field") or "").strip()
+            message = str(
+                item.get("message") or item.get("reason") or item.get("what_to_do") or ""
+            ).strip()
+            out.append({"code": code, "message": message})
+        else:
+            out.append({"code": str(item), "message": ""})
+    return out[:8]
+
+
 def _compact_results(
     results: Sequence[Mapping[str, Any]], *, data_cutoff: date | None = None
 ) -> list[dict[str, Any]]:
+    """compose 证据包：结构化 data + 显式降级信息，零结果只回摘要。
+
+    - `data` 保持 JSON 对象（不再先 `json.dumps` 成字符串），避免整包二次转义；
+    - `missing[]`/`truncated`/`error_code`/`row_count` 原样透出，降级不被吞掉；
+    - `row_count=0` 时剔除 items/points/词表等明细，只留 summary/status 等摘要字段。
+    """
     compact: list[dict[str, Any]] = []
     for item in results:
-        data = prune_empty_fields(item.get("data") or {})
-        text = json.dumps(data, ensure_ascii=False, default=str)
-        if len(text) > 6000:
-            text = text[:6000] + "…（已截断）"
-        compact.append(
-            prune_empty_fields(
-                {
-                    "tool": item.get("tool"),
-                    "status": item.get("status"),
-                    "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
-                    "data": text,
-                }
-            )
-        )
+        row_count = int(item.get("row_count") or 0)
+        raw_data = item.get("data")
+        data = dict(raw_data) if isinstance(raw_data, Mapping) else {}
+        limits = {
+            **_COMPACT_LIST_LIMITS,
+            **_COMPACT_TOOL_LIST_LIMITS.get(str(item.get("tool") or ""), {}),
+        }
+        shrunk = _shrink_detail(data, drop_detail=row_count <= 0, limits=limits)
+        entry: dict[str, Any] = {
+            "tool": item.get("tool"),
+            "status": item.get("status"),
+            "data_as_of": _capped_as_of(item.get("data_as_of"), data_cutoff),
+            "data": _fit_budget(dict(shrunk)),
+        }
+        # 只在真的有内容时出现，避免每条证据都带 `missing: []` / `truncated: false`。
+        if row_count:
+            entry["row_count"] = row_count
+        if item.get("truncated"):
+            entry["truncated"] = True
+        if item.get("error_code"):
+            entry["error_code"] = item.get("error_code")
+        missing = _missing_summary(item.get("missing"))
+        if missing:
+            entry["missing"] = missing
+        compact.append(prune_empty_fields(entry))
     return compact
 
 
@@ -552,9 +680,17 @@ class ReportGenerator:
     def route_after_validate(self, state: ReportState) -> str:
         if state.get("status") == "succeeded":
             return "persist"
-        if int(state.get("retry_count") or 0) < 2:
-            return "retry"
-        return "failed"
+        # 校验重试对齐为 1 次（首次 compose + 1 次重试 = 最多 2 次生成）。
+        if int(state.get("retry_count") or 0) >= 2:
+            return "failed"
+        if not self._retry_budget_available():
+            return "failed"
+        return "retry"
+
+    def _retry_budget_available(self) -> bool:
+        """剩余预算不足一次完整 LLM 调用时不再重试，避免重试必撞总超时。"""
+        remaining = self._deadline - time.monotonic()
+        return remaining >= float(self.settings.llm_timeout_seconds)
 
     # ── 节点 ────────────────────────────────────────────────
     async def plan(self, state: ReportState) -> dict[str, Any]:
@@ -663,6 +799,10 @@ class ReportGenerator:
         这里统一改写成报告期的上一期；显式期间（如 `2026-09`）保持原样。
         """
         assert self._request is not None
+        if tool_name in _REPORT_VIEW_TOOLS:
+            # 报告 compose 只要结论字段：nav 关闭 points、portfolio 关闭跨期 history、
+            # rounds/trades 词表只留命中 code（工具侧按 view 裁剪）。
+            args["view"] = "report"
         if tool_name != "load_report":
             return args
         args.setdefault("type", self._request.report_type)
@@ -679,6 +819,8 @@ class ReportGenerator:
         await self._emit(
             "report.compose.started", "answer", {"results": len(state.get("results") or [])}
         )
+        repair = list(state.get("validation_errors") or []) or None
+        previous_draft = str(state.get("content") or "") if repair else None
         user = compose_user_prompt(
             report_type=self._request.report_type,
             period=self._request.period,
@@ -688,7 +830,8 @@ class ReportGenerator:
                 ensure_ascii=False,
                 default=str,
             ),
-            repair=list(state.get("validation_errors") or []) or None,
+            repair=repair,
+            previous_draft=previous_draft,
         )
         result = await self._complete(
             purpose="report.compose",
@@ -697,7 +840,7 @@ class ReportGenerator:
                 {"role": "user", "content": user},
             ],
             max_tokens=self.settings.llm_max_output_tokens,
-            prompt_version="report.compose.v1",
+            prompt_version="report.compose.v2",
             json_mode=False,
         )
         content = _strip_fences(str(result.content or ""))

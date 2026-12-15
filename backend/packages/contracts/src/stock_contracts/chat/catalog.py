@@ -715,6 +715,12 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
                 enum_labels=TRADE_FLAG_FILTER_LABELS,
             ),
             ParamSpec("limit", "integer", "返回明细条数（1~50；全区间统计见 summary）", default=50),
+            ParamSpec(
+                "view",
+                "string",
+                "证据视图：仅报告编排注入（词表只留命中 code）",
+                enum=("default", "report"),
+            ),
         ),
         outputs=(
             FieldSpec("items[].trade_date", "date", "成交日期"),
@@ -780,6 +786,12 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
                 enum_labels={"asc": "升序", "desc": "降序"},
             ),
             ParamSpec("limit", "integer", "返回条数（1~1000）", default=1000),
+            ParamSpec(
+                "view",
+                "string",
+                "证据视图：仅报告编排注入（词表只留命中 code）",
+                enum=("default", "report"),
+            ),
         ),
         outputs=(
             FieldSpec("items[].round_id", "text", "回合 id", citable=False),
@@ -847,7 +859,14 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         excludes="每日资产明细（用 assets_query）、指标数值（用 performance_metrics）。",
         user_examples=("本月赚了多少", "现在有多少资产"),
         # 只表示「当前快照」；期间口径一律用 period_summary，避免 period 被静默忽略。
-        params=(),
+        params=(
+            ParamSpec(
+                "view",
+                "string",
+                "证据视图：仅报告编排注入（关闭跨期回合榜单与重复持仓表）",
+                enum=("default", "report"),
+            ),
+        ),
         outputs=(
             FieldSpec("asset.total_assets", "currency", "总资产"),
             FieldSpec("asset.cash", "currency", "现金"),
@@ -884,6 +903,10 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         outputs=(
             FieldSpec("items[].metric_id", "text", "指标 id", citable=False),
             FieldSpec("items[].domain", "text", "指标域", citable=False),
+            FieldSpec("items[].display_zh", "text", "指标中文名", citable=False),
+            FieldSpec("items[].metric_hint_zh", "text", "指标口径提示", citable=False),
+            FieldSpec("items[].window.label_zh", "text", "指标口径标签（本期/全年/滚动窗口）"),
+            FieldSpec("items[].window_days", "count", "滚动窗口交易日数（非窗口指标为空）"),
             FieldSpec("items[].value", "ratio", "指标值"),
             FieldSpec("items[].unit", "text", "单位", citable=False),
             FieldSpec("items[].status", "text", "可信状态", citable=False),
@@ -936,15 +959,27 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         answers="TWR/XIRR/净值回撤。",
         excludes="总资产金额（用 portfolio_snapshot）；注意 twr_pct/max_drawdown_pct 是 nav 字段，不是 metric_id。",
         user_examples=("净值/年化多少",),
-        params=(ParamSpec("period", "string", "期间"),),
+        params=(
+            ParamSpec("period", "string", "期间"),
+            ParamSpec(
+                "view",
+                "string",
+                "证据视图：仅报告编排注入（关闭逐日 points）",
+                enum=("default", "report"),
+            ),
+        ),
         outputs=(
             FieldSpec("summary.latest_total_assets", "currency", "最新总资产"),
             FieldSpec("summary.twr_pct", "pct", "时间加权收益率"),
-            FieldSpec("summary.max_drawdown_pct", "pct", "净值最大回撤"),
+            FieldSpec("summary.max_drawdown_pct", "pct", "本期（区间）最大回撤"),
             FieldSpec("summary.max_drawdown_peak_date", "date", "回撤峰值日"),
             FieldSpec("summary.max_drawdown_trough_date", "date", "回撤谷值日"),
             FieldSpec("summary.days", "count", "统计天数"),
-            FieldSpec("points", "json", "净值序列点", citable=False),
+            FieldSpec("summary.trading_days", "count", "交易日数（按真实 A 股日历）"),
+            FieldSpec("summary.non_trading_days", "count", "休市日数（法定节假日）"),
+            FieldSpec("period_start", "date", "期间开始日", citable=False),
+            FieldSpec("period_end", "date", "期间结束日", citable=False),
+            FieldSpec("points", "json", "净值序列点（view=report 时关闭）", citable=False),
         ),
         key_fields=("summary.twr_pct", "summary.max_drawdown_pct"),
     ),

@@ -27,12 +27,33 @@ pytestmark = pytest.mark.no_db
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TEMPLATE_DIR = _REPO_ROOT / "config" / "report_templates"
-_NON_TOOL_BACKTICKS = frozenset({"data_as_of", "skill.md", "not_found"})
+_NON_TOOL_BACKTICKS = frozenset(
+    {
+        "data_as_of",
+        "skill.md",
+        "not_found",
+        # 模板里的字段/口径标签（不是工具名）。
+        "error_code",
+        "truncated",
+        "non_trading_days",
+        "timing.drawdown",
+        "window.label_zh",
+    }
+)
 _BACKTICK_RE = re.compile(r"`([a-z][a-z0-9_.]+)`")
 
 
 def _referenced_tools(text: str) -> set[str]:
-    return set(_BACKTICK_RE.findall(text)) - _NON_TOOL_BACKTICKS
+    names = {spec.name for spec in BUILTIN_SPECS}
+    referenced: set[str] = set()
+    for token in _BACKTICK_RE.findall(text):
+        if token in _NON_TOOL_BACKTICKS:
+            continue
+        # `nav_summary.summary.max_drawdown_pct` 这类字段路径不是工具名。
+        if "." in token and token.split(".", 1)[0] in names:
+            continue
+        referenced.add(token)
+    return referenced
 
 
 async def _enabled_tool_names() -> set[str]:
@@ -67,8 +88,10 @@ async def test_report_templates_only_reference_enabled_tools(report_type: str) -
 
 def test_portfolio_snapshot_contract_and_schema_have_no_period() -> None:
     spec = next(item for item in BUILTIN_SPECS if item.name == "portfolio_snapshot")
-    assert spec.input_schema.get("properties") == {}
-    assert TOOL_CONTRACTS[spec.id].params == ()
+    properties = spec.input_schema.get("properties") or {}
+    # 允许 `view`（证据视图），但仍不接受 period：期间口径只能用 period_summary。
+    assert set(properties) == {"view"}
+    assert [item.name for item in TOOL_CONTRACTS[spec.id].params] == ["view"]
 
 
 def test_period_summary_contract_and_schema_agree() -> None:

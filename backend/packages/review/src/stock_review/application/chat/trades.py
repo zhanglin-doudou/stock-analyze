@@ -185,8 +185,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "period": resolved.label,
         # 明细只给证据；全区间统计（不受 limit 影响）放 summary。
         "items": items,
-        # 旗标 code → 中文解释的唯一来源；items[].flags 只放 code。
-        "flag_glossary": _flag_glossary(glossary),
+        # 旗标 code → 中文解释的唯一来源；只保留本页实际命中的 code，零结果不带词表。
+        "flag_glossary": [entry for entry in _flag_glossary(glossary) if entry["code"] in counts],
         "summary": {
             "count": aggregate.count,
             "buy_count": aggregate.buy_count,

@@ -24,6 +24,11 @@
 
 ## 收益表现
 列出本期收益类指标（收益率、净值、盈亏、最大回撤、夏普等），每项注明数值及其来源工具。
+**回撤必须区分口径**（不得混写成一个「最大回撤」）：
+- 本期最大回撤：`nav_summary.summary.max_drawdown_pct`（区间口径，写明报告期间）；
+- 全历史最大回撤：`portfolio_snapshot.history.max_drawdown.mdd_pct`（历史口径）；
+- 滚动窗口回撤：`performance_metrics` 的 `timing.drawdown`，按其 `window.label_zh`
+  （截至期末 60 个交易日）引用，并写明窗口天数。
 
 ## 交易回合
 本期回合数量、平均持有天数、最赚与最亏回合（证券名称、盈亏），取自 `rounds_query`。
@@ -39,6 +44,11 @@
 
 ## 口径说明
 说明数据截止日（data_as_of）、指标来源工具、任何降级 / 缺失项，并注明「本报告由 AI 依据你的数据生成，不构成投资建议」。
+- 指标引用格式统一为「指标名（口径标签）」，例如「最大回撤（滚动窗口 60 交易日）」；
+  `performance_metrics.items[].window.label_zh` 就是该指标的口径标签。
+- 交易日与休市日分开陈述：引用 `nav_summary.summary.trading_days` 与 `non_trading_days`；
+  休市日没有收益，不得把休市日的 `0.00%` 当作交易日涨跌。
+- 工具结果的 `missing[]` / `truncated` / `error_code` 必须如实写入，不得忽略降级。
 
 ## 三、写作约束
 
