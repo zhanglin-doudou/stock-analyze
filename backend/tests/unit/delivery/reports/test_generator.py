@@ -16,7 +16,11 @@ from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.provider import FakeProvider, LlmError
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
 from stock_delivery.reports import ReportGenerator, ReportRequest
-from stock_delivery.reports.generator import _compact_results, _compute_data_as_of
+from stock_delivery.reports.generator import (
+    _compact_results,
+    _compute_data_as_of,
+    _previous_period,
+)
 from stock_platform.config import Settings
 
 pytestmark = pytest.mark.no_db
@@ -224,10 +228,15 @@ _PERF_SPEC = ToolSpec(
 class _Tools:
     source = ToolSource.BUILTIN
 
+    def __init__(self, *, found: bool = True) -> None:
+        self.found = found
+        self.calls: list[ToolCall] = []
+
     async def list_tools(self, ctx: ToolContext) -> Sequence[ToolSpec]:
         return (_LOAD_SPEC, _PERF_SPEC)
 
     async def invoke(self, call: ToolCall, ctx: ToolContext) -> ToolResult:
+        self.calls.append(call)
         citation = Citation(
             citation_id=f"c_{call.call_id}",
             label="指标",
@@ -236,6 +245,14 @@ class _Tools:
             data_as_of=date(2026, 6, 30),
         )
         if call.tool_id == "builtin.load_report":
+            if not self.found:
+                return ToolResult(
+                    tool="load_report",
+                    status=ChatStatus.OK,
+                    data={"found": False, "type": "monthly", "reason": "not_found"},
+                    citations=(),
+                    row_count=0,
+                )
             return ToolResult(
                 tool="load_report",
                 status=ChatStatus.OK,
@@ -301,9 +318,15 @@ def _plan(*steps: tuple[str, dict[str, Any]]) -> str:
 
 
 def _generator(
-    settings: Settings, llm: Any, chat: _FakeChat, store: _FakeReportStore
+    settings: Settings,
+    llm: Any,
+    chat: _FakeChat,
+    store: _FakeReportStore,
+    *,
+    tools: _Tools | None = None,
+    event_sink: Any = None,
 ) -> ReportGenerator:
-    tools = _Tools()
+    tools = tools or _Tools()
     registry = ToolRegistry()
     registry.register(_LOAD_SPEC, tools)  # type: ignore[arg-type]
     registry.register(_PERF_SPEC, tools)  # type: ignore[arg-type]
@@ -315,6 +338,7 @@ def _generator(
         settings=settings,
         tool_registry=registry,
         tool_executor=ToolExecutor(max_calls_per_turn=8),
+        event_sink=event_sink,
     )
 
 
@@ -536,3 +560,154 @@ def test_plan_prompt_prioritizes_previous_report() -> None:
     assert "builtin.load_report" in PLAN_SYSTEM
     assert "优先" in PLAN_SYSTEM
     assert "与上期报告的对比" in PLAN_SYSTEM
+
+
+# ── 2026-12-15：tool_skipped 根因回归 + 实时进度出口 ──────────────────────
+
+
+class _FakeSink:
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    async def emit_event(self, event: Mapping[str, Any]) -> None:
+        self.events.append(dict(event))
+
+
+def test_previous_period_handles_monthly_and_annual() -> None:
+    assert _previous_period("monthly", "2026-06") == "2026-05"
+    assert _previous_period("monthly", "2026-01") == "2025-12"
+    assert _previous_period("annual", "2026") == "2025"
+    assert _previous_period("monthly", "bad") is None
+    assert _previous_period("annual", "2026-06") is None
+
+
+async def test_short_name_tools_are_resolved_not_skipped(settings: Settings) -> None:
+    """默认模板写短名 `load_report`：必须解析到 `builtin.load_report`，不得 skip。"""
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(
+                ("load_report", {"type": "monthly", "period": "last_month"}),
+                ("performance_metrics", {"period": "2026-06"}),
+            ),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    tools = _Tools()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert [call.tool_id for call in tools.calls] == [
+        "builtin.load_report",
+        "builtin.performance_metrics",
+    ]
+    assert not [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+
+
+async def test_unknown_tool_still_emits_skipped(settings: Settings) -> None:
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(("not_a_real_tool", {})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    skipped = [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert skipped and skipped[0]["payload"]["tool"] == "not_a_real_tool"
+    assert skipped[0]["payload"]["reason"] == "not_in_catalog"
+
+
+async def test_relative_period_anchored_to_report_period(settings: Settings) -> None:
+    """生成 2026-06 月报时 `last_month` 必须锚定 2026-05，而不是按今天解析。"""
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[0].args["period"] == "2026-05"
+    assert tools.calls[0].args["type"] == "monthly"
+
+
+async def test_relative_period_crosses_year_boundary(settings: Settings) -> None:
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "prev_year"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    request = ReportRequest(
+        user_id=uuid.uuid4(),
+        report_id="rpt_1",
+        report_type="monthly",
+        period="2026-01",
+        trigger="manual",
+        skill_content=_MONTHLY_TEMPLATE,
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore(), tools=tools).generate(
+        request
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls[0].args["period"] == "2025-12"
+
+
+async def test_missing_previous_report_is_not_skipped(settings: Settings) -> None:
+    """无上期报告：工具正常执行返回 found=false，语义上不得误报 skipped。"""
+    settings.chat_timeline_enabled = True
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    tools = _Tools(found=False)
+    result = await _generator(settings, llm, chat, _FakeReportStore(), tools=tools).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    assert tools.calls and tools.calls[0].tool_id == "builtin.load_report"
+    assert not [e for e in chat.events if e["kind"] == "report.plan.tool_skipped"]
+    assert any(item["tool_name"] == "load_report" for item in chat.tool_calls)
+
+
+async def test_progress_sink_receives_events_even_without_timeline(settings: Settings) -> None:
+    settings.chat_timeline_enabled = False
+    sink = _FakeSink()
+    llm = FakeProvider(
+        [
+            _plan(("load_report", {"type": "monthly", "period": "last_month"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore(), event_sink=sink).generate(
+        _request()
+    )
+
+    assert result.status == "succeeded"
+    kinds = [event["kind"] for event in sink.events]
+    assert "report.started" in kinds
+    assert "report.plan.created" in kinds
+    assert "report.completed" in kinds
+    assert all(event["message"] for event in sink.events)
+    assert all(event["report_id"] == "rpt_1" for event in sink.events)
+    assert all(event["period"] == "2026-06" for event in sink.events)
+    # 关闭 timeline 时只外推、不落内存留痕
+    assert chat.events == []

@@ -47,3 +47,21 @@ class StrictQueryRoute(APIRoute):
             return await handler(request)
 
         return strict_handler
+
+
+def parse_last_event_id(header_value: str | None, query_value: str | None) -> int:
+    """SSE 续传游标：`Last-Event-ID` 头优先、同名 query 兼容；缺失/空串 → 0。
+
+    必须在**建立事件流之前**解析：非法值抛 `INVALID_CURSOR`(400)，否则流会挂住不结束。
+    负数同样视为非法（事件 seq 从 1 开始）。
+    """
+    raw = header_value if header_value not in (None, "") else query_value
+    if raw is None or raw == "":
+        return 0
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail=f"Last-Event-ID 必须是整数: {raw}") from exc
+    if value < 0:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail=f"Last-Event-ID 不能为负: {raw}")
+    return value
