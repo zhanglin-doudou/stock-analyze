@@ -55,7 +55,7 @@
 - **Status**: `completed`
 - **Completion Evidence**:
   - TR-3.1 ✅ `uv run mypy backend/packages/contracts backend/packages/review` → `Success: no issues found in 98 source files`；`uv run lint-imports` 5 条分层规则全部 `KEPT`（`stock_contracts` 仍零依赖）。
-  - TR-3.2 ✅ `load_report` 契约已入 `TOOL_CONTRACTS`；`backend/tests/unit/contracts`（14 意图/13 能力/12 工具契约）与 `test_chat_capabilities.py`（`GET /chat/capabilities` 返回 12 个工具、契约完整）全绿：`103 passed`。
+  - TR-3.2 ✅ `load_report` 契约已入 `TOOL_CONTRACTS`；`backend/tests/unit/contracts`（14 意图/13 能力/12 工具契约，当时口径；现为 13 个内置 / 11 个启用）与 `test_chat_capabilities.py`（`GET /chat/capabilities` 返回 12 个工具、契约完整）全绿：`103 passed`。
   - 附带：新增 `stock_contracts/reports.py`（`ReportCreateIn`/`ReportListItem`/`ReportOut`/`ReportTemplateOut` + `ReportStore` 端口 + 类型/触发/状态常量）；`Intent.REPORT`、`ToolName.LOAD_REPORT`、`report` domain、`reports.read` capability 已登记；`load_report` 的 `ToolSpec` 已在 `BUILTIN_SPECS` 预注册（handler 属 Task 6），以保持「spec 集合 == TOOL_CONTRACTS」不变量。
 - **Priority**: high
 - **Depends On**: Task 2

@@ -460,7 +460,7 @@ sequenceDiagram
 
 ### 5.5 工具白名单（双路径，不允许任意工具调用）
 
-12 个内置只读工具定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 临时下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
+13 个内置只读工具（**11 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
 
 两条路径并存（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
 
