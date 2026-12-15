@@ -420,3 +420,72 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 - SKIP：跨用户模板市场。
 - SKIP：正文逐字可复现（仅保证取数可追溯）。
 - SKIP：自动报告历史月份补跑（仅记 missed）。
+
+---
+
+## 11. P0 修正（2026-12-15）：期间口径、覆盖闸门与真数字校验
+
+本节是 v1.0 的增量修正，不改变第 3/4 节的分层与状态机，只收口四个已确认缺陷。
+
+### 11.1 期间口径：`period_summary` 是唯一权威
+
+| 工具 | 语义 | 参数 |
+|---|---|---|
+| `period_summary`（新增） | 某期**期初/期末**总资产、现金、市值、仓位与期末持仓 | `period`（YYYY / YYYY-MM，缺省=当月） |
+| `portfolio_snapshot`（收窄） | 只表示**当前最新**资产快照 | **删除 `period`**（schema / Tool Data Contract 均不再接受） |
+
+- 期初 = `period_start` 之前最后一个可用 `asset_daily` 行；期末 = `min(period_end, today)`
+  之前最后一个可用行（期中生成不指向未来）。
+- blocked 行数值一律 `null`，缺失写 `missing[]`（`PERIOD_SUMMARY_BEGIN_MISSING` /
+  `PERIOD_SUMMARY_END_MISSING` / `..._BLOCKED`），绝不用 0 冒充。
+- 月报/年报默认模板改用 `period_summary` 取期末口径；`portfolio_snapshot` 仅用于「当前」
+  状态说明。模板/契约/实现三方一致性由单测门禁（见 11.4）。
+
+### 11.2 覆盖闸门：本期没账单就不生成空壳
+
+`data_quality` 响应新增 `coverage`：
+
+```json
+{
+  "period": "2026-10",
+  "period_start": "2026-10-01",
+  "period_end": "2026-10-31",
+  "effective_end": "2026-10-31",
+  "bill_start": "2026-01-01",
+  "bill_end": "2026-09-23",
+  "first_trade_date": "2026-01-05",
+  "last_trade_date": "2026-09-23",
+  "period_covered": false,
+  "status": "insufficient",
+  "reason": "账单止于 2026-09-23，未覆盖本期开始 2026-10-01。",
+  "what_to_do": "先导入 2026-10 账单（需覆盖 2026-10-01 至 2026-10-31），再重新生成报告。"
+}
+```
+
+- `bill_start/bill_end` 取成功导入批次的 `ranges.from/to` 并集；旧批次无 ranges 时回落
+  流水首末日。`first_trade_date/last_trade_date` 始终取流水。
+- `period_covered = bill_start <= period_start AND bill_end >= effective_end`，其中
+  `effective_end = min(period_end, 最近已收盘交易日)` 再对齐到 `≤` 该日的最后一个交易日
+  （周末/节假日不会把「账单止于最后交易日」误判为未覆盖）；未覆盖时同时写入
+  `missing[]=PERIOD_NOT_COVERED`。
+- `ReportGenerator` 在 **plan 之前**强制调用 `builtin.data_quality` 做覆盖检查；`period_covered=false`
+  直接 `failed`（error 以「本期数据不足：」开头并带 what_to_do），不再产出 `status=ok` 的空壳报告。
+- 报告状态枚举不变（failed/succeeded）；「insufficient」体现在 `coverage.status` 与 error 文案，
+  不新增数据库状态。
+
+### 11.3 真数字校验与截断重试
+
+- `validate` 的数字白名单**只来自**：工具结果（递归提取所有定点字符串/整数/日期）+
+  工具 `citations[].value_display` + 报告期间 token。正文自身不再自证。
+- 正文出现未知数字 → `unknown_number:<token>`；校验失败重试 compose **1 次**，仍失败 → `failed`。
+- `finish_reason ∈ {length, max_tokens}` 视为可重试失败：`truncated_output`，同样重试 1 次，
+  仍截断 → `failed`。
+- 保留既有禁建议词/脚本/空正文校验与 `[[n]]` 引用校验。
+
+### 11.4 一致性门禁（`backend/tests/unit/review/test_report_p0_consistency.py`）
+
+1. 扫描 `config/report_templates/*.md` 的反引号工具名，断言都在 `BUILTIN_SPECS` 且
+   `is_tool_enabled`（已下线的 `attribution_summary` / `sector_exposure` 不得再出现）。
+2. 断言 `portfolio_snapshot` 的 JSON Schema 与 Tool Data Contract 均无 `period` 参数。
+3. 断言 `period_summary` 的 `period` 参数在 schema 与 contract 中一致。
+4. 覆盖闸门纯函数用例：账单止于本期前 / 账单未到期末 / 账单晚于期初 / 完整覆盖 / 无期间。

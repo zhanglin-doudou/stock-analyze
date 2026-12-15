@@ -1,4 +1,4 @@
-"""内置工具 Provider：11 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
+"""内置工具 Provider：12 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
 
 本模块是工具元数据的单一来源；MCP Server 复用同一批 ToolSpec，新增工具只需
 在这里加 spec + handler（handler 可继续复用 ChatQueryFacade）。
@@ -145,8 +145,17 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "portfolio_snapshot",
         "资产概览",
-        "资产/持仓/仓位/盈亏概览。",
-        "用户问总资产、仓位、累计盈亏概览时使用。",
+        "当前资产/持仓/仓位/盈亏概览（最新快照）。",
+        "用户问现在总资产、仓位、累计盈亏概览时使用。",
+        ("portfolio.read",),
+        _schema(),
+        max_calls_per_turn=2,
+    ),
+    _spec(
+        "period_summary",
+        "期间资产摘要",
+        "某期的期初/期末总资产、现金、市值、仓位与期末持仓。",
+        "报告或对比某期资产时使用；period 为 YYYY 或 YYYY-MM（缺省=当月）。",
         ("portfolio.read",),
         _schema({"period": _PERIOD}),
         max_calls_per_turn=2,

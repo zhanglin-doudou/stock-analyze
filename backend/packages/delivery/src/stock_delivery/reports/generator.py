@@ -19,7 +19,8 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
-from stock_contracts.chat.dto import LlmResult, ToolResult
+from stock_contracts.chat.dto import Citation, LlmResult, ToolResult
+from stock_contracts.chat.enums import ChatStatus
 from stock_contracts.chat.tools import ToolCall, ToolContext
 from stock_contracts.clock import Clock
 from stock_platform.config import Settings
@@ -146,6 +147,85 @@ def _as_date(value: Any) -> date | None:
         except ValueError:
             return None
     return None
+
+
+def _as_citations(items: Sequence[Mapping[str, Any]]) -> list[Citation]:
+    """state 里的引用快照 → `Citation`（只保留校验需要的字段）。"""
+    out: list[Citation] = []
+    for item in items:
+        value = item.get("value_display")
+        if value is None:
+            continue
+        params = item.get("source_params")
+        number = item.get("number")
+        out.append(
+            Citation(
+                citation_id=str(item.get("citation_id") or ""),
+                label=str(item.get("label") or ""),
+                value_display=str(value),
+                source_endpoint=str(item.get("source_endpoint") or ""),
+                source_params=dict(params) if isinstance(params, Mapping) else {},
+                definition_version=(
+                    str(item["definition_version"])
+                    if item.get("definition_version") is not None
+                    else None
+                ),
+                data_as_of=_as_date(item.get("data_as_of")),
+                number=number if isinstance(number, int) else None,
+            )
+        )
+    return out
+
+
+def _collect_tokens(value: Any, sink: set[str]) -> None:
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, str):
+        for match in _NUMBER_RE.finditer(value):
+            sink.add(normalize_number(match.group(0)))
+        return
+    if isinstance(value, (int, float)):
+        sink.add(normalize_number(str(value)))
+        return
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _collect_tokens(item, sink)
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_tokens(item, sink)
+
+
+def _allowed_tokens(
+    request: ReportRequest,
+    results: Sequence[Mapping[str, Any]],
+    citations: Sequence[Citation],
+) -> set[str]:
+    """数字白名单：工具结果（含 citations/data_as_of）+ 报告期间 token。"""
+    tokens: set[str] = set()
+    for item in results:
+        _collect_tokens(item.get("data"), tokens)
+        _collect_tokens(item.get("data_as_of"), tokens)
+        _collect_tokens(item.get("citations"), tokens)
+    for citation in citations:
+        _collect_tokens(citation.value_display, tokens)
+        if citation.data_as_of is not None:
+            _collect_tokens(citation.data_as_of.isoformat(), tokens)
+    _collect_tokens(request.period, tokens)
+    return tokens
+
+
+def _is_truncated(result: LlmResult) -> bool:
+    """模型因长度截断（finish_reason=length / max_tokens）视为可重试失败。"""
+    raw = result.raw_response
+    metadata = raw.get("metadata")
+    for source in (metadata, raw):
+        if not isinstance(source, Mapping):
+            continue
+        for key in ("finish_reason", "stop_reason"):
+            if str(source.get(key) or "").lower() in {"length", "max_tokens"}:
+                return True
+    return False
 
 
 def _capped_as_of(value: Any, cutoff: date | None) -> Any:
@@ -351,6 +431,7 @@ class ReportGenerator:
         final: dict[str, Any] = {}
         try:
             async with asyncio.timeout(self.timeout_seconds):
+                await self._ensure_period_covered()
                 final = dict(await self._graph.ainvoke({}))
         except TimeoutError:
             await self._fail("报告生成超时")
@@ -398,6 +479,46 @@ class ReportGenerator:
         assert self._request is not None
         label = "月报" if self._request.report_type == "monthly" else "年报"
         return f"生成 {self._request.period} {label}"
+
+    async def _ensure_period_covered(self) -> None:
+        """plan 前强制校验本期账单覆盖；未覆盖直接 failed，不产出 ok 空壳报告。
+
+        只依赖注入的工具（`builtin.data_quality`）；目录里没有该工具时跳过（测试/降级
+        部署不阻断），有工具但执行失败也跳过，交由后续校验与工具缺失项兜底。
+        """
+        assert self._request is not None and self._turn_id
+        if self._catalog is None:
+            self._catalog = await self.tool_registry.snapshot(
+                self._tool_context(), include_external=False
+            )
+        registered = self._catalog.resolve("builtin.data_quality")
+        if registered is None:
+            log.warning("report.coverage.tool_missing", report_id=self._request.report_id)
+            return
+        call = ToolCall(
+            call_id="coverage_check",
+            tool_id=registered.spec.id,
+            args={"period": self._request.period},
+            step=0,
+            reason="period coverage precheck",
+        )
+        results = await self.tool_executor.execute(
+            (call,), self._catalog, self._tool_context(), trace=_ReportToolTrace(self)
+        )
+        if not results or results[0].status is ChatStatus.ERROR:
+            log.warning(
+                "report.coverage.check_failed",
+                report_id=self._request.report_id,
+                error_code=results[0].error_code if results else None,
+            )
+            return
+        data = results[0].data or {}
+        coverage = data.get("coverage") if isinstance(data, Mapping) else None
+        if not isinstance(coverage, Mapping) or coverage.get("period_covered") is not False:
+            return
+        reason = str(coverage.get("reason") or "本期账单未覆盖。")
+        what_to_do = str(coverage.get("what_to_do") or "先导入本期账单后重新生成。")
+        raise ReportGenerationError(f"本期数据不足：{reason} {what_to_do}")
 
     # ── 图 ──────────────────────────────────────────────────
     def _build_graph(self) -> Any:
@@ -580,11 +701,22 @@ class ReportGenerator:
             json_mode=False,
         )
         content = _strip_fences(str(result.content or ""))
-        return {"content": content, "validation_errors": []}
+        return {
+            "content": content,
+            "validation_errors": [],
+            "truncated": _is_truncated(result),
+        }
 
     async def validate(self, state: ReportState) -> dict[str, Any]:
         content = str(state.get("content") or "")
-        errors = self._validate_content(content)
+        errors = ["truncated_output"] if state.get("truncated") else []
+        errors.extend(
+            self._validate_content(
+                content,
+                state.get("results") or [],
+                state.get("citations") or [],
+            )
+        )
         if not errors:
             return {"status": "succeeded", "validation_errors": []}
         retry = int(state.get("retry_count") or 0) + 1
@@ -699,14 +831,24 @@ class ReportGenerator:
         self._trace_flushed = True
 
     # ── 校验 / 留痕 / LLM ───────────────────────────────────
-    def _validate_content(self, content: str) -> list[str]:
+    def _validate_content(
+        self,
+        content: str,
+        results: Sequence[Mapping[str, Any]],
+        citations: Sequence[Mapping[str, Any]],
+    ) -> list[str]:
         if _SCRIPT_RE.search(content):
             return ["script_not_allowed"]
-        # 报告口径：数值来自工具但允许 LLM 组织文本；这里只拦截空正文/投资建议/脚本。
-        allow = {normalize_number(match.group(0)) for match in _NUMBER_RE.finditer(content)}
+        # 白名单只来自工具结果/引用/报告期间；正文自身不再自证，编造数字会被拦截。
         assert self._request is not None
-        allow |= {self._request.period, self._request.period[:4]}
-        result = validate(answer=content, claims=(), citations=(), allow_tokens=allow)
+        citation_objs = _as_citations(citations)
+        allow = _allowed_tokens(self._request, results, citation_objs)
+        result = validate(
+            answer=content,
+            claims=(),
+            citations=citation_objs,
+            allow_tokens=allow,
+        )
         return list(result.errors)
 
     def _tool_context(self) -> ToolContext:

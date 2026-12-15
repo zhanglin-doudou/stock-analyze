@@ -223,13 +223,30 @@ _PERF_SPEC = ToolSpec(
         "properties": {"period": {"type": "string"}},
     },
 )
+_DQ_SPEC = ToolSpec(
+    id="builtin.data_quality",
+    name="data_quality",
+    title="数据质量",
+    description="数据覆盖",
+    when_to_use="覆盖检查",
+    input_schema={
+        "type": "object",
+        "properties": {"period": {"type": "string"}},
+    },
+)
 
 
 class _Tools:
     source = ToolSource.BUILTIN
 
-    def __init__(self, *, found: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        found: bool = True,
+        coverage: Mapping[str, Any] | None = None,
+    ) -> None:
         self.found = found
+        self.coverage = coverage
         self.calls: list[ToolCall] = []
 
     async def list_tools(self, ctx: ToolContext) -> Sequence[ToolSpec]:
@@ -244,6 +261,15 @@ class _Tools:
             source_endpoint="GET /api/v1/performance",
             data_as_of=date(2026, 6, 30),
         )
+        if call.tool_id == "builtin.data_quality":
+            return ToolResult(
+                tool="data_quality",
+                status=ChatStatus.OK,
+                data={"coverage": self.coverage or {"period_covered": True}},
+                citations=(),
+                data_as_of=date(2026, 6, 30),
+                row_count=1,
+            )
         if call.tool_id == "builtin.load_report":
             if not self.found:
                 return ToolResult(
@@ -325,11 +351,14 @@ def _generator(
     *,
     tools: _Tools | None = None,
     event_sink: Any = None,
+    extra_specs: Sequence[ToolSpec] = (),
 ) -> ReportGenerator:
     tools = tools or _Tools()
     registry = ToolRegistry()
     registry.register(_LOAD_SPEC, tools)  # type: ignore[arg-type]
     registry.register(_PERF_SPEC, tools)  # type: ignore[arg-type]
+    for spec in extra_specs:
+        registry.register(spec, tools)  # type: ignore[arg-type]
     return ReportGenerator(
         chat=chat,  # type: ignore[arg-type]
         report_store=store,  # type: ignore[arg-type]
@@ -762,3 +791,141 @@ async def test_progress_sink_receives_events_even_without_timeline(settings: Set
     assert all(event["period"] == "2026-06" for event in sink.events)
     # 关闭 timeline 时只外推、不落内存留痕
     assert chat.events == []
+
+
+# ── P0：覆盖闸门 / 真数字校验 / 截断重试 ─────────────────────────
+
+
+async def test_fabricated_number_is_rejected(settings: Settings) -> None:
+    """正文出现工具结果之外的数字 → unknown_number，重试 1 次仍失败则 failed。"""
+    bad = "## 本月概览\n本月胜率 77.00%，与工具结果不符。"
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            bad,
+            bad,
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "unknown_number" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    assert any(call[0] == "mark_failed" for call in store.calls)
+
+
+async def test_fabricated_number_can_be_repaired_on_retry(settings: Settings) -> None:
+    """第一次编造数字失败，第二次改为工具结果内数字 → 成功（仅重试 1 次）。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    result = await _generator(settings, llm, chat, _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    assert "55.00%" in result.content
+
+
+class _FinishReasonProvider:
+    """返回带 finish_reason 的 LlmResult（模拟输出被 max_tokens 截断）。"""
+
+    provider = "fake"
+    model = "fake-chat"
+
+    def __init__(self, responses: Sequence[tuple[str, str | None]]) -> None:
+        self._responses = list(responses)
+
+    async def complete_messages(
+        self,
+        *,
+        purpose: str,
+        messages: Sequence[Mapping[str, str]],
+        max_tokens: int,
+        json_mode: bool = True,
+    ) -> LlmResult:
+        content, finish_reason = self._responses.pop(0)
+        return LlmResult(
+            content=content,
+            provider=self.provider,
+            model=self.model,
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+            latency_ms=1,
+            raw_request={"purpose": purpose, "messages": [dict(item) for item in messages]},
+            raw_response={
+                "content": content,
+                "metadata": {"finish_reason": finish_reason} if finish_reason else {},
+            },
+        )
+
+    async def complete(self, **kwargs: Any) -> LlmResult:
+        raise NotImplementedError
+
+
+async def test_truncated_output_is_retried_then_fails(settings: Settings) -> None:
+    llm = _FinishReasonProvider(
+        [
+            (_plan(("builtin.performance_metrics", {"period": "2026-06"})), None),
+            ("## 本月概览\n本月胜率 55.00%", "length"),
+            ("## 本月概览\n本月胜率 55.00%", "length"),
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(settings, llm, chat, store).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "truncated_output" in result.error
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    assert any(call[0] == "mark_failed" for call in store.calls)
+
+
+async def test_period_coverage_gate_fails_before_plan(settings: Settings) -> None:
+    """本期账单未覆盖 → 在 plan 前直接 failed，不调用 LLM 生成空壳报告。"""
+    coverage = {
+        "period": "2026-06",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "period_covered": False,
+        "status": "insufficient",
+        "reason": "账单止于 2026-05-20，未覆盖本期开始 2026-06-01。",
+        "what_to_do": "先导入 2026-06 账单（需覆盖 2026-06-01 至 2026-06-30），再重新生成报告。",
+    }
+    tools = _Tools(coverage=coverage)
+    llm = FakeProvider([])
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings, llm, chat, store, tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request())
+
+    assert result.status == "failed"
+    assert result.error and "本期数据不足" in result.error
+    assert "2026-06" in result.error
+    assert llm.calls == []
+    assert not [m for m in chat.messages if m["role"] == "assistant"]
+    failed = [call for call in store.calls if call[0] == "mark_failed"]
+    assert failed and "本期数据不足" in failed[0][1]["error"]
+
+
+async def test_period_coverage_gate_allows_covered_period(settings: Settings) -> None:
+    tools = _Tools(coverage={"period_covered": True, "status": "ok"})
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    result = await _generator(
+        settings, llm, _FakeChat(), _FakeReportStore(), tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request())
+
+    assert result.status == "succeeded"
+    assert tools.calls and tools.calls[0].tool_id == "builtin.data_quality"
