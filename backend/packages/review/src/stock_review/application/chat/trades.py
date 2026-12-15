@@ -8,6 +8,7 @@ from typing import Any
 
 from stock_contracts.chat.dto import MissingEntry, ToolResult
 from stock_contracts.chat.enums import ToolName
+from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES, BILL_CATEGORY_LABELS
 from stock_core.trade_flags import TRADE_FLAG_CODES, TradeFlagConfig
 from stock_core.values import Money, Price, format_quantity
@@ -22,6 +23,7 @@ from stock_review.trade_flags.service import (
 )
 
 from ._common import (
+    MAX_TOOL_ROWS,
     ToolContext,
     compact_trade_flag_glossary_entry,
     iso,
@@ -71,7 +73,6 @@ def _flag_filter(value: Any) -> tuple[str, ...]:
 
 async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> ToolResult:
     resolved = period_of(ctx, args)
-    limit = max(1, min(int(args.get("limit") or 50), 50))
     security = str(args["security"]) if args.get("security") else None
     side = str(args["side"]) if args.get("side") else None
     categories = _category_filter(args.get("category"))
@@ -92,6 +93,28 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
             categories=categories,
         )
     repo = TradeRepository(ctx.session)
+
+    async def _page_all(dedupe_keys: list[str] | None) -> list[Any]:
+        """游标翻页取全量明细（工具不再暴露 limit）；内部上限防止异常数据量。"""
+        collected: list[Any] = []
+        cursor: str | None = args.get("cursor")
+        while len(collected) < MAX_TOOL_ROWS:
+            batch, cursor = await repo.page(
+                ctx.user_id,
+                cursor=cursor,
+                limit=min(CURSOR_MAX_LIMIT, MAX_TOOL_ROWS - len(collected)),
+                security_code=security,
+                side=side,
+                date_from=resolved.start,
+                date_to=resolved.end,
+                categories=categories,
+                dedupe_keys=dedupe_keys,
+            )
+            collected.extend(batch)
+            if not cursor:
+                break
+        return collected
+
     aggregate = await repo.aggregate(
         ctx.user_id,
         security_code=security,
@@ -102,30 +125,11 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         dedupe_keys=None if hit_keys is None else sorted(hit_keys),
     )
     if hit_keys is None:
-        rows, next_cursor = await repo.page(
-            ctx.user_id,
-            cursor=args.get("cursor"),
-            limit=limit,
-            security_code=security,
-            side=side,
-            date_from=resolved.start,
-            date_to=resolved.end,
-            categories=categories,
-        )
+        rows = await _page_all(None)
     elif hit_keys:
-        rows, next_cursor = await repo.page(
-            ctx.user_id,
-            cursor=args.get("cursor"),
-            limit=limit,
-            security_code=security,
-            side=side,
-            date_from=resolved.start,
-            date_to=resolved.end,
-            categories=categories,
-            dedupe_keys=sorted(hit_keys),
-        )
+        rows = await _page_all(sorted(hit_keys))
     else:
-        rows, next_cursor = [], None
+        rows = []
     flag_map = await load_trade_flags(
         ctx.session,
         ctx.user_id,
@@ -183,7 +187,7 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         )
     data = {
         "period": resolved.label,
-        # 明细只给证据；全区间统计（不受 limit 影响）放 summary。
+        # 明细给全量证据；全区间统计放 summary。
         "items": items,
         # 旗标 code → 中文解释的唯一来源；只保留本页实际命中的 code，零结果不带词表。
         "flag_glossary": [entry for entry in _flag_glossary(glossary) if entry["code"] in counts],
@@ -200,8 +204,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "flag_hit_counts": hit_counts,
         "flag_hit_total": len(hit_keys) if hit_keys is not None else 0,
         "flag_stale": stale,
-        "next_cursor": next_cursor,
-        "has_more": next_cursor is not None,
+        "next_cursor": None,
+        "has_more": False,
     }
     return ok(
         ToolName.TRADES_QUERY,

@@ -1,6 +1,7 @@
 # LLM Planner 开发设计 v1.1
 
 > 状态：**已实现（P1 与 P2 均于 2026-11-29 交付）**；设计评审修订稿 v1.1，落地范围与代码清单一节见 §10。
+> **2026-12-15 变更**：`assets_query` / `trades_query` / `rounds_query` 取消 `limit` 参数（契约、input_schema、Constraints 白名单同步移除），避免模型少取数据导致分析口径不全；工具内部按游标翻页取满 `MAX_TOOL_ROWS=1000`。本文 §3、§7 工具参数表、§14 示例中的 `limit` 均为历史记录，现状以下文注记与 [chat/AGENTS.md](../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md) §2 为准。
 > 关联：[工具平台重构设计](2026-11-21-tool-platform-refactor.md)（§7 Planner 骨架）、[智能分析助手](2026-11-20-intelligent-assistant-design.md)、[模型供应商切换](2026-11-22-llm-provider-switching.md)。
 > 一句话：把「intent 只是一个英文标签、工具语义靠 LLM 猜」升级为「Intent Catalog + Capability Catalog + Tool Data Contract 三份可发现的语义契约 + 确定性选择策略」，让 LLM 在看到**工具能给什么数据、字段什么含义、什么场景该用**之后再决定调用哪个工具、传什么参数；同时把这套契约**复用为对用户的能力发现**（P2 已实现：API-120 + 星星助手「能力介绍」弹窗）。
 

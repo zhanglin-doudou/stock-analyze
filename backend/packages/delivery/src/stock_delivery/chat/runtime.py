@@ -1547,7 +1547,6 @@ def _args_summary(args: Mapping[str, Any]) -> dict[str, Any]:
         "taxonomy",
         "sort",
         "sort_dir",
-        "limit",
         "flag",
     }
     return {key: value for key, value in args.items() if key in allowed}
@@ -1581,7 +1580,7 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
     tools: list[tuple[ToolName, dict[str, Any]]] = []
     for intent in understanding.intents[:2]:
         if intent in {Intent.ASSETS, Intent.PORTFOLIO}:
-            tools.append((ToolName.ASSETS_QUERY, {**args, "limit": 1000}))
+            tools.append((ToolName.ASSETS_QUERY, {**args}))
             tools.append((ToolName.PORTFOLIO_SNAPSHOT, {}))
         elif intent is Intent.PERFORMANCE:
             tools.append((ToolName.PERFORMANCE_METRICS, {**args}))
@@ -1589,7 +1588,7 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             # 2026-12-15：归因/板块工具临时下线；与 INTENT_ROUTES 一致，不回落其他工具。
             continue
         elif intent is Intent.ROUNDS:
-            round_args: dict[str, Any] = {**args, "limit": 1000}
+            round_args: dict[str, Any] = {**args}
             if any(
                 word in understanding.resolved_query for word in ("亏损最多", "亏得最多", "最亏")
             ):
@@ -1603,9 +1602,9 @@ def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, A
             if round_id:
                 tools.append((ToolName.ROUND_DETAIL, {"round_id": round_id}))
             else:
-                tools.append((ToolName.ROUNDS_QUERY, {**args, "limit": 1000}))
+                tools.append((ToolName.ROUNDS_QUERY, {**args}))
         elif intent is Intent.TRADES:
-            tools.append((ToolName.TRADES_QUERY, {**args, "limit": 50}))
+            tools.append((ToolName.TRADES_QUERY, {**args}))
         elif intent is Intent.NAV:
             tools.append((ToolName.NAV_SUMMARY, {**args}))
         elif intent is Intent.METRIC_EXPLAIN:

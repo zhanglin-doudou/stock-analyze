@@ -49,22 +49,21 @@ class CapabilityRoute:
 # 本表只在 LLM 不可用/离线/测试时兜底。
 INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
     Intent.PORTFOLIO: (
-        CapabilityRoute("assets.read", {"limit": 1000}),
+        CapabilityRoute("assets.read"),
         CapabilityRoute("portfolio.read"),
     ),
     Intent.PERFORMANCE: (CapabilityRoute("metrics.read"),),
     # 2026-12-15：attribution.read / sectors.read 工具临时下线，不再有规则路由。
-    Intent.ROUNDS: (CapabilityRoute("rounds.read", {"limit": 1000}),),
+    Intent.ROUNDS: (CapabilityRoute("rounds.read"),),
     Intent.ROUND_DETAIL: (
         CapabilityRoute(
             "rounds.detail",
             fallback_capability="rounds.read",
-            fallback_args={"limit": 1000},
         ),
     ),
     Intent.TRADES: (CapabilityRoute("trades.read"),),
     Intent.ASSETS: (
-        CapabilityRoute("assets.read", {"limit": 1000}),
+        CapabilityRoute("assets.read"),
         CapabilityRoute("portfolio.read"),
     ),
     Intent.NAV: (CapabilityRoute("nav.read"),),
@@ -160,7 +159,6 @@ def _base_args(understanding: Understanding) -> dict[str, Any]:
     for key in (
         "sort",
         "sort_dir",
-        "limit",
         "taxonomy",
         "metric_id",
         "flag",
@@ -198,9 +196,6 @@ def _merge_args(
         merged["metric_id"] = base.get("metric_id") or route_args.get("metric_id") or "win_rate"
     if tool.spec.id.endswith("sector_exposure"):
         merged["taxonomy"] = base.get("taxonomy") or "industry"
-    if tool.spec.id == "builtin.trades_query" and merged.get("limit") is not None:
-        # trades 明细分页上限 50（全区间统计走 summary），约束里的 limit 不能越界。
-        merged["limit"] = max(1, min(int(merged["limit"]), 50))
     return _filter_args(tool, merged)
 
 

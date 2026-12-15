@@ -29,16 +29,16 @@ pytestmark = pytest.mark.no_db
 
 
 def test_catalog_cardinalities() -> None:
-    """设计 §1/§2/§3/§4：14 意图 / 13 能力 / 16 约束 / 13 工具契约（含报告与期间摘要）。"""
+    """设计 §1/§2/§3/§4：14 意图 / 13 能力 / 15 约束 / 13 工具契约（含报告与期间摘要）。"""
     assert len(INTENT_CATALOG) == 14
     assert len(CAPABILITY_CATALOG) == 13
-    assert len(CONSTRAINTS_SCHEMA) == 16
-    assert len(CONSTRAINT_KEYS) == 16
+    assert len(CONSTRAINTS_SCHEMA) == 15
+    assert len(CONSTRAINT_KEYS) == 15
     assert len(TOOL_CONTRACTS) == 13
     # 编码唯一
     assert len({s.code for s in INTENT_CATALOG}) == 14
     assert len({s.code for s in CAPABILITY_CATALOG}) == 13
-    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 16
+    assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 15
 
 
 def test_intent_catalog_invariants() -> None:
@@ -74,7 +74,7 @@ def test_render_helpers_emit_expected_tokens() -> None:
 
     constraint_text = render_constraints_for_prompt()
     assert "sort" in constraint_text
-    assert "limit" in constraint_text
+    assert "limit" not in constraint_text  # 2026-12-15：明细工具取消 limit，约束同步下线
     assert "taxonomy" in constraint_text
     # 枚举必须下发具体取值，避免模型自造参数值。
     assert "flags" in constraint_text
@@ -86,7 +86,6 @@ def test_normalize_constraints_whitelist_and_value_range() -> None:
     raw = {
         "sort": "pnl",  # 合法枚举
         "sort_dir": "sideways",  # 非法枚举 → 丢弃
-        "limit": 5,  # 合法整数
         "taxonomy": "industry",  # 合法
         "evil_key": "injected",  # 非白名单 → 丢弃
         "empty": "",  # 空值 → 丢弃
@@ -96,7 +95,6 @@ def test_normalize_constraints_whitelist_and_value_range() -> None:
     out = normalize_constraints(raw)
     assert out == {
         "sort": "pnl",
-        "limit": 5,
         "taxonomy": "industry",
         "metric_id": "perf.win_rate",
     }
@@ -126,19 +124,17 @@ def test_trade_flag_constants_mirror_core() -> None:
     assert core_labels == TRADE_FLAG_FILTER_LABELS
 
 
-def test_normalize_constraints_integer_coercion_and_bounds() -> None:
-    out = normalize_constraints({"limit": "50"})  # 字符串数字 → 转 int
-    assert out == {"limit": 50}
-    assert normalize_constraints({"limit": 0}) == {}  # < minimum 1 → 丢弃
-    assert normalize_constraints({"limit": 9999}) == {}  # > maximum 1000 → 丢弃
-    assert normalize_constraints({"limit": "not-a-number"}) == {}  # 无法转换 → 丢弃
+def test_normalize_constraints_drops_removed_limit() -> None:
+    # 2026-12-15：limit 不再是约束白名单键，任何来源的 limit 都必须被丢弃。
+    assert normalize_constraints({"limit": "50"}) == {}
+    assert normalize_constraints({"limit": 5}) == {}
 
 
 def test_getters() -> None:
     assert get_intent("portfolio") is not None
     assert get_intent("nope") is None
     assert get_capability("metrics.read") is not None
-    assert get_constraint("limit") is not None and get_constraint("limit").minimum == 1
+    assert get_constraint("limit") is None
     assert get_tool_contract("builtin.portfolio_snapshot") is not None
     assert get_tool_contract("builtin.does_not_exist") is None
     assert "portfolio.read" in intent_capabilities("portfolio")

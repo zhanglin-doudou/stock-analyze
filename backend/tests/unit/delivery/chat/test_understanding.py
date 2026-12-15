@@ -171,7 +171,8 @@ def test_rule_constraints_are_exposed_for_planner() -> None:
     result = service.fallback_understanding("这个月亏损最多的前5只股票", {})
     assert result.constraints["sort"] == "pnl"
     assert result.constraints["sort_dir"] == "asc"
-    assert result.constraints["limit"] == 5
+    # 2026-12-15：明细工具取消 limit，理解层不再产出该约束。
+    assert "limit" not in result.constraints
 
 
 @pytest.mark.parametrize(

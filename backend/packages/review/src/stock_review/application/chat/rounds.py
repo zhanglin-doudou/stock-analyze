@@ -12,6 +12,7 @@ from stock_core.values import Money, Ratio
 from stock_review.insights.service import get_insights_page, get_round_insight
 
 from ._common import (
+    MAX_TOOL_ROWS,
     ToolContext,
     compact_flag_glossary_entry,
     flag_config_entry,
@@ -83,7 +84,7 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         sort=sort,
         sort_dir=sort_dir,
         include_summary=True,
-        limit=max(1, min(int(args.get("limit") or 20), 20)),
+        limit=MAX_TOOL_ROWS,
         cursor=args.get("cursor"),
     )
     items = []

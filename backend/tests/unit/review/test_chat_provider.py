@@ -75,6 +75,14 @@ def test_trades_query_exposes_flag_enum() -> None:
     assert {"addon_dip", "instant_bottom"} <= set(param.enum)
 
 
+def test_detail_tools_no_longer_expose_limit() -> None:
+    """回合/流水/资产表不再暴露 limit，避免模型少取数据导致分析口径不全。"""
+    for name in ("assets_query", "trades_query", "rounds_query"):
+        spec = next(item for item in BUILTIN_SPECS if item.name == name)
+        properties = spec.input_schema.get("properties") or {}
+        assert "limit" not in properties, name
+
+
 async def test_builtin_provider_invokes_facade() -> None:
     data = _Data()
     provider = BuiltinToolProvider(data)

@@ -38,8 +38,6 @@ def _schema(
 _PERIOD = {"type": "string", "pattern": r"^[0-9]{4}(-[0-9]{2})?$"}
 _SECURITY = {"type": "string", "pattern": r"^[0-9A-Za-z.]{1,16}$"}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 1000}
-#: 流水明细只作证据，最多 50 行；全区间统计放 summary，不靠翻页拉全量。
-_TRADES_LIMIT = {"type": "integer", "minimum": 1, "maximum": 50}
 #: 证据视图：`report` 只回报告正文需要的结论字段（工具侧裁剪明细/词表）。
 #: 仅报告编排会注入；对话侧不要设置（缺省=完整证据）。
 _VIEW = {
@@ -95,7 +93,6 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "date_from": {"type": "string"},
                 "date_to": {"type": "string"},
                 "status": {"type": "string"},
-                "limit": _LIMIT,
                 "cursor": {"type": "string"},
                 "sort": {"type": "string"},
             }
@@ -117,7 +114,6 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                     "type": "array",
                     "items": {"type": "string", "enum": list(TRADE_FLAG_FILTER_VALUES)},
                 },
-                "limit": _TRADES_LIMIT,
                 "cursor": {"type": "string"},
                 "view": _VIEW,
             }
@@ -137,7 +133,6 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "bucket": {"type": "string"},
                 "sort": {"type": "string"},
                 "sort_dir": {"type": "string", "enum": ["asc", "desc"]},
-                "limit": _LIMIT,
                 "view": _VIEW,
             }
         ),
