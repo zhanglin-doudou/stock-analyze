@@ -40,6 +40,13 @@ _SECURITY = {"type": "string", "pattern": r"^[0-9A-Za-z.]{1,16}$"}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 1000}
 #: 流水明细只作证据，最多 50 行；全区间统计放 summary，不靠翻页拉全量。
 _TRADES_LIMIT = {"type": "integer", "minimum": 1, "maximum": 50}
+#: 证据视图：`report` 只回报告正文需要的结论字段（工具侧裁剪明细/词表）。
+#: 仅报告编排会注入；对话侧不要设置（缺省=完整证据）。
+_VIEW = {
+    "type": "string",
+    "enum": ["default", "report"],
+    "description": "仅报告编排使用；对话回答不要设置。",
+}
 
 
 def _spec(
@@ -112,6 +119,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 },
                 "limit": _TRADES_LIMIT,
                 "cursor": {"type": "string"},
+                "view": _VIEW,
             }
         ),
     ),
@@ -130,6 +138,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "sort": {"type": "string"},
                 "sort_dir": {"type": "string", "enum": ["asc", "desc"]},
                 "limit": _LIMIT,
+                "view": _VIEW,
             }
         ),
     ),
@@ -148,7 +157,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "当前资产/持仓/仓位/盈亏概览（最新快照）。",
         "用户问现在总资产、仓位、累计盈亏概览时使用。",
         ("portfolio.read",),
-        _schema(),
+        _schema({"view": _VIEW}),
         max_calls_per_turn=2,
     ),
     _spec(
@@ -190,7 +199,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "返回 TWR/XIRR/回撤等净值摘要。",
         "用户问净值、年化、TWR、XIRR 时使用。",
         ("nav.read",),
-        _schema({"period": _PERIOD}),
+        _schema({"period": _PERIOD, "view": _VIEW}),
         max_calls_per_turn=2,
     ),
     _spec(

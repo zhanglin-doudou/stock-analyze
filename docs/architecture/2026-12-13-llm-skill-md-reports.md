@@ -489,3 +489,54 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 2. 断言 `portfolio_snapshot` 的 JSON Schema 与 Tool Data Contract 均无 `period` 参数。
 3. 断言 `period_summary` 的 `period` 参数在 schema 与 contract 中一致。
 4. 覆盖闸门纯函数用例：账单止于本期前 / 账单未到期末 / 账单晚于期初 / 完整覆盖 / 无期间。
+
+## 12. P1 修正（2026-12-15）：证据包去噪、指标口径与超时预算
+
+本节继续在 v1.0 上做增量收口，不改变状态机与 API/DB 契约（`contracts/openapi.json` 无漂移）。
+
+### 12.1 compose 证据包去噪（`reports/generator._compact_results`）
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| `data` | 先 `json.dumps` 成字符串再整包序列化（二次转义） | 保持 JSON 对象，只序列化一次 |
+| 降级信息 | 只有 tool/status/data_as_of | 追加 `row_count` / `truncated` / `error_code` / `missing[]`（code+message） |
+| 零结果（`row_count=0`） | 仍带整份 items/词表/阈值 | 剔除 `items/points/series/holdings/flag_glossary/flag_config/...`，只留 summary/status |
+| 列表上限 | 单结果 6000 字符硬截断 | 按字段保留条数（items 10、points 8、词表 12、回合榜单 3），超出标 `*_truncated`；单结果 6000 字符兜底 |
+| 报告视图 | 工具返回全量 | `view=report`：`nav_summary` 关闭 `points`、`portfolio_snapshot` 关闭跨期回合榜单与重复持仓表、`rounds_query`/`trades_query` 词表只留命中 code |
+
+- `_rewrite_report_args` 会为 `nav_summary` / `portfolio_snapshot` / `rounds_query` / `trades_query`
+  自动注入 `view=report`（schema 与 Tool Data Contract 均新增该枚举参数，默认行为不变）。
+- 实测（`test_compact_results_reduces_compose_input` 的典型月报证据包：净值 30 日 + 持仓 6 +
+  回合 20 + 流水 50 + 18 指标）：compose 输入 **27832 → 12417 字符（-55.4%）**，
+  token 估算 **9156 → 4301（-53.0%）**，超过 35% 目标；
+  真实报告路径因 `view=report` 更小。降级信息不因去噪丢失。
+
+### 12.2 指标口径展示
+
+- `performance_metrics.items[]` 新增 `display_zh`、`metric_hint_zh`、`window`
+  （`kind`/`label_zh`/`days`/`period`）与 `window_days`；顶层新增 `period_kind`。
+  - `timing.drawdown` → `kind=trailing_60td`、`days=60`、`label_zh=滚动窗口（截至期末 60 个交易日）`；
+  - 月度/年度指标 → `kind=month|year`、`label_zh=本期（YYYY-MM）|全年（YYYY）`。
+- `nav_summary.summary` 新增 `trading_days` / `non_trading_days`：按真实 A 股日历
+  （基准日线日期集合，同 Dashboard 口径）拆分；日历不可用返回 `null`，不伪造 0。
+- 报告模板与 `COMPOSE_SYSTEM` 要求按口径标签引用指标，明确区分
+  「本期最大回撤（`nav_summary.summary.max_drawdown_pct`）/ 全历史最大回撤
+  （`portfolio_snapshot.history.max_drawdown.mdd_pct`）/ 滚动窗口回撤（`timing.drawdown`）」，
+  并要求交易日与休市日分开陈述（休市日 `0.00%` 不是交易日涨跌）。
+
+### 12.3 超时与重试预算
+
+- `LLM_TIMEOUT_SECONDS` 默认 **90s**（原 60s）、`REPORT_GENERATE_TIMEOUT_SECONDS` 默认 **240s**（原 120s）。
+- 校验失败仍然只重试 1 次（首次 compose + 1 次重试 = 最多 2 次生成）；重试前检查剩余预算
+  （`_retry_budget_available`：剩余 ≥ 一次 LLM 超时），不足直接 `failed`，避免重试必撞总超时。
+- 重试只回传「校验错误项 + 上一版正文」，不再整包重发证据（`compose_user_prompt(previous_draft=...)`）；
+  `finish_reason=length` 仍落 `truncated_output` 走可重试失败。
+- 版本：`report.compose.v2`（提示词新增口径要求）。
+
+### 12.4 测试
+
+| 用例 | 文件 |
+|---|---|
+| 证据包结构化/降级保留/零结果摘要/降噪比例/重试 2 次上限/重试载荷/预算不足跳过/默认超时 | `backend/tests/unit/delivery/reports/test_generator.py` |
+| 指标窗口字段、净值交易日拆分与报告视图、portfolio 跨期裁剪、回合词表命中裁剪 | `backend/tests/unit/review/test_chat_tool_evidence.py` |
+| 模板只引用启用工具（字段路径放行）、portfolio 无 period | `backend/tests/unit/review/test_report_p0_consistency.py` |

@@ -15,6 +15,7 @@ from ._common import ToolContext, iso, make_citation, money, ok, pct
 
 
 async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> ToolResult:
+    report_view = str(args.get("view") or "") == "report"
     result = await build_dashboard(
         ctx.session,
         user_id=ctx.user_id,
@@ -44,6 +45,63 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         if citation:
             citations.append(citation)
 
+    asset_block: dict[str, Any] = {
+        "status": asset.status,
+        "market_value": money(asset.market_value_units),
+        "cash": money(asset.cash_units),
+        "total_assets": money(asset.total_assets_units),
+        "position_ratio_pct": pct(asset.position_ratio_units),
+        "total_profit": money(asset.total_profit_units),
+        "max_invested_cost": money(asset.max_invested_cost_units),
+        "total_fees": money(asset.total_fees_units),
+        "bill_start_date": iso(asset.bill_start_date),
+        "bill_end_date": iso(asset.bill_end_date),
+        "initial_capital": money(asset.initial_capital_units),
+        "annualized_return_pct": pct(asset.annualized_return_ratio_units),
+    }
+    if not report_view:
+        asset_block["holdings"] = [
+            {
+                "security_code": holding.security_code,
+                "security_name": holding.security_name,
+                "quantity": format_quantity(holding.quantity_units),
+                "cost": money(holding.cost_units),
+                "market_value": money(holding.market_value_units),
+                "weight_pct": pct(holding.weight_ratio_units),
+            }
+            for holding in asset.holdings
+        ]
+    history_block: dict[str, Any] = {
+        "status": history.status,
+        "closed_security_count": history.closed_security_count,
+        "closed_round_count": history.closed_round_count,
+        "win_count": history.win_count,
+        "loss_count": history.loss_count,
+        "flat_count": history.flat_count,
+        "win_ratio_pct": pct(history.win_ratio_units),
+        "loss_ratio_pct": pct(history.loss_ratio_units),
+        "flat_ratio_pct": pct(history.flat_ratio_units),
+        "max_profit": money(history.max_profit_units),
+        "max_drawdown": {
+            "from_date": iso(history.max_drawdown.from_date),
+            "to_date": iso(history.max_drawdown.to_date),
+            "duration_days": history.max_drawdown.duration_days,
+            "recovery_days": history.max_drawdown.recovery_days,
+            "mdd_pct": pct(history.max_drawdown.mdd_units),
+            "sample_status": history.max_drawdown.sample_status,
+            "reason": history.max_drawdown.reason,
+        },
+    }
+    if not report_view:
+        # 全历史回合榜单只是对话证据；报告期内的回合由 rounds_query 提供。
+        history_block.update(
+            {
+                "max_profit_round": _round(history.max_profit_round),
+                "top_rounds": [_round(item) for item in history.top_rounds],
+                "bottom_rounds": [_round(item) for item in history.bottom_rounds],
+                "top_holding_rounds": [_round(item) for item in history.top_holding_rounds],
+            }
+        )
     data = {
         "as_of": iso(result.as_of),
         "data_as_of": iso(result.data_as_of),
@@ -52,56 +110,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "status": result.status,
         "build_state": result.build_state,
         "definition_version": result.definition_version,
-        "asset": {
-            "status": asset.status,
-            "market_value": money(asset.market_value_units),
-            "cash": money(asset.cash_units),
-            "total_assets": money(asset.total_assets_units),
-            "position_ratio_pct": pct(asset.position_ratio_units),
-            "total_profit": money(asset.total_profit_units),
-            "max_invested_cost": money(asset.max_invested_cost_units),
-            "total_fees": money(asset.total_fees_units),
-            "bill_start_date": iso(asset.bill_start_date),
-            "bill_end_date": iso(asset.bill_end_date),
-            "initial_capital": money(asset.initial_capital_units),
-            "annualized_return_pct": pct(asset.annualized_return_ratio_units),
-            "holdings": [
-                {
-                    "security_code": holding.security_code,
-                    "security_name": holding.security_name,
-                    "quantity": format_quantity(holding.quantity_units),
-                    "cost": money(holding.cost_units),
-                    "market_value": money(holding.market_value_units),
-                    "weight_pct": pct(holding.weight_ratio_units),
-                }
-                for holding in asset.holdings
-            ],
-        },
-        "history": {
-            "status": history.status,
-            "closed_security_count": history.closed_security_count,
-            "closed_round_count": history.closed_round_count,
-            "win_count": history.win_count,
-            "loss_count": history.loss_count,
-            "flat_count": history.flat_count,
-            "win_ratio_pct": pct(history.win_ratio_units),
-            "loss_ratio_pct": pct(history.loss_ratio_units),
-            "flat_ratio_pct": pct(history.flat_ratio_units),
-            "max_profit": money(history.max_profit_units),
-            "max_profit_round": _round(history.max_profit_round),
-            "top_rounds": [_round(item) for item in history.top_rounds],
-            "bottom_rounds": [_round(item) for item in history.bottom_rounds],
-            "top_holding_rounds": [_round(item) for item in history.top_holding_rounds],
-            "max_drawdown": {
-                "from_date": iso(history.max_drawdown.from_date),
-                "to_date": iso(history.max_drawdown.to_date),
-                "duration_days": history.max_drawdown.duration_days,
-                "recovery_days": history.max_drawdown.recovery_days,
-                "mdd_pct": pct(history.max_drawdown.mdd_units),
-                "sample_status": history.max_drawdown.sample_status,
-                "reason": history.max_drawdown.reason,
-            },
-        },
+        "asset": asset_block,
+        "history": history_block,
         "missing": [
             {
                 "code": item.code,

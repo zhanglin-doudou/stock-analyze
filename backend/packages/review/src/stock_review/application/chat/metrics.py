@@ -9,11 +9,38 @@ from stock_contracts.chat.dto import MissingEntry, ToolResult
 from stock_contracts.chat.enums import ToolName
 from stock_core.values import Ratio
 
-from stock_review.application.metrics import batch_metrics, explain_metric
+from stock_review.application.metrics import batch_metrics, explain_metric, get_registry
 from stock_review.metrics.base import format_units
 from stock_review.metrics.presentation import SEMANTICS
 
 from ._common import ToolContext, iso, make_citation, ok
+
+
+def _period_kind(period: str) -> str:
+    if ".." in period:
+        return "custom"
+    return "year" if len(period) == 4 else "month"
+
+
+def _window(metric_id: str, period: str) -> dict[str, Any]:
+    """指标窗口口径：滚动窗口（交易日）优先，否则按期间（本期/全年/自定义）。
+
+    `timing.drawdown` 等日频指标是「截至期末回看 N 个交易日」，与本期/全历史不是同一口径；
+    报告必须按 `window.label_zh` 引用，不能把滚动窗口回撤写成「本期最大回撤」。
+    """
+    definition = get_registry().get(metric_id)
+    policy = definition.sample_policy if definition is not None else None
+    if policy is not None and policy.min_trading_days > 0:
+        days = int(policy.min_trading_days)
+        return {
+            "kind": f"trailing_{days}td",
+            "days": days,
+            "label_zh": f"滚动窗口（截至期末 {days} 个交易日）",
+            "period": period,
+        }
+    kind = _period_kind(period)
+    label = {"month": "本期", "year": "全年"}.get(kind, "自定义区间")
+    return {"kind": kind, "days": None, "label_zh": f"{label}（{period}）", "period": period}
 
 
 def _display(metric_id: str, units: int | None, unit: str, precision: int) -> str | None:
@@ -60,11 +87,17 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     items = []
     for index, item in enumerate(result.items, start=1):
         value = _display(item.metric_id, item.value_units, item.unit, item.precision)
+        sem = SEMANTICS.get(item.metric_id)
+        window = _window(item.metric_id, item.period or result.period)
         items.append(
             {
                 "metric_id": item.metric_id,
                 "domain": item.domain,
+                "display_zh": sem.display_zh if sem else item.metric_id,
+                "metric_hint_zh": sem.metric_hint_zh if sem else None,
                 "period": item.period,
+                "window": window,
+                "window_days": window["days"],
                 "status": item.status,
                 "sample_status": item.sample_status,
                 "value": value,
@@ -97,6 +130,7 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     ]
     data = {
         "period": result.period,
+        "period_kind": _period_kind(result.period),
         "data_as_of": iso(result.data_as_of),
         "definition_version": result.definition_version,
         "assumptions": result.assumptions,

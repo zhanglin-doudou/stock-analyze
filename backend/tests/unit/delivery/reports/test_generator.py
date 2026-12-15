@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -929,3 +930,287 @@ async def test_period_coverage_gate_allows_covered_period(settings: Settings) ->
 
     assert result.status == "succeeded"
     assert tools.calls and tools.calls[0].tool_id == "builtin.data_quality"
+
+
+# ── 2026-12-15 P1：证据包去噪 / 重试预算 ──────────────────────────
+
+
+def test_compact_results_keeps_degradation_and_avoids_double_escaping() -> None:
+    results = [
+        {
+            "tool": "rounds_query",
+            "status": "degraded",
+            "data_as_of": "2026-06-30",
+            "row_count": 2,
+            "truncated": True,
+            "error_code": "TOOL_TIMEOUT",
+            "missing": [{"code": "FLAG_STALE", "message": "旧阈值", "what_to_do": "重算"}],
+            "data": {
+                "period": "2026-06",
+                "items": [{"security_name": "浦发银行", "flags": ["chase"]}],
+            },
+        }
+    ]
+    entry = _compact_results(results)[0]
+
+    assert isinstance(entry["data"], dict)
+    assert entry["missing"] == [{"code": "FLAG_STALE", "message": "旧阈值"}]
+    assert entry["truncated"] is True
+    assert entry["error_code"] == "TOOL_TIMEOUT"
+    assert entry["row_count"] == 2
+    # data 是对象而不是 JSON 字符串：整包序列化后不应出现 \" 转义。
+    assert '\\"' not in json.dumps(entry, ensure_ascii=False)
+
+
+def test_compact_results_zero_row_only_returns_summary() -> None:
+    results = [
+        {
+            "tool": "trades_query",
+            "status": "ok",
+            "row_count": 0,
+            "data": {
+                "period": "2026-06",
+                "items": [],
+                "flag_glossary": [{"code": "chase", "label_zh": "追涨"}],
+                "flag_config": {"window_trading_days": "5"},
+                "summary": {"count": 0, "buy_amount": "0.00"},
+            },
+        }
+    ]
+    data = _compact_results(results)[0]["data"]
+
+    assert "items" not in data
+    assert "flag_glossary" not in data
+    assert "flag_config" not in data
+    assert data["summary"] == {"count": 0, "buy_amount": "0.00"}
+
+
+def _legacy_compact(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """改前实现（data 先 `json.dumps` 成字符串、6000 字截断），用于对比输入体积。"""
+    out: list[dict[str, Any]] = []
+    for item in results:
+        text = json.dumps(item.get("data") or {}, ensure_ascii=False, default=str)
+        if len(text) > 6000:
+            text = text[:6000] + "…（已截断）"
+        out.append({"tool": item.get("tool"), "status": item.get("status"), "data": text})
+    return out
+
+
+def _report_evidence() -> list[dict[str, Any]]:
+    """典型月报证据包：净值逐日、持仓、回合/流水明细与词表、18 指标。"""
+    points = [
+        {
+            "trade_date": f"2026-06-{day:02d}",
+            "total_assets": f"{100_000 + day * 113}.45",
+            "daily_return_pct": "0.12%",
+            "daily_pnl": "113.45",
+            "status": "ok",
+        }
+        for day in range(1, 31)
+    ]
+    glossary = [
+        {"code": f"flag_{index}", "label_zh": f"旗标{index}", "description_zh": "说明文本" * 3}
+        for index in range(10)
+    ]
+    rounds = [
+        {
+            "index": index,
+            "security_code": f"60000{index}",
+            "security_name": f"证券{index}",
+            "status": "closed",
+            "open_date": "2026-06-01",
+            "close_date": "2026-06-20",
+            "holding_trading_days": 12,
+            "bucket": "short",
+            "pnl": "1,234.56",
+            "return_rate_pct": "5.00%",
+            "flags": ["flag_0"],
+            "status_counts": {"hit": 1},
+        }
+        for index in range(20)
+    ]
+    trades = [
+        {
+            "trade_date": f"2026-06-{index % 28 + 1:02d}",
+            "security_code": f"60000{index % 10}",
+            "security_name": f"证券{index % 10}",
+            "side": "buy",
+            "category_label": "买入",
+            "quantity": "100",
+            "price": "12.34",
+            "amount": "1,234.00",
+            "flags": ["flag_0"],
+        }
+        for index in range(50)
+    ]
+    metrics = [
+        {
+            "metric_id": f"perf.metric_{index}",
+            "domain": "perf",
+            "display_zh": f"指标{index}",
+            "metric_hint_zh": "口径提示文本" * 2,
+            "period": "2026-06",
+            "window": {"kind": "month", "days": None, "label_zh": "本期（2026-06）"},
+            "status": "ok",
+            "sample_status": "ok",
+            "value": "12.34%",
+            "unit": "ratio",
+            "n": 20,
+            "n_pending": 0,
+            "reason": None,
+            "data_as_of": "2026-06-30",
+        }
+        for index in range(18)
+    ]
+    return [
+        {
+            "tool": "nav_summary",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(points),
+            "data": {
+                "period": "2026-06",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "points": points,
+                "summary": {"latest_total_assets": "103,403.45", "days": len(points)},
+                "data_as_of": "2026-06-30",
+            },
+        },
+        {
+            "tool": "portfolio_snapshot",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": 6,
+            "data": {
+                "asset": {
+                    "total_assets": "103,403.45",
+                    "holdings": [
+                        {
+                            "security_code": f"60000{index}",
+                            "security_name": f"证券{index}",
+                            "quantity": "100",
+                            "cost": "1,000.00",
+                            "market_value": "1,100.00",
+                            "weight_pct": "10.00%",
+                        }
+                        for index in range(6)
+                    ],
+                },
+                "history": {
+                    "win_ratio_pct": "55.00%",
+                    "top_rounds": [
+                        {"round_id": f"r{index}", "pnl": "500.00"} for index in range(8)
+                    ],
+                    "bottom_rounds": [
+                        {"round_id": f"b{index}", "pnl": "-200.00"} for index in range(8)
+                    ],
+                },
+            },
+        },
+        {
+            "tool": "rounds_query",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(rounds),
+            "data": {
+                "period": "2026-06",
+                "items": rounds,
+                "flag_glossary": glossary,
+                "summary": {"swing": {"closed": 20, "win_rate_pct": "55.00%"}},
+            },
+        },
+        {
+            "tool": "trades_query",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(trades),
+            "data": {
+                "period": "2026-06",
+                "items": trades,
+                "flag_glossary": glossary,
+                "summary": {"count": 50, "buy_amount": "61,700.00"},
+            },
+        },
+        {
+            "tool": "performance_metrics",
+            "status": "ok",
+            "data_as_of": "2026-06-30",
+            "row_count": len(metrics),
+            "data": {"period": "2026-06", "items": metrics},
+        },
+    ]
+
+
+def test_compact_results_reduces_compose_input(capsys: pytest.CaptureFixture[str]) -> None:
+    """改前后 compose 输入字符数：目标降幅 ≥ 35%。"""
+    evidence = _report_evidence()
+    before = len(json.dumps(_legacy_compact(evidence), ensure_ascii=False, default=str))
+    after = len(json.dumps(_compact_results(evidence), ensure_ascii=False, default=str))
+    with capsys.disabled():
+        print(f"[evidence] compose input chars: before={before} after={after}")
+    assert after <= before * 0.65, (before, after)
+
+
+async def test_validation_retry_is_capped_at_two_composes(settings: Settings) -> None:
+    """校验失败只重试 1 次：最多 2 次 compose，不会出现第 3 次。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 78.00%。",
+            "本月胜率 79.00%。",
+        ]
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore()).generate(_request())
+
+    assert result.status == "failed"
+    compose_calls = [call for call in llm.calls if call["purpose"] == "report.compose"]
+    assert len(compose_calls) == 2
+
+
+async def test_retry_sends_only_errors_and_previous_draft(settings: Settings) -> None:
+    """重试不整包重发证据：只回错误项 + 上一版正文。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 77.00%。",
+            "本月胜率 55.00%。",
+        ]
+    )
+    result = await _generator(settings, llm, _FakeChat(), _FakeReportStore()).generate(_request())
+
+    assert result.status == "succeeded"
+    compose_calls = [call for call in llm.calls if call["purpose"] == "report.compose"]
+    assert len(compose_calls) == 2
+    first_user = compose_calls[0]["messages"][-1]["content"]
+    retry_user = compose_calls[1]["messages"][-1]["content"]
+    assert "工具结果（JSON）" in first_user
+    assert "工具结果（JSON）" not in retry_user
+    assert "上一版正文" in retry_user
+    assert "本月胜率 77.00%" in retry_user
+    assert "unknown_number" in retry_user
+
+
+def test_retry_skipped_when_budget_insufficient(settings: Settings) -> None:
+    """剩余预算不足一次 LLM 调用时不再重试，避免重试必撞总超时。"""
+    generator = _generator(settings, FakeProvider([]), _FakeChat(), _FakeReportStore())
+    settings.llm_timeout_seconds = 90.0
+
+    generator._deadline = time.monotonic() + 10
+    assert generator.route_after_validate({"status": "failed", "retry_count": 1}) == "failed"
+    assert generator._retry_budget_available() is False
+
+    generator._deadline = time.monotonic() + 180
+    assert generator.route_after_validate({"status": "failed", "retry_count": 1}) == "retry"
+
+
+def test_default_timeout_budget_allows_two_composes() -> None:
+    """默认单次 90s、总 240s：至少容纳 plan + 一次重试 compose。"""
+    fields = Settings.model_fields
+    llm_timeout = fields["llm_timeout_seconds"].default
+    report_timeout = fields["report_generate_timeout_seconds"].default
+
+    assert llm_timeout == 90.0
+    assert report_timeout == 240.0
+    assert report_timeout >= llm_timeout * 2

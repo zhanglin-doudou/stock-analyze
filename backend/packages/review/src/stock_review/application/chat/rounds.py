@@ -32,6 +32,14 @@ def _list_flag_glossary(entries: Any) -> list[dict[str, Any]]:
     return [compact_flag_glossary_entry(item) for item in entries]
 
 
+def _hit_flag_glossary(entries: Any, items: Any) -> list[dict[str, Any]]:
+    """只保留本页 items 实际命中的旗标 code 释义；无命中/零结果返回空词表。"""
+    hit = {str(flag) for item in items for flag in item.get("flags") or []}
+    if not hit:
+        return []
+    return [item for item in _list_flag_glossary(entries) if item.get("code") in hit]
+
+
 def _trade_flag_glossary(entries: Any) -> list[dict[str, Any]]:
     return [trade_flag_glossary_entry(item) for item in entries]
 
@@ -119,7 +127,8 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         "bucket_basis": page.bucket_basis,
         "data_as_of": iso(page.data_as_of),
         "items": items,
-        "flag_glossary": _list_flag_glossary(page.flag_glossary),
+        # 词表只保留命中 flags 实际用到的 code；零结果不带整份词表。
+        "flag_glossary": _hit_flag_glossary(page.flag_glossary, items),
         "flag_config": flag_config_entry(page.flag_config),
         "summary": _summary(page.summary),
         "next_cursor": page.next_cursor,
