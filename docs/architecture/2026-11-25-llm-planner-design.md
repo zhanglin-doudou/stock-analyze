@@ -338,10 +338,10 @@ class ToolDataContract:
 - **key_fields**：`total_pnl`、`factors[].contrib`、`residual`。
 
 #### `builtin.nav_summary` 净值摘要
-- **answers**：TWR/XIRR/净值回撤。**user_examples**：「净值/年化多少」。
-- **params**：`period`。
-- **outputs**：`points[]`、`summary{latest_total_assets,twr_pct,max_drawdown_pct,max_drawdown_peak_date,max_drawdown_trough_date,days}`。
-- **key_fields**：`summary.twr_pct`、`summary.max_drawdown_pct`。
+- **answers**：TWR/净值回撤，以及金额口径期间净收益与银证净转入。**user_examples**：「净值/年化多少」「这个月净赚多少」。
+- **params**：`period`、`view`。
+- **outputs**：`points[]`、`summary{latest_total_assets,twr_pct,max_drawdown_pct,max_drawdown_peak_date,max_drawdown_trough_date,days,pnl,net_transfer,net_other_cashflow,pnl_begin_source,pnl_twr_consistent}`、`missing[]`。
+- **key_fields**：`summary.twr_pct`、`summary.max_drawdown_pct`、`summary.pnl`（2026-12-15 增补，公式与桥接见 2026-12-13 报告设计 §13）。
 - ⚠️ 注意：这里的 `twr_pct/max_drawdown_pct` 是 **nav 字段**，不是 metric_id；与 §4.4 的指标 id 区分。
 
 #### `builtin.sector_exposure` 板块暴露

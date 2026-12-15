@@ -874,7 +874,7 @@ class ReportGenerator:
                 {"role": "user", "content": user},
             ],
             max_tokens=self.settings.llm_max_output_tokens,
-            prompt_version="report.compose.v2",
+            prompt_version="report.compose.v3",
             json_mode=False,
         )
         content = _strip_fences(str(result.content or ""))

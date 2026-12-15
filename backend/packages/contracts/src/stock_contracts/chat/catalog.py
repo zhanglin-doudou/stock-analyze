@@ -834,9 +834,9 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         key_fields=("round.pnl", "fills"),
     ),
     "builtin.period_summary": _contract(
-        answers="某期的期初/期末总资产、现金、市值、仓位与期末持仓；报告期末口径的唯一来源。",
-        excludes="当前最新快照（用 portfolio_snapshot）、逐日资产明细（用 assets_query）。",
-        user_examples=("本月期初和期末各有多少资产", "十月末仓位多少"),
+        answers="某期的期初/期末总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益；报告期末口径的唯一来源。",
+        excludes="当前最新快照（用 portfolio_snapshot）、逐日资产明细（用 assets_query）、区间 TWR（用 nav_summary）。",
+        user_examples=("本月期初和期末各有多少资产", "十月末仓位多少", "本月银证转入多少钱"),
         params=(ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM（缺省=当月）"),),
         outputs=(
             FieldSpec("period", "text", "期间", citable=False),
@@ -853,13 +853,31 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             FieldSpec("end.market_value", "currency", "期末持仓市值", nullable=True),
             FieldSpec("end.position_ratio_pct", "pct", "期末仓位", nullable=True),
             FieldSpec("end.holdings", "json", "期末持仓列表", citable=False),
+            FieldSpec(
+                "net_transfer",
+                "currency",
+                "期间银证净转入（真实资金流水，正=净转入，负=净转出）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "net_other_cashflow",
+                "currency",
+                "期间其他外部资金流（打新资金腿/券商行为回款等，不构成投资收益）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "pnl",
+                "currency",
+                "期间净收益 = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部资金流",
+                nullable=True,
+            ),
             FieldSpec("missing", "json", "缺失项", citable=False),
         ),
         key_fields=(
             "begin.total_assets",
             "end.total_assets",
-            "end.cash",
-            "end.market_value",
+            "net_transfer",
+            "pnl",
         ),
     ),
     "builtin.portfolio_snapshot": _contract(
@@ -964,9 +982,9 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         key_fields=("total_pnl", "factors[].contrib", "residual"),
     ),
     "builtin.nav_summary": _contract(
-        answers="TWR/XIRR/净值回撤。",
+        answers="TWR/净值回撤，以及金额口径期间净收益与银证净转入（可与期初/期末构成桥接）。",
         excludes="总资产金额（用 portfolio_snapshot）；注意 twr_pct/max_drawdown_pct 是 nav 字段，不是 metric_id。",
-        user_examples=("净值/年化多少",),
+        user_examples=("净值/年化多少", "这个月净赚多少"),
         params=(
             ParamSpec("period", "string", "期间"),
             ParamSpec(
@@ -985,11 +1003,43 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             FieldSpec("summary.days", "count", "统计天数"),
             FieldSpec("summary.trading_days", "count", "交易日数（按真实 A 股日历）"),
             FieldSpec("summary.non_trading_days", "count", "休市日数（法定节假日）"),
+            FieldSpec(
+                "summary.pnl",
+                "currency",
+                "期间净收益 = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部资金流",
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.net_transfer",
+                "currency",
+                "期间银证净转入（真实资金流水，正=净转入，负=净转出）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.net_other_cashflow",
+                "currency",
+                "期间其他外部资金流（打新资金腿/券商行为回款等）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.pnl_begin_source",
+                "text",
+                "净收益期初来源：snapshot=期间前快照，prev_row=首行前值",
+                citable=False,
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.pnl_twr_consistent",
+                "json",
+                "净收益与区间 TWR 方向是否一致（null=数据不足）",
+                nullable=True,
+            ),
+            FieldSpec("missing", "json", "缺失项", citable=False),
             FieldSpec("period_start", "date", "期间开始日", citable=False),
             FieldSpec("period_end", "date", "期间结束日", citable=False),
             FieldSpec("points", "json", "净值序列点（view=report 时关闭）", citable=False),
         ),
-        key_fields=("summary.twr_pct", "summary.max_drawdown_pct"),
+        key_fields=("summary.twr_pct", "summary.max_drawdown_pct", "summary.pnl"),
     ),
     "builtin.sector_exposure": _contract(
         answers="行业/概念分布与集中度。",

@@ -252,10 +252,14 @@ def _nav(
     summary = block.get("summary") or {}
     if summary.get("latest_total_assets"):
         lines.append(f"期末总资产 {summary['latest_total_assets']}。")
+    if summary.get("pnl") is not None:
+        lines.append(f"期间净收益 {summary['pnl']}。")
     if summary.get("twr_pct"):
         lines.append(f"区间 TWR {summary['twr_pct']}。")
     if summary.get("max_drawdown_pct"):
         lines.append(f"最大回撤 {summary['max_drawdown_pct']}。")
+    if summary.get("net_transfer") is not None:
+        lines.append(f"期间银证净转入 {summary['net_transfer']}。")
     if not lines:
         lines.append("资产序列暂不可用。")
     return lines, claims

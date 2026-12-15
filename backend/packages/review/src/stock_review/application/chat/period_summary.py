@@ -20,6 +20,7 @@ from typing import Any
 from stock_contracts.chat.dto import MissingEntry, ToolResult
 from stock_contracts.chat.enums import ToolName
 from stock_core.values import format_quantity
+from stock_ledger.models import Trade
 from stock_ledger.repositories.trades import TradeRepository
 
 from stock_review.application.assets import STATE_BLOCKED, STATE_MISSING, get_asset_build_state
@@ -28,6 +29,12 @@ from stock_review.models import AssetDaily
 from stock_review.repositories.assets import AssetRepository
 
 from ._common import ToolContext, iso, make_citation, money, ok, pct, period_of
+from ._flows import (
+    SOURCE_MISSING,
+    PeriodCashFlows,
+    compute_pnl_units,
+    summarize_period_flows,
+)
 
 
 def _snapshot(row: AssetDaily | None) -> dict[str, Any] | None:
@@ -116,6 +123,7 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         )
 
     holdings: list[dict[str, Any]] = []
+    trades: list[Trade] = []
     if end_row is not None and end is not None:
         trades = await TradeRepository(ctx.session).balances_ordered(
             ctx.user_id, period_end=end_row.trade_date
@@ -153,6 +161,25 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
 
     end_payload: dict[str, Any] | None = {**end, "holdings": holdings} if end is not None else None
 
+    # 期间银证净转入 / 净收益：只用真实资金流水，期初/期末缺失时不猜（返回 null）。
+    flows = PeriodCashFlows(None, None, 0, SOURCE_MISSING)
+    pnl_units: int | None = None
+    if begin_row is not None and begin is not None and end_row is not None and end is not None:
+        flows = summarize_period_flows(trades, start=begin_row.trade_date, end=end_row.trade_date)
+        if not flows.available:
+            missing.append(
+                MissingEntry(
+                    code="PERIOD_SUMMARY_TRANSFER_SOURCE_MISSING",
+                    message="账本没有任何资金流水，无法计算本期银证净转入。",
+                    what_to_do="先导入覆盖本期的账单，并在资产页构建资产表后重新生成。",
+                )
+            )
+        pnl_units = compute_pnl_units(
+            begin_total_units=begin_row.total_assets_units,
+            end_total_units=end_row.total_assets_units,
+            flows=flows,
+        )
+
     citations = []
     for index, (label, value, field) in enumerate(
         (
@@ -160,6 +187,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
             ("期末总资产", (end or {}).get("total_assets"), "end.total_assets"),
             ("期末现金", (end or {}).get("cash"), "end.cash"),
             ("期末持仓市值", (end or {}).get("market_value"), "end.market_value"),
+            ("期间银证净转入", money(flows.net_transfer_units), "net_transfer"),
+            ("期间净收益", money(pnl_units), "pnl"),
         ),
         start=1,
     ):
@@ -184,6 +213,9 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "effective_end": iso(effective_end),
         "begin": begin,
         "end": end_payload,
+        "net_transfer": money(flows.net_transfer_units),
+        "net_other_cashflow": money(flows.net_other_units),
+        "pnl": money(pnl_units),
         "status": "degraded" if missing else "ok",
         "build_state": build.state,
         "definition_version": definition_version,

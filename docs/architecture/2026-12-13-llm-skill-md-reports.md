@@ -103,7 +103,7 @@ for type in {monthly, annual}:
 
 - **允许的中文括号备注**：「最大回撤（滚动窗口 60 交易日）」「全历史最大回撤（历史口径）」「本期最大回撤（区间口径）」。
 - **口径说明写法**：用中文归纳，例如「资产与持仓来自期间资产汇总，收益与回撤来自净值区间统计，回合与流水来自交易统计」；同时说明区间 / 滚动 / 全历史口径差异、交易日与休市日处理、数据截止日期，以及降级或缺失项（missing/truncated 也用中文业务语言说明）。
-- **落点**：`config/report_templates/{monthly,annual}.md` 用 `<!-- report-skill:call-instructions:* -->`（取数指令区，允许工具名/参数）与 `<!-- report-skill:writing-rules:* -->`（写作规范区，禁止内部标识）分区；写作区不出现工具名、字段路径、下划线/点号标识与反引号。`reports/prompts.py` 的 `COMPOSE_SYSTEM` 增加第 6 条硬约束，`prompt_version` 升为 `report.compose.v2`。
+- **落点**：`config/report_templates/{monthly,annual}.md` 用 `<!-- report-skill:call-instructions:* -->`（取数指令区，允许工具名/参数）与 `<!-- report-skill:writing-rules:* -->`（写作规范区，禁止内部标识）分区；写作区不出现工具名、字段路径、下划线/点号标识与反引号。`reports/prompts.py` 的 `COMPOSE_SYSTEM` 增加第 6 条硬约束，`prompt_version` 升为 `report.compose.v2`（同日后续再升 `report.compose.v3`，首屏四段与附录见 §13.3）。
 - **测试**：`backend/tests/unit/platform/test_report_templates.py` 按分区扫描（仅对写作区断言禁用标识、中文来源与正确示例）；`backend/tests/unit/delivery/reports/test_generator.py` 断言 `COMPOSE_SYSTEM` 含硬约束。
 
 ---
@@ -447,7 +447,7 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 
 | 工具 | 语义 | 参数 |
 |---|---|---|
-| `period_summary`（新增） | 某期**期初/期末**总资产、现金、市值、仓位与期末持仓 | `period`（YYYY / YYYY-MM，缺省=当月） |
+| `period_summary`（新增） | 某期**期初/期末**总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益（§13） | `period`（YYYY / YYYY-MM，缺省=当月） |
 | `portfolio_snapshot`（收窄） | 只表示**当前最新**资产快照 | **删除 `period`**（schema / Tool Data Contract 均不再接受） |
 
 - 期初 = `period_start` 之前最后一个可用 `asset_daily` 行；期末 = `min(period_end, today)`
@@ -557,3 +557,62 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 | 证据包结构化/降级保留/零结果摘要/降噪比例/重试 2 次上限/重试载荷/预算不足跳过/默认超时 | `backend/tests/unit/delivery/reports/test_generator.py` |
 | 指标窗口字段、净值交易日拆分与报告视图、portfolio 跨期裁剪、回合词表命中裁剪 | `backend/tests/unit/review/test_chat_tool_evidence.py` |
 | 模板只引用启用工具（字段路径放行）、portfolio 无 period | `backend/tests/unit/review/test_report_p0_consistency.py` |
+
+## 13. 期间资金桥接与首屏结构（2026-12-15）
+
+本节为增量收口：不加迁移、不改 OpenAPI（`contracts/openapi.json` 无漂移），只扩展内置工具输出、
+默认模板与 compose 提示词。
+
+### 13.1 转账数据来源（真实流水，不靠资产差反推）
+
+| 项 | 口径 |
+|---|---|
+| 数据源 | `ledger.trade` 账单流水；`category=transfer` 且摘要命中银行/银证/存管/跨行关键词的行 |
+| 银证净转入 `net_transfer` | 窗口 `(期初快照日, 期末快照日]` 上签名的金额之和；正=净转入，负=净转出 |
+| 其他外部资金流 `net_other_cashflow` | 同窗口 `transfer`/`broker_action` 中未被识别为银证转账的资金腿（打新冻结/解冻/退款、券商行为回款等） |
+| 数据源缺失 | 全历史无任何账单流水 → `null` + `missing`（`PERIOD_SUMMARY_TRANSFER_SOURCE_MISSING` / `NAV_PNL_TRANSFER_SOURCE_MISSING`），不伪造 0 |
+| 实现单一来源 | `stock_review/application/chat/_flows.py`（`summarize_period_flows` / `compute_pnl_units` / `load_period_flows`） |
+
+- 转账关键词：`stock_ledger.parsers.columns.TRANSFER_SUMMARY_KEYWORDS` + 跨行转入/跨行转出；与解析器同源。
+- 窗口从**期初快照日次日**开始：期初快照已包含当日收盘后的资金变动，这样桥接恒等式才闭合。
+
+### 13.2 净收益 pnl 与桥接
+
+```
+pnl = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部资金流
+期初总资产 + 银证净转入 + 其他外部资金流 + pnl = 期末总资产
+```
+
+| 工具 | 新字段 |
+|---|---|
+| `period_summary` | `net_transfer` / `net_other_cashflow` / `pnl`（金额字符串，缺失为 `null`） |
+| `nav_summary` | `summary.pnl` / `summary.net_transfer` / `summary.net_other_cashflow` / `summary.pnl_begin_source` / `summary.pnl_twr_consistent`；顶层 `missing[]` |
+
+- `nav_summary` 的期初与 `period_summary` 同源：期间开始前最后一个可用资产日；该快照缺失时退回首行
+  `prev_total_assets`（`pnl_begin_source=prev_row`），保证 pnl 与 TWR 使用同一复合起点。
+- 方向一致性：`pnl_twr_consistent` 为 `null`（数据不足）/`true`/`false`；`false` 时追加
+  `NAV_PNL_TWR_DIVERGENCE`（金额口径 vs 时间加权口径，资金进出放大金额变化），由附录说明。
+- 停用/缺失时 `pnl` 一律 `null`：`NAV_PNL_BEGIN_MISSING` / `NAV_PNL_END_MISSING`。
+
+### 13.3 默认模板首屏与附录
+
+`config/report_templates/{monthly,annual}.md` 写作区改为固定结构：
+
+1. 首屏四段（顺序不可变）：`一句话结论`（≤60 字：赚/亏多少、主要来自哪里、最大隐患）→
+   `核心指标`（净收益、区间 TWR、本期最大回撤、期末仓位 4 个 KPI，缺数据「—」并说明）→
+   `做得好与要改进`（2 条做得好 + 2 条要改，每条带数字或回合名）→ `下月动作`（3 条，带阈值/条件）；
+2. 正文：收益表现、交易回合、行为特征、与上期/上年对比、总结；
+3. `附录：数据来源与口径`：数据来源、字段路径、截断/缺失、口径细节（含桥接公式与 TWR 口径差异）
+   全部收进附录，正文与用户口径说明保持中文、无内部标识。
+
+`reports/prompts.py` 的 `COMPOSE_SYSTEM` 同步首屏四段、附录唯一落点与桥接原值约束，
+`prompt_version` 升为 **`report.compose.v3`**。
+
+### 13.4 测试
+
+| 用例 | 文件 |
+|---|---|
+| 转账分类（银证 vs 打新资金腿/券商回款）、正/负/零净转入、无账单 missing | `backend/tests/unit/review/test_chat_tool_evidence.py` |
+| pnl 公式与桥接恒等式、期初缺失/退回首行、pnl 与 TWR 方向一致/不一致 | 同上 |
+| 首屏四段顺序、附录字段路径/截断、正文无内部标识 | `backend/tests/unit/platform/test_report_templates.py` |
+| `COMPOSE_SYSTEM` 首屏/附录/桥接约束 | `backend/tests/unit/delivery/reports/test_generator.py` |

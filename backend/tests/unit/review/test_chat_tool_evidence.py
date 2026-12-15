@@ -16,10 +16,17 @@ from stock_contracts.errors import ApiError, ErrorCode
 from stock_ledger.repositories.trades import TradeAggregate
 from stock_review.application.chat import metrics as metrics_module
 from stock_review.application.chat import nav as nav_module
+from stock_review.application.chat import period_summary as period_summary_module
 from stock_review.application.chat import portfolio as portfolio_module
 from stock_review.application.chat import rounds as rounds_module
 from stock_review.application.chat import trades as trades_module
 from stock_review.application.chat._common import ToolContext
+from stock_review.application.chat._flows import (
+    PeriodCashFlows,
+    compute_pnl_units,
+    signs_consistent,
+    summarize_period_flows,
+)
 
 pytestmark = pytest.mark.no_db
 
@@ -104,6 +111,7 @@ async def test_nav_report_view_omits_points_and_splits_trading_days(
         return SimpleNamespace(
             trade_date=day,
             total_assets_units=total,
+            prev_total_assets_units=None,
             daily_return_units=None,
             daily_pnl_units=None,
             status="ok",
@@ -122,6 +130,9 @@ async def test_nav_report_view_omits_points_and_splits_trading_days(
 
         async def series(self, user_id: Any, *, definition_version: str) -> list[Any]:
             return rows
+
+        async def latest(self, user_id: Any, *, definition_version: str, on_or_before: date) -> Any:
+            return None
 
     async def _fake_build_state(*args: Any, **kwargs: Any) -> tuple[Any, str]:
         return SimpleNamespace(data_as_of=date(2026, 6, 3)), "v1"
@@ -149,6 +160,354 @@ async def test_nav_report_view_omits_points_and_splits_trading_days(
         _ctx(market_data=_FakeMarket()), {"period": "2026-06"}, prefix="c2_"
     )
     assert len(default.data["points"]) == 3
+
+
+def _flow_trade(
+    day: date,
+    *,
+    category: str = "transfer",
+    summary: str = "银证转入",
+    amount: int = 0,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        trade_date=day,
+        category=category,
+        summary=summary,
+        amount_units=amount,
+    )
+
+
+def test_period_flows_classify_real_transfers_only() -> None:
+    """窗口 (期初, 期末]：银证转账进 net_transfer，打新资金腿/券商回款进其他外部流。"""
+    trades = [
+        _flow_trade(date(2026, 5, 29), amount=999_999),  # 期初快照当日，在窗口外
+        _flow_trade(date(2026, 6, 1), amount=500_000),
+        _flow_trade(date(2026, 6, 2), summary="银证转出", amount=-200_000),
+        _flow_trade(date(2026, 6, 3), summary="申购冻结", amount=-300_000),
+        _flow_trade(date(2026, 6, 4), category="broker_action", summary="申购还款", amount=100_000),
+        _flow_trade(date(2026, 6, 5), category="buy", summary="证券买入", amount=-888_888),
+    ]
+    flows = summarize_period_flows(trades, start=date(2026, 5, 29), end=date(2026, 6, 30))
+    assert flows.available
+    assert flows.net_transfer_units == 300_000
+    assert flows.net_other_units == -200_000
+    assert flows.transfer_rows == 4
+
+
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [(500_000, 500_000), (-200_000, -200_000), (0, 0)],
+)
+def test_period_flows_net_transfer_sign(amount: int, expected: int) -> None:
+    """银证净转入正=转入、负=转出、零=本期无转账。"""
+    trades = [_flow_trade(date(2026, 6, 3), amount=amount)]
+    flows = summarize_period_flows(trades, start=date(2026, 5, 29), end=date(2026, 6, 30))
+    assert flows.net_transfer_units == expected
+    assert flows.net_other_units == 0
+
+
+def test_period_flows_without_bills_is_missing() -> None:
+    """全历史无任何流水：数据源缺失，返回 None 而不是伪造 0。"""
+    flows = summarize_period_flows([], start=date(2026, 5, 29), end=date(2026, 6, 30))
+    assert flows.available is False
+    assert flows.net_transfer_units is None
+    assert flows.net_other_units is None
+
+
+async def test_load_period_flows_quiet_window_is_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """账本有流水但本期无资金腿：净转入是有效 0，不判数据源缺失。"""
+    from stock_review.application.chat import _flows
+
+    class _Repo:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def balances_ordered(
+            self, user_id: Any, *, period_start: Any = None, period_end: Any = None
+        ) -> list[Any]:
+            return []
+
+        async def first_bill(self, user_id: Any, *, account: Any = None) -> Any:
+            return object()
+
+    monkeypatch.setattr(_flows, "TradeRepository", _Repo)
+    flows = await _flows.load_period_flows(
+        None,  # type: ignore[arg-type]
+        user_id=uuid.uuid4(),
+        start=date(2026, 5, 29),
+        end=date(2026, 6, 30),
+    )
+    assert flows.available is True
+    assert flows.net_transfer_units == 0
+    assert flows.net_other_units == 0
+
+
+async def test_load_period_flows_missing_when_no_bills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from stock_review.application.chat import _flows
+
+    class _Repo:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def balances_ordered(
+            self, user_id: Any, *, period_start: Any = None, period_end: Any = None
+        ) -> list[Any]:
+            return []
+
+        async def first_bill(self, user_id: Any, *, account: Any = None) -> Any:
+            return None
+
+    monkeypatch.setattr(_flows, "TradeRepository", _Repo)
+    flows = await _flows.load_period_flows(
+        None,  # type: ignore[arg-type]
+        user_id=uuid.uuid4(),
+        start=date(2026, 5, 29),
+        end=date(2026, 6, 30),
+    )
+    assert flows.available is False
+    assert flows.net_transfer_units is None
+
+
+def test_pnl_formula_and_bridge_identity() -> None:
+    """pnl = 期末 − 期初 − 银证净转入 − 其他外部资金流；三项之和回到期末。"""
+    positive = PeriodCashFlows(500_000, 0, 1, "ledger")
+    pnl = compute_pnl_units(begin_total_units=1_000_000, end_total_units=1_200_000, flows=positive)
+    assert pnl == -300_000
+    assert 1_000_000 + 500_000 + pnl == 1_200_000
+
+    negative = PeriodCashFlows(-200_000, 0, 1, "ledger")
+    assert (
+        compute_pnl_units(begin_total_units=1_000_000, end_total_units=700_000, flows=negative)
+        == -100_000
+    )
+
+    zero = PeriodCashFlows(0, 0, 0, "ledger")
+    assert (
+        compute_pnl_units(begin_total_units=1_000_000, end_total_units=1_100_000, flows=zero)
+        == 100_000
+    )
+    assert compute_pnl_units(begin_total_units=None, end_total_units=1, flows=zero) is None
+    assert (
+        compute_pnl_units(
+            begin_total_units=1,
+            end_total_units=2,
+            flows=PeriodCashFlows(None, None, 0, "missing"),
+        )
+        is None
+    )
+
+
+def test_pnl_twr_direction_flag() -> None:
+    assert signs_consistent(100, 100) is True
+    assert signs_consistent(-100, -100) is True
+    assert signs_consistent(100, -100) is False
+    assert signs_consistent(-100, 100) is False
+    assert signs_consistent(0, 100) is True  # 0 视为中性
+    assert signs_consistent(None, 100) is None
+
+
+def _nav_row(day: date, total: int, prev: int | None, daily_return: int | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        trade_date=day,
+        total_assets_units=total,
+        prev_total_assets_units=prev,
+        daily_return_units=daily_return,
+        daily_pnl_units=None,
+        status="ok",
+        definition_version="v1",
+    )
+
+
+async def _nav_with_flows(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rows: list[SimpleNamespace],
+    begin_row: SimpleNamespace | None,
+    flows: PeriodCashFlows,
+) -> Any:
+    class _FakeRepo:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def series(self, user_id: Any, *, definition_version: str) -> list[Any]:
+            return rows
+
+        async def latest(self, user_id: Any, *, definition_version: str, on_or_before: date) -> Any:
+            return begin_row
+
+    async def _fake_build_state(*args: Any, **kwargs: Any) -> tuple[Any, str]:
+        as_of = rows[-1].trade_date if rows else date(2026, 6, 30)
+        return SimpleNamespace(data_as_of=as_of), "v1"
+
+    async def _fake_flows(*args: Any, **kwargs: Any) -> PeriodCashFlows:
+        return flows
+
+    monkeypatch.setattr(nav_module, "AssetRepository", _FakeRepo)
+    monkeypatch.setattr(nav_module, "get_asset_build_state", _fake_build_state)
+    monkeypatch.setattr(nav_module, "load_period_flows", _fake_flows)
+    return await nav_module.run(_ctx(), {"period": "2026-06", "view": "report"}, prefix="c1_")
+
+
+async def test_nav_pnl_bridges_assets_and_net_transfer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """资产涨但净转入更大时 pnl 为负；与 TWR 方向不一致要显式降级标注。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_100_000, 1_000_000, 1_000_000),
+        _nav_row(date(2026, 6, 2), 1_200_000, 1_100_000, 1_000_000),
+    ]
+    begin = SimpleNamespace(trade_date=date(2026, 5, 29), total_assets_units=1_000_000, status="ok")
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=begin,
+        flows=PeriodCashFlows(500_000, 0, 1, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["pnl"] == "-3000.00"
+    assert summary["net_transfer"] == "5000.00"
+    assert summary["pnl_begin_source"] == "snapshot"
+    assert summary["pnl_twr_consistent"] is False
+    assert "NAV_PNL_TWR_DIVERGENCE" in [item.code for item in result.missing]
+
+
+async def test_nav_pnl_consistent_with_twr(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [_nav_row(date(2026, 6, 1), 1_100_000, 1_000_000, 1_000_000)]
+    begin = SimpleNamespace(trade_date=date(2026, 5, 29), total_assets_units=1_000_000, status="ok")
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=begin,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["pnl"] == "1000.00"
+    assert summary["pnl_twr_consistent"] is True
+    assert result.status.value == "ok"
+
+
+async def test_nav_pnl_falls_back_to_prev_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """期初无快照时用首行 prev_total 作为起点（与 TWR 复合起点一致）。"""
+    rows = [_nav_row(date(2026, 6, 1), 1_050_000, 1_000_000, 5_000_000)]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["pnl"] == "500.00"
+    assert summary["pnl_begin_source"] == "prev_row"
+    assert result.status.value == "ok"
+
+
+async def test_nav_pnl_missing_when_no_asset_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=[],
+        begin_row=None,
+        flows=PeriodCashFlows(None, None, 0, "missing"),
+    )
+    summary = result.data["summary"]
+    assert summary["pnl"] is None
+    codes = [item.code for item in result.missing]
+    assert "NAV_PNL_BEGIN_MISSING" in codes
+    assert "NAV_PNL_END_MISSING" in codes
+
+
+# ── period_summary：net_transfer / pnl / 数据源缺失 ───────────────
+
+
+def _asset_row(day: date, total: int, *, status: str = "ok") -> SimpleNamespace:
+    return SimpleNamespace(
+        trade_date=day,
+        total_assets_units=total,
+        cash_units=total // 2,
+        market_value_units=total - total // 2,
+        status=status,
+    )
+
+
+async def _period_summary_with_trades(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    trades: list[SimpleNamespace],
+    end_total: int,
+) -> Any:
+    begin_row = _asset_row(date(2026, 5, 29), 1_000_000)
+    end_row = _asset_row(date(2026, 6, 30), end_total)
+
+    class _FakeAssets:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def latest(self, user_id: Any, *, definition_version: str, on_or_before: date) -> Any:
+            return begin_row if on_or_before < end_row.trade_date else end_row
+
+    class _FakeTrades:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def balances_ordered(
+            self, user_id: Any, *, period_end: date | None = None
+        ) -> list[Any]:
+            return trades
+
+    async def _fake_holdings(*args: Any, **kwargs: Any) -> tuple[Any, Any, Any, Any]:
+        return [], [], [], False
+
+    async def _fake_build_state(*args: Any, **kwargs: Any) -> tuple[Any, str]:
+        return SimpleNamespace(state="ok", status_reason=None, data_as_of=end_row.trade_date), "v1"
+
+    monkeypatch.setattr(period_summary_module, "AssetRepository", _FakeAssets)
+    monkeypatch.setattr(period_summary_module, "TradeRepository", _FakeTrades)
+    monkeypatch.setattr(period_summary_module, "holdings_at", _fake_holdings)
+    monkeypatch.setattr(period_summary_module, "get_asset_build_state", _fake_build_state)
+    return await period_summary_module.run(_ctx(), {"period": "2026-06"}, prefix="c1_")
+
+
+@pytest.mark.parametrize(
+    ("transfer_units", "end_total", "expected_transfer", "expected_pnl"),
+    [
+        (500_000, 1_200_000, "5000.00", "-3000.00"),
+        (-200_000, 700_000, "-2000.00", "-1000.00"),
+        (0, 1_100_000, "0.00", "1000.00"),
+    ],
+)
+async def test_period_summary_exposes_net_transfer_and_pnl(
+    monkeypatch: pytest.MonkeyPatch,
+    transfer_units: int,
+    end_total: int,
+    expected_transfer: str,
+    expected_pnl: str,
+) -> None:
+    """正/负/零净转入都落到 net_transfer，并用同一公式给出 pnl。"""
+    trades = [
+        _flow_trade(date(2026, 6, 2), category="buy", summary="证券买入", amount=-10_000),
+        _flow_trade(date(2026, 6, 3), amount=transfer_units),
+    ]
+    result = await _period_summary_with_trades(monkeypatch, trades=trades, end_total=end_total)
+    assert result.data["net_transfer"] == expected_transfer
+    assert result.data["pnl"] == expected_pnl
+    assert result.data["net_other_cashflow"] == "0.00"
+
+
+async def test_period_summary_reports_missing_transfer_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """账本完全无流水：net_transfer/pnl 返回 null 并给 missing code，不伪造 0。"""
+    result = await _period_summary_with_trades(monkeypatch, trades=[], end_total=1_100_000)
+    assert result.data["net_transfer"] is None
+    assert result.data["pnl"] is None
+    assert "PERIOD_SUMMARY_TRANSFER_SOURCE_MISSING" in [item.code for item in result.missing]
 
 
 async def test_portfolio_report_view_closes_cross_period_history(
