@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useNavigationType, useSearchParams } from "react-router-dom";
 import type {
   ChatTraceOut,
   ReportAutoStatusOut,
@@ -187,9 +188,46 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** 把 URL 的 type/reportId 与最近一次导航类型暴露为可断言属性。 */
+function UrlProbe() {
+  const [params] = useSearchParams();
+  const navigationType = useNavigationType();
+  return (
+    <div
+      data-testid="url-state"
+      data-type={params.get("type") ?? ""}
+      data-report={params.get("reportId") ?? ""}
+      data-nav={navigationType}
+    />
+  );
+}
+
+/** 报告页依赖 Router（URL 同步）；默认入口 `/reports`。 */
+function renderReports(
+  initialEntry = "/reports",
+  { toaster = false }: { toaster?: boolean } = {},
+) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Reports />
+      {toaster ? <Toaster /> : null}
+      <UrlProbe />
+    </MemoryRouter>,
+  );
+}
+
+function urlState() {
+  const node = screen.getByTestId("url-state");
+  return {
+    type: node.getAttribute("data-type") ?? "",
+    reportId: node.getAttribute("data-report") ?? "",
+    navigationType: node.getAttribute("data-nav") ?? "",
+  };
+}
+
 describe("Reports", () => {
   it("加载当前期间并自动展示最新报告的 Markdown 正文与生成过程", async () => {
-    render(<Reports />);
+    renderReports();
 
     expect(await screen.findByRole("heading", { name: "2026-05 月报" })).toBeTruthy();
     expect(screen.getByText("收益平稳")).toBeTruthy();
@@ -202,12 +240,7 @@ describe("Reports", () => {
 
   it("空态生成调用 API-039（type/period + 幂等键）", async () => {
     listReports.mockResolvedValue({ items: [], next_cursor: null });
-    render(
-      <>
-        <Reports />
-        <Toaster />
-      </>,
-    );
+    renderReports("/reports", { toaster: true });
     const buttons = await screen.findAllByRole("button", { name: /生成本期月报/ });
     fireEvent.click(buttons[0]);
 
@@ -230,7 +263,7 @@ describe("Reports", () => {
       return { items: [], next_cursor: null };
     });
     getReport.mockResolvedValue({ ...DETAIL, report_id: "rpt_prev", period: PREVIOUS });
-    render(<Reports />);
+    renderReports();
 
     fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
     const cell = await screen.findByRole("gridcell", {
@@ -266,7 +299,7 @@ describe("Reports", () => {
       next_cursor: null,
       has_more: false,
     } as never);
-    render(<Reports />);
+    renderReports();
     fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
     fireEvent.click(await screen.findByRole("button", { name: /选择年份/ }));
 
@@ -321,12 +354,7 @@ describe("Reports", () => {
         })(),
     );
 
-    render(
-      <>
-        <Reports />
-        <Toaster />
-      </>,
-    );
+    renderReports("/reports", { toaster: true });
     await waitFor(() => expect(reportEvents).toHaveBeenCalledWith("rpt_2", expect.anything()));
     await waitFor(() =>
       expect(listReports).toHaveBeenCalledWith({ type: "monthly", period: CURRENT }),
@@ -340,6 +368,8 @@ describe("Reports", () => {
     expect(await screen.findByText(`月报 ${CURRENT} 生成完成。`)).toBeTruthy();
     expect(await screen.findByRole("heading", { name: `${CURRENT} 月报` })).toBeTruthy();
     expect(getReport).toHaveBeenCalledWith("rpt_2");
+    // 生成完成自动打开最新报告：URL 同步写入 reportId。
+    await waitFor(() => expect(urlState().reportId).toBe("rpt_2"));
 
     // 终态后不再有周期轮询：报告活动探测只应发生在首次加载/切换 tab。
     const activityCalls = listReports.mock.calls.filter(
@@ -350,7 +380,7 @@ describe("Reports", () => {
 
   it("报告页不创建 5s/30s 轮询定时器", async () => {
     const intervalSpy = vi.spyOn(window, "setInterval");
-    render(<Reports />);
+    renderReports();
     await screen.findByRole("heading", { name: "2026-05 月报" });
 
     const pollingTimers = intervalSpy.mock.calls.filter(
@@ -368,7 +398,7 @@ describe("Reports", () => {
       preview: "",
     };
     listReports.mockResolvedValue({ items: [running], next_cursor: null });
-    render(<Reports />);
+    renderReports();
 
     const button = await screen.findByRole("button", { name: `生成中 ${CURRENT} 月报` });
     expect((button as HTMLButtonElement).disabled).toBe(true);
@@ -385,7 +415,7 @@ describe("Reports", () => {
       has_more: false,
     } as never);
     listReports.mockResolvedValue({ items: [], next_cursor: null });
-    render(<Reports />);
+    renderReports();
 
     fireEvent.click(await screen.findByRole("tab", { name: "年报" }));
     fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
@@ -421,7 +451,7 @@ describe("Reports", () => {
       retryable: false,
       request_id: "req_1",
     });
-    render(<Reports />);
+    renderReports();
     await screen.findByRole("heading", { name: "2026-05 月报" });
 
     fireEvent.click(screen.getByRole("button", { name: "编辑月报模板" }));
@@ -445,7 +475,7 @@ describe("Reports", () => {
       ...STATUS_OFF,
       enabled: { monthly_enabled: true, annual_enabled: false },
     });
-    render(<Reports />);
+    renderReports();
     expect(await screen.findByText("自动生成：月报已开启")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "年报" }));
@@ -459,7 +489,7 @@ describe("Reports", () => {
 
   it("生成过程明细可展开工具/模型调用，展示入参、结果与 token 估算", async () => {
     getTrace.mockResolvedValue(TRACE_WITH_CALLS);
-    render(<Reports />);
+    renderReports();
 
     await screen.findByRole("heading", { name: "2026-05 月报" });
     fireEvent.click(screen.getByText("生成过程（工具与模型调用）"));
@@ -475,5 +505,100 @@ describe("Reports", () => {
     expect(screen.getByText("280")).toBeTruthy();
     expect(screen.getByText("76")).toBeTruthy();
     expect(screen.getByText("356")).toBeTruthy();
+  });
+
+  it("选中报告把 reportId 写入 URL，且用 replace 不新增历史", async () => {
+    const previousItem: ReportListItemOut = { ...ITEM, report_id: "rpt_prev", period: PREVIOUS };
+    listReports.mockImplementation(async (query) => {
+      if (query.period === PREVIOUS) return { items: [previousItem], next_cursor: null };
+      return { items: [], next_cursor: null };
+    });
+    getReport.mockResolvedValue({ ...DETAIL, report_id: "rpt_prev", period: PREVIOUS });
+    renderReports();
+
+    fireEvent.click(await screen.findByRole("button", { name: /切换报告期间/ }));
+    fireEvent.click(
+      await screen.findByRole("gridcell", { name: periodLabel("monthly", PREVIOUS) }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /打开 .*已完成 报告/ }));
+
+    await waitFor(() => expect(urlState().reportId).toBe("rpt_prev"));
+    expect(urlState().navigationType).toBe("REPLACE");
+    // 选报告只改 reportId，不写无关参数。
+    expect(urlState().type).toBe("");
+  });
+
+  it("切换月报/年报写入 type 并清空 reportId", async () => {
+    listReports.mockImplementation(async (query) => {
+      if (query.type === "annual") return { items: [], next_cursor: null };
+      return { items: [ITEM], next_cursor: null };
+    });
+    renderReports("/reports?type=monthly&reportId=rpt_1");
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await waitFor(() => expect(urlState().reportId).toBe("rpt_1"));
+
+    fireEvent.click(screen.getByRole("tab", { name: "年报" }));
+
+    await waitFor(() => expect(urlState().type).toBe("annual"));
+    expect(urlState().reportId).toBe("");
+    expect(urlState().navigationType).toBe("REPLACE");
+    expect(listReports).toHaveBeenCalledWith({
+      type: "annual",
+      period: currentPeriodOf("annual"),
+    });
+  });
+
+  it("数据加载自动选中最新报告时同样写 URL", async () => {
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+
+    await waitFor(() => expect(urlState().reportId).toBe("rpt_1"));
+    expect(urlState().navigationType).toBe("REPLACE");
+  });
+
+  it("初始 URL 带 type/reportId 时恢复对应 tab 与报告", async () => {
+    const annualDetail: ReportDetailOut = {
+      ...DETAIL,
+      report_id: "rpt_annual",
+      type: "annual",
+      period: "2025",
+    };
+    getReport.mockResolvedValue(annualDetail);
+    listReports.mockImplementation(async (query) => {
+      if (query.type === "annual" && query.period === "2025") {
+        return { items: [{ ...ITEM, report_id: "rpt_annual", type: "annual", period: "2025" }], next_cursor: null };
+      }
+      return { items: [], next_cursor: null };
+    });
+
+    renderReports("/reports?type=annual&reportId=rpt_annual");
+
+    expect(await screen.findByRole("heading", { name: "2025 年报" })).toBeTruthy();
+    expect(getReport).toHaveBeenCalledWith("rpt_annual");
+    expect(listReports).toHaveBeenCalledWith({ type: "annual", period: "2025" });
+    expect(screen.getByRole("tab", { name: "年报" }).getAttribute("aria-selected")).toBe("true");
+    expect(urlState().type).toBe("annual");
+    expect(urlState().reportId).toBe("rpt_annual");
+  });
+
+  it("非法 reportId 回退默认期间且不展示错误", async () => {
+    getReport.mockRejectedValueOnce({
+      type: "about:blank",
+      title: "Not Found",
+      status: 404,
+      detail: "report 不存在",
+      code: "NOT_FOUND",
+      user_message: "报告不存在。",
+      what_to_do: "请刷新后重试。",
+      retryable: false,
+      request_id: "req_404",
+    });
+
+    renderReports("/reports?reportId=rpt_missing");
+
+    expect(await screen.findByRole("heading", { name: "2026-05 月报" })).toBeTruthy();
+    await waitFor(() => expect(urlState().reportId).toBe("rpt_1"));
+    expect(listReports).toHaveBeenCalledWith({ type: "monthly", period: CURRENT });
+    expect(screen.queryByText("报告不存在。")).toBeNull();
   });
 });
