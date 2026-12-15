@@ -203,8 +203,9 @@ def _rounds(
     if block.get("flag_glossary"):
         lines.append("回合旗标解释已随结果返回。")
     for item in items[:8]:
-        flags = "、".join(item.get("flags") or []) or "无旗标"
-        lines.append(f"{item['security_name']}：盈亏 {item['pnl']}，旗标 {flags}。")
+        rate = item.get("return_rate_pct")
+        suffix = f"，收益率 {rate}" if rate else ""
+        lines.append(f"{item['security_name']}：盈亏 {item['pnl']}{suffix}。")
     if not items:
         lines.append("该区间没有符合条件的回合。")
     return lines, claims

@@ -446,7 +446,7 @@ llm = ChatOpenAI(
 |---|---|---|---|---|
 | `assets_query` | **直接查资产表** | `date_from/date_to/status/limit/cursor/sort` | `list_assets` | 100 行 |
 | `trades_query` | 流水查询 + **旗标 + 旗标解释** | `period/security/side/category/flags/mode(summary\|full)/cursor` | `list_trades` + `load_trade_flags` | 1000 行（仅 full 返回 items） |
-| `rounds_query` | 回合列表 + **旗标 + 解释** | `period/security/flag/bucket/sort/limit` | `list_round_insights` | 20 行 |
+| `rounds_query` | 回合列表 + **旗标 + 解释** | `period/security/flag/bucket/sort/sort_dir` | `list_round_insights` | 1000 行 |
 | `round_detail` | 回合详情 + **旗标 + 解释** | `round_id` | `get_round_insight` | 1 回合 |
 | `portfolio_snapshot` | 资产/持仓/仓位/盈亏概览 | `period?` | `build_dashboard` | 1 |
 | `performance_metrics` | 18 指标 | `period/ids/domain` | `batch_metrics` | 18 |
@@ -553,11 +553,8 @@ llm = ChatOpenAI(
   "tool": "rounds_query",
   "data": {
     "items": [
-      {"index":0,"security_code":"600000","security_name":"浦发银行",
-       "status":"closed","open_date":"2026-10-01","close_date":"2026-10-20",
-       "holding_trading_days":12,"bucket":"short","pnl":"1,234.56",
-       "return_rate_pct":"5.00%","flags":["bottom_buy","swing_t"],
-       "status_counts":{"bottom_buy":1,"stop_loss_sold_early":0},"quality":[]}
+      {"pnl":"1,234.56","rank":1,"index":0,"open_date":"2026-10-01",
+       "security_name":"浦发银行","return_rate_pct":"5.00%","holding_trading_days":12}
     ],
     "flag_glossary": [
       {"code":"bottom_buy","label_zh":"抄底","description_zh":"……"}
@@ -567,7 +564,7 @@ llm = ChatOpenAI(
 }
 ```
 
-> 2026-12-15：`rounds_query.items` 不再返回 `round_id`，改用 **0 基 `index`**（数组下标）；引用 `source_params` 同步改为 `{"period","index"}`，减少模型上下文 token。
+> 2026-12-15：`rounds_query.items` 不再返回 `round_id`，改用 **0 基 `index`**（数组下标）；引用 `source_params` 同步改为 `{"period","index"}`，减少模型上下文 token。同时 `items[]` **严格只保留 7 个字段**（`pnl/rank/index/open_date/security_name/return_rate_pct/holding_trading_days`），删除 `security_code/status/close_date/bucket/flags/status_counts/quality`；顶层 `flag_glossary`（按本页命中 code 裁剪）与 `summary` 等聚合统计口径不变，单回合其余属性走 `round_detail`。
 
 `round_detail`：
 
