@@ -145,7 +145,7 @@ const STATUS_OFF: ReportAutoStatusOut = {
   last_missed: null,
 };
 
-/** 默认 SSE：保持连接但不推送事件（既有轮询测试走兜底路径）。 */
+/** 默认 SSE：保持连接但不推送事件（避免测试里产生重连定时器）。 */
 function idleStream(_reportId: string, opts: { signal?: AbortSignal } = {}): AsyncGenerator<
   ReportEvent,
   void,
@@ -285,7 +285,7 @@ describe("Reports", () => {
     );
   });
 
-  it("轮询发现生成完成后提示并自动切换到最新报告详情", async () => {
+  it("SSE done 后只做一次按需刷新，并提示、自动打开最新报告", async () => {
     const running: ReportListItemOut = {
       ...ITEM,
       report_id: "rpt_2",
@@ -298,7 +298,28 @@ describe("Reports", () => {
     let nextItems: ReportListItemOut[] = [running];
     listReports.mockImplementation(async () => ({ items: nextItems, next_cursor: null }));
     getReport.mockResolvedValue(detail);
-    const intervalSpy = vi.spyOn(window, "setInterval");
+    let emitDone: (() => void) | null = null;
+    reportEvents.mockImplementation(
+      (_reportId: string, opts: { signal?: AbortSignal } = {}) =>
+        (async function* () {
+          await new Promise<void>((resolve) => {
+            emitDone = resolve;
+            opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+          yield {
+            id: "1",
+            event: "done",
+            data: {
+              report_id: "rpt_2",
+              period: CURRENT,
+              status: "succeeded",
+              turn_id: "trn_1",
+              message: "报告生成完成",
+              latest_message: "报告生成完成",
+            },
+          } satisfies ReportEvent;
+        })(),
+    );
 
     render(
       <>
@@ -306,24 +327,36 @@ describe("Reports", () => {
         <Toaster />
       </>,
     );
+    await waitFor(() => expect(reportEvents).toHaveBeenCalledWith("rpt_2", expect.anything()));
     await waitFor(() =>
       expect(listReports).toHaveBeenCalledWith({ type: "monthly", period: CURRENT }),
     );
 
     nextItems = [done];
-    const poll = intervalSpy.mock.calls.find((call) => call[1] === 5000)?.[0] as
-      | (() => void)
-      | undefined;
-    expect(poll).toBeTruthy();
     await act(async () => {
-      poll?.();
+      emitDone?.();
     });
 
     expect(await screen.findByText(`月报 ${CURRENT} 生成完成。`)).toBeTruthy();
-    expect(
-      await screen.findByRole("heading", { name: `${CURRENT} 月报` }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: `${CURRENT} 月报` })).toBeTruthy();
     expect(getReport).toHaveBeenCalledWith("rpt_2");
+
+    // 终态后不再有周期轮询：报告活动探测只应发生在首次加载/切换 tab。
+    const activityCalls = listReports.mock.calls.filter(
+      ([query]) => query.limit === 1 && !query.period,
+    );
+    expect(activityCalls).toHaveLength(1);
+  });
+
+  it("报告页不创建 5s/30s 轮询定时器", async () => {
+    const intervalSpy = vi.spyOn(window, "setInterval");
+    render(<Reports />);
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+
+    const pollingTimers = intervalSpy.mock.calls.filter(
+      ([, delay]) => delay === 5000 || delay === 30000,
+    );
+    expect(pollingTimers).toHaveLength(0);
   });
 
   it("存在生成中的报告时禁用生成按钮并显示正在生成的期间", async () => {

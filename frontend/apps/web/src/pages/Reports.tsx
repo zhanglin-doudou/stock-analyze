@@ -35,10 +35,7 @@ import {
 } from "./reportPeriod";
 import "./reports.css";
 
-const POLL_MS = 5000;
-/** 空闲时低频探测（自动报告可能在本页打开后才开始生成）。 */
-const ACTIVITY_IDLE_MS = 30000;
-/** 活动探测：不带 period 查最近若干个期间，每期最新 1 份即可判断是否有生成中报告。 */
+/** 活动探测：不带 period 查最近若干个期间，每期最新 1 份即可判断是否有生成中报告（仅首次/切换 tab 时各查一次）。 */
 const ACTIVITY_LIMIT = 1;
 
 /** 从「上次状态 → 本次列表」中挑出刚完成的报告（列表按生成时间倒序，取最新一条）。 */
@@ -88,8 +85,6 @@ function ReportsContent() {
   const statusRef = useRef<Map<string, string>>(new Map());
   const periodRef = useRef(period);
   const handledCompletionRef = useRef<typeof completion>(null);
-  /** 轮询看到的活动报告（report_id → period）：SSE 不可用时据此发现终态并刷新列表。 */
-  const watchedRef = useRef<Map<string, string>>(new Map());
 
   const current = currentPeriodOf(type);
   const earliest = useMemo(() => {
@@ -98,7 +93,6 @@ function ReportsContent() {
   }, [firstTradeDate, type]);
 
   const activeReport = generations.find((item) => item.type === type && !item.finished) ?? null;
-  const anyActive = generations.some((item) => !item.finished);
   const activeLabel = activeReport
     ? `${generationLabel(activeReport)} ${activeReport.period} ${TYPE_LABELS[type]}`
     : null;
@@ -224,32 +218,26 @@ function ReportsContent() {
     [type, earliest, current],
   );
 
-  /** 探测「是否有报告正在生成」：查最近若干个期间，把 pending/running 的那条交给页面级 SSE。 */
-  const refreshActivity = useCallback(async (): Promise<void> => {
+  /**
+   * 一次性活动探测：首次进入/切换月年时查一次最近期间，把 pending/running 的报告交给页面级 SSE。
+   * 不做定时轮询；之后的状态只由 SSE 推送，断线仅走 ReportStream 自带重连。
+   */
+  const probeActiveReport = useCallback(async (): Promise<void> => {
     try {
       const data = await api.reports.list({ type, limit: ACTIVITY_LIMIT });
       const active = pickActiveReport(data.items ?? []);
       if (active) {
-        watchedRef.current.set(active.report_id, active.period);
         track({
           reportId: active.report_id,
           type,
           period: active.period,
           status: active.status,
         });
-        return;
-      }
-      // 活动记录消失：SSE 未收尾（断线/不可用）时由轮询兜底刷新列表与详情。
-      if (watchedRef.current.size > 0) {
-        const periods = new Set(watchedRef.current.values());
-        watchedRef.current.clear();
-        for (const item of periods) cacheRef.current.delete(item);
-        if (periods.has(periodRef.current)) void loadPeriod(periodRef.current);
       }
     } catch {
       // 活动探测失败不打扰用户：保留上次已知状态，列表错误另由 ProblemView 呈现。
     }
-  }, [type, track, loadPeriod]);
+  }, [type, track]);
 
   const selectPeriod = useCallback(
     (next: string): void => {
@@ -284,7 +272,6 @@ function ReportsContent() {
   useEffect(() => {
     cacheRef.current = new Map();
     statusRef.current = new Map();
-    watchedRef.current = new Map();
     const next = currentPeriodOf(type);
     periodRef.current = next;
     setPeriod(next);
@@ -295,7 +282,7 @@ function ReportsContent() {
     setListError(null);
     selectViewing(null);
     void loadPeriod(next, { autoOpen: true });
-    void refreshActivity();
+    void probeActiveReport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type]);
 
@@ -310,16 +297,7 @@ function ReportsContent() {
       .catch(() => setAutoStatus(null));
   }, []);
 
-  // 活动探测轮询：生成中 5s 一次；空闲 30s 一次（自动报告可能随时开始）。
-  useEffect(() => {
-    const timer = window.setInterval(
-      () => void refreshActivity(),
-      anyActive ? POLL_MS : ACTIVITY_IDLE_MS,
-    );
-    return () => window.clearInterval(timer);
-  }, [anyActive, refreshActivity]);
-
-  // SSE 终态（或断线后由轮询发现终态）：刷新该期间缓存与年份徽标；成功提示/自动打开交给 loadPeriod。
+  // SSE 终态：仅做一次按需刷新（当前期间）或年份徽标刷新；不恢复任何定时轮询。
   useEffect(() => {
     if (!completion || handledCompletionRef.current === completion) return;
     handledCompletionRef.current = completion;
@@ -331,10 +309,8 @@ function ReportsContent() {
       void loadPeriod(completion.period);
     } else if (completion.type === type) {
       void ensureYear(periodYear(completion.period));
-    } else {
-      void refreshActivity();
     }
-  }, [completion, type, loadPeriod, ensureYear, refreshActivity]);
+  }, [completion, type, loadPeriod, ensureYear]);
 
   async function generate(target?: string): Promise<void> {
     const value = target ?? currentPeriodOf(type);
