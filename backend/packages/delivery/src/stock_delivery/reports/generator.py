@@ -515,6 +515,11 @@ class ReportGenerator:
         self._failure_recorded = False
         self._error: str | None = None
         self._data_as_of: date | None = None
+        #: 资产表口径截止日（最近已收盘且盘后就绪交易日），封顶 compose 证据与 data_as_of。
+        self._data_cutoff: date | None = None
+        #: 部分覆盖时的账单/回合数据截止日（账单止日），只用于口径标注，不收窄资产口径。
+        self._bill_cutoff: date | None = None
+        self._partial_coverage = False
         self._graph = self._build_graph()
 
     # ── 对外入口 ────────────────────────────────────────────
@@ -602,6 +607,9 @@ class ReportGenerator:
         self._failure_recorded = False
         self._error = None
         self._data_as_of = None
+        self._data_cutoff = request.data_cutoff
+        self._bill_cutoff = None
+        self._partial_coverage = False
 
     def _instruction(self) -> str:
         assert self._request is not None
@@ -609,7 +617,7 @@ class ReportGenerator:
         return f"生成 {self._request.period} {label}"
 
     async def _ensure_period_covered(self) -> None:
-        """plan 前强制校验本期账单覆盖；未覆盖直接 failed，不产出 ok 空壳报告。
+        """plan 前校验本期账单覆盖：无本期账单才失败，部分覆盖按账单止日降级生成。
 
         只依赖注入的工具（`builtin.data_quality`）；目录里没有该工具时跳过（测试/降级
         部署不阻断），有工具但执行失败也跳过，交由后续校验与工具缺失项兜底。
@@ -644,9 +652,29 @@ class ReportGenerator:
         coverage = data.get("coverage") if isinstance(data, Mapping) else None
         if not isinstance(coverage, Mapping) or coverage.get("period_covered") is not False:
             return
-        reason = str(coverage.get("reason") or "本期账单未覆盖。")
-        what_to_do = str(coverage.get("what_to_do") or "先导入本期账单后重新生成。")
-        raise ReportGenerationError(f"本期数据不足：{reason} {what_to_do}")
+        bill_end = _as_date(coverage.get("bill_end"))
+        period_start = _as_date(coverage.get("period_start"))
+        has_period_data = coverage.get("has_period_data")
+        if has_period_data is None:
+            # 兼容旧工具负载：账单止日不早于本期开始即视为本期有数据。
+            has_period_data = bill_end is not None and (
+                period_start is None or bill_end >= period_start
+            )
+        cutoff = _as_date(coverage.get("data_cutoff")) or bill_end
+        if has_period_data is False or cutoff is None:
+            reason = str(coverage.get("reason") or "本期没有任何账单数据。")
+            what_to_do = str(coverage.get("what_to_do") or "先导入本期账单后重新生成。")
+            raise ReportGenerationError(f"本期没有账单数据：{reason} {what_to_do}")
+        # 部分覆盖：账单/回合数据天然止于账单止日（之后没有交易），有多少用多少；
+        # 资产表/收益仍用资产表 data_as_of（最近收盘日），不被账单止日收窄。
+        self._bill_cutoff = cutoff
+        self._partial_coverage = True
+        log.info(
+            "report.coverage.partial",
+            report_id=self._request.report_id,
+            bill_cutoff=cutoff.isoformat(),
+            asset_cutoff=self._data_cutoff.isoformat() if self._data_cutoff else None,
+        )
 
     # ── 图 ──────────────────────────────────────────────────
     def _build_graph(self) -> Any:
@@ -826,12 +854,14 @@ class ReportGenerator:
             period=self._request.period,
             skill=self._request.skill_content,
             results=json.dumps(
-                _compact_results(state.get("results") or [], data_cutoff=self._request.data_cutoff),
+                _compact_results(state.get("results") or [], data_cutoff=self._data_cutoff),
                 ensure_ascii=False,
                 default=str,
             ),
             repair=repair,
             previous_draft=previous_draft,
+            data_cutoff=self._bill_cutoff,
+            partial_data=self._partial_coverage,
         )
         result = await self._complete(
             purpose="report.compose",
@@ -877,8 +907,16 @@ class ReportGenerator:
         self._data_as_of = _compute_data_as_of(
             self._request.period,
             state.get("results") or [],
-            self._request.data_cutoff,
+            self._data_cutoff,
         )
+        if self._partial_coverage and self._bill_cutoff is not None:
+            # 部分覆盖必须在正文标注账单/回合数据截止日；资产表/收益仍按 data_as_of。
+            note = (
+                f"\n\n> 数据说明：本期账单与回合数据截至 {self._bill_cutoff.isoformat()}，"
+                "之后无交易记录；资产表与收益指标以资产表 data_as_of（最近收盘日）为准。"
+            )
+            if "本期账单与回合数据截至" not in content:
+                content += note
         await self._emit(
             "report.completed",
             "done",

@@ -208,6 +208,7 @@ function ReportStream({
     let lastEventId: string | undefined;
     let terminated = false;
     let attempt = 0;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function run(): Promise<void> {
       while (!cancelled && !terminated && attempt < STREAM_MAX_ATTEMPTS) {
@@ -234,9 +235,19 @@ function ReportStream({
       }
     }
 
-    void run();
+    // 延迟一个宏任务再建连：React 18 StrictMode 会「挂载→清理→再挂载」，
+    // 同步建连会让第一次请求立即被 abort（本地看到一次 canceled 的 events）。
+    // 清理时若尚未开始则直接取消定时器，只保留第二次挂载的唯一连接。
+    startTimer = setTimeout(() => {
+      startTimer = null;
+      if (!cancelled) void run();
+    }, 0);
     return () => {
       cancelled = true;
+      if (startTimer !== null) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
       controller.abort();
     };
   }, [reportId]);

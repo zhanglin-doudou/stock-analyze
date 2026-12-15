@@ -908,12 +908,12 @@ async def test_period_coverage_gate_fails_before_plan(settings: Settings) -> Non
     ).generate(_request())
 
     assert result.status == "failed"
-    assert result.error and "本期数据不足" in result.error
+    assert result.error and "本期没有账单数据" in result.error
     assert "2026-06" in result.error
     assert llm.calls == []
     assert not [m for m in chat.messages if m["role"] == "assistant"]
     failed = [call for call in store.calls if call[0] == "mark_failed"]
-    assert failed and "本期数据不足" in failed[0][1]["error"]
+    assert failed and "本期没有账单数据" in failed[0][1]["error"]
 
 
 async def test_period_coverage_gate_allows_covered_period(settings: Settings) -> None:
@@ -930,6 +930,45 @@ async def test_period_coverage_gate_allows_covered_period(settings: Settings) ->
 
     assert result.status == "succeeded"
     assert tools.calls and tools.calls[0].tool_id == "builtin.data_quality"
+
+
+async def test_partial_coverage_uses_bill_cutoff_and_notes_it(settings: Settings) -> None:
+    """本期有账单但未覆盖期末 → 正常生成；正文标注账单止日，data_as_of 仍按资产表口径。"""
+    coverage = {
+        "period": "2026-06",
+        "period_start": "2026-06-01",
+        "period_end": "2026-06-30",
+        "period_covered": False,
+        "status": "insufficient",
+        "has_period_data": True,
+        "data_cutoff": "2026-06-15",
+        "bill_end": "2026-06-15",
+        "reason": "账单止于 2026-06-15，本期需覆盖到 2026-06-30。",
+        "what_to_do": "先导入 2026-06 账单（需覆盖到 2026-06-30）。",
+    }
+    tools = _Tools(coverage=coverage)
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "本月胜率 55.00%。",
+        ]
+    )
+    chat = _FakeChat()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings, llm, chat, store, tools=tools, extra_specs=(_DQ_SPEC,)
+    ).generate(_request(cutoff=date(2026, 6, 28)))
+
+    assert result.status == "succeeded"
+    # 资产表口径不被账单止日收窄：data_as_of = min(期末, 资产表截止日, 工具最新日)。
+    assert result.data_as_of == date(2026, 6, 28)
+    assistant = next(item for item in chat.messages if item["role"] == "assistant")
+    assert "2026-06-15" in assistant["content"]
+    assert "数据说明" in assistant["content"]
+    compose = next(call for call in llm.calls if call["purpose"] == "report.compose")
+    assert "2026-06-15" in compose["messages"][-1]["content"]
+    succeeded = [call for call in store.calls if call[0] == "mark_succeeded"]
+    assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 28)
 
 
 # ── 2026-12-15 P1：证据包去噪 / 重试预算 ──────────────────────────

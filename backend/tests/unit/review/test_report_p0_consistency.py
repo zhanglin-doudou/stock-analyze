@@ -164,6 +164,35 @@ def test_coverage_ok_when_full_period_covered() -> None:
     assert coverage["what_to_do"] is None
 
 
+def test_coverage_marks_partial_period_with_data_cutoff() -> None:
+    """年报部分覆盖：本期仍有账单 → 不判失败，给出账单止日作为数据截止。"""
+    coverage = evaluate_period_coverage(
+        period=parse_period_label("2026", today=date(2026, 12, 15)),
+        effective_end=date(2026, 12, 15),
+        bill_start=date(2026, 1, 1),
+        bill_end=date(2026, 9, 23),
+        first_trade_date=date(2026, 1, 5),
+        last_trade_date=date(2026, 9, 23),
+    )
+    assert coverage["period_covered"] is False
+    assert coverage["has_period_data"] is True
+    assert coverage["data_cutoff"] == "2026-09-23"
+
+
+def test_coverage_rejects_period_without_any_data() -> None:
+    coverage = evaluate_period_coverage(
+        period=parse_period_label("2026", today=date(2026, 12, 15)),
+        effective_end=date(2026, 12, 15),
+        bill_start=date(2025, 1, 1),
+        bill_end=date(2025, 12, 31),
+        first_trade_date=date(2025, 1, 5),
+        last_trade_date=date(2025, 12, 31),
+    )
+    assert coverage["period_covered"] is False
+    assert coverage["has_period_data"] is False
+    assert coverage["data_cutoff"] is None
+
+
 def test_coverage_unknown_without_period() -> None:
     coverage = evaluate_period_coverage(
         period=None,

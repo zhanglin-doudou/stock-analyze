@@ -45,8 +45,11 @@ def evaluate_period_coverage(
     """期间账单覆盖判定（纯函数）。
 
     `period_covered` 的充要条件：账单起始不晚于期间开始，且账单结束覆盖到
-    `effective_end`（期末与最近已收盘交易日的较小值）。这样 2026-10 月报在账单
-    `bill_end=2026-09-23` 时会明确判为未覆盖，而不是拿最新快照拼一份空壳报告。
+    `effective_end`（期末与最近已收盘交易日的较小值）。
+
+    另给报告生成两个降级字段：`has_period_data`（账单与本期是否有重叠）与
+    `data_cutoff`（部分覆盖时可用到的最后账单日）。报告只要本期有账单就按
+    `data_cutoff` 生成并标注截止日；完全无本期账单才失败。
     """
     payload: dict[str, Any] = {
         "period": period.label if period is not None else None,
@@ -58,12 +61,28 @@ def evaluate_period_coverage(
         "first_trade_date": iso(first_trade_date),
         "last_trade_date": iso(last_trade_date),
         "period_covered": None,
+        # 本期是否至少有一条账单数据（账单区间与期间有重叠）；用于报告「部分覆盖」降级。
+        "has_period_data": None,
+        # 部分覆盖时报告可用的数据截止日（账单止日，且不晚于期末）。
+        "data_cutoff": None,
         "status": "unknown",
         "reason": None,
         "what_to_do": None,
     }
     if period is None or effective_end is None:
         return payload
+
+    # 报告生成新口径：只要账单与本期有重叠，就用「截止到账单止日」的数据生成，
+    # 不再因期末未覆盖而直接失败；完全无本期账单才失败。
+    has_period_data = (
+        bill_start is not None
+        and bill_end is not None
+        and bill_start <= period.end
+        and bill_end >= period.start
+    )
+    payload["has_period_data"] = has_period_data
+    if has_period_data and bill_end is not None:
+        payload["data_cutoff"] = iso(min(bill_end, period.end))
 
     covered = False
     reason: str

@@ -102,6 +102,32 @@ async def _skill_snapshot(
     return default.content, default.skill_hash
 
 
+async def _effective_report_state(
+    queue: JobQueue,
+    session: AsyncSession,
+    user_id: UUID,
+    report_id: str,
+    status: str,
+    error: str | None,
+) -> tuple[str, str | None]:
+    """读取时对齐终态任务：报告 pending/running 但任务已失败/取消 → 展示终态。
+
+    历史缺陷（2026-12-15 前）：handler 事务回滚会让 `review.report` 永远停在
+    pending。这里只做只读映射，不改写数据库，保证旧数据和新数据都能显示真实状态。
+    """
+    if status not in {"pending", "running"}:
+        return status, error
+    job = await queue.get_latest_for_report(session, user_id, report_id)
+    if job is None:
+        return status, error
+    if job.status == JobStatus.FAILED.value:
+        detail = str((job.error or {}).get("detail") or "")
+        return "failed", error or detail or "报告生成失败"
+    if job.status == JobStatus.CANCELLED.value:
+        return "failed", error or "报告生成已取消"
+    return status, error
+
+
 @router.post(
     "/reports",
     status_code=202,
@@ -251,8 +277,16 @@ async def list_reports_endpoint(
         chat = ChatRepository(session)
         items: list[ReportListItemOut] = []
         for row in rows:
+            status, _error = await _effective_report_state(
+                state.queue,
+                session,
+                user_id,
+                row["report_id"],
+                row["status"],
+                row["error"],
+            )
             preview: str | None = None
-            if row["status"] == "succeeded" and row["turn_id"]:
+            if status == "succeeded" and row["turn_id"]:
                 message = await chat.assistant_message_for_turn(user_id, str(row["turn_id"]))
                 if message is not None:
                     preview = str(message["content"])[:_PREVIEW_CHARS]
@@ -262,7 +296,7 @@ async def list_reports_endpoint(
                     type=row["type"],
                     period=row["period"],
                     trigger=row["trigger"],
-                    status=row["status"],
+                    status=status,
                     generated_at=row["created_at"],
                     data_as_of=row["data_as_of"],
                     preview=preview,
@@ -338,6 +372,14 @@ async def get_report_endpoint(
         row = await ReportRepository(session).get_for_user(user_id, report_id)
         if row is None:
             raise ApiError(ErrorCode.NOT_FOUND, detail=f"report {report_id} 不存在")
+        status, error = await _effective_report_state(
+            state.queue,
+            session,
+            user_id,
+            report_id,
+            row["status"],
+            row["error"],
+        )
         content: str | None = None
         if row["turn_id"]:
             message = await ChatRepository(session).assistant_message_for_turn(
@@ -345,20 +387,20 @@ async def get_report_endpoint(
             )
             if message is not None:
                 content = str(message["content"])
-        if content is None and row["status"] in {"pending", "running"}:
+        if content is None and status in {"pending", "running"}:
             raise ApiError(ErrorCode.REPORT_NOT_READY, detail="报告还在生成中，请稍后重试")
     return ReportDetailOut(
         report_id=row["report_id"],
         type=row["type"],
         period=row["period"],
         trigger=row["trigger"],
-        status=row["status"],
+        status=status,
         skill_hash=row["skill_hash"],
         data_as_of=row["data_as_of"],
         generated_at=row["created_at"],
         content=content,
         turn_id=row["turn_id"],
-        error=row["error"],
+        error=error,
     )
 
 
@@ -407,7 +449,14 @@ async def stream_report_events(
         "report_id": row["report_id"],
         "type": row["type"],
         "period": row["period"],
-        "status": row["status"],
+        # 读取时对齐终态任务：任务已失败/取消时 meta 不再报 pending。
+        "status": (
+            "failed"
+            if row["status"] in {"pending", "running"}
+            and job is not None
+            and job.status in {JobStatus.FAILED.value, JobStatus.CANCELLED.value}
+            else row["status"]
+        ),
         "turn_id": row["turn_id"],
         "job_id": job.id if job is not None else None,
         "latest_message": None,

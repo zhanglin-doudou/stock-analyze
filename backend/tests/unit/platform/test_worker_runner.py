@@ -22,6 +22,8 @@ from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
 from stock_platform.models import Job, JobEvent
+from stock_platform.repositories.chat import ChatRepository
+from stock_review.repositories.report import ReportRepository
 from stock_worker.handlers import HANDLERS
 from stock_worker.runner import WorkerRunner
 
@@ -237,6 +239,65 @@ async def test_handler_crashing_after_finish_does_not_duplicate_finish(
         event for event in await _event_types(db, job_id) if event in ("failed", "succeeded")
     ]
     assert terminal_events == ["failed"]
+
+
+async def test_report_terminal_failure_marks_pending_report_failed(
+    runner: WorkerRunner,
+    db: Database,
+    user_id: uuid.UUID,
+    monkeypatch: Any,
+) -> None:
+    """报告任务终态失败 → 报告行必须从 pending 收口为 failed（不随 handler 事务回滚）。"""
+    report_id = f"rpt_{uuid.uuid4().hex[:12]}"
+    async with db.tenant_tx(user_id) as session:
+        conversation, _ = await ChatRepository(session).get_or_create_conversation(
+            user_id, kind="report"
+        )
+        await ReportRepository(session).create_pending(
+            user_id=user_id,
+            report_id=report_id,
+            conversation_id=str(conversation["id"]),
+            report_type="annual",
+            period="2026",
+            trigger="manual",
+        )
+    async with runner.queue_db.session(begin=True) as session:
+        job_id, _ = await runner.queue.enqueue(
+            session,
+            kind="report_generate",
+            user_id=user_id,
+            scope_key=f"{user_id}:report:annual:2026:manual",
+            params={
+                "report_id": report_id,
+                "type": "annual",
+                "period": "2026",
+                "trigger": "manual",
+            },
+            max_attempts=1,
+        )
+
+    async def failing_report_handler(
+        queue: JobQueue,
+        session: Any,
+        job: JobPayload,
+        clock: Clock,
+        services: Any,
+    ) -> dict[str, Any]:
+        raise ApiError(ErrorCode.INTERNAL_ERROR, detail="本期没有账单数据：账单止于 2025-12-31")
+
+    monkeypatch.setitem(HANDLERS, "report_generate", failing_report_handler)
+    claimed = await runner._claim_one()
+    assert claimed is not None and claimed["id"] == job_id
+    await runner._execute(claimed)
+
+    job = await _load(db, runner.queue, job_id)
+    assert job.status == JobStatus.FAILED.value
+    async with db.tenant_tx(user_id) as session:
+        row = await ReportRepository(session).get_for_user(user_id, report_id)
+    assert row is not None
+    assert row["status"] == "failed"
+    assert "本期没有账单数据" in str(row["error"])
+    assert row["finished_at"] is not None
 
 
 async def test_frozen_clock_type_is_clock() -> None:

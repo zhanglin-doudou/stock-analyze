@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReportEvent } from "@sa/api-client";
@@ -234,5 +234,23 @@ describe("ReportGenerationProvider", () => {
 
     expect((await screen.findByTestId("summary-label")).textContent).toBe("失败");
     expect(screen.getByTestId("summary-message").textContent).toBe("报告生成失败，请稍后重试");
+  });
+
+  it("StrictMode 双挂载只建立一次 events 连接（不留下被取消的重复请求）", async () => {
+    const source = createSseSource();
+    reportEvents.mockImplementation(source.stream);
+    render(
+      <StrictMode>
+        <ReportGenerationProvider>
+          <Probe />
+        </ReportGenerationProvider>
+      </StrictMode>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "track" }));
+    await vi.waitFor(() => expect(reportEvents).toHaveBeenCalledTimes(1));
+    // 给「第一次挂载 → 清理 → 再挂载」留出时间，确认没有再发第二条 events。
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reportEvents).toHaveBeenCalledTimes(1);
   });
 });

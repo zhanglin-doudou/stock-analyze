@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规划月报/年报的取数步骤。
 你只能从给定工具目录中选择只读工具，不得编造工具或参数。
 输出必须是 JSON 对象：{"steps": [{"tool": "<tool_id>", "params": {...}, "rationale": "..."}], "insufficient": false}
@@ -62,6 +64,8 @@ def compose_user_prompt(
     results: str,
     repair: list[str] | None = None,
     previous_draft: str | None = None,
+    data_cutoff: date | None = None,
+    partial_data: bool = False,
 ) -> str:
     """compose 用户提示。
 
@@ -75,6 +79,15 @@ def compose_user_prompt(
         "技能指令（skill.md）：",
         skill,
     ]
+    if partial_data and data_cutoff is not None:
+        lines += [
+            "",
+            f"账单/回合数据截止日期：{data_cutoff.isoformat()}"
+            "（本期账单未完整覆盖报告期间，该日期之后无交易记录）。",
+            "资产表与收益指标以资产表 data_as_of（最近收盘日）为准，不受该日期限制；",
+            "账单与回合数据只到该日期，有多少写多少；"
+            "必须在正文的口径说明中明确写出该账单数据截止日期。",
+        ]
     if previous_draft is not None:
         lines += [
             "",
