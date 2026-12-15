@@ -66,7 +66,7 @@
 .guide-theme-toggle:hover { color: var(--text); }
 
 /* ── 按钮之外的通用区块 ── */
-.guide-section { padding: var(--s7) 0; }
+.guide-section { padding: var(--s7) 0; scroll-margin-top: calc(var(--topbar-h) + var(--s3)); }
 .guide-section-head { max-width: 720px; margin: 0 auto var(--s6); text-align: center; }
 .guide-section-eyebrow { color: var(--accent); font-size: var(--fs-xs); letter-spacing: 2px; margin-bottom: var(--s2); }
 .guide-section-head h2 { font-family: var(--font-display); font-size: var(--fs-h1); line-height: var(--lh-tight); margin: 0 0 var(--s3); font-weight: 600; }
@@ -151,6 +151,10 @@
 .guide-mtable thead th { background: var(--surface-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
 .guide-mtable tbody tr:nth-child(even) { background: var(--surface); }
 .guide-mtable td code { font-family: var(--font-mono); font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 4px; }
+@media (max-width: 640px) {
+  .guide-mtable-reports th:first-child,
+  .guide-mtable-reports td:first-child { white-space: nowrap; }
+}
 
 /* ── 功能卡片 ── */
 .guide-features { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s4); }

@@ -95,6 +95,57 @@ const STEPS = [
   { title: "查看复盘", desc: "资产、回合、净值自动生成，开始你的投资复盘。" },
 ];
 
+/** 月报/年报介绍：期间卡片、生成步骤与历史/注意事项。 */
+const REPORT_PERIODS = [
+  {
+    title: "月报",
+    desc: "按自然月复盘：当月收益、主要交易与下月动作，适合每月固定回看一次。",
+  },
+  {
+    title: "年报",
+    desc: "按自然年汇总：全年收益、交易节奏与配置变化，适合年末回顾与来年规划。",
+  },
+  {
+    title: "历史报告",
+    desc: "每次生成都会留存，随时回看；报告会标注生成时间与数据截至日。",
+  },
+];
+
+const REPORT_STEPS = [
+  {
+    num: "01",
+    title: "进入报告页",
+    desc: "左侧「数据 → 月报」进入报告页，月报与年报在同一个页面切换。",
+  },
+  {
+    num: "02",
+    title: "选择期间",
+    desc: "月报选月份；年报选年份，可年份平铺浏览，也可切到「单年浏览」逐年翻看。",
+  },
+  {
+    num: "03",
+    title: "生成报告",
+    desc: "点「生成本期月报 / 年报」。排队中与生成中状态、实时进度在页面级同步，切换月报/年报或收起期间面板都不会丢。",
+  },
+  {
+    num: "04",
+    title: "查看详情",
+    desc: "正文按模板生成，可展开「生成过程」查看工具与模型调用；失败会给出原因与下一步。",
+  },
+];
+
+const REPORT_NOTES: Array<[string, string]> = [
+  ["打开历史月报", "在月报页打开期间选择器，按月切换；有报告的月份会高亮，点报告条目即可查看。"],
+  ["打开历史年报", "切到年报页，按年份平铺选择，或切「单年浏览」用前后箭头逐年查看。"],
+  [
+    "直接打开某一份报告",
+    "报告页地址会带上 ?type=monthly 或 ?type=annual 与 reportId，复制链接即可直接打开同一份报告。",
+  ],
+  ["账单没覆盖本期", "完全没有本期账单时生成会失败，并提示先导入对应期间的账单；补导后重新生成即可。"],
+  ["账单只覆盖一部分", "会按已有范围生成，正文与数据截至日会标注账单止日；补齐账单后重新生成可得到完整版本。"],
+  ["年报与月报的期间", "月报只统计一个自然月，上一期是上个月；年报统计 1 月至 12 月，上一期是上一年。"],
+];
+
 export const FAQ = [
   {
     q: "支持哪些券商？数据安全吗？",
@@ -151,6 +202,7 @@ function TopNav({
           <a href="#import">导入账单</a>
           <a href="#features">功能</a>
           <a href="#assistant">星星助手</a>
+          <a href="#reports">报告</a>
           <a href="#faq">常见问题</a>
         </nav>
         <div className="guide-topbar-grow" data-hideinmobile />
@@ -478,6 +530,56 @@ function StarAssistantSection() {
   );
 }
 
+function ReportSection() {
+  return (
+    <section id="reports" className="guide-section">
+      <div className="guide-container">
+        <div className="guide-section-head">
+          <div className="guide-section-eyebrow">MONTHLY / ANNUAL REPORT</div>
+          <h2>月报与年报：把复盘沉淀成一份报告</h2>
+          <p>
+            在报告页按月或按年生成一份复盘正文，收益、交易与归因结论沉淀在同一条阅读动线上，随时回看。
+          </p>
+        </div>
+        <div className="guide-steps">
+          {REPORT_PERIODS.map((item, i) => (
+            <div className="guide-step" key={item.title}>
+              <span className="guide-step-index" aria-hidden="true">{i + 1}</span>
+              <h3>{item.title}</h3>
+              <p>{item.desc}</p>
+            </div>
+          ))}
+        </div>
+        <div className="guide-process-grid">
+          {REPORT_STEPS.map((step) => (
+            <div className="guide-pcard" key={step.num}>
+              <div className="guide-pcard-num">{step.num}</div>
+              <h3>{step.title}</h3>
+              <p>{step.desc}</p>
+            </div>
+          ))}
+        </div>
+        <div className="guide-mapping">
+          <h3>历史报告、深链与注意事项</h3>
+          <table className="guide-mtable guide-mtable-reports">
+            <thead>
+              <tr><th>场景</th><th>怎么做 / 会看到什么</th></tr>
+            </thead>
+            <tbody>
+              {REPORT_NOTES.map(([scene, desc]) => (
+                <tr key={scene}>
+                  <td>{scene}</td>
+                  <td>{desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Steps() {
   return (
     <section id="start" className="guide-section">
@@ -598,7 +700,7 @@ function CtaFooter({ authed, homeHref }: { authed: boolean; homeHref: string }) 
         <div className="guide-container guide-footer-inner">
           <span>© 2026 交易复盘 · 个人复盘工作台</span>
           <span className="guide-footer-links">
-            <a href="#flow">主链路</a> · <a href="#import">导入说明</a> · <a href="#features">功能</a> · <a href="#assistant">星星助手</a> · <a href="#faq">常见问题</a>
+            <a href="#flow">主链路</a> · <a href="#import">导入说明</a> · <a href="#features">功能</a> · <a href="#assistant">星星助手</a> · <a href="#reports">月报·年报</a> · <a href="#faq">常见问题</a>
           </span>
         </div>
         <div className="guide-container">
@@ -662,6 +764,7 @@ export function GuideApp(): ReactElement {
         <ImportComparison />
         <FeatureCards />
         <StarAssistantSection />
+        <ReportSection />
         <Steps />
         <Faq />
         <ComplianceNote />
