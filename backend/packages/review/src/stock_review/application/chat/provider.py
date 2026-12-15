@@ -45,6 +45,14 @@ _VIEW = {
     "enum": ["default", "report"],
     "description": "仅报告编排使用；对话回答不要设置。",
 }
+#: 流水返回模式：summary（默认，仅汇总 + 类别计数，不含逐笔明细/citations）；
+#: full 保留逐笔 items + citations，供明确需要明细的问题或报告编排使用。
+_TRADES_MODE = {
+    "type": "string",
+    "enum": ["summary", "full"],
+    "default": "summary",
+    "description": "summary=汇总（默认）；full=逐笔明细 + citations。",
+}
 
 
 def _spec(
@@ -101,7 +109,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "trades_query",
         "流水查询",
-        "查询指定期间/证券的交易流水，返回旗标与旗标解释。",
+        "查询指定期间/证券的交易流水；默认返回汇总与类别计数，mode=full 返回逐笔明细、旗标与解释。",
         "用户问交易、操作、买卖、成交、流水、旗标时使用。",
         ("trades.read",),
         _schema(
@@ -116,6 +124,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 },
                 "cursor": {"type": "string"},
                 "view": _VIEW,
+                "mode": _TRADES_MODE,
             }
         ),
     ),

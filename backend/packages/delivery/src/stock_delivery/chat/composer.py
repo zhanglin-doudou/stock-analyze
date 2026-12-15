@@ -226,6 +226,18 @@ def _trades(
         lines.append(
             f"{item['trade_date']} {item['security_name']} {item['side']} {item['amount']}，旗标 {flags}。"
         )
+    if not items:
+        # 默认 mode=summary 不返回逐笔明细，用类别计数给出可读汇总。
+        category_summary = block.get("category_label_summary") or []
+        parts = [
+            f"{row.get('category_label') or '未分类'} {row.get('count')} 笔"
+            for row in category_summary
+            if row.get("count")
+        ]
+        if parts:
+            lines.append("按类别：" + "、".join(parts) + "。")
+        elif summary.get("count"):
+            lines.append("本次只返回汇总，未包含逐笔明细（如需逐笔请指定 mode=full）。")
     return lines, claims
 
 

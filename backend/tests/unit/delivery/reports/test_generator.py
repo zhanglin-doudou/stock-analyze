@@ -235,6 +235,21 @@ _DQ_SPEC = ToolSpec(
         "properties": {"period": {"type": "string"}},
     },
 )
+_TRADES_SPEC = ToolSpec(
+    id="builtin.trades_query",
+    name="trades_query",
+    title="流水查询",
+    description="交易流水",
+    when_to_use="交易操作",
+    input_schema={
+        "type": "object",
+        "properties": {
+            "period": {"type": "string"},
+            "mode": {"type": "string", "enum": ["summary", "full"]},
+            "view": {"type": "string", "enum": ["default", "report"]},
+        },
+    },
+)
 
 
 class _Tools:
@@ -454,6 +469,31 @@ async def test_default_template_triggers_comparison(settings: Settings) -> None:
     assert succeeded and succeeded[0][1]["data_as_of"] == date(2026, 6, 30)
     assistant = [m for m in chat.messages if m["role"] == "assistant"]
     assert assistant and assistant[-1]["content"] == result.content
+
+
+async def test_report_forces_trades_full_mode(settings: Settings) -> None:
+    """报告正文依赖逐笔流水：重写参数时必须显式 mode=full，不能吃 summary 默认值。"""
+    llm = FakeProvider(
+        [
+            _plan(("builtin.trades_query", {"period": "2026-06"})),
+            "## 本月概览\n本月收益 1,234.56 元，胜率 55.00%。",
+        ]
+    )
+    tools = _Tools()
+    store = _FakeReportStore()
+    result = await _generator(
+        settings,
+        llm,
+        _FakeChat(),
+        store,
+        tools=tools,
+        extra_specs=(_TRADES_SPEC,),
+    ).generate(_request())
+
+    assert result.status == "succeeded"
+    call = next(item for item in tools.calls if item.tool_id == "builtin.trades_query")
+    assert call.args["mode"] == "full"
+    assert call.args["view"] == "report"
 
 
 async def test_report_generation_llm_failure_degrades(settings: Settings) -> None:

@@ -75,6 +75,24 @@ def test_trades_query_exposes_flag_enum() -> None:
     assert {"addon_dip", "instant_bottom"} <= set(param.enum)
 
 
+def test_trades_query_mode_schema_and_contract_are_consistent() -> None:
+    """mode 在 input_schema 与 Tool Data Contract 中同源：summary 默认、full 可选。"""
+    spec = next(item for item in BUILTIN_SPECS if item.name == "trades_query")
+    mode = spec.input_schema["properties"]["mode"]
+    assert mode["enum"] == ["summary", "full"]
+    assert mode["default"] == "summary"
+
+    contract = spec.contract
+    assert contract is not None
+    param = next(item for item in contract.params if item.name == "mode")
+    assert param.enum == ("summary", "full")
+    assert param.default == "summary"
+
+    paths = {field.path for field in contract.outputs}
+    assert "items[].amount" in paths
+    assert "category_label_summary[].count" in paths
+
+
 def test_detail_tools_no_longer_expose_limit() -> None:
     """回合/流水/资产表不再暴露 limit，避免模型少取数据导致分析口径不全。"""
     for name in ("assets_query", "trades_query", "rounds_query"):

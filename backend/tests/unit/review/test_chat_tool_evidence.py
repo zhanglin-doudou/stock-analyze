@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import uuid
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -10,10 +12,13 @@ from typing import Any
 
 import pytest
 from stock_contracts.clock import FrozenClock
+from stock_contracts.errors import ApiError, ErrorCode
+from stock_ledger.repositories.trades import TradeAggregate
 from stock_review.application.chat import metrics as metrics_module
 from stock_review.application.chat import nav as nav_module
 from stock_review.application.chat import portfolio as portfolio_module
 from stock_review.application.chat import rounds as rounds_module
+from stock_review.application.chat import trades as trades_module
 from stock_review.application.chat._common import ToolContext
 
 pytestmark = pytest.mark.no_db
@@ -301,3 +306,223 @@ async def test_rounds_glossary_only_keeps_hit_codes(
     empty = await rounds_module.run_list(_ctx(), {"period": "2026-06"}, prefix="c2_")
     assert empty.data["flag_glossary"] == []
     assert empty.data["items"] == []
+
+
+# ── trades_query：mode=summary / full ─────────────────────────────
+
+
+def _trade_row(
+    *,
+    category: str | None,
+    side: str = "buy",
+    code: str = "600000",
+    name: str = "浦发银行",
+    amount_units: int = -100_100,
+    day: date = date(2026, 6, 3),
+    dedupe_key: str | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        dedupe_key=dedupe_key or f"{code}-{day}-{category}-{side}",
+        trade_date=day,
+        security_code=code,
+        security_name=name,
+        side=side,
+        category=category,
+        quantity_units=10_000,
+        price_units=10_010_000,
+        amount_units=amount_units,
+    )
+
+
+def _trade_config() -> SimpleNamespace:
+    return SimpleNamespace(
+        window_trading_days=5,
+        near_equal_tolerance_bps=50,
+        chase_margin_bps=300,
+        stop_loss_margin_bps=-500,
+        short_term_margin_bps=200,
+    )
+
+
+def _patch_trades(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rows: list[SimpleNamespace],
+    count: int,
+    category_counts: dict[str, int] | None = None,
+) -> None:
+    """把 trades.run 的 DB 依赖替换成内存假实现（no_db）。"""
+
+    class _Repo:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def page(self, *args: Any, **kwargs: Any) -> tuple[list[Any], None]:
+            return list(rows), None
+
+        async def aggregate(self, *args: Any, **kwargs: Any) -> TradeAggregate:
+            return TradeAggregate(
+                count=count,
+                buy_count=count,
+                sell_count=0,
+                buy_amount_units=abs(sum(row.amount_units for row in rows)),
+                sell_amount_units=0,
+                net_amount_units=sum(row.amount_units for row in rows),
+            )
+
+        async def category_counts(self, *args: Any, **kwargs: Any) -> dict[str, int]:
+            return dict(category_counts or {})
+
+    async def _fake_config(*args: Any, **kwargs: Any) -> tuple[Any, str]:
+        return _trade_config(), "hash_1"
+
+    async def _fake_flags(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {}
+
+    async def _fake_stale(*args: Any, **kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(trades_module, "TradeRepository", _Repo)
+    monkeypatch.setattr(trades_module, "load_flag_config", _fake_config)
+    monkeypatch.setattr(trades_module, "trade_flag_glossary", lambda config: [])
+    monkeypatch.setattr(trades_module, "load_trade_flags", _fake_flags)
+    monkeypatch.setattr(trades_module, "has_stale_flags", _fake_stale)
+
+
+async def test_trades_query_defaults_to_summary_without_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """默认 summary：无 items/citations，保留汇总并给出 category_label_summary。"""
+    rows = [
+        _trade_row(category="buy"),
+        _trade_row(category="buy", side="sell", dedupe_key="k2"),
+        _trade_row(category="sell", side="sell", dedupe_key="k3"),
+        _trade_row(category=None, side="transfer", dedupe_key="k4"),
+    ]
+    _patch_trades(
+        monkeypatch,
+        rows=rows,
+        count=4,
+        category_counts={"buy": 2, "sell": 1, "": 1},
+    )
+
+    result = await trades_module.run(_ctx(), {"period": "2026-06"}, prefix="c1_")
+
+    data = result.data
+    assert "items" not in data
+    assert result.citations == ()
+    assert result.row_count == 4
+    assert data["period"] == "2026-06"
+    assert data["summary"]["count"] == 4
+    assert data["category_label_summary"] == [
+        {"category": "buy", "category_label": "买入", "count": 2},
+        {"category": "", "category_label": "未分类", "count": 1},
+        {"category": "sell", "category_label": "卖出", "count": 1},
+    ]
+    # summary 只回必要汇总，不重复输出阈值配置。
+    assert "flag_config" not in data
+
+
+async def test_trades_query_full_keeps_items_and_citations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mode=full 保持原结构：逐笔 items + citations + flag_config。"""
+    rows = [
+        _trade_row(category="buy"),
+        _trade_row(category="sell", side="sell", dedupe_key="k2"),
+    ]
+    _patch_trades(monkeypatch, rows=rows, count=2, category_counts={"buy": 1, "sell": 1})
+
+    result = await trades_module.run(_ctx(), {"period": "2026-06", "mode": "full"}, prefix="c1_")
+
+    data = result.data
+    assert len(data["items"]) == 2
+    assert len(result.citations) == 2
+    assert result.row_count == 2
+    assert "category_label_summary" not in data
+    assert "flag_config" in data
+    assert set(data["items"][0]) == {
+        "trade_date",
+        "security_code",
+        "security_name",
+        "side",
+        "category_label",
+        "quantity",
+        "price",
+        "amount",
+        "flags",
+    }
+
+
+async def test_trades_query_summary_category_counts_ignore_item_truncation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """类别计数来自 SQL 聚合，不随 items 是否截断而变化。"""
+    # page 只回 1 条（模拟明细侧截断），但聚合口径仍是 50 条。
+    _patch_trades(
+        monkeypatch,
+        rows=[_trade_row(category="buy")],
+        count=50,
+        category_counts={"buy": 50},
+    )
+
+    result = await trades_module.run(_ctx(), {"period": "2026-06"}, prefix="c1_")
+
+    assert result.row_count == 50
+    assert result.data["summary"]["count"] == 50
+    assert result.data["category_label_summary"] == [
+        {"category": "buy", "category_label": "买入", "count": 50}
+    ]
+
+
+async def test_trades_query_summary_empty_result_has_zero_categories(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_trades(monkeypatch, rows=[], count=0, category_counts={})
+
+    result = await trades_module.run(_ctx(), {"period": "2026-06"}, prefix="c1_")
+
+    assert result.row_count == 0
+    assert result.citations == ()
+    assert result.data["summary"]["count"] == 0
+    assert result.data["category_label_summary"] == []
+
+
+async def test_trades_query_invalid_mode_is_parameter_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_trades(monkeypatch, rows=[], count=0, category_counts={})
+
+    with pytest.raises(ApiError) as exc_info:
+        await trades_module.run(_ctx(), {"period": "2026-06", "mode": "detail"}, prefix="c1_")
+
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+
+
+async def test_trades_query_summary_cuts_payload_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """summary 的字符体积应明显低于 full（同一批 30 行流水）。"""
+    rows = [_trade_row(category="buy", dedupe_key=f"buy-{index}") for index in range(30)]
+    _patch_trades(
+        monkeypatch,
+        rows=rows,
+        count=30,
+        category_counts={"buy": 30},
+    )
+
+    summary = await trades_module.run(_ctx(), {"period": "2026-06"}, prefix="c1_")
+    full = await trades_module.run(_ctx(), {"period": "2026-06", "mode": "full"}, prefix="c2_")
+
+    summary_chars = len(json.dumps(summary.data, ensure_ascii=False))
+    full_chars = len(json.dumps(full.data, ensure_ascii=False))
+    full_payload_chars = len(
+        json.dumps(
+            {"data": full.data, "citations": [asdict(item) for item in full.citations]},
+            ensure_ascii=False,
+            default=str,
+        )
+    )
+
+    assert summary_chars < full_chars * 0.4
+    assert summary_chars < full_payload_chars * 0.2

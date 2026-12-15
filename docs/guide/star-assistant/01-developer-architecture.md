@@ -468,6 +468,7 @@ sequenceDiagram
 - `TOOL_PLATFORM_ENABLED=true`：`ToolRegistry.snapshot()` → `RulePlanner`/`LlmPlanner` → `ToolExecutor.execute()`。执行器（[executor.py L30-L70](../../../backend/packages/delivery/src/stock_delivery/chat/tools/executor.py#L30-L70)）统一做：`side_effect != "read"` 拒绝、schema 校验、去重缓存、超时、预算 `CHAT_MAX_TOOL_CALLS`（默认 6，[config.py L197](../../../backend/packages/platform/src/stock_platform/config.py#L197)）。
 
 内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`ChatQueryFacade` 是唯一数据入口。**两条路径都要保持可用，改工具不能只改一条。**
+`builtin.trades_query` 自 2026-12-15 起默认 `mode=summary`（汇总 + `category_label_summary`，无逐笔 items/citations），仅 `mode=full` 返回逐笔明细；报告编排显式注入 `mode=full`。
 
 ### 5.6 校验与降级
 

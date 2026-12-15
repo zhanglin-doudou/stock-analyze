@@ -502,10 +502,11 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 | 降级信息 | 只有 tool/status/data_as_of | 追加 `row_count` / `truncated` / `error_code` / `missing[]`（code+message） |
 | 零结果（`row_count=0`） | 仍带整份 items/词表/阈值 | 剔除 `items/points/series/holdings/flag_glossary/flag_config/...`，只留 summary/status |
 | 列表上限 | 单结果 6000 字符硬截断 | 按字段保留条数（items 10、points 8、词表 12、回合榜单 3），超出标 `*_truncated`；单结果 6000 字符兜底 |
-| 报告视图 | 工具返回全量 | `view=report`：`nav_summary` 关闭 `points`、`portfolio_snapshot` 关闭跨期回合榜单与重复持仓表、`rounds_query`/`trades_query` 词表只留命中 code |
+| 报告视图 | 工具返回全量 | `view=report`：`nav_summary` 关闭 `points`、`portfolio_snapshot` 关闭跨期回合榜单与重复持仓表、`rounds_query`/`trades_query` 词表只留命中 code；`trades_query` 额外强制 `mode=full`（正文「行为特征/主要操作」依赖逐笔流水，不能吃 summary 默认值） |
 
 - `_rewrite_report_args` 会为 `nav_summary` / `portfolio_snapshot` / `rounds_query` / `trades_query`
-  自动注入 `view=report`（schema 与 Tool Data Contract 均新增该枚举参数，默认行为不变）。
+  自动注入 `view=report`（schema 与 Tool Data Contract 均新增该枚举参数，默认行为不变）；
+  `trades_query` 默认 `mode=summary`，报告路径显式改写为 `mode=full` 以保留逐笔 evidence。
 - 实测（`test_compact_results_reduces_compose_input` 的典型月报证据包：净值 30 日 + 持仓 6 +
   回合 20 + 流水 50 + 18 指标）：compose 输入 **27832 → 12417 字符（-55.4%）**，
   token 估算 **9156 → 4301（-53.0%）**，超过 35% 目标；

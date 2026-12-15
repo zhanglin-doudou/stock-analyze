@@ -831,6 +831,10 @@ class ReportGenerator:
             # 报告 compose 只要结论字段：nav 关闭 points、portfolio 关闭跨期 history、
             # rounds/trades 词表只留命中 code（工具侧按 view 裁剪）。
             args["view"] = "report"
+        if tool_name == "trades_query":
+            # 报告「行为特征/主要操作」依赖逐笔流水；trades_query 默认已改为 summary，
+            # 这里显式要 full，避免默认值变更后报告静默丢失明细证据。
+            args["mode"] = "full"
         if tool_name != "load_report":
             return args
         args.setdefault("type", self._request.report_type)

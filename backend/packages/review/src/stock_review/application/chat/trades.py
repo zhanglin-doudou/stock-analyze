@@ -10,6 +10,7 @@ from stock_contracts.chat.dto import MissingEntry, ToolResult
 from stock_contracts.chat.enums import ToolName
 from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.enums import BILL_CATEGORY_FILTER_VALUES, BILL_CATEGORY_LABELS
+from stock_contracts.errors import ApiError, ErrorCode
 from stock_core.trade_flags import TRADE_FLAG_CODES, TradeFlagConfig
 from stock_core.values import Money, Price, format_quantity
 from stock_ledger.repositories.trades import TradeRepository
@@ -71,7 +72,42 @@ def _flag_filter(value: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item for item in items if item in TRADE_FLAG_CODES))
 
 
+#: 返回模式：`summary` 只回汇总（默认，省 token）；`full` 保留逐笔 items + citations。
+MODE_SUMMARY = "summary"
+MODE_FULL = "full"
+TRADES_QUERY_MODES: tuple[str, ...] = (MODE_SUMMARY, MODE_FULL)
+
+
+def _mode(args: Mapping[str, Any]) -> str:
+    """mode 缺省=summary；非法值按参数错误拒绝，不做静默回退。"""
+    raw = args.get("mode")
+    if raw is None or raw == "":
+        return MODE_SUMMARY
+    value = str(raw)
+    if value not in TRADES_QUERY_MODES:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            detail=f"mode 只支持 {'/'.join(TRADES_QUERY_MODES)}",
+        )
+    return value
+
+
+def _category_label_summary(counts: Mapping[str, int]) -> list[dict[str, Any]]:
+    """category 计数 → [{category, category_label, count}]；按数量降序、code 升序稳定输出。"""
+    rows: list[dict[str, Any]] = [
+        {
+            "category": code,
+            "category_label": BILL_CATEGORY_LABELS.get(code, "未分类") if code else "未分类",
+            "count": int(count),
+        }
+        for code, count in counts.items()
+    ]
+    rows.sort(key=lambda item: (-item["count"], item["category"]))
+    return rows
+
+
 async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> ToolResult:
+    mode = _mode(args)
     resolved = period_of(ctx, args)
     security = str(args["security"]) if args.get("security") else None
     side = str(args["side"]) if args.get("side") else None
@@ -115,6 +151,7 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
                 break
         return collected
 
+    dedupe_keys = None if hit_keys is None else sorted(hit_keys)
     aggregate = await repo.aggregate(
         ctx.user_id,
         security_code=security,
@@ -122,7 +159,17 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         date_from=resolved.start,
         date_to=resolved.end,
         categories=categories,
-        dedupe_keys=None if hit_keys is None else sorted(hit_keys),
+        dedupe_keys=dedupe_keys,
+    )
+    # 类别计数走 SQL 聚合，覆盖全部命中行，不受明细取数上限/items 是否返回影响。
+    category_counts = await repo.category_counts(
+        ctx.user_id,
+        security_code=security,
+        side=side,
+        date_from=resolved.start,
+        date_to=resolved.end,
+        categories=categories,
+        dedupe_keys=dedupe_keys,
     )
     if hit_keys is None:
         rows = await _page_all(None)
@@ -149,6 +196,9 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     for index, row in enumerate(rows, start=1):
         # flags 只给 code 数组，文案统一走顶层 flag_glossary，避免逐条重复解释。
         flags = _hit_flag_codes(flag_map.get(row.dedupe_key, []), counts)
+        if mode != MODE_FULL:
+            # summary 不返回逐笔明细；旗标计数仍需遍历全部命中行。
+            continue
         amount = str(Money(row.amount_units))
         # items 只作证据：去掉 id/费用明细等对回答无用的字段，控制证据包体积。
         item = {
@@ -185,12 +235,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
                 what_to_do="到设置页点「立即重算」后重试。",
             )
         )
-    data = {
+    data: dict[str, Any] = {
         "period": resolved.label,
-        # 明细给全量证据；全区间统计放 summary。
-        "items": items,
-        # 旗标 code → 中文解释的唯一来源；只保留本页实际命中的 code，零结果不带词表。
-        "flag_glossary": [entry for entry in _flag_glossary(glossary) if entry["code"] in counts],
         "summary": {
             "count": aggregate.count,
             "buy_count": aggregate.buy_count,
@@ -199,7 +245,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
             "sell_amount": str(Money(aggregate.sell_amount_units)),
             "net_amount": str(Money(aggregate.net_amount_units)),
         },
-        "flag_config": _config_dict(config, flags_hash),
+        # 旗标 code → 中文解释的唯一来源；只保留本页实际命中的 code，零结果不带词表。
+        "flag_glossary": [entry for entry in _flag_glossary(glossary) if entry["code"] in counts],
         "flag_summary": dict(counts),
         "flag_hit_counts": hit_counts,
         "flag_hit_total": len(hit_keys) if hit_keys is not None else 0,
@@ -207,13 +254,22 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "next_cursor": None,
         "has_more": False,
     }
+    if mode == MODE_FULL:
+        # full 保留原返回结构：逐笔 items + citations + 旗标阈值配置。
+        data["items"] = items
+        data["flag_config"] = _config_dict(config, flags_hash)
+        row_count = len(items)
+    else:
+        # summary 不返回 items/citations/阈值配置；row_count 用全区间聚合值。
+        data["category_label_summary"] = _category_label_summary(category_counts)
+        row_count = aggregate.count
     return ok(
         ToolName.TRADES_QUERY,
         data=data,
         citations=citations,
         data_as_of=resolved.end,
         missing=missing,
-        row_count=len(items),
+        row_count=row_count,
     )
 
 

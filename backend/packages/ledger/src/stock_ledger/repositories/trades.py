@@ -570,6 +570,48 @@ class TradeRepository:
             net_amount_units=net_units,
         )
 
+    async def category_counts(
+        self,
+        user_id: uuid.UUID,
+        *,
+        security_code: str | None = None,
+        side: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        category: str | None = None,
+        categories: Sequence[str] | None = None,
+        include_deleted: bool = False,
+        dedupe_keys: Sequence[str] | None = None,
+    ) -> dict[str, int]:
+        """与 page/aggregate 同过滤条件，按账单分类聚合全部命中行（不受明细分页上限影响）。
+
+        返回 `{category_code: count}`；`category` 为 NULL 的行走空字符串键，由调用方映射
+        「未分类」。SQL 侧 group by 保证计数覆盖全区间，而不是从截断后的 items 反推。
+        """
+        stmt = (
+            select(Trade.category, func.count())
+            .where(Trade.user_id == user_id)
+            .group_by(Trade.category)
+        )
+        if not include_deleted:
+            stmt = stmt.where(Trade.deleted_at.is_(None))
+        if dedupe_keys is not None:
+            stmt = stmt.where(Trade.dedupe_key.in_(list(dedupe_keys)))
+        if security_code is not None:
+            stmt = stmt.where(Trade.security_code == security_code)
+        if side is not None:
+            stmt = stmt.where(Trade.side == side)
+        if categories:
+            stmt = stmt.where(Trade.category.in_(expand_bill_categories(categories)))
+        elif category is not None:
+            stmt = stmt.where(Trade.category.in_(expand_bill_category(category)))
+        if date_from is not None:
+            stmt = stmt.where(Trade.trade_date >= date_from)
+        if date_to is not None:
+            stmt = stmt.where(Trade.trade_date <= date_to)
+        rows = (await self._session.execute(stmt)).all()
+        return {str(code or ""): int(count or 0) for code, count in rows}
+
     async def history(self, user_id: uuid.UUID, trade_id: str) -> list[TradeHistory]:
         rows = await self._session.scalars(
             select(TradeHistory)

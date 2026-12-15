@@ -294,11 +294,11 @@ class ToolDataContract:
 以下为 11 个内置工具的关键契约（完整放 `stock_contracts.chat.catalog.TOOL_CONTRACTS`）。**输出字段路径统一以工具返回 `data` 为根**；`citable` 标注是否可作回答引用数字。
 
 #### `builtin.trades_query` 流水查询
-- **answers**：指定期间/证券的单笔交易流水与账单级旗标。**user_examples**：「本月有哪些操作」「买卖记录」。
+- **answers**：指定期间/证券的单笔交易流水与账单级旗标。默认 `mode=summary` 只返回汇总（笔数/金额/`category_label_summary` 类别计数）与旗标汇总，不含逐笔 `items`/`citations`；需要逐笔明细时显式 `mode=full`。**user_examples**：「本月有哪些操作」「买卖记录」。
 - **excludes**：回合级汇总（rounds_query）、总资产（portfolio_snapshot）。
-- **params**：`period`(YYYY/YYYY-MM)、`security`、`side`(`buy|sell`)、`category`、`limit`(1~1000,默认 20)。
-- **outputs**：`items[].trade_id/trade_date/security_code/name/side/category/quantity/price/amount/commission/stamp_tax/other_fee`（amount 等 currency，**citable**）、`items[].flags[]`（旗标 code 字符串数组）、`flag_glossary[]`（仅 `code/label_zh/description_zh`，`lookahead=true` 才带该字段）、`flag_summary`。
-- **key_fields**：`items[].amount`、`items[].trade_date`、`flag_summary`。
+- **params**：`period`(YYYY/YYYY-MM)、`security`、`side`(`buy|sell`)、`category`、`flags`、**`mode`**(`summary|full`，默认 `summary`)、`cursor`、`view`。
+- **outputs**：`summary{count,buy_count,sell_count,buy_amount,sell_amount,net_amount}`；`category_label_summary[]{category,category_label,count}`（SQL 聚合，覆盖全部命中行）；`flag_summary`/`flag_hit_counts`/`flag_hit_total`；`items[]{trade_date,security_code,security_name,side,category_label,quantity,price,amount,flags}` 与 `citations` **仅 `mode=full`**。
+- **key_fields**：`summary.count`、`summary.buy_amount`、`summary.sell_amount`、`category_label_summary`、`items[].amount`、`items[].trade_date`、`flag_summary`、`flag_hit_counts`。
 
 #### `builtin.rounds_query` 回合列表
 - **answers**：一批交易回合概览、最赚最亏、回合计数。**user_examples**：「最赚的回合」「交易了几次」。

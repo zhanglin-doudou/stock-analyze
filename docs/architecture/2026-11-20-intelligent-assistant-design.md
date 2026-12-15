@@ -445,7 +445,7 @@ llm = ChatOpenAI(
 | 工具 | 用途 | 关键参数 | 数据源 | 上限 |
 |---|---|---|---|---|
 | `assets_query` | **直接查资产表** | `date_from/date_to/status/limit/cursor/sort` | `list_assets` | 100 行 |
-| `trades_query` | 流水查询 + **旗标 + 旗标解释** | `period/security/side/category/limit/cursor` | `list_trades` + `load_trade_flags` | 50 行 |
+| `trades_query` | 流水查询 + **旗标 + 旗标解释** | `period/security/side/category/flags/mode(summary\|full)/cursor` | `list_trades` + `load_trade_flags` | 1000 行（仅 full 返回 items） |
 | `rounds_query` | 回合列表 + **旗标 + 解释** | `period/security/flag/bucket/sort/limit` | `list_round_insights` | 20 行 |
 | `round_detail` | 回合详情 + **旗标 + 解释** | `round_id` | `get_round_insight` | 1 回合 |
 | `portfolio_snapshot` | 资产/持仓/仓位/盈亏概览 | `period?` | `build_dashboard` | 1 |
@@ -504,6 +504,8 @@ llm = ChatOpenAI(
 
 ### 5.4 `trades_query`：旗标 + 顶层解释
 
+**2026-12-15 起默认 `mode=summary`**：只返回 `period/summary/category_label_summary/flag_summary/flag_hit_counts/...`，不含逐笔 `items` 与 `citations`；`category_label_summary` 由 SQL 按 `category` 聚合，计数覆盖全部命中行（不受明细截断影响）。需要逐笔证据时显式传 `mode=full`（报告编排会强制 `mode=full`），返回结构如下（节选）：
+
 ```json
 {
   "tool": "trades_query",
@@ -540,6 +542,7 @@ llm = ChatOpenAI(
 - 2026-12-15 起 `items[].flags` 只放 `flag.code` 字符串数组；解释统一在顶层 `flag_glossary`（仅 `code/label_zh/description_zh`，`lookahead=true` 时才带该字段），避免逐条重复。
 - 仅返回当前 `definition_version` + 当前 `flags_hash` 的旗标；旧指纹行不混入，另给 `flag_stale` 提示。
 - 旗标读取复用 `load_trade_flags` / `trade_flag_glossary` / `config_view`，不复制判定逻辑。
+- `mode` 非法值（非 `summary|full`）按参数错误拒绝：executor 侧为 `TOOL_ARGUMENT_INVALID`，handler 侧抛 `VALIDATION_ERROR`，不静默回退。
 
 ### 5.5 `rounds_query` 与 `round_detail`
 
