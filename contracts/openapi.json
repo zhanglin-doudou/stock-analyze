@@ -28286,6 +28286,198 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/reports/{report_id}/events": {
+      "get": {
+        "description": "API-129：报告生成进度 SSE（`text/event-stream`）。\n\n与 `GET /jobs/{job_id}/events` 同源（读 `platform.job_event`），但按 `report_id`\n聚合报告相关事件；跨账号/无任务一律 404 且**不建立事件流**。既有轮询接口\n（`GET /jobs/{job_id}`、`GET /reports/{report_id}`）保持不变。",
+        "operationId": "streamReportEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "minLength": 1,
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "example": "id: 0\nevent: meta\ndata: {\"report_id\":\"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX\",\"type\":\"monthly\",\"period\":\"2026-11\",\"status\":\"running\",\"turn_id\":\"trn_01J9\",\"job_id\":\"job_01J9Z6ABCDEFGHJKMNPQRSTVWX\",\"latest_message\":null,\"timeline_version\":1}\n\nid: 7\nevent: step\ndata: {\"report_id\":\"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX\",\"period\":\"2026-11\",\"seq\":7,\"kind\":\"tool.call.succeeded\",\"phase\":\"execute\",\"payload\":{\"tool\":\"load_report\",\"row_count\":1},\"message\":\"取数完成：复盘报告\",\"latest_message\":\"取数完成：复盘报告\",\"status\":\"running\",\"at\":\"2026-12-15T08:30:00Z\"}\n\nid: 12\nevent: done\ndata: {\"report_id\":\"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX\",\"period\":\"2026-11\",\"status\":\"succeeded\",\"turn_id\":\"trn_01J9\",\"data_as_of\":\"2026-11-28\",\"message\":\"报告生成完成\",\"latest_message\":\"报告生成完成\"}\n\n",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "SSE 事件流（meta / step / progress / done / error / 心跳，见报告设计 §8）"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "detail": "找不到该资源。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "NOT_FOUND",
+                  "type": "https://stock-analyze.local/errors/NOT_FOUND",
+                  "user_message": "找不到该资源。",
+                  "what_to_do": "确认 ID；跨账号资源按不存在处理。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源不存在"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Report Events",
+        "tags": [
+          "reports"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/rounds": {
       "get": {
         "description": "API-029：回合列表（游标分页/过滤/本人隔离）。",

@@ -1411,6 +1411,22 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "MULTIPLE_CREDENTIALS",
         ],
     },
+    # 2026-12-15（API-129，报告生成进度 SSE；设计 2026-12-13-llm-skill-md-reports.md）
+    "streamReportEvents": {
+        "api_id": "API-129",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
     # 2026-11-05（API-090~094，FIFO 回合分析增强，设计 2026-11-04-fifo-round-insights.md）
     "upsertTradeReason": {
         "api_id": "API-090",
@@ -1876,6 +1892,36 @@ TEXT_RESPONSE_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
                         '"progress":50,"stage":"parsing","message":"解析中",'
                         '"at":"2026-09-30T09:30:00Z"}\n\n'
                         ":keep-alive\n\n"
+                    ),
+                }
+            },
+        }
+    },
+    "streamReportEvents": {
+        "200": {
+            "description": "SSE 事件流（meta / step / progress / done / error / 心跳，见报告设计 §8）",
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "example": (
+                        "id: 0\n"
+                        "event: meta\n"
+                        'data: {"report_id":"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX","type":"monthly",'
+                        '"period":"2026-11","status":"running","turn_id":"trn_01J9",'
+                        '"job_id":"job_01J9Z6ABCDEFGHJKMNPQRSTVWX","latest_message":null,'
+                        '"timeline_version":1}\n\n'
+                        "id: 7\n"
+                        "event: step\n"
+                        'data: {"report_id":"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX","period":"2026-11",'
+                        '"seq":7,"kind":"tool.call.succeeded","phase":"execute",'
+                        '"payload":{"tool":"load_report","row_count":1},"message":"取数完成：复盘报告",'
+                        '"latest_message":"取数完成：复盘报告","status":"running",'
+                        '"at":"2026-12-15T08:30:00Z"}\n\n'
+                        "id: 12\n"
+                        "event: done\n"
+                        'data: {"report_id":"rpt_01J9Z6ABCDEFGHJKMNPQRSTVWX","period":"2026-11",'
+                        '"status":"succeeded","turn_id":"trn_01J9","data_as_of":"2026-11-28",'
+                        '"message":"报告生成完成","latest_message":"报告生成完成"}\n\n'
                     ),
                 }
             },

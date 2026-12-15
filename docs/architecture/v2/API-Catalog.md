@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（126 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（127 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -96,6 +96,7 @@
 | API-039 | POST | `/reports` | 生成报告（LLM 按 skill.md + 只读工具；type=monthly/annual） | D2 | write | 必需 | 异步 | P0 | 202 |
 | API-040 | GET | `/reports` | 报告列表（type 必填；默认每 period 最新 2 份） | D2 | read | — | 同步 | P1 | 200 |
 | API-041 | GET | `/reports/{report_id}` | 报告详情（元数据 + Markdown 正文 + turn_id） | D2 | read | — | 同步 | P0 | 200 |
+| API-129 | GET | `/reports/{report_id}/events` | 报告生成进度 SSE（meta/step/progress/done/error） | D2 | read | — | 异步(SSE) | P1 | 200 |
 | API-043 | POST | `/reports/{report_id}/shares` | 创建分享链接 | D8 | write | 支持 | 同步 | P1 | 201 |
 | API-044 | GET | `/shares/{share_token}` | 匿名读取分享（签名） | D8 | 公开(签名) | — | 同步 | P1 | 200 |
 | API-045 | DELETE | `/shares/{share_id}` | 撤销分享 | D8 | write | 幂等 | 同步 | P1 | 204 |
@@ -483,6 +484,18 @@
 - 响应 200：`report_id` / `type` / `period` / `trigger` / `status` / `data_as_of` / `skill_hash` / `generated_at` / `content`（Markdown 正文，取自该 turn 的 assistant 消息；未成功时可为 null）/ `turn_id`（供前端调 `GET /chat/turns/{turn_id}/trace` 渲染执行过程）。
 - 错误码：NOT_FOUND(404，跨用户同 404)、REPORT_NOT_READY(409，`status∈{pending,running}` 且无正文时)、ADMIN_CANNOT_READ_TRADES(403)。
 - 验收断言：① succeeded 报告 `content` 非空且 `turn_id` 可调 trace；② 跨租户 → 404 NOT_FOUND；admin → 403；③ pending/running 且无正文 → 409 REPORT_NOT_READY。
+#### API-129 GET /reports/{report_id}/events
+- 用途：报告生成进度 SSE（与 `GET /jobs/{job_id}/events` 同源读 `platform.job_event`，按 `report_id` 聚合）；FR-D2；认证：read；异步（长连接）。
+- 请求：path `report_id`；头 `Accept: text/event-stream`；可带 `Last-Event-ID`（头或同名 query，断线续传，必须为整数，非整数 422 VALIDATION_ERROR）。
+- 响应 200：`text/event-stream`，帧格式 `id: N` / `event: <name>` / `data: <单行 JSON>`，事件：
+  - `meta`（id=0）：`report_id` / `type` / `period` / `status` / `turn_id` / `job_id` / `latest_message` / `timeline_version=1`。
+  - `step`（id=job_event.seq）：报告生成时间线事件，`data{report_id,period,seq,kind,phase,payload,message,latest_message,status,at}`；`kind∈{report.started, report.plan.created, report.plan.tool_skipped, tool.call.started, tool.call.succeeded, tool.call.failed, model.thinking.started, model.thinking.completed, report.compose.started, report.validation.failed, report.completed, report.failed}`。
+  - `progress`（id=job_event.seq）：任务进度，`data{report_id,period,seq,progress,stage,message,latest_message,status,at}`（含 `queued` 排队态与 `build/generate` 阶段）。
+  - `done`：终态成功/取消，`data{report_id,period,status,turn_id,data_as_of,message,latest_message}`。
+  - `error`：终态失败，`data{report_id,period,status,code,user_message,what_to_do,retryable,detail,error,message,latest_message}`。
+  - 心跳：`:keep-alive`（15s 无事件）。
+- 错误码：NOT_FOUND(404，报告不存在/跨租户/无生成任务；**不建立事件流**)、VALIDATION_ERROR(422，Last-Event-ID 非整数)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 未知 report_id 或跨租户 → 404 且不返回 event-stream；② 生成中订阅收到 `meta` + `step`（含 `report.started`）→ 终态 `done`；③ 失败任务推送 `error` 且含 code/detail；④ 断开后带 `Last-Event-ID` 重连只补发 `seq > Last-Event-ID` 的事件；⑤ 既有 `GET /jobs/{job_id}` 与 `GET /reports/{report_id}` 行为不变。
 #### API-043 POST /reports/{report_id}/shares
 - 用途：创建报告分享链接（签名、有效期、可撤销）；FR-D8；认证：write；幂等：支持；同步。
 - 请求：body `expires_in`(秒,默认 604800,≤2592000) / `include_pdf`(默认 true)；头 `Idempotency-Key` 可选。
@@ -1011,6 +1024,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-126 | report_template_put_conflict | 200 保存且 hash 更新；旧 If-Match → 412 REPORT_TEMPLATE_CONFLICT；超长 422 | fx_base | P1 |
 | API-127 | report_template_revert | 200 恢复默认 is_default=true；重复 200 | fx_base | P1 |
 | API-128 | reports_auto_status | 200 上次 tick/下次预计/最近 missed；未开启 enabled=false | fx_base | P2 |
+| API-129 | reports_events_sse | 生成中收到 meta+step(report.started/tool/plan/model)→done；失败→error 含 code/detail；跨租户/无任务 404 不建流；Last-Event-ID 重连只补发更大 seq | fx_base | P1 |
 | API-043 | shares_create_and_anonymous | 201 url；匿名 GET 200 仅该报告；撤销后 410 | fx_share | P1 |
 | API-044 | shares_anonymous_scope | 200 且无 user/email/account 字段 | fx_share | P1 |
 | API-045 | shares_revoke | 撤销后匿名访问 410 SHARE_EXPIRED | fx_share | P1 |

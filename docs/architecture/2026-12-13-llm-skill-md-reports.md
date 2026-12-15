@@ -178,6 +178,7 @@ LLM/规则 → ToolExecutor.invoke(load_report)
 | API-126 | `PUT /report-templates/{type}` | 新增 | `If-Match: skill_hash`；冲突 412 `REPORT_TEMPLATE_CONFLICT`；超长 422 |
 | API-127 | `POST /report-templates/{type}/revert` | 新增 | 恢复默认 |
 | API-128 | `GET /reports/auto/status` | 新增 | 上次 tick / 下次预计 / 最近 missed（用户维度） |
+| API-129 | `GET /reports/{report_id}/events` | 新增（2026-12-15） | 报告生成进度 SSE；`meta/step/progress/done/error`，`Last-Event-ID` 续传 |
 
 错误码：跨租户复用 `NOT_FOUND`（404）；未完成 `REPORT_NOT_READY`（409，已存在）；模板冲突 `REPORT_TEMPLATE_CONFLICT`（412，新增）；admin 读业务 `ADMIN_CANNOT_READ_TRADES`（403，已存在）。
 
@@ -252,6 +253,40 @@ ALTER TABLE platform.user_setting
 | 数值 | 一律渲染后端字符串；禁止 `Number()/parseFloat` |
 
 状态轮询：生成中轮询 `GET /reports/{id}`（或 `GET /jobs/{job_id}`），终态停止。
+
+### 5.4 报告生成进度 SSE（API-129，2026-12-15）
+
+生成进度通过 `GET /reports/{report_id}/events` 实时推送，与 jobs SSE 同源（都读
+`platform.job_event`），worker 用独立短事务 `JobQueue.emit_committed` 写入，因此主事务
+未提交时前端也能看到进度。既有轮询（`GET /reports/{id}`、`GET /jobs/{job_id}`）不变。
+
+| 事件 | id | payload 关键字段 |
+|---|---|---|
+| `meta` | 0 | `report_id` / `type` / `period` / `status` / `turn_id` / `job_id` / `timeline_version=1` |
+| `step` | job_event.seq | `report_id` / `period` / `seq` / `kind` / `phase` / `payload` / `message` / `latest_message` / `status` / `at` |
+| `progress` | job_event.seq | `report_id` / `period` / `seq` / `progress` / `stage` / `message` / `latest_message` / `status` / `at` |
+| `done` | job_event.seq | `report_id` / `period` / `status` / `turn_id` / `data_as_of` / `message` / `latest_message` |
+| `error` | job_event.seq | `report_id` / `period` / `status` / `code` / `user_message` / `what_to_do` / `retryable` / `detail` / `latest_message` |
+
+`step.kind` 覆盖：`report.started`、`report.plan.created`、`report.plan.tool_skipped`、
+`tool.call.started/succeeded/failed`、`model.thinking.started/completed`、
+`report.compose.started`、`report.validation.failed`、`report.completed`、`report.failed`。
+连接方式：浏览器 `fetch` 流（`Authorization: Bearer`，EventSource 不能带自定义头）；
+断线用 `Last-Event-ID`（头或同名 query）续传，只补发更大 `seq`，心跳 `:keep-alive` 15s。
+
+### 5.5 `report.plan.tool_skipped` 修复（2026-12-15）
+
+两个根因叠加导致“查不到上期报告”：
+
+1. **工具名未解析**：默认模板写 `load_report`（短名），目录里的 id 是
+   `builtin.load_report`；执行前 `catalog.get(tool_id)` 精确匹配失败 → 直接跳过并报
+   `not_in_catalog`。修复：`ToolCatalog.resolve` 先精确 id、再按 `spec.name`/id 末段兜底，
+   真正不存在的工具才 skip；调用统一用目录 `spec.id`。
+2. **相对期间按“今天”解析**：`load_report` 的 `last_month` 由 handler 按 `Clock.today()`
+   解析；生成 2026-11 月报时解析结果正是 2026-11（待生成本身），自然 `found=false`。
+   修复：生成器在执行前把 `load_report` 的相对期间（`latest/last_month/prev_year`）
+   锚定到 `ReportRequest.period` 的上一期（月报跨年、年报 Y-1）；聊天侧解析语义不变。
+   无上期报告时工具仍正常返回 `found=false`，**不**产生 `tool_skipped`。
 
 ---
 

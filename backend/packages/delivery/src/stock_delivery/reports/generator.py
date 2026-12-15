@@ -29,7 +29,7 @@ from ..chat.provider import LlmError, LlmProvider
 from ..chat.runtime import to_jsonable
 from ..chat.tools import ToolCatalog, ToolExecutor, ToolRegistry, ToolTraceSink, prune_empty_fields
 from ..chat.validator import normalize_number, sanitize, validate
-from .ports import ReportChatStore, ReportStore
+from .ports import ReportChatStore, ReportProgressSink, ReportStore
 from .prompts import COMPOSE_SYSTEM, PLAN_SYSTEM, compose_user_prompt, plan_user_prompt
 from .state import ReportState
 
@@ -81,6 +81,60 @@ def _period_end(period: str) -> date | None:
     except ValueError:
         return None
     return None
+
+
+def _previous_period(report_type: str, period: str) -> str | None:
+    """报告期的上一期（月报 `YYYY-MM`→上月、年报 `YYYY`→上一年）；非法返回 None。"""
+    try:
+        if report_type == "monthly" and len(period) == 7:
+            year, month = (int(item) for item in period.split("-"))
+            if not 1 <= month <= 12:
+                return None
+            return f"{year - 1:04d}-12" if month == 1 else f"{year:04d}-{month - 1:02d}"
+        if report_type == "annual" and len(period) == 4:
+            return f"{int(period) - 1:04d}"
+    except ValueError:
+        return None
+    return None
+
+
+_RELATIVE_PERIODS = frozenset({"latest", "last_month", "prev_year"})
+
+
+def _event_message(kind: str, payload: Mapping[str, Any]) -> str:
+    """事件的可展示文案（前端直接渲染，不必自行拼词）。"""
+    if kind == "report.started":
+        return f"开始生成 {payload.get('period') or ''} 报告"
+    if kind == "report.plan.created":
+        steps = payload.get("steps") or []
+        count = len(steps) if isinstance(steps, (list, tuple)) else 0
+        return f"计划完成（第 {payload.get('round') or 1} 轮，{count} 个取数步骤）"
+    if kind == "report.plan.tool_skipped":
+        return f"跳过不可用工具：{payload.get('tool') or '未知'}"
+    if kind == "tool.call.started":
+        return f"正在取数：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "tool.call.succeeded":
+        return f"取数完成：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "tool.call.failed":
+        return f"取数失败：{payload.get('title') or payload.get('tool') or payload.get('tool_id')}"
+    if kind == "model.thinking.started":
+        purpose = payload.get("purpose")
+        label = "规划" if purpose == "report.plan" else "撰写"
+        return f"模型{label}中…"
+    if kind == "model.thinking.completed":
+        if str(payload.get("status") or "ok") == "ok":
+            return "模型响应完成"
+        return f"模型调用失败：{payload.get('error_code') or '未知错误'}"
+    if kind == "report.compose.started":
+        return "正在撰写报告正文"
+    if kind == "report.validation.failed":
+        retry = payload.get("retry")
+        return f"正文校验未通过，重试第 {retry} 次" if retry else "正文校验未通过"
+    if kind == "report.completed":
+        return "报告生成完成"
+    if kind == "report.failed":
+        return f"报告生成失败：{payload.get('error') or '未知原因'}"
+    return kind
 
 
 def _as_date(value: Any) -> date | None:
@@ -201,7 +255,7 @@ class _ReportToolTrace(ToolTraceSink):
     async def emit(self, event: Mapping[str, Any]) -> None:
         kind = str(event.get("kind") or "tool.call")
         payload = {key: value for key, value in event.items() if key != "kind"}
-        self.generator._emit(kind, "execute", payload)
+        await self.generator._emit(kind, "execute", payload)
 
 
 class ReportGenerator:
@@ -219,6 +273,7 @@ class ReportGenerator:
         tool_executor: ToolExecutor,
         max_tool_calls: int | None = None,
         timeout_seconds: float | None = None,
+        event_sink: ReportProgressSink | None = None,
     ) -> None:
         self.chat = chat
         self.report_store = report_store
@@ -227,6 +282,7 @@ class ReportGenerator:
         self.settings = settings
         self.tool_registry = tool_registry
         self.tool_executor = tool_executor
+        self.event_sink = event_sink
         self.max_tool_calls = (
             settings.report_generate_max_tool_calls if max_tool_calls is None else max_tool_calls
         )
@@ -282,7 +338,7 @@ class ReportGenerator:
         )
         self._started = time.monotonic()
         self._deadline = self._started + self.timeout_seconds
-        self._emit(
+        await self._emit(
             "report.started",
             "start",
             {
@@ -405,7 +461,7 @@ class ReportGenerator:
         )
         plan = _parse_plan(result.content)
         plan_round = int(state.get("plan_round") or 0) + 1
-        self._emit(
+        await self._emit(
             "report.plan.created",
             "plan",
             {
@@ -430,19 +486,22 @@ class ReportGenerator:
         calls: list[ToolCall] = []
         for step in steps[:remaining]:
             tool_id = str(step.get("tool") or "")
-            if self._catalog.get(tool_id) is None:
-                self._emit(
+            registered = self._catalog.resolve(tool_id)
+            if registered is None:
+                await self._emit(
                     "report.plan.tool_skipped",
                     "plan",
                     {"tool": tool_id, "reason": "not_in_catalog"},
                 )
                 continue
-            params = step.get("params")
+            spec = registered.spec
+            raw_params = step.get("params")
+            args = dict(raw_params) if isinstance(raw_params, Mapping) else {}
             calls.append(
                 ToolCall(
                     call_id=f"call_{self._tool_calls_used + len(calls) + 1}",
-                    tool_id=tool_id,
-                    args=dict(params) if isinstance(params, Mapping) else {},
+                    tool_id=spec.id,
+                    args=self._rewrite_report_args(spec.name, args),
                     step=len(calls) + 1,
                     reason=str(step.get("rationale") or "") or None,
                 )
@@ -467,9 +526,30 @@ class ReportGenerator:
             "replan_reason": reason,
         }
 
+    def _rewrite_report_args(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """把规划里的相对期间锚定到本次报告期（当前只对 `load_report` 生效）。
+
+        生成 2026-11 月报时若把 `last_month` 交给工具，handler 会按「今天」解析成
+        2026-11——正是待生成的这一期，于是查不到上期报告（`found=false`）。
+        这里统一改写成报告期的上一期；显式期间（如 `2026-09`）保持原样。
+        """
+        assert self._request is not None
+        if tool_name != "load_report":
+            return args
+        args.setdefault("type", self._request.report_type)
+        args_type = str(args.get("type") or "").strip()
+        token = str(args.get("period") or "").strip()
+        if args_type == self._request.report_type and token in _RELATIVE_PERIODS:
+            previous = _previous_period(self._request.report_type, self._request.period)
+            if previous:
+                args["period"] = previous
+        return args
+
     async def compose(self, state: ReportState) -> dict[str, Any]:
         assert self._request is not None
-        self._emit("report.compose.started", "answer", {"results": len(state.get("results") or [])})
+        await self._emit(
+            "report.compose.started", "answer", {"results": len(state.get("results") or [])}
+        )
         user = compose_user_prompt(
             report_type=self._request.report_type,
             period=self._request.period,
@@ -500,7 +580,7 @@ class ReportGenerator:
         if not errors:
             return {"status": "succeeded", "validation_errors": []}
         retry = int(state.get("retry_count") or 0) + 1
-        self._emit("report.validation.failed", "validate", {"errors": errors, "retry": retry})
+        await self._emit("report.validation.failed", "validate", {"errors": errors, "retry": retry})
         return {"status": "failed", "validation_errors": errors, "retry_count": retry}
 
     async def persist(self, state: ReportState) -> dict[str, Any]:
@@ -516,7 +596,7 @@ class ReportGenerator:
             state.get("results") or [],
             self._request.data_cutoff,
         )
-        self._emit(
+        await self._emit(
             "report.completed",
             "done",
             {
@@ -572,7 +652,7 @@ class ReportGenerator:
             return
         assert self._request is not None and self._turn_id
         self._error = error[:1000]
-        self._emit("report.failed", "done", {"error": self._error})
+        await self._emit("report.failed", "done", {"error": self._error})
         await self._flush_trace()
         await self.chat.update_turn(
             self._request.user_id,
@@ -649,7 +729,7 @@ class ReportGenerator:
         for attempt in range(max_retries + 1):
             self._llm_seq += 1
             seq = self._llm_seq
-            self._emit(
+            await self._emit(
                 "model.thinking.started",
                 "think",
                 {"purpose": purpose, "model": self.llm.model, "retry": attempt > 0},
@@ -681,7 +761,7 @@ class ReportGenerator:
                         "error_code": exc.reason.value,
                     }
                 )
-                self._emit(
+                await self._emit(
                     "model.thinking.completed",
                     "think",
                     {
@@ -712,7 +792,7 @@ class ReportGenerator:
                     "error_code": None,
                 }
             )
-            self._emit(
+            await self._emit(
                 "model.thinking.completed",
                 "think",
                 {
@@ -747,18 +827,38 @@ class ReportGenerator:
             }
         )
 
-    def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> None:
-        if not self.settings.chat_timeline_enabled:
-            return
+    async def _emit(self, kind: str, phase: str, payload: Mapping[str, Any]) -> None:
+        """产生一个进度事件：有 timeline 时落内存留痕，有 sink 时立刻外推。
+
+        `seq` 始终递增（即使关闭 timeline），保证 SSE 的 `id` 单调、可重放。
+        sink 是 best-effort：推送失败不影响报告生成主流程。
+        """
         self._event_seq += 1
-        self._events.append(
-            {
-                "seq": self._event_seq,
-                "kind": kind,
-                "phase": phase,
-                "payload": to_jsonable(dict(payload)),
-            }
-        )
+        seq = self._event_seq
+        body = to_jsonable(dict(payload))
+        message = _event_message(kind, body)
+        if self.settings.chat_timeline_enabled:
+            self._events.append({"seq": seq, "kind": kind, "phase": phase, "payload": body})
+        if self.event_sink is None:
+            return
+        event = {
+            "seq": seq,
+            "kind": kind,
+            "phase": phase,
+            "payload": body,
+            "message": message,
+        }
+        if self._request is not None:
+            event["report_id"] = self._request.report_id
+            event["period"] = self._request.period
+        try:
+            await self.event_sink.emit_event(event)
+        except Exception as exc:
+            log.warning(
+                "report.progress.emit_failed",
+                report_id=str(event.get("report_id")),
+                error=str(exc)[:200],
+            )
 
     def _latency_ms(self) -> int:
         return int((time.monotonic() - self._started) * 1000) if self._started else 0

@@ -4,6 +4,8 @@
   只声明报告生成真正用到的方法（会话/回合/消息/留痕）。delivery 不 import review。
 - `ReportStore`：薄元数据端口，定义在 `stock_contracts.reports`，此处仅重导出，
   避免调用方重复 import。
+- `ReportProgressSink`：实时进度出口（生成器每产生一个事件就推一次），由 worker
+  装配成 job 事件；不注入时生成器只做内存留痕，行为与既有实现一致。
 """
 
 from __future__ import annotations
@@ -14,7 +16,13 @@ from uuid import UUID
 
 from stock_contracts.reports import ReportStore
 
-__all__ = ["ReportChatStore", "ReportStore"]
+__all__ = ["ReportChatStore", "ReportProgressSink", "ReportStore"]
+
+
+class ReportProgressSink(Protocol):
+    """报告生成实时进度出口；实现方负责把事件写进可订阅的通道（生产是 job_event）。"""
+
+    async def emit_event(self, event: Mapping[str, Any]) -> None: ...
 
 
 class ReportChatStore(Protocol):
