@@ -1093,7 +1093,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 
 > **实现说明（API-090~094，2026-11-05）**：上述 5 行已实现并通过 `test_api_090_091_trade_reasons.py`、`test_api_092_094_round_insights.py`、`test_api_028_031_rounds.py`、契约与隔离矩阵；OpenAPI 示例与 SDK 已同步。既有端点的验收矩阵不变（当前 §1 共 110 个登记端点）。
 
-### 6.1 端到端脚本（5 条，覆盖「注册登录 → PAT → preview → commit → 取指标 → 下载月报」）
+### 6.1 端到端脚本（5 条，覆盖「注册登录 → PAT → preview → commit → 取指标 → 生成并读取月报」）
 ```bash
 BASE=https://api.example.com/api/v1
 curl -sS -X POST $BASE/auth/register -H 'Content-Type: application/json' \
@@ -1125,11 +1125,11 @@ curl -sS "$BASE/metrics/de/drilldown?period=2026-09" -H "Authorization: Bearer $
 ```
 ```bash
 RID=$(curl -sS -X POST $BASE/reports -H "Authorization: Bearer $PAT" -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $(uuidgen)" -d '{"period":"2026-09","format":["html"]}' | jq -r .report_id)
+  -H "Idempotency-Key: $(uuidgen)" -d '{"type":"monthly","period":"2026-09"}' | jq -r .report_id)
 for i in $(seq 1 30); do S=$(curl -sS $BASE/reports/$RID -H "Authorization: Bearer $PAT" | jq -r .status)
   [ "$S" = succeeded ] && break; sleep 1; done
-curl -sS -D - "$BASE/reports/$RID/download?format=html" -H "Authorization: Bearer $PAT" -o report.html
-grep -c '2026-09' report.html
+# 正文在详情 content（Markdown）；无下载端点，执行过程用 turn_id 调 /chat/turns/{turn_id}/trace
+curl -sS "$BASE/reports/$RID" -H "Authorization: Bearer $PAT" | jq -r .content | grep -c '2026-09'
 ```
 
 ## §7 契约治理
