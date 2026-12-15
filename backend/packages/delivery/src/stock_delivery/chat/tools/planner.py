@@ -53,7 +53,7 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
         CapabilityRoute("portfolio.read"),
     ),
     Intent.PERFORMANCE: (CapabilityRoute("metrics.read"),),
-    Intent.ATTRIBUTION: (CapabilityRoute("attribution.read"),),
+    # 2026-12-15：attribution.read / sectors.read 工具临时下线，不再有规则路由。
     Intent.ROUNDS: (CapabilityRoute("rounds.read", {"limit": 1000}),),
     Intent.ROUND_DETAIL: (
         CapabilityRoute(
@@ -68,7 +68,6 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
         CapabilityRoute("portfolio.read"),
     ),
     Intent.NAV: (CapabilityRoute("nav.read"),),
-    Intent.SECTORS: (CapabilityRoute("sectors.read", {"taxonomy": "industry"}),),
     Intent.DATA_QUALITY: (CapabilityRoute("data.quality.read"),),
     Intent.METRIC_EXPLAIN: (CapabilityRoute("metrics.explain", {"metric_id": "win_rate"}),),
     Intent.REPORT: (CapabilityRoute("reports.read", {"type": "monthly", "period": "last_month"}),),
@@ -213,7 +212,7 @@ def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
     return {key: value for key, value in args.items() if key in allowed}
 
 
-# ── LLM Planner（chat.plan.v2）────────────────────────────────────
+# ── LLM Planner（chat.plan.v3）────────────────────────────────────
 
 
 class _CallIn(BaseModel):
@@ -292,6 +291,9 @@ def render_plan_system(catalog: ToolCatalog) -> str:
             "3. 不编造证券代码、回合 ID、指标名；security/round_id 只能用用户给的或上下文焦点里的。",
             "4. 不需要数据时不要调用工具。",
             "5. 问题不明确（如问“这个回合”但没有 round_id/唯一焦点）时输出澄清。",
+            "6. 用户问月报/年报/复盘报告，或要求“和上期/上月对比”时，必须优先调用 builtin.load_report"
+            "（月报 period=last_month，年报 period=prev_year，也可用具体 YYYY-MM/YYYY），"
+            "再调用其他工具；报告结论要带上与上期报告的对比。",
             "输出 JSON 二选一：",
             '  调用工具：{"tool_calls":[{"tool_id":"","args":{}}],"needs_clarification":false,"clarification":null}',
             '  不调用/澄清：{"action":"answer|clarify","reason":""}（或 tool_calls 为空数组）',
@@ -476,7 +478,7 @@ class LlmPlanner:
                     purpose="planning",
                     messages=messages,
                     max_tokens=self._max_tokens,
-                    prompt_version="chat.plan.v2",
+                    prompt_version="chat.plan.v3",
                 )
             except LlmError as exc:
                 last_error = f"llm_error:{getattr(exc, 'reason', 'unknown')}"

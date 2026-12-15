@@ -439,7 +439,7 @@ sequenceDiagram
 工具选择由两个 Planner 产出统一的 `ToolPlan`（`action ∈ call|answer|clarify` + `calls`），再交给 `ToolExecutor` 执行：
 
 - **`RulePlanner`（规则引擎，确定性兜底，不调 LLM）**：按 `INTENT_ROUTES`（意图→能力路由表，内存常量、不落库，[planner.py L50-L78](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L50-L78)）把理解出的意图映射到能力，再在工具目录里选内置工具；每条路由可配 `fallback_capability`（如 `round_detail` 缺 `round_id` 时回退 `rounds.read`），必需参数仍缺失也走回退；对 `tool_id` 去重、单轮最多 3 个；完全无匹配 → `clarify`（「当前工具目录没有匹配的能力」），否则 `reason=rule_fallback`（[planner.py L81-L130](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L81-L130)）。
-- **`LlmPlanner`（LLM 规划）**：渲染工具目录给 LLM，要求输出 JSON 计划（`prompt_version=chat.plan.v2`）；解析先用 `json_repair` 容错，再做结构校验、工具必须在目录内、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py L381-L436](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L381-L436)）。
+- **`LlmPlanner`（LLM 规划）**：渲染工具目录给 LLM，要求输出 JSON 计划（`prompt_version=chat.plan.v3`；v3 起要求报告类问题优先调 `load_report` 做上期对比）；解析先用 `json_repair` 容错，再做结构校验、工具必须在目录内、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py L381-L436](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L381-L436)）。
 
 **选择逻辑**由 `CHAT_PLANNER_MODE` 决定（`runtime._select_and_plan`，[runtime.py L357-L402](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L357-L402)）：
 
@@ -460,7 +460,7 @@ sequenceDiagram
 
 ### 5.5 工具白名单（双路径，不允许任意工具调用）
 
-11 个内置只读工具定义在 [enums.py L40-L51](../../../backend/packages/contracts/src/stock_contracts/chat/enums.py#L40-L51)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain`。
+12 个内置只读工具定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 临时下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
 
 两条路径并存（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
 

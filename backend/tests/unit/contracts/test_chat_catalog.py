@@ -208,6 +208,11 @@ def test_render_capability_catalog_consistency() -> None:
     assert advice["available"] is False
 
     # 未传 specs 时仍可从 TOOL_CONTRACTS 输出内置工具，且都有示例问法。
-    assert len(payload["tools"]) == len(TOOL_CONTRACTS) == 12
+    # 2026-12-15：板块/归因工具下线，不再出现在能力目录；契约保留便于恢复。
+    tool_ids = {tool["tool_id"] for tool in payload["tools"]}
+    assert len(TOOL_CONTRACTS) == 12
+    assert "builtin.sector_exposure" not in tool_ids
+    assert "builtin.attribution_summary" not in tool_ids
+    assert len(payload["tools"]) == 10
     for tool in payload["tools"]:
         assert tool["answers"] and tool["user_examples"]

@@ -523,16 +523,12 @@ llm = ChatOpenAI(
         "stamp_tax": "0.00",
         "other_fee": "0.00",
         "summary": "证券买入",
-        "flags": [
-          {"code": "first_entry", "label_zh": "首次建仓", "status": "hit",
-           "status_label": "命中", "reason": null, "lookahead": false}
-        ]
+        "flags": ["first_entry"]
       }
     ],
     "flag_glossary": [
-      {"code": "first_entry", "label_zh": "首次建仓", "label_en": "First entry",
-       "description_zh": "买入前该标的持仓为 0……", "description_en": "...",
-       "side": "buy", "lookahead": false}
+      {"code": "first_entry", "label_zh": "首次建仓",
+       "description_zh": "买入前该标的持仓为 0……"}
     ],
     "flag_config": {"window_trading_days": "5", "flags_hash": "...", "is_default": true},
     "flag_summary": {"first_entry": 3, "addon_average": 2}
@@ -541,7 +537,7 @@ llm = ChatOpenAI(
 ```
 
 - `flag_glossary` 是**顶层单独字段**，前端/模型不需要自己拼文案。
-- 每笔 `flags` 只放码值、状态、文案；解释统一在顶层，避免重复。
+- 2026-12-15 起 `items[].flags` 只放 `flag.code` 字符串数组；解释统一在顶层 `flag_glossary`（仅 `code/label_zh/description_zh`，`lookahead=true` 时才带该字段），避免逐条重复。
 - 仅返回当前 `definition_version` + 当前 `flags_hash` 的旗标；旧指纹行不混入，另给 `flag_stale` 提示。
 - 旗标读取复用 `load_trade_flags` / `trade_flag_glossary` / `config_view`，不复制判定逻辑。
 
@@ -554,20 +550,21 @@ llm = ChatOpenAI(
   "tool": "rounds_query",
   "data": {
     "items": [
-      {"round_id":"rnd_...","security_code":"600000","security_name":"浦发银行",
+      {"index":0,"security_code":"600000","security_name":"浦发银行",
        "status":"closed","open_date":"2026-10-01","close_date":"2026-10-20",
        "holding_trading_days":12,"bucket":"short","pnl":"1,234.56",
        "return_rate_pct":"5.00%","flags":["bottom_buy","swing_t"],
        "status_counts":{"bottom_buy":1,"stop_loss_sold_early":0},"quality":[]}
     ],
     "flag_glossary": [
-      {"code":"bottom_buy","label_zh":"抄底","label_en":"Bottom buy",
-       "description_zh":"……","kind":"item_flag"}
+      {"code":"bottom_buy","label_zh":"抄底","description_zh":"……"}
     ],
     "flag_config": {"window_trading_days":"5","flags_hash":"...","is_default":true}
   }
 }
 ```
+
+> 2026-12-15：`rounds_query.items` 不再返回 `round_id`，改用 **0 基 `index`**（数组下标）；引用 `source_params` 同步改为 `{"period","index"}`，减少模型上下文 token。
 
 `round_detail`：
 

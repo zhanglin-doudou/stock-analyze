@@ -52,6 +52,7 @@ def _spec(
     *,
     timeout_ms: int = 8_000,
     max_calls_per_turn: int = 3,
+    enabled: bool = True,
 ) -> ToolSpec:
     return ToolSpec(
         id=f"builtin.{name}",
@@ -68,6 +69,7 @@ def _spec(
         trust=ToolTrust.LOCAL,
         timeout_ms=timeout_ms,
         max_calls_per_turn=max_calls_per_turn,
+        enabled=enabled,
         mcp_exposed=True,
         annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     )
@@ -171,6 +173,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         ("attribution.read",),
         _schema({"period": _PERIOD, "benchmark": {"type": "string"}}),
         max_calls_per_turn=2,
+        enabled=False,
     ),
     _spec(
         "nav_summary",
@@ -194,6 +197,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "limit": _LIMIT,
             }
         ),
+        enabled=False,
     ),
     _spec(
         "data_quality",

@@ -83,15 +83,26 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 |---|---|
 | `ASSETS` / `PORTFOLIO` | `assets_query` + `portfolio_snapshot` |
 | `PERFORMANCE` | `performance_metrics` |
-| `ATTRIBUTION` | `attribution_summary` |
+| `ATTRIBUTION` | —（2026-12-15 起 `attribution_summary` 下线） |
 | `ROUNDS` / `ROUND_DETAIL` | `rounds_query` / `round_detail` |
 | `TRADES` | `trades_query` |
 | `NAV` | `nav_summary` |
-| `SECTORS` | `sector_exposure` |
+| `SECTORS` | —（2026-12-15 起 `sector_exposure` 下线） |
 | `DATA_QUALITY` | `data_quality` |
 | `METRIC_EXPLAIN` | `metric_explain` |
+| `REPORT` | `load_report`（报告类问题优先查上期报告做对比） |
 
 关键约定：
+
+- **下线工具（2026-12-15）**：`attribution_summary` / `sector_exposure` 用 `ToolSpec.enabled=false` +
+  `stock_contracts.chat.catalog.DISABLED_TOOL_IDS` 下线；`ToolRegistry.snapshot()`、`render_capability_catalog()`
+  与 `_tools_for()` 均不产出，`INTENT_ROUTES` 不再有对应路由。执行器对残留调用返回 `TOOL_NOT_ALLOWED`；
+  实现（review 的 `attribution.py` / `sectors.py`）与数据契约保留，恢复时去掉下线标记即可。
+- **LLM 上下文瘦身**：`_compact_results_for_llm()` 递归剔除值为 `null`/`""` 的字段（`prune_empty_fields`），
+  只影响送模型的证据包；落库 `result`、trace API 与前端展示保持原结构。报告 compose 的
+  `_compact_results()` 同样在序列化前剔除空字段。
+- **报告优先**：Plan 提示词（`chat.plan.v3`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
+  （月报 `last_month`、年报 `prev_year`），再调其他工具。
 
 - “本月赚了多少 / 赚了还是亏了 / 总收益 / 累计盈亏”属于 **`PORTFOLIO`**，读资产表/Dashboard，不读指标；由 `understanding._explicit_intents()` 优先覆盖模型输出。
 - “收益率 / 胜率 / 回撤 / 夏普”才属于 `PERFORMANCE` 指标口径。

@@ -21,7 +21,30 @@ from stock_review.trade_flags.service import (
     trade_flag_hit_counts,
 )
 
-from ._common import ToolContext, iso, make_citation, ok, period_of
+from ._common import (
+    ToolContext,
+    compact_trade_flag_glossary_entry,
+    iso,
+    make_citation,
+    ok,
+    period_of,
+)
+
+
+def _flag_glossary(entries: Any) -> list[dict[str, Any]]:
+    """账单旗标最小词表：code/label_zh/description_zh；仅 lookahead=true 保留该字段。"""
+    return [compact_trade_flag_glossary_entry(item) for item in entries]
+
+
+def _hit_flag_codes(records: Any, counts: Counter[str]) -> list[str]:
+    """把命中状态（hit）的旗标收敛成 code 字符串数组，并累计命中次数。"""
+    codes: list[str] = []
+    for record in records:
+        if record.status != "hit":
+            continue
+        counts[record.code] += 1
+        codes.append(record.code)
+    return codes
 
 
 def _category_filter(value: Any) -> tuple[str, ...]:
@@ -120,19 +143,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     items: list[dict[str, Any]] = []
     citations = []
     for index, row in enumerate(rows, start=1):
-        flags = []
-        for record in flag_map.get(row.dedupe_key, []):
-            if record.status != "hit":
-                continue
-            definition = next((item for item in glossary if item.code == record.code), None)
-            counts[record.code] += 1
-            flags.append(
-                {
-                    "code": record.code,
-                    "label_zh": definition.label_zh if definition else record.code,
-                    "lookahead": record.lookahead,
-                }
-            )
+        # flags 只给 code 数组，文案统一走顶层 flag_glossary，避免逐条重复解释。
+        flags = _hit_flag_codes(flag_map.get(row.dedupe_key, []), counts)
         amount = str(Money(row.amount_units))
         # items 只作证据：去掉 id/费用明细等对回答无用的字段，控制证据包体积。
         item = {
@@ -173,6 +185,8 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
         "period": resolved.label,
         # 明细只给证据；全区间统计（不受 limit 影响）放 summary。
         "items": items,
+        # 旗标 code → 中文解释的唯一来源；items[].flags 只放 code。
+        "flag_glossary": _flag_glossary(glossary),
         "summary": {
             "count": aggregate.count,
             "buy_count": aggregate.buy_count,

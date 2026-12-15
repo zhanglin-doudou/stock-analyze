@@ -13,6 +13,7 @@ from stock_review.insights.service import get_insights_page, get_round_insight
 
 from ._common import (
     ToolContext,
+    compact_flag_glossary_entry,
     flag_config_entry,
     flag_glossary_entry,
     iso,
@@ -24,6 +25,11 @@ from ._common import (
 
 def _flag_glossary(entries: Any) -> list[dict[str, Any]]:
     return [flag_glossary_entry(item) for item in entries]
+
+
+def _list_flag_glossary(entries: Any) -> list[dict[str, Any]]:
+    """列表给模型看的最小词表：只保留 code/label_zh/description_zh。"""
+    return [compact_flag_glossary_entry(item) for item in entries]
 
 
 def _trade_flag_glossary(entries: Any) -> list[dict[str, Any]]:
@@ -74,11 +80,12 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
     )
     items = []
     citations = []
-    for index, item in enumerate(page.items, start=1):
+    for index, item in enumerate(page.items):
         flags = list(item.flags)
+        # round_id 对回答无用且占 token；用数组下标让模型按位置引用，引用来源同步用 index。
         items.append(
             {
-                "round_id": item.round_id,
+                "index": index,
                 "security_code": item.security_code,
                 "security_name": item.security_name,
                 "status": item.status,
@@ -96,11 +103,11 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         )
         citation = make_citation(
             prefix=prefix,
-            index=index,
+            index=index + 1,
             label=f"回合 {item.security_name} 盈亏",
             value=str(Money(item.pnl_units)),
             endpoint="GET /api/v1/rounds/insights",
-            params={"period": page.period, "round_id": item.round_id},
+            params={"period": page.period, "index": index},
             definition_version=page.definition_version,
             data_as_of=page.data_as_of,
         )
@@ -112,7 +119,7 @@ async def run_list(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) ->
         "bucket_basis": page.bucket_basis,
         "data_as_of": iso(page.data_as_of),
         "items": items,
-        "flag_glossary": _flag_glossary(page.flag_glossary),
+        "flag_glossary": _list_flag_glossary(page.flag_glossary),
         "flag_config": flag_config_entry(page.flag_config),
         "summary": _summary(page.summary),
         "next_cursor": page.next_cursor,

@@ -113,3 +113,19 @@ def _is_type(value: Any, name: str) -> bool:
     if isinstance(expected, tuple):
         return isinstance(value, expected)
     return isinstance(value, expected)
+
+
+def prune_empty_fields(value: Any) -> Any:
+    """递归去掉值为 None / 空字符串 "" 的字段（只用于 LLM 上下文瘦身）。
+
+    不改动落库的 result、trace API 与前端展示；空列表/空对象/0/False 保留。
+    """
+    if isinstance(value, Mapping):
+        return {
+            str(key): prune_empty_fields(item)
+            for key, item in value.items()
+            if item is not None and item != ""
+        }
+    if isinstance(value, (list, tuple)):
+        return [prune_empty_fields(item) for item in value]
+    return value

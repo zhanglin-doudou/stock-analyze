@@ -79,6 +79,8 @@ class ToolSpec:
     cache_ttl_s: int = 0
     annotations: Mapping[str, Any] = field(default_factory=dict)
     deprecated: bool = False
+    #: 2026-12-15 临时下线：False 时不进 Planner/能力目录、执行器拒绝调用（实现保留）。
+    enabled: bool = True
     mcp_exposed: bool = False
     # 2026-11-29 P1：数据契约（内置工具必填；外部工具由模板提供）。
     contract: ToolDataContract | None = None

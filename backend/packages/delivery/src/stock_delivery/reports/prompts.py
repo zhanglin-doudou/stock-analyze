@@ -10,7 +10,8 @@ PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规
 输出必须是 JSON 对象：{"steps": [{"tool": "<tool_id>", "params": {...}, "rationale": "..."}], "insufficient": false}
 - 最多选择 8 个工具；没有必要时 steps 为空数组；
 - 期间参数统一使用报告期间（月报 YYYY-MM、年报 YYYY）；
-- 需要与上期对比时调用 builtin.load_report，period 用 last_month（月报）或 prev_year（年报）；
+- 需要与上期对比时**优先**调用 builtin.load_report（月报 period=last_month，年报 period=prev_year），
+  让报告正文带上与上期报告的对比；
 - 若工具目录不足以支撑报告，请置 insufficient=true 并说明 reason，不要编造数据。"""
 
 COMPOSE_SYSTEM = """你是严谨的投资复盘报告撰写助手。请严格依据用户给出的「技能指令」和「工具结果」撰写 Markdown 报告。
