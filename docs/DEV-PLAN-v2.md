@@ -81,7 +81,7 @@
 - **进度**：原始 55 项中 32 项完成、2 项部分完成（约 58%）；剩余 23 项（含 2 项收尾；二期 4 + 三期 12 + 交付 7），约 36 人日，占最初 96 人日基线约 38%。
 - **端点**：API-Catalog 登记 127 个，`make api-check` 实现 102 个；未实现 25 个——二期 5 个（导出 2、设置基准/隐私 2、选股诊断 1）+ 三期 20 个。
 - **超期交付**：Period2-21（API-107~111，超卖人工修订 + 账单数据治理）为初始任务表外加项，已于 2026-11-15~19 交付，未计入上表“原始任务”；估时约 2.5 人日。
-- **Period3-07 进展（2026-11-20）**：Chat-00~09 已落地（迁移 0020/0021、GLM provider、12 个内置 / 10 个启用工具、上下文/压缩、语义理解、LangGraph、API-077/078/112~115、回放）；前端悬浮窗与问答历史已接入 assistant-ui。
+- **Period3-07 进展（2026-11-20）**：Chat-00~09 已落地（迁移 0020/0021、GLM provider、13 个内置 / 11 个启用工具、上下文/压缩、语义理解、LangGraph、API-077/078/112~115、回放）；前端悬浮窗与问答历史已接入 assistant-ui。
 - **Period2-09/13 交付（2026-12-13）**：以 LLM 可定制报告（月报/年报）重做——API-039~041（生成/列表/详情）、API-125~128（模板 GET/PUT/revert + 自动状态）、迁移 `0029_report`/`0030_report_auto_prefs`、worker `report_generate` + 自动调度、前端 `/reports` 与设置自动开关；HTML/PDF 下载（原 API-042）明确移除。设计与验收见 [设计](architecture/2026-12-13-llm-skill-md-reports.md) / [tasks](prd/llm-skill-md-reports/tasks.md)。
 - **报告收口（2026-12-15/16）**：API-129 生成进度 SSE；默认模板首屏固定四段 + 附录（字段路径/截断/缺失/口径）；收益桥接 `period_summary.net_transfer` + `nav_summary.summary.pnl`（与 TWR 方向校验）；生成前覆盖闸门与未知数字重试；工具侧 `trades_query` 默认 `summary`、`rounds_query` 7 字段 + 顶层旗标聚合、归因/板块下线、`load_report` 上期优先。
 - **门禁状态**：`make api-check` 102/127 通过；`make gate-endpoint` / `gate-tenant` 通过（受保护 89/89、跨租户资源 43/43、401 89/89）；`make gate-golden-structure` 绿，`make gate-golden`（approval）仍红 23 项。
