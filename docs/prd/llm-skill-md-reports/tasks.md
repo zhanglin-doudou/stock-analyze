@@ -75,6 +75,7 @@
 - **Completion Evidence**:
   - TR-4.1 ✅ 新增 `config/report_templates/monthly.md` 与 `annual.md`（结构：概览→收益→回合→行为→对比→总结→口径脚注；含 `load_report` 对比指令 `last_month`/`prev_year`）；加载器 `stock_platform/report_templates.py`（`compute_skill_hash` sha256、`load_default_template(s)`，缺失/为空/未知类型 fail-fast）。`backend/tests/unit/platform/test_report_templates.py` 6 测通过（文件非空、含 `load_report`、hash 稳定、缺失/为空/未知类型报错）。
   - TR-4.2 ⏳ 待人工 rubric（scale 1-5，threshold ≥4）：需人工评审样例生成报告，AI 不代签。
+  - 2026-12-15 增量：默认模板按「取数指令区 / 写作规范区」显式分区（`<!-- report-skill:call-instructions:* -->` / `<!-- report-skill:writing-rules:* -->`）；写作区禁止工具名、字段路径、snake_case / 点号标识与反引号取值字段，新增中文括号口径与「全历史最大回撤修复 399 天」等正确示例；`COMPOSE_SYSTEM` 增加第 6 条硬约束并升 `report.compose.v2`；`test_report_templates.py` 改为分区扫描（9 测）并新增 `test_compose_prompt_forbids_internal_identifiers`。
 - **Priority**: high
 - **Depends On**: None
 - **Description**:

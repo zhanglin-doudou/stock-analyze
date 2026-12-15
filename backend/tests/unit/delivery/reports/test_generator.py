@@ -1293,3 +1293,14 @@ def test_default_timeout_budget_allows_two_composes() -> None:
     assert llm_timeout == 90.0
     assert report_timeout == 240.0
     assert report_timeout >= llm_timeout * 2
+
+
+def test_compose_prompt_forbids_internal_identifiers() -> None:
+    """compose 提示词硬约束：正文/口径说明不得泄露工具名与字段路径。"""
+    from stock_delivery.reports.prompts import COMPOSE_SYSTEM
+
+    assert "工具名" in COMPOSE_SYSTEM
+    assert "字段路径" in COMPOSE_SYSTEM
+    assert "反引号" in COMPOSE_SYSTEM
+    assert "中文括号备注" in COMPOSE_SYSTEM
+    assert "滚动窗口 60 交易日" in COMPOSE_SYSTEM

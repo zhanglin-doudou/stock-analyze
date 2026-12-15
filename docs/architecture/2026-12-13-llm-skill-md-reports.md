@@ -90,6 +90,22 @@ for type in {monthly, annual}:
 
 纯函数 `last_trading_day_of_month/year(calendar, y, m)` 置于 `stock_core`（零 I/O、无时间）。
 
+### 3.5 正文与口径说明的命名规范（2026-12-15）
+
+报告正文面向用户，不得把取数实现细节暴露给用户。默认模板与撰写提示词共同约束：
+
+| 禁止进入正文/口径说明 | 应改为 |
+|---|---|
+| 工具名、字段路径、snake_case / 点号标识、反引号包裹的取值字段 | 用户能理解的中文业务名 |
+| `修复 399 天（portfolio_snapshot.history.max_drawdown.mdd_pct）` | `全历史最大回撤修复 399 天` 或 `最大回撤修复 399 天` |
+| `时间加权收益率 TWR（...）：7.69%（nav_summary.summary.twr_pct）` | `时间加权收益率 7.69%`（区间口径在括号中说明） |
+| 口径说明逐项罗列 `data_as_of` / `definition_version` / `legacy_period` / `metrics_period` | 中文归纳数据来源与口径 |
+
+- **允许的中文括号备注**：「最大回撤（滚动窗口 60 交易日）」「全历史最大回撤（历史口径）」「本期最大回撤（区间口径）」。
+- **口径说明写法**：用中文归纳，例如「资产与持仓来自期间资产汇总，收益与回撤来自净值区间统计，回合与流水来自交易统计」；同时说明区间 / 滚动 / 全历史口径差异、交易日与休市日处理、数据截止日期，以及降级或缺失项（missing/truncated 也用中文业务语言说明）。
+- **落点**：`config/report_templates/{monthly,annual}.md` 用 `<!-- report-skill:call-instructions:* -->`（取数指令区，允许工具名/参数）与 `<!-- report-skill:writing-rules:* -->`（写作规范区，禁止内部标识）分区；写作区不出现工具名、字段路径、下划线/点号标识与反引号。`reports/prompts.py` 的 `COMPOSE_SYSTEM` 增加第 6 条硬约束，`prompt_version` 升为 `report.compose.v2`。
+- **测试**：`backend/tests/unit/platform/test_report_templates.py` 按分区扫描（仅对写作区断言禁用标识、中文来源与正确示例）；`backend/tests/unit/delivery/reports/test_generator.py` 断言 `COMPOSE_SYSTEM` 含硬约束。
+
 ---
 
 ## 4. 架构边界与数据流
@@ -328,7 +344,7 @@ ALTER TABLE platform.user_setting
 | 层 | 用例（对应 AC） |
 |---|---|
 | 契约 | `make api-check`/`api-snapshot`/`sdk`：API-125~128 存在、API-042 不存在；错误码在 §3（AC-15） |
-| 单测·模板 | 默认回退/`is_default`/`skill_hash`（AC-1）；PUT 乐观锁冲突 412、revert（AC-2/3）；超长 422 |
+| 单测·模板 | 默认回退/`is_default`/`skill_hash`（AC-1）；模板分区（取数指令区 vs 写作规范区）、写作区禁用工具名/字段路径/反引号、示例无内部标识、口径说明中文来源（AC-16）；PUT 乐观锁冲突 412、revert（AC-2/3）；超长 422 |
 | 单测·纯函数 | `last_trading_day_of_month/year`：月末非交易日、闰年 2 月、空日历→None（AC-10/11 基础） |
 | 单测·工具 | `load_report`：取本人最新/越权取不到/relative 解析/无报告 not_found/超字符预算摘要（AC-7、TR-6.4/6.5） |
 | 集成·生成 | FakeProvider e2e：succeeded、`content` 非空、`skill_hash`/`turn_id`/`data_as_of` 落库、rebuild 被调（AC-4） |
