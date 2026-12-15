@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type {
@@ -22,10 +23,13 @@ import {
   useReportGeneration,
 } from "./reportGeneration";
 import {
+  REPORT_ID_PARAM,
+  REPORT_TYPE_PARAM,
   STATUS_LABELS,
   TYPE_LABELS,
   currentPeriodOf,
   isActive,
+  parseReportType,
   periodLabel,
   periodYear,
   pickActiveReport,
@@ -61,8 +65,19 @@ export function Reports() {
 function ReportsContent() {
   const { generations, completion, viewing, track, settle, selectViewing } =
     useReportGeneration();
-  const [type, setType] = useState<ReportType>("monthly");
-  const [period, setPeriod] = useState(() => currentPeriodOf("monthly"));
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  /** 只在首帧读取 URL：之后 tab / 选中报告由用户操作与数据加载驱动，URL 只作为输出同步。 */
+  const initialRef = useRef<{ type: ReportType; reportId: string | null } | null>(null);
+  if (initialRef.current === null) {
+    initialRef.current = {
+      type: parseReportType(searchParams.get(REPORT_TYPE_PARAM)) ?? "monthly",
+      reportId: searchParams.get(REPORT_ID_PARAM) || null,
+    };
+  }
+  const initial = initialRef.current;
+  const [type, setType] = useState<ReportType>(initial.type);
+  const [period, setPeriod] = useState(() => currentPeriodOf(initial.type));
   const [firstTradeDate, setFirstTradeDate] = useState<string | null>(null);
   const [items, setItems] = useState<ReportListItemOut[]>([]);
   const [marked, setMarked] = useState<Set<string>>(new Set());
@@ -85,20 +100,40 @@ function ReportsContent() {
   const statusRef = useRef<Map<string, string>>(new Map());
   const periodRef = useRef(period);
   const handledCompletionRef = useRef<typeof completion>(null);
+  /** 初始 URL 的 reportId，恢复一次后置空；用于跳过默认的 autoOpen 以免覆盖深链。 */
+  const restoreRef = useRef<string | null>(initial.reportId);
+  const restoreStartedRef = useRef(false);
+  /** reportId 属于另一个 tab 时，切 tab 的重置逻辑需保留已打开的详情。 */
+  const keepViewRef = useRef<{ period: string } | null>(null);
 
-  const current = currentPeriodOf(type);
-  const earliest = useMemo(() => {
-    if (!firstTradeDate) return null;
-    return type === "monthly" ? firstTradeDate.slice(0, 7) : firstTradeDate.slice(0, 4);
-  }, [firstTradeDate, type]);
-
-  const activeReport = generations.find((item) => item.type === type && !item.finished) ?? null;
-  const activeLabel = activeReport
-    ? `${generationLabel(activeReport)} ${activeReport.period} ${TYPE_LABELS[type]}`
-    : null;
+  /**
+   * URL 同步：只改 type / reportId，保留其它无关参数；全部走 replace，不污染浏览器历史。
+   * 用函数式更新基于最新 query 计算，避免把旧值写回 URL。
+   */
+  const updateUrl = useCallback(
+    (next: { type?: ReportType; reportId?: string | null }): void => {
+      setSearchParams(
+        (prev) => {
+          const draft = new URLSearchParams(prev);
+          if (next.type !== undefined) draft.set(REPORT_TYPE_PARAM, next.type);
+          if (next.reportId === null) draft.delete(REPORT_ID_PARAM);
+          else if (next.reportId !== undefined) draft.set(REPORT_ID_PARAM, next.reportId);
+          return draft;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   const openReport = useCallback(
-    async (reportId: string, reportPeriod: string, reportType: ReportType = type): Promise<void> => {
+    async (
+      reportId: string,
+      reportPeriod = "",
+      reportType: ReportType = type,
+      options: { silent?: boolean } = {},
+    ): Promise<ReportDetailOut | null> => {
+      updateUrl({ reportId });
       selectViewing({ reportId, type: reportType, period: reportPeriod });
       setDetailLoading(true);
       setDetailError(null);
@@ -111,18 +146,31 @@ function ReportsContent() {
           const traceData = await api.chat.getTrace(data.turn_id).catch(() => null);
           setTrace(traceData);
         }
+        return data;
       } catch (err) {
         if (toProblem(err).code === "REPORT_NOT_READY") {
-          toast.info("报告还在生成中，请稍后刷新。");
-        } else {
+          if (!options.silent) toast.info("报告还在生成中，请稍后刷新。");
+        } else if (!options.silent) {
           setDetailError(err);
         }
+        return null;
       } finally {
         setDetailLoading(false);
       }
     },
-    [selectViewing, type],
+    [selectViewing, type, updateUrl],
   );
+
+  const current = currentPeriodOf(type);
+  const earliest = useMemo(() => {
+    if (!firstTradeDate) return null;
+    return type === "monthly" ? firstTradeDate.slice(0, 7) : firstTradeDate.slice(0, 4);
+  }, [firstTradeDate, type]);
+
+  const activeReport = generations.find((item) => item.type === type && !item.finished) ?? null;
+  const activeLabel = activeReport
+    ? `${generationLabel(activeReport)} ${activeReport.period} ${TYPE_LABELS[type]}`
+    : null;
 
   const loadPeriod = useCallback(
     async (target: string, options: { autoOpen?: boolean } = {}): Promise<void> => {
@@ -239,6 +287,31 @@ function ReportsContent() {
     }
   }, [type, track]);
 
+  /** 用 URL 的 reportId 恢复详情；非法/不存在时清掉该参数并按默认期间自动打开最新报告。 */
+  const restoreFromUrl = useCallback(
+    async (reportId: string): Promise<void> => {
+      const data = await openReport(reportId, "", type, { silent: true });
+      restoreRef.current = null;
+      if (!data) {
+        updateUrl({ reportId: null });
+        await loadPeriod(currentPeriodOf(type), { autoOpen: true });
+        return;
+      }
+      if (data.type !== type) {
+        // reportId 属于另一个 tab：切到该类型，但保留已打开的详情（不重新 autoOpen）。
+        keepViewRef.current = { period: data.period };
+        updateUrl({ type: data.type });
+        setType(data.type);
+        return;
+      }
+      periodRef.current = data.period;
+      setPeriod(data.period);
+      setItems(cacheRef.current.get(data.period) ?? []);
+      void loadPeriod(data.period);
+    },
+    [loadPeriod, openReport, type, updateUrl],
+  );
+
   const selectPeriod = useCallback(
     (next: string): void => {
       periodRef.current = next;
@@ -247,9 +320,10 @@ function ReportsContent() {
       setDetail(null);
       setTrace(null);
       selectViewing(null);
+      updateUrl({ reportId: null });
       void loadPeriod(next, { autoOpen: true });
     },
-    [loadPeriod, selectViewing],
+    [loadPeriod, selectViewing, updateUrl],
   );
 
   // 首条账单日期 → 日历可选起始期间。
@@ -272,14 +346,38 @@ function ReportsContent() {
   useEffect(() => {
     cacheRef.current = new Map();
     statusRef.current = new Map();
+    setMarked(new Set());
+    setListError(null);
+
+    // 1) 由 URL reportId 恢复但类型不同：保留详情，只把期间切到该报告所属期间。
+    const keep = keepViewRef.current;
+    keepViewRef.current = null;
+    if (keep) {
+      periodRef.current = keep.period;
+      setPeriod(keep.period);
+      setItems(cacheRef.current.get(keep.period) ?? []);
+      void loadPeriod(keep.period);
+      void probeActiveReport();
+      return;
+    }
+
+    // 2) 首次进入且 URL 带 reportId：按深链恢复，跳过 autoOpen 避免覆盖。
+    // StrictMode 会重复执行挂载 effect，用 started 标记避免重复恢复。
+    if (restoreRef.current) {
+      if (!restoreStartedRef.current) {
+        restoreStartedRef.current = true;
+        void restoreFromUrl(restoreRef.current);
+        void probeActiveReport();
+      }
+      return;
+    }
+
     const next = currentPeriodOf(type);
     periodRef.current = next;
     setPeriod(next);
-    setMarked(new Set());
     setItems([]);
     setDetail(null);
     setTrace(null);
-    setListError(null);
     selectViewing(null);
     void loadPeriod(next, { autoOpen: true });
     void probeActiveReport();
@@ -446,7 +544,12 @@ function ReportsContent() {
             role="tab"
             aria-selected={type === item}
             className={`reports-tab${type === item ? " is-active" : ""}`}
-            onClick={() => setType(item)}
+            onClick={() => {
+              if (item === type) return;
+              // 切 tab：写类型并清掉选中报告，避免 URL 残留上一个 tab 的 reportId。
+              updateUrl({ type: item, reportId: null });
+              setType(item);
+            }}
           >
             {TYPE_LABELS[item]}
           </button>

@@ -2,6 +2,16 @@ import type { ReportListItemOut } from "@sa/api-client";
 
 export type ReportType = "monthly" | "annual";
 
+/** 报告页 URL 参数：`?type=monthly|annual&reportId=<report_id>`（与页面 tab / 选中报告同步）。 */
+export const REPORT_TYPE_PARAM = "type";
+export const REPORT_ID_PARAM = "reportId";
+
+/** URL 里的类型参数只接受白名单，非法值按缺省处理（回退月报）。 */
+export function parseReportType(value: string | null | undefined): ReportType | null {
+  if (value === "monthly" || value === "annual") return value;
+  return null;
+}
+
 export const TYPE_LABELS: Record<ReportType, string> = {
   monthly: "月报",
   annual: "年报",
