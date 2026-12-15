@@ -323,3 +323,22 @@
   - `rule` TR-15.1: 旧设计文档顶部有 superseded 标注且指向本 spec；证据：grep。
   - `rule` TR-15.2: 新架构设计文档存在且与实现一致（表/端点/错误码）；证据：文档审查。
   - `rubric` TR-15.3: 文档 freshness（无过期口径）；scale 1-5；threshold ≥4；证据：Review 抽查。
+
+## Task 16：期间资金桥接 + 首屏固定结构（2026-12-15）
+- **Status**: `completed`
+- **Completion Evidence**:
+  - TR-16.1 ✅ `period_summary` 新增 `net_transfer` / `net_other_cashflow` / `pnl`：只用 `ledger.trade` 真实资金流水（`transfer` 中摘要命中银行/银证/存管/跨行的行），窗口 `(期初快照日, 期末快照日]`；全历史无账单 → `null` + `PERIOD_SUMMARY_TRANSFER_SOURCE_MISSING`。单测覆盖银证 vs 打新资金腿/券商回款、正/负/零净转入、无账单缺失（`test_chat_tool_evidence.py`）。
+  - TR-16.2 ✅ `nav_summary.summary` 新增 `pnl` / `net_transfer` / `net_other_cashflow` / `pnl_begin_source` / `pnl_twr_consistent`；公式 `pnl = 期末 − 期初 − 银证净转入 − 其他外部资金流`，桥接恒等式在单测中断言；期初快照缺失退回首行 `prev_total`；方向不一致追加 `NAV_PNL_TWR_DIVERGENCE`。
+  - TR-16.3 ✅ 默认 monthly/annual 模板写作区改为固定首屏四段 + 正文 + 「附录：数据来源与口径」；`COMPOSE_SYSTEM` 升 `report.compose.v3`；模板测试断言首屏顺序、附录字段路径/截断、正文无内部标识；composer 的净值模板答案补净收益/银证净转入。
+  - TR-16.4 ✅ 门禁：`ruff check` / `ruff format --check`、`mypy`（252 files）、`lint-imports`（5 KEPT）、`api-check`（102/127 已实现、错误码 69/69）、`api-snapshot`（无漂移）通过；`pytest backend/tests/unit` 在无 DB 环境下 **1252 passed**（437 个 DB 用例因 5433 未启动报错，未计为通过）。
+- **Priority**: high
+- **Depends On**: Task 14
+- **Description**:
+  - `period_summary` / `nav_summary` 增加期间银证净转入与金额口径净收益，口径来源为真实资金流水（`stock_review/application/chat/_flows.py`），不使用资产差反推；数据源缺失返回 `null` + missing code。
+  - 净收益公式：`pnl = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部资金流`；桥接「期初 + 净转入 + 其他外部资金 + 净收益 = 期末」由工具原值给出。
+  - 默认月报/年报模板首屏固定四段（结论 / 4 KPI / 2+2 条 / 3 个动作），字段路径、截断/缺失、口径细节全部收进附录；`COMPOSE_SYSTEM` 升 `report.compose.v3`。
+- **Acceptance Criteria Addressed**: AC-15（报告可用性与可读性）
+- **Test Requirements**:
+  - `rule` TR-16.5: 正/负/零净转入与 pnl 公式、桥接恒等式、pnl/TWR 方向一致性均有单测；证据：`backend/tests/unit/review/test_chat_tool_evidence.py`。
+  - `rule` TR-16.6: 模板首屏四段顺序、附录字段路径/截断、正文无内部标识有测试；证据：`backend/tests/unit/platform/test_report_templates.py`。
+  - `rule` TR-16.7: `COMPOSE_SYSTEM` 含首屏/附录/桥接约束；证据：`backend/tests/unit/delivery/reports/test_generator.py`。

@@ -167,8 +167,8 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "period_summary",
         "期间资产摘要",
-        "某期的期初/期末总资产、现金、市值、仓位与期末持仓。",
-        "报告或对比某期资产时使用；period 为 YYYY 或 YYYY-MM（缺省=当月）。",
+        "某期的期初/期末总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益。",
+        "报告或对比某期资产、期初/期末桥接、期间银证净转入时使用；period 为 YYYY 或 YYYY-MM（缺省=当月）。",
         ("portfolio.read",),
         _schema({"period": _PERIOD}),
         max_calls_per_turn=2,
@@ -200,8 +200,8 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "nav_summary",
         "净值摘要",
-        "返回 TWR/XIRR/回撤等净值摘要。",
-        "用户问净值、年化、TWR、XIRR 时使用。",
+        "返回 TWR/回撤等净值摘要，以及金额口径期间净收益与银证净转入。",
+        "用户问净值、年化、TWR、XIRR、某期净赚多少时使用。",
         ("nav.read",),
         _schema({"period": _PERIOD, "view": _VIEW}),
         max_calls_per_turn=2,

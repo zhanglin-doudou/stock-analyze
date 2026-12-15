@@ -1296,7 +1296,7 @@ def test_default_timeout_budget_allows_two_composes() -> None:
 
 
 def test_compose_prompt_forbids_internal_identifiers() -> None:
-    """compose 提示词硬约束：正文/口径说明不得泄露工具名与字段路径。"""
+    """compose 提示词硬约束：正文不得泄露工具名与字段路径，附录集中承载。"""
     from stock_delivery.reports.prompts import COMPOSE_SYSTEM
 
     assert "工具名" in COMPOSE_SYSTEM
@@ -1304,3 +1304,19 @@ def test_compose_prompt_forbids_internal_identifiers() -> None:
     assert "反引号" in COMPOSE_SYSTEM
     assert "中文括号备注" in COMPOSE_SYSTEM
     assert "滚动窗口 60 交易日" in COMPOSE_SYSTEM
+
+
+def test_compose_prompt_requires_first_screen_and_appendix() -> None:
+    """首屏四段固定顺序 + 附录承载字段路径/截断，正文不得出现内部标识。"""
+    from stock_delivery.reports.prompts import COMPOSE_SYSTEM
+
+    for heading in ("一句话结论", "核心指标", "做得好与要改进", "下月动作"):
+        assert heading in COMPOSE_SYSTEM
+    assert COMPOSE_SYSTEM.index("一句话结论") < COMPOSE_SYSTEM.index("做得好与要改进")
+    assert "净收益" in COMPOSE_SYSTEM
+    assert "区间 TWR" in COMPOSE_SYSTEM
+    assert "期末仓位" in COMPOSE_SYSTEM
+    assert "附录：数据来源与口径" in COMPOSE_SYSTEM
+    assert "只允许出现在附录" in COMPOSE_SYSTEM
+    assert "截断/缺失" in COMPOSE_SYSTEM or "截断" in COMPOSE_SYSTEM
+    assert "桥接" in COMPOSE_SYSTEM
