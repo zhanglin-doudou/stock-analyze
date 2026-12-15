@@ -2,7 +2,8 @@
 
 - happy：终态任务订阅 → `meta` + `progress`(queued) + `done`，帧带 `report_id/period`。
 - 越权：跨租户 / 不存在的 report_id → 404 且不建立事件流；admin → 403。
-- 参数：`Last-Event-ID` 非整数 → 422 VALIDATION_ERROR。
+- 续传：`Last-Event-ID` 头生效（优先于同名 query），只补发更大 seq。
+- 参数：非法 `Last-Event-ID` → 400 INVALID_CURSOR（建立流之前拒绝，不挂起）。
 """
 
 from __future__ import annotations
@@ -125,6 +126,50 @@ async def test_report_events_admin_forbidden(
     assert resp.status_code == 403
 
 
+async def test_report_events_resume_from_header(
+    client: httpx.AsyncClient,
+    api_prefix: str,
+    user: object,
+    app_db: Database,
+) -> None:
+    """`Last-Event-ID` 头优先：从 seq=1 续传只补发 succeeded→done，不重放 queued。"""
+    headers = user.headers  # type: ignore[attr-defined]
+    created = await _create_report(client, api_prefix, headers)
+    report_id = str(created["report_id"])
+    job_id = str(created["job_id"])
+    queue = JobQueue(app_db, FrozenClock(datetime(2026, 5, 31, 8, 0, tzinfo=UTC)))
+    async with app_db.tenant_tx(user.user_id) as session:  # type: ignore[attr-defined]
+        await queue.finish(
+            session,
+            job_id,
+            status=JobStatus.SUCCEEDED,
+            result={"turn_id": "trn_129", "data_as_of": "2026-05-31"},
+            result_ref=f"/api/v1/reports/{report_id}",
+        )
+
+    async with client.stream(
+        "GET",
+        f"{api_prefix}/reports/{report_id}/events",
+        headers={**headers, "Last-Event-ID": "1"},
+    ) as resp:
+        assert resp.status_code == 200, resp.text
+        text = await _read_stream(resp)
+
+    assert "event: done" in text
+    assert "event: progress" not in text  # seq=1 的 queued 不再重放
+
+    # 同名 query 作为兼容回退
+    async with client.stream(
+        "GET",
+        f"{api_prefix}/reports/{report_id}/events?Last-Event-ID=1",
+        headers=headers,
+    ) as resp:
+        assert resp.status_code == 200, resp.text
+        query_text = await _read_stream(resp)
+    assert "event: done" in query_text
+    assert "event: progress" not in query_text
+
+
 async def test_report_events_invalid_last_event_id(
     client: httpx.AsyncClient, api_prefix: str, user: object
 ) -> None:
@@ -134,5 +179,5 @@ async def test_report_events_invalid_last_event_id(
         f"{api_prefix}/reports/{created['report_id']}/events",
         headers={**headers, "Last-Event-ID": "abc"},
     )
-    assert resp.status_code == 422
-    assert resp.json()["code"] == "VALIDATION_ERROR"
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "INVALID_CURSOR"

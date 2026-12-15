@@ -272,7 +272,9 @@ ALTER TABLE platform.user_setting
 `tool.call.started/succeeded/failed`、`model.thinking.started/completed`、
 `report.compose.started`、`report.validation.failed`、`report.completed`、`report.failed`。
 连接方式：浏览器 `fetch` 流（`Authorization: Bearer`，EventSource 不能带自定义头）；
-断线用 `Last-Event-ID`（头或同名 query）续传，只补发更大 `seq`，心跳 `:keep-alive` 15s。
+断线用 `Last-Event-ID`（**HTTP 头优先**，兼容同名 query；非法/负值在建立流之前 400
+`INVALID_CURSOR`，不挂起），只补发更大 `seq`，心跳 `:keep-alive` 15s。`GET /jobs/{job_id}/events`
+（API-063）采用同一解析规则，两个 SSE 端点行为一致。
 
 ### 5.5 `report.plan.tool_skipped` 修复（2026-12-15）
 

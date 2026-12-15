@@ -486,7 +486,7 @@
 - 验收断言：① succeeded 报告 `content` 非空且 `turn_id` 可调 trace；② 跨租户 → 404 NOT_FOUND；admin → 403；③ pending/running 且无正文 → 409 REPORT_NOT_READY。
 #### API-129 GET /reports/{report_id}/events
 - 用途：报告生成进度 SSE（与 `GET /jobs/{job_id}/events` 同源读 `platform.job_event`，按 `report_id` 聚合）；FR-D2；认证：read；异步（长连接）。
-- 请求：path `report_id`；头 `Accept: text/event-stream`；可带 `Last-Event-ID`（头或同名 query，断线续传，必须为整数，非整数 422 VALIDATION_ERROR）。
+- 请求：path `report_id`；头 `Accept: text/event-stream` / `Last-Event-ID?`（优先，兼容同名 query；断线续传，必须为非负整数）。
 - 响应 200：`text/event-stream`，帧格式 `id: N` / `event: <name>` / `data: <单行 JSON>`，事件：
   - `meta`（id=0）：`report_id` / `type` / `period` / `status` / `turn_id` / `job_id` / `latest_message` / `timeline_version=1`。
   - `step`（id=job_event.seq）：报告生成时间线事件，`data{report_id,period,seq,kind,phase,payload,message,latest_message,status,at}`；`kind∈{report.started, report.plan.created, report.plan.tool_skipped, tool.call.started, tool.call.succeeded, tool.call.failed, model.thinking.started, model.thinking.completed, report.compose.started, report.validation.failed, report.completed, report.failed}`。
@@ -494,7 +494,7 @@
   - `done`：终态成功/取消，`data{report_id,period,status,turn_id,data_as_of,message,latest_message}`。
   - `error`：终态失败，`data{report_id,period,status,code,user_message,what_to_do,retryable,detail,error,message,latest_message}`。
   - 心跳：`:keep-alive`（15s 无事件）。
-- 错误码：NOT_FOUND(404，报告不存在/跨租户/无生成任务；**不建立事件流**)、VALIDATION_ERROR(422，Last-Event-ID 非整数)、ADMIN_CANNOT_READ_TRADES(403)。
+- 错误码：NOT_FOUND(404，报告不存在/跨租户/无生成任务；**不建立事件流**)、INVALID_CURSOR(400，`Last-Event-ID` 非整数/负数；**建立流之前**拒绝，不挂起)、ADMIN_CANNOT_READ_TRADES(403)。
 - 验收断言：① 未知 report_id 或跨租户 → 404 且不返回 event-stream；② 生成中订阅收到 `meta` + `step`（含 `report.started`）→ 终态 `done`；③ 失败任务推送 `error` 且含 code/detail；④ 断开后带 `Last-Event-ID` 重连只补发 `seq > Last-Event-ID` 的事件；⑤ 既有 `GET /jobs/{job_id}` 与 `GET /reports/{report_id}` 行为不变。
 #### API-043 POST /reports/{report_id}/shares
 - 用途：创建报告分享链接（签名、有效期、可撤销）；FR-D8；认证：write；幂等：支持；同步。
@@ -517,9 +517,9 @@
 - 验收断言：① 202；② 完成后 GET download → 200 + Content-Disposition（filename 含日期）；③ 包内 meta 含 definition_version/data_as_of/schema_version；④ expires_at 之后下载 → 410 EXPORT_EXPIRED；⑤ 用户 B 下载 A 的 export → 404。
 #### API-063 GET /jobs/{job_id}/events
 - 用途：SSE 任务进度流；FR-R2；认证：read；同步→流式。
-- 请求：path `job_id`；头 `Accept: text/event-stream` / `Last-Event-ID?`。
+- 请求：path `job_id`；头 `Accept: text/event-stream` / `Last-Event-ID?`（优先，兼容同名 query）。
 - 响应 200：`Content-Type: text/event-stream`；事件 `progress`(`{job_id,progress,stage,message,at}`) / `done`(`{job_id,status,result_ref}`) / `error`(`{job_id,error}`) / 心跳 `:keep-alive`（15s）/ 关闭前 `event: reconnect`。
-- 错误码：NOT_FOUND(404)、TOKEN_REVOKED(401)、RATE_LIMITED(429)。
+- 错误码：NOT_FOUND(404)、INVALID_CURSOR(400，`Last-Event-ID` 非整数/负数，建立流之前拒绝)、TOKEN_REVOKED(401)、RATE_LIMITED(429)。
 - 验收断言：① Content-Type 以 text/event-stream 开头；② progress 单调不减且 ∈[0,100]，stage 属固定枚举；③ 终态收到 done，result_ref 直接 GET → 200；④ 带 Last-Event-ID 重连不重复已收事件；⑤ 订阅他人 job → 404 且**不建立事件流**。
 #### API-065 GET /audit-logs
 - 用途：本人审计（登录、Token、导入/撤销、修改/删除、导出、注销）；FR-A4；认证：read；同步；游标分页。
@@ -1024,7 +1024,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-126 | report_template_put_conflict | 200 保存且 hash 更新；旧 If-Match → 412 REPORT_TEMPLATE_CONFLICT；超长 422 | fx_base | P1 |
 | API-127 | report_template_revert | 200 恢复默认 is_default=true；重复 200 | fx_base | P1 |
 | API-128 | reports_auto_status | 200 上次 tick/下次预计/最近 missed；未开启 enabled=false | fx_base | P2 |
-| API-129 | reports_events_sse | 生成中收到 meta+step(report.started/tool/plan/model)→done；失败→error 含 code/detail；跨租户/无任务 404 不建流；Last-Event-ID 重连只补发更大 seq | fx_base | P1 |
+| API-129 | reports_events_sse | 生成中收到 meta+step(report.started/tool/plan/model)→done；失败→error 含 code/detail；跨租户/无任务 404 不建流；Last-Event-ID 头优先，重连只补发更大 seq；非法值 400 INVALID_CURSOR 不挂起 | fx_base | P1 |
 | API-043 | shares_create_and_anonymous | 201 url；匿名 GET 200 仅该报告；撤销后 410 | fx_share | P1 |
 | API-044 | shares_anonymous_scope | 200 且无 user/email/account 字段 | fx_share | P1 |
 | API-045 | shares_revoke | 撤销后匿名访问 410 SHARE_EXPIRED | fx_share | P1 |

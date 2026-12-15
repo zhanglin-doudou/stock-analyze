@@ -27,7 +27,7 @@ from stock_platform.tenant import TenantContext
 from stock_review.metrics.context import parse_period_label
 
 from stock_api.deps import AppState, get_state, get_tenant
-from stock_api.routing import StrictQueryRoute
+from stock_api.routing import StrictQueryRoute, parse_last_event_id
 from stock_api.schemas import JobAcceptedOut, JobLinks, JobOut, JobPage, RebuildPeriodIn
 
 log = get_logger("stock_api.jobs")
@@ -125,21 +125,18 @@ async def stream_job_events(
     job_id: str,
     request: Request,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
-    last_event_id: Annotated[str | None, Query(alias="Last-Event-ID")] = None,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    last_event_id_query: Annotated[str | None, Query(alias="Last-Event-ID")] = None,
 ) -> Response:
     """API-063：SSE 进度流（`text/event-stream`）。
 
-    先校验归属，跨账号直接 404，**不建立事件流**。
+    先校验归属，跨账号直接 404，**不建立事件流**。续传游标以 `Last-Event-ID` 头
+    为准（兼容同名 query）；非法值在建立流之前 400 `INVALID_CURSOR`，避免挂住。
     """
     user_id = ctx.require_user()
     state = get_state(request)
     job = await _load_job(state, user_id, job_id)  # 归属校验（404 短路）
-    after_seq = 0
-    if last_event_id:
-        try:
-            after_seq = int(last_event_id)
-        except ValueError as exc:
-            raise ApiError(ErrorCode.VALIDATION_ERROR, detail="Last-Event-ID 必须是整数") from exc
+    after_seq = parse_last_event_id(last_event_id, last_event_id_query)
 
     return StreamingResponse(
         _event_stream(state, user_id, job_id, job.status, after_seq),

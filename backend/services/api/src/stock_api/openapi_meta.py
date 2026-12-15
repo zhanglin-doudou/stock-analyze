@@ -1405,6 +1405,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "async": False,
         "error_codes": [
             "NOT_FOUND",
+            "INVALID_CURSOR",
             "TOKEN_REVOKED",
             "RATE_LIMITED",
             "TOKEN_EXPIRED",
@@ -1419,7 +1420,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "async": False,
         "error_codes": [
             "NOT_FOUND",
-            "VALIDATION_ERROR",
+            "INVALID_CURSOR",
             "TOKEN_EXPIRED",
             "TOKEN_REVOKED",
             "MULTIPLE_CREDENTIALS",

@@ -50,7 +50,7 @@ from stock_review.repositories.report import (
 )
 
 from stock_api.deps import AppState, get_state, get_tenant
-from stock_api.routing import StrictQueryRoute
+from stock_api.routing import StrictQueryRoute, parse_last_event_id
 from stock_api.schemas import (
     JobLinks,
     ReportAcceptedOut,
@@ -382,23 +382,20 @@ async def stream_report_events(
     report_id: Annotated[str, Path(min_length=1, max_length=40)],
     request: Request,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
-    last_event_id: Annotated[str | None, Query(alias="Last-Event-ID")] = None,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    last_event_id_query: Annotated[str | None, Query(alias="Last-Event-ID")] = None,
 ) -> Response:
     """API-129：报告生成进度 SSE（`text/event-stream`）。
 
     与 `GET /jobs/{job_id}/events` 同源（读 `platform.job_event`），但按 `report_id`
-    聚合报告相关事件；跨账号/无任务一律 404 且**不建立事件流**。既有轮询接口
-    （`GET /jobs/{job_id}`、`GET /reports/{report_id}`）保持不变。
+    聚合报告相关事件；跨账号/无任务一律 404 且**不建立事件流**。续传游标以
+    `Last-Event-ID` 头为准（兼容同名 query），非法值在建立流之前 400 `INVALID_CURSOR`。
+    既有轮询接口（`GET /jobs/{job_id}`、`GET /reports/{report_id}`）保持不变。
     """
     ctx.forbid_admin_trades()
     user_id = ctx.require_user()
     state = get_state(request)
-    after_seq = 0
-    if last_event_id:
-        try:
-            after_seq = int(last_event_id)
-        except ValueError as exc:
-            raise ApiError(ErrorCode.VALIDATION_ERROR, detail="Last-Event-ID 必须是整数") from exc
+    after_seq = parse_last_event_id(last_event_id, last_event_id_query)
 
     async with state.db.session(user_id=user_id, begin=True) as session:
         row = await ReportRepository(session).get_for_user(user_id, report_id)
