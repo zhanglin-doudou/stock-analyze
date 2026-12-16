@@ -81,7 +81,7 @@ describe("GuideApp · 星星助手介绍", () => {
 });
 
 describe("GuideApp · 月报与年报介绍", () => {
-  it("介绍期间差异、生成步骤、详情与历史深链", () => {
+  it("介绍期间差异、自定义模板与生成步骤", () => {
     render(<GuideApp />);
 
     const section = document.querySelector("#reports");
@@ -90,21 +90,20 @@ describe("GuideApp · 月报与年报介绍", () => {
     expect(screen.getByRole("heading", { name: "月报与年报：把复盘沉淀成一份报告" })).toBeTruthy();
     expect(within(section as HTMLElement).getByRole("heading", { name: "月报" })).toBeTruthy();
     expect(within(section as HTMLElement).getByRole("heading", { name: "年报" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByRole("heading", { name: "自定义报告模板" })).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/适合每月固定回看一次/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/适合年末回顾与来年规划/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/保存只影响之后的新报告/)).toBeTruthy();
 
-    // 生成入口、期间选择、页面级状态与详情
+    // 生成入口、期间差异、页面级状态、账单覆盖与详情
     expect(within(section as HTMLElement).getByText(/左侧「数据 → 月报」/)).toBeTruthy();
-    expect(within(section as HTMLElement).getByText(/年份平铺浏览/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/上一期为上一年/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/排队中与生成中状态/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/只有部分账单则按已有范围生成/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/生成过程/)).toBeTruthy();
 
-    // 深链与账单覆盖、期间差异说明
-    expect(within(section as HTMLElement).getByText(/reportId/)).toBeTruthy();
-    const insufficient = within(section as HTMLElement).getByText("账单没覆盖本期").closest("tr");
-    expect(insufficient?.textContent).toContain("先导入对应期间的账单");
-    const annualVsMonthly = within(section as HTMLElement).getByText("年报与月报的期间").closest("tr");
-    expect(annualVsMonthly?.textContent).toContain("1 月至 12 月");
+    // 冗余的「历史报告、深链与注意事项」表格已移除
+    expect(within(section as HTMLElement).queryByText("历史报告、深链与注意事项")).toBeNull();
   });
 
   it("顶部导航与页脚提供报告锚点", () => {

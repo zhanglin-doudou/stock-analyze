@@ -189,7 +189,7 @@ class Settings(BaseSettings):
     auto_report_grace_days: int = Field(3, alias="AUTO_REPORT_GRACE_DAYS", ge=0, le=30)
     auto_report_trigger_time: str = Field("16:30", alias="AUTO_REPORT_TRIGGER_TIME")
     llm_timeout_seconds: float = Field(90.0, alias="LLM_TIMEOUT_SECONDS")
-    llm_max_output_tokens: int = Field(8192, alias="LLM_MAX_OUTPUT_TOKENS")
+    llm_max_output_tokens: int = Field(16384, alias="LLM_MAX_OUTPUT_TOKENS")
     llm_understanding_max_tokens: int = Field(2048, alias="LLM_UNDERSTANDING_MAX_TOKENS")
     llm_temperature: float = Field(0.2, alias="LLM_TEMPERATURE")
     llm_thinking: Literal["disabled", "enabled"] = Field("disabled", alias="LLM_THINKING")

@@ -11,7 +11,7 @@ from stock_contracts.chat.enums import ChatStatus
 from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.graph import build_graph
 from stock_delivery.chat.provider import FakeProvider
-from stock_delivery.chat.runtime import ChatRuntime, _next_focus
+from stock_delivery.chat.runtime import ChatRuntime, _compact_results_for_llm, _next_focus
 
 pytestmark = pytest.mark.no_db
 
@@ -768,3 +768,37 @@ async def test_state_keeps_promoted_fields_for_resume(settings) -> None:
     assert "last_planner" in final
     # state 全量 JSON 可序列化（checkpoint 前提）
     json.loads(json.dumps(final))
+
+
+def _compact_item_result(tool: str, n: int) -> dict[str, Any]:
+    return {
+        "tool": tool,
+        "status": "ok",
+        "data": {"items": [{"i": i} for i in range(n)], "row_count": n},
+    }
+
+
+def test_compact_results_for_llm_keeps_head_and_tail_when_over_20() -> None:
+    """所有工具统一：items 超过 20 条取前 10 + 后 10，≤20 条原样保留。"""
+    out = _compact_results_for_llm(
+        [
+            _compact_item_result("rounds_query", 150),
+            _compact_item_result("trades_query", 20),
+            _compact_item_result("rounds_query", 21),
+        ]
+    )
+
+    large = out[0]["data"]
+    assert len(large["items"]) == 20
+    # 前 10（0..9）+ 后 10（140..149），兼顾排序两端。
+    assert [item["i"] for item in large["items"]] == list(range(10)) + list(range(140, 150))
+    assert large["items_truncated_for_llm"] is True
+
+    exactly_twenty = out[1]["data"]
+    assert len(exactly_twenty["items"]) == 20
+    assert "items_truncated_for_llm" not in exactly_twenty
+
+    just_over = out[2]["data"]
+    assert len(just_over["items"]) == 20
+    assert [item["i"] for item in just_over["items"]] == list(range(10)) + list(range(11, 21))
+    assert just_over["items_truncated_for_llm"] is True
