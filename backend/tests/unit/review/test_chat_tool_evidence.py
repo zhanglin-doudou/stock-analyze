@@ -310,14 +310,21 @@ def test_pnl_twr_direction_flag() -> None:
     assert signs_consistent(None, 100) is None
 
 
-def _nav_row(day: date, total: int, prev: int | None, daily_return: int | None) -> SimpleNamespace:
+def _nav_row(
+    day: date,
+    total: int,
+    prev: int | None,
+    daily_return: int | None,
+    *,
+    status: str = "ok",
+) -> SimpleNamespace:
     return SimpleNamespace(
         trade_date=day,
         total_assets_units=total,
         prev_total_assets_units=prev,
         daily_return_units=daily_return,
         daily_pnl_units=None,
-        status="ok",
+        status=status,
         definition_version="v1",
     )
 
@@ -387,7 +394,9 @@ async def test_nav_pnl_consistent_with_twr(monkeypatch: pytest.MonkeyPatch) -> N
     summary = result.data["summary"]
     assert summary["pnl"] == "1000.00"
     assert summary["pnl_twr_consistent"] is True
-    assert result.status.value == "ok"
+    # 单行只有 1 个观测，回撤不足最小样本 → 整体降级并透出缺口语义。
+    assert result.status.value == "degraded"
+    assert "NAV_MDD_INSUFFICIENT" in [item.code for item in result.missing]
 
 
 async def test_nav_pnl_falls_back_to_prev_row(
@@ -404,7 +413,7 @@ async def test_nav_pnl_falls_back_to_prev_row(
     summary = result.data["summary"]
     assert summary["pnl"] == "500.00"
     assert summary["pnl_begin_source"] == "prev_row"
-    assert result.status.value == "ok"
+    assert result.status.value == "degraded"  # 单行不足以计算回撤
 
 
 async def test_nav_pnl_missing_when_no_asset_history(
@@ -421,6 +430,165 @@ async def test_nav_pnl_missing_when_no_asset_history(
     codes = [item.code for item in result.missing]
     assert "NAV_PNL_BEGIN_MISSING" in codes
     assert "NAV_PNL_END_MISSING" in codes
+
+
+async def test_nav_mdd_ignores_bank_transfer_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """银证转出腰斩总资产但日收益为 0：回撤必须是 0.00%，不得按资产水平算。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 0),
+        _nav_row(date(2026, 6, 2), 500_000, 1_000_000, 0),  # 当日转出 50 万
+        _nav_row(date(2026, 6, 3), 500_000, 500_000, 0),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(-500_000, 0, 1, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["max_drawdown_pct"] == "0.00%"
+    assert summary["max_drawdown_peak_date"] is None
+    assert summary["max_drawdown_trough_date"] is None
+    assert not [item.code for item in result.missing if item.code.startswith("NAV_MDD")]
+
+
+async def test_nav_mdd_matches_twr_after_transfer_in_and_drop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """转入 50 万后持仓跌 10%：回撤 10%（不是按膨胀后资产稀释的 6.67%），与 TWR 同源。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 0),
+        _nav_row(date(2026, 6, 2), 1_500_000, 1_000_000, 0),  # 当日转入 50 万
+        _nav_row(date(2026, 6, 3), 1_350_000, 1_500_000, -10_000_000),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(500_000, 0, 1, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["twr_pct"] == "-10.00%"
+    assert summary["max_drawdown_pct"] == "10.00%"
+    assert summary["max_drawdown_peak_date"] == "2026-06-02"
+    assert summary["max_drawdown_trough_date"] == "2026-06-03"
+
+
+async def test_nav_mdd_insufficient_without_usable_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """没有有效日收益：回撤显式为 null + NAV_MDD_INSUFFICIENT，不用 0 冒充。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, None, None),
+        _nav_row(date(2026, 6, 2), 1_000_000, None, None),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    summary = result.data["summary"]
+    assert summary["max_drawdown_pct"] is None
+    assert summary["max_drawdown_peak_date"] is None
+    assert summary["max_drawdown_trough_date"] is None
+    assert "NAV_MDD_INSUFFICIENT" in [item.code for item in result.missing]
+
+
+async def test_nav_mdd_reports_gaps_for_blocked_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """中途 blocked 断链：按段计算并透出 NAV_MDD_GAPS。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 0),
+        _nav_row(date(2026, 6, 2), 1_000_000, 1_000_000, None, status="blocked"),
+        _nav_row(date(2026, 6, 3), 1_000_000, 1_000_000, 0),
+        _nav_row(date(2026, 6, 4), 1_000_000, 1_000_000, 0),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    assert result.data["summary"]["max_drawdown_pct"] == "0.00%"
+    assert "NAV_MDD_GAPS" in [item.code for item in result.missing]
+
+
+async def test_nav_mdd_flags_unreliable_but_keeps_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """|日收益| > 100%（极小分母等异常）返回数值并透出 NAV_MDD_UNRELIABLE。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 200_000_000),
+        _nav_row(date(2026, 6, 2), 900_000, 1_000_000, -10_000_000),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    assert result.data["summary"]["max_drawdown_pct"] == "10.00%"
+    assert "NAV_MDD_UNRELIABLE" in [item.code for item in result.missing]
+
+
+async def test_nav_citations_point_to_asset_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """citations 不再错标 GET /nav 的 field=max_drawdown，改为资产序列真实端点。"""
+    rows = [
+        _nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 0),
+        _nav_row(date(2026, 6, 2), 900_000, 1_000_000, -10_000_000),
+    ]
+    result = await _nav_with_flows(
+        monkeypatch,
+        rows=rows,
+        begin_row=None,
+        flows=PeriodCashFlows(0, 0, 0, "ledger"),
+    )
+    by_label = {item.label: item for item in result.citations}
+    mdd = by_label["最大回撤"]
+    assert mdd.source_endpoint == "GET /api/v1/assets/chart"
+    assert mdd.source_params["field"] == "max_drawdown"
+    assert mdd.source_params["basis"] == "daily_return_units"
+    assert by_label["区间 TWR"].source_endpoint == "GET /api/v1/assets/chart"
+    assert by_label["期间银证净转入"].source_endpoint == "GET /api/v1/trades"
+
+
+async def test_nav_queries_build_definition_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """资产序列只取当前构建口径版本，旧版本行不得混入回撤。"""
+    seen: list[str] = []
+
+    class _FakeRepo:
+        def __init__(self, session: Any) -> None:
+            self.session = session
+
+        async def series(self, user_id: Any, *, definition_version: str) -> list[Any]:
+            seen.append(definition_version)
+            return [_nav_row(date(2026, 6, 1), 1_000_000, 1_000_000, 0)]
+
+        async def latest(self, user_id: Any, *, definition_version: str, on_or_before: date) -> Any:
+            return None
+
+    async def _fake_build_state(*args: Any, **kwargs: Any) -> tuple[Any, str]:
+        return SimpleNamespace(data_as_of=date(2026, 6, 1)), "2.9"
+
+    async def _fake_flows(*args: Any, **kwargs: Any) -> PeriodCashFlows:
+        return PeriodCashFlows(0, 0, 0, "ledger")
+
+    monkeypatch.setattr(nav_module, "AssetRepository", _FakeRepo)
+    monkeypatch.setattr(nav_module, "get_asset_build_state", _fake_build_state)
+    monkeypatch.setattr(nav_module, "load_period_flows", _fake_flows)
+
+    result = await nav_module.run(_ctx(), {"period": "2026-06", "view": "report"}, prefix="c1_")
+
+    assert seen == ["2.9"]
+    assert result.data["definition_version"] == "2.9"
 
 
 # ── period_summary：net_transfer / pnl / 数据源缺失 ───────────────

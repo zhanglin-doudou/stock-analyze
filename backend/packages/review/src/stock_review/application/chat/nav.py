@@ -12,7 +12,7 @@ from stock_contracts.chat.enums import ToolName
 from stock_contracts.errors import ApiError
 
 from stock_review.application.assets import get_asset_build_state
-from stock_review.application.portfolio import ratio_units
+from stock_review.application.drawdown import drawdown_from_rows
 from stock_review.metrics.datasets import DEFAULT_BENCHMARK, benchmark_fetch_symbol
 from stock_review.repositories.assets import AssetRepository
 
@@ -53,7 +53,10 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
     ]
     trading_days, non_trading_days = await _trading_day_split(ctx, rows)
     twr_units = _compound(rows)
-    mdd_units, peak_date, trough_date = _mdd(rows)
+    drawdown = drawdown_from_rows(rows)
+    mdd_units = drawdown.mdd_units
+    peak_date = drawdown.peak_date
+    trough_date = drawdown.trough_date
     data_as_of: date | None = build.data_as_of
     if data_as_of is None:
         data_as_of = rows[-1].trade_date if rows else None
@@ -125,24 +128,64 @@ async def run(ctx: ToolContext, args: Mapping[str, Any], *, prefix: str) -> Tool
             )
         )
 
+    # 回撤按日收益（已剔除银证转入转出与其他外部资金流）复利净值计算。
+    if drawdown.mdd_units is None:
+        missing.append(
+            MissingEntry(
+                code="NAV_MDD_INSUFFICIENT",
+                message="区间内没有足够的有效日收益（资产表未构建、全部阻断或不足 2 个观测），无法计算最大回撤。",
+                what_to_do="先构建资产表并修复阻断日期后重新生成。",
+            )
+        )
+    if drawdown.has_gaps:
+        missing.append(
+            MissingEntry(
+                code="NAV_MDD_GAPS",
+                message="区间资产序列存在阻断/缺日，回撤按最长连续有效段计算。",
+                what_to_do="修复阻断日期并重新构建资产表可得到完整回撤。",
+            )
+        )
+    if drawdown.unreliable:
+        missing.append(
+            MissingEntry(
+                code="NAV_MDD_UNRELIABLE",
+                message="区间内存在 |日收益| > 100% 的异常行，回撤数值不可信。",
+                what_to_do="检查超卖/负市值等数据错误后重新构建资产表。",
+            )
+        )
+
     citations = []
-    for index, (label, value, key) in enumerate(
+    for index, (label, value, key, endpoint) in enumerate(
         [
-            ("期末总资产", money(latest.total_assets_units) if latest else None, "total_assets"),
-            ("区间 TWR", pct(twr_units), "twr"),
-            ("最大回撤", pct(mdd_units), "max_drawdown"),
-            ("期间净收益", money(pnl_units), "pnl"),
-            ("期间银证净转入", money(flows.net_transfer_units), "net_transfer"),
+            (
+                "期末总资产",
+                money(latest.total_assets_units) if latest else None,
+                "total_assets",
+                "GET /api/v1/assets/chart",
+            ),
+            ("区间 TWR", pct(twr_units), "twr", "GET /api/v1/assets/chart"),
+            ("最大回撤", pct(mdd_units), "max_drawdown", "GET /api/v1/assets/chart"),
+            ("期间净收益", money(pnl_units), "pnl", "GET /api/v1/assets/chart"),
+            (
+                "期间银证净转入",
+                money(flows.net_transfer_units),
+                "net_transfer",
+                "GET /api/v1/trades",
+            ),
         ],
         start=1,
     ):
+        params = {"period": resolved.label, "field": key}
+        if key in {"twr", "max_drawdown"}:
+            # 两个收益率字段都取自资产日的日收益（复利 / 峰谷）口径。
+            params["basis"] = "daily_return_units"
         citation = make_citation(
             prefix=prefix,
             index=index,
             label=label,
             value=value,
-            endpoint="GET /api/v1/nav",
-            params={"period": resolved.label, "field": key},
+            endpoint=endpoint,
+            params=params,
             definition_version=latest.definition_version if latest else None,
             data_as_of=latest.trade_date if latest else None,
         )
@@ -228,30 +271,3 @@ def _compound(rows: list[Any]) -> int | None:
     if product == Decimal(1):
         return 0
     return int(((product - 1) * Decimal(100_000_000)).to_integral_value())
-
-
-def _mdd(rows: list[Any]) -> tuple[int | None, Any | None, Any | None]:
-    peak: int | None = None
-    peak_date = None
-    worst_units: int | None = None
-    worst_peak_value: int | None = None
-    worst_peak = None
-    worst_trough = None
-    for row in rows:
-        if row.status != "ok":
-            continue
-        value = row.total_assets_units
-        if peak is None or value > peak:
-            peak, peak_date = value, row.trade_date
-        if peak and peak > 0:
-            drawdown = peak - value
-            if worst_units is None or drawdown > worst_units:
-                worst_units, worst_peak_value, worst_peak, worst_trough = (
-                    drawdown,
-                    peak,
-                    peak_date,
-                    row.trade_date,
-                )
-    if worst_units is None or worst_units <= 0:
-        return 0, None, None
-    return ratio_units(worst_units, worst_peak_value or 0), worst_peak, worst_trough

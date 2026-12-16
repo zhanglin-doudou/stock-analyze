@@ -17,7 +17,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import TYPE_CHECKING, cast
 
@@ -26,7 +26,6 @@ from stock_contracts.clock import Clock
 from stock_contracts.constants import SCALE_RATIO
 from stock_contracts.errors import ApiError
 from stock_core.insights.calendar import holding_trading_days
-from stock_core.stats.drawdown import DrawdownFamily, drawdown_family
 from stock_core.values import Money
 from stock_ledger.models import Trade
 from stock_ledger.repositories.quarantine import QuarantineRepository
@@ -42,6 +41,7 @@ from stock_review.application.assets import (
 )
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.bridge import bridge_for_period
+from stock_review.application.drawdown import best_drawdown, date_at, split_segments
 from stock_review.application.money_fund import (
     money_fund_codes,
     money_fund_oversells,
@@ -381,64 +381,11 @@ async def _enrich_holding_days(
     ]
 
 
-def _next_workday(day: date) -> date:
-    """下一个应写资产行的日期（跳过周六/周日，与资产表口径一致）。"""
-    nxt = day + timedelta(days=1)
-    while nxt.weekday() >= 5:
-        nxt += timedelta(days=1)
-    return nxt
-
-
-def _drawdown_segments(
-    series: list[AssetDaily],
-) -> tuple[list[tuple[list[date], list[int]]], bool, int]:
-    """把资产序列切成连续有效段：``(segments, has_gaps, valid_obs)``。
-
-    接受 ``status=ok/degraded`` 且 ``daily_return`` 非 NULL；degraded 行代表估值降级
-    （如新股待上市按成本、债券缺行情按成本），日收益仍然有效，不应断链。只有
-    blocked/NULL 行以及日期不连续（缺一天）才会断链，绝不跨断链拼接。
-
-    序列**开头**的不可用行不算断链：首日 `prev_total=0`，日收益在数学上无法定义
-    （锚点行），它是回撤序列的起点而非缺口。只有出现过有效观测之后的中途不可用行
-    才记 ``has_gaps``，避免把正常锚点误报成 ``DASHBOARD_MDD_GAPS``。
-    """
-    segments: list[tuple[list[date], list[int]]] = []
-    dates: list[date] = []
-    returns: list[int] = []
-    has_gaps = False
-    previous: date | None = None
-    valid_obs = 0
-
-    for row in series:
-        usable = row.status in {"ok", "degraded"} and row.daily_return_units is not None
-        if not usable:
-            # 已开始观测后出现不可用行 → 断链；序列开头的锚点行按起点处理。
-            if valid_obs:
-                has_gaps = True
-                if dates:
-                    segments.append((dates, returns))
-                    dates, returns = [], []
-            previous = None
-            continue
-        if previous is not None and row.trade_date != _next_workday(previous):
-            has_gaps = True
-            if dates:
-                segments.append((dates, returns))
-                dates, returns = [], []
-        dates.append(row.trade_date)
-        returns.append(int(row.daily_return_units or 0))
-        valid_obs += 1
-        previous = row.trade_date
-    if dates:
-        segments.append((dates, returns))
-    return segments, has_gaps, valid_obs
-
-
 def _max_drawdown(
     series: list[AssetDaily],
 ) -> tuple[DashboardMaxDrawdown, list[DashboardMissing], bool]:
     """全历史最大回撤 + 缺失项；返回 ``(结果, missing, has_gaps)``。"""
-    segments, has_gaps, valid_obs = _drawdown_segments(series)
+    segments, has_gaps, valid_obs = split_segments(series)
 
     if valid_obs == 0:
         return (
@@ -501,15 +448,7 @@ def _max_drawdown(
             has_gaps,
         )
 
-    best: tuple[int, list[date], list[int], DrawdownFamily] | None = None
-    for dates, returns in segments:
-        if len(returns) < 2:
-            continue
-        family = drawdown_family(returns, natural_days=len(returns))
-        if family.mdd_units is None:
-            continue
-        if best is None or family.mdd_units > best[0]:
-            best = (family.mdd_units, dates, returns, family)
+    best = best_drawdown(segments)
 
     if best is None:
         return (
@@ -536,17 +475,14 @@ def _max_drawdown(
             has_gaps,
         )
 
-    mdd_units, dates, _returns, family = best
+    mdd_units = best.family.mdd_units
+    dates = best.segment.dates
+    family = best.family
 
     # index[0] 是首个观测前的高点（无对应日期）；其余 index[i] → dates[i-1]。
-    def date_at(index: int | None) -> date | None:
-        if index is None or index <= 0:
-            return None
-        return dates[index - 1] if index - 1 < len(dates) else None
-
-    peak_date = date_at(family.peak_index)
-    trough_date = date_at(family.trough_index)
-    recovery_date = date_at(family.recovery_index)
+    peak_date = date_at(dates, family.peak_index)
+    trough_date = date_at(dates, family.trough_index)
+    recovery_date = date_at(dates, family.recovery_index)
     duration_days = (trough_date - peak_date).days if peak_date and trough_date else None
     recovery_days = (recovery_date - trough_date).days if recovery_date and trough_date else None
 

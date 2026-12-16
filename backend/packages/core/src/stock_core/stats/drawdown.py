@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
 from stock_contracts.constants import SCALE_RATIO
 
@@ -182,8 +182,16 @@ def drawdown_family(
         mdd_u = q(max_dd)
         underwater_u = q(underwater_ratio)
         ulcer_u = q(ulcer)
-        twr_annual_u = q(twr_annual)
-        calmar_u = q(calmar_dec) if calmar_dec is not None else None
+        # 极端日收益（|r|>100%，如极小分母）会让年化值超出 Decimal 精度，
+        # quantize 抛 InvalidOperation；此时年化 TWR/Calmar 不可表示，显式 None。
+        try:
+            twr_annual_u = q(twr_annual)
+        except InvalidOperation:
+            twr_annual_u = None
+        try:
+            calmar_u = q(calmar_dec) if calmar_dec is not None else None
+        except InvalidOperation:
+            calmar_u = None
 
     has_drawdown = max_dd > 0
     recovery_index = mdd_idx + recovery_obs if recovery_obs is not None else None

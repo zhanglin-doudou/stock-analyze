@@ -541,6 +541,10 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
   「本期最大回撤（`nav_summary.summary.max_drawdown_pct`）/ 全历史最大回撤
   （`portfolio_snapshot.history.max_drawdown.mdd_pct`）/ 滚动窗口回撤（`timing.drawdown`）」，
   并要求交易日与休市日分开陈述（休市日 `0.00%` 不是交易日涨跌）。
+- 本期最大回撤按**区间日收益复利净值**的峰谷计算（`daily_return_units` 已剔除银证转入/
+  转出与其他外部资金流、超卖净卖款），首日收益计入区间；峰谷日即净值高点/低点日，
+  回撤为 0 或观测不足时为 `null`，并透出 `NAV_MDD_INSUFFICIENT` / `NAV_MDD_GAPS` /
+  `NAV_MDD_UNRELIABLE` 到 `missing[]`。
 
 ### 12.3 超时与重试预算
 

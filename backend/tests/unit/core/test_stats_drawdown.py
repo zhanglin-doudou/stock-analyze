@@ -48,6 +48,15 @@ class TestDrawdownFamily:
         df = drawdown_family(_ratio_to_scale8([0.01]))
         assert df.mdd_units is None  # min_obs=2
 
+    def test_extreme_return_does_not_crash_annualization(self) -> None:
+        """|r|>100%（极小分母）时年化值可能超出 Decimal 精度：置 None，不抛异常。"""
+        returns = _ratio_to_scale8([2.0, -0.10])  # +200% → 年化不可表示
+        df = drawdown_family(returns, natural_days=2)
+        assert df.unreliable is True
+        assert df.mdd_units == 10_000_000  # 10%，回撤本身仍可算
+        assert df.twr_annual_units is None
+        assert df.calmar_units is None
+
     def test_empty_returns(self) -> None:
         df = drawdown_family([])
         assert df.mdd_units is None
