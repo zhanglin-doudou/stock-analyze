@@ -443,7 +443,7 @@ Internet ──TLS──▶   │  nginx  :443  ──静态资源──▶ Reac
 
 - 异步生成：`POST /api/v1/reports {type, period}` → `202 {report_id, job_id}`；生成进度用 `GET /reports/{report_id}/events`（API-129 SSE）或轮询。
 - 内容：LLM 只叙述工具返回的数字；默认模板首屏固定四段（结论 / 4 KPI / 2 好 2 改 / 3 个下月动作），字段路径、截断/缺失与口径细节只进附录。
-- `blocked`/无本期账单：生成前 `data_quality` 覆盖闸门拦截或按账单止日降级；正文未知数字触发 `unknown_number` 重试 1 次，仍失败则 `failed`。
+- `blocked`/无本期账单：生成前 `data_quality` 覆盖闸门预检——本期没有任何账单时按「本期内没有任何操作」生成并在正文顶部加引用提示；部分覆盖按账单止日降级；正文未知数字触发 `unknown_number` 重试 1 次，仍失败则 `failed`。
 - **API 验收**：`POST` → 202；`GET /reports` 按 period 最新 2 份；`GET /reports/{id}` → `status=succeeded` 且 `content` 非空、`turn_id` 可调 trace；`GET /reports/{id}/events` 推送 `meta/step/progress/done`；跨租户 404；无下载端点。
 - **UI 验收**：必须（期间选择 + 生成 + SSE 状态 + 详情预览 + trace 时间线；无下载入口）。
 

@@ -525,6 +525,8 @@ class ReportGenerator:
         #: 部分覆盖时的账单/回合数据截止日（账单止日），只用于口径标注，不收窄资产口径。
         self._bill_cutoff: date | None = None
         self._partial_coverage = False
+        #: 本期没有任何账单数据：不失败，按「本期内没有任何操作」生成，并在正文顶部加引用提示。
+        self._no_period_data = False
         self._graph = self._build_graph()
 
     # ── 对外入口 ────────────────────────────────────────────
@@ -615,6 +617,7 @@ class ReportGenerator:
         self._data_cutoff = request.data_cutoff
         self._bill_cutoff = None
         self._partial_coverage = False
+        self._no_period_data = False
 
     def _instruction(self) -> str:
         assert self._request is not None
@@ -622,7 +625,7 @@ class ReportGenerator:
         return f"生成 {self._request.period} {label}"
 
     async def _ensure_period_covered(self) -> None:
-        """plan 前校验本期账单覆盖：无本期账单才失败，部分覆盖按账单止日降级生成。
+        """plan 前校验本期账单覆盖：无本期账单按「本期内没有任何操作」生成，部分覆盖按账单止日降级生成。
 
         只依赖注入的工具（`builtin.data_quality`）；目录里没有该工具时跳过（测试/降级
         部署不阻断），有工具但执行失败也跳过，交由后续校验与工具缺失项兜底。
@@ -667,9 +670,15 @@ class ReportGenerator:
             )
         cutoff = _as_date(coverage.get("data_cutoff")) or bill_end
         if has_period_data is False or cutoff is None:
-            reason = str(coverage.get("reason") or "本期没有任何账单数据。")
-            what_to_do = str(coverage.get("what_to_do") or "先导入本期账单后重新生成。")
-            raise ReportGenerationError(f"本期没有账单数据：{reason} {what_to_do}")
+            # 提前校验到「本期没有账单数据」：不失败，按「本期内没有任何操作」生成，
+            # 并在正文顶部加 Markdown 引用提示（见 persist）。
+            self._no_period_data = True
+            log.info(
+                "report.coverage.empty",
+                report_id=self._request.report_id,
+                reason=str(coverage.get("reason") or "本期没有任何账单数据。"),
+            )
+            return
         # 部分覆盖：账单/回合数据天然止于账单止日（之后没有交易），有多少用多少；
         # 资产表/收益仍用资产表 data_as_of（最近收盘日），不被账单止日收窄。
         self._bill_cutoff = cutoff
@@ -867,6 +876,7 @@ class ReportGenerator:
             previous_draft=previous_draft,
             data_cutoff=self._bill_cutoff,
             partial_data=self._partial_coverage,
+            empty_period=self._no_period_data,
         )
         result = await self._complete(
             purpose="report.compose",
@@ -875,7 +885,7 @@ class ReportGenerator:
                 {"role": "user", "content": user},
             ],
             max_tokens=self.settings.llm_max_output_tokens,
-            prompt_version="report.compose.v3",
+            prompt_version="report.compose.v4",
             json_mode=False,
         )
         content = _strip_fences(str(result.content or ""))
@@ -914,6 +924,11 @@ class ReportGenerator:
             state.get("results") or [],
             self._data_cutoff,
         )
+        if self._no_period_data:
+            # 本期没有任何账单数据：正文顶部固定加引用提示，明确「按本期内没有任何操作生成」。
+            note = "> 本期没有账单数据，以下内容按「本期内没有任何操作」生成。"
+            if "本期没有账单数据" not in content:
+                content = f"{note}\n\n{content}"
         if self._partial_coverage and self._bill_cutoff is not None:
             # 部分覆盖必须在正文标注账单/回合数据截止日；资产表/收益仍按 data_as_of。
             note = (
@@ -964,7 +979,8 @@ class ReportGenerator:
             finished_at=self.clock.now(),
         )
         self._success_recorded = True
-        return {"status": "succeeded"}
+        # 回写补齐提示后的正文，保证 state / 返回值 / 落库消息三处一致。
+        return {"status": "succeeded", "content": content}
 
     async def failed(self, state: ReportState) -> dict[str, Any]:
         errors = state.get("validation_errors") or []

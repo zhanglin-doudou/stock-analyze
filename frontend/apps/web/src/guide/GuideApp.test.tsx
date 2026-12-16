@@ -96,7 +96,7 @@ describe("GuideApp · 月报与年报介绍", () => {
     expect(within(section as HTMLElement).getByText(/保存只影响之后的新报告/)).toBeTruthy();
 
     // 生成入口、期间差异、页面级状态、账单覆盖与详情
-    expect(within(section as HTMLElement).getByText(/左侧「数据 → 月报」/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/左侧「数据 → 报告」/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/上一期为上一年/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/排队中与生成中状态/)).toBeTruthy();
     expect(within(section as HTMLElement).getByText(/只有部分账单则按已有范围生成/)).toBeTruthy();

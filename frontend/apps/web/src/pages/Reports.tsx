@@ -546,8 +546,14 @@ function ReportsContent() {
             className={`reports-tab${type === item ? " is-active" : ""}`}
             onClick={() => {
               if (item === type) return;
-              // 切 tab：写类型并清掉选中报告，避免 URL 残留上一个 tab 的 reportId。
+              // 切 tab：写类型并清掉选中报告，避免 URL 残留上一个 tab 的 reportId；
+              // 同时立即清空列表/详情并进入 loading，避免请求返回前闪一帧空态或上一 tab 正文。
               updateUrl({ type: item, reportId: null });
+              setItems([]);
+              setDetail(null);
+              setTrace(null);
+              setLoading(true);
+              selectViewing(null);
               setType(item);
             }}
           >
@@ -628,9 +634,13 @@ function ReportsContent() {
 
         <section className="reports-detail" aria-label="报告详情">
           {detailLoading ? <LoadingState label="加载正文…" /> : null}
+          {/* 列表请求中且尚无详情时显示 loading，避免先闪一帧「还没有报告」空态。 */}
+          {!detailLoading && loading && !detail ? (
+            <LoadingState label="加载报告列表…" />
+          ) : null}
           {listError ? <ProblemView error={listError} onRetry={() => void loadPeriod(period)} /> : null}
           {detailError ? <ProblemView error={detailError} /> : null}
-          {!detailLoading && !listError && !detailError && !detail ? (
+          {!loading && !detailLoading && !listError && !detailError && !detail ? (
             <div className="reports-empty">
               {items.length === 0 ? (
                 <>

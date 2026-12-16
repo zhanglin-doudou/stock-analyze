@@ -802,3 +802,31 @@ def test_compact_results_for_llm_keeps_head_and_tail_when_over_20() -> None:
     assert len(just_over["items"]) == 20
     assert [item["i"] for item in just_over["items"]] == list(range(10)) + list(range(11, 21))
     assert just_over["items_truncated_for_llm"] is True
+
+
+def test_compact_results_for_llm_attaches_tool_args() -> None:
+    """每条证据附带该工具本次入参，让模型知道结果是按条件查询的子集。"""
+    out = _compact_results_for_llm(
+        [
+            _compact_item_result("rounds_query", 3),
+            _compact_item_result("data_quality", 0),
+            _compact_item_result("trades_query", 1),
+            _compact_item_result("trades_query", 1),
+        ],
+        [
+            {
+                "tool_name": "rounds_query",
+                "args": {"period": "2026", "sort": "pnl", "sort_dir": "desc"},
+            },
+            {"tool_name": "data_quality", "args": {}},
+            {"tool_name": "trades_query", "args": {"period": "2026-01"}},
+            {"tool_name": "trades_query", "args": {"period": "2026-02"}},
+        ],
+    )
+
+    assert out[0]["args"] == {"period": "2026", "sort": "pnl", "sort_dir": "desc"}
+    # 空入参不附加，避免每条证据都带空对象。
+    assert "args" not in out[1]
+    # 同工具多次调用按出现顺序一一配对。
+    assert out[2]["args"] == {"period": "2026-01"}
+    assert out[3]["args"] == {"period": "2026-02"}

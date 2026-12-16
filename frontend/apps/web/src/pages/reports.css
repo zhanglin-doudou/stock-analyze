@@ -79,11 +79,15 @@
 .reports-generation-status.is-failed { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 .reports-generation-label { font-weight: 600; white-space: nowrap; }
 .reports-generation-message {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 单行省略的 tooltip 触发区：作为 flex 子项收窄，内层 span 负责省略号。 */
+.reports-generation-tip { flex: 1 1 auto; min-width: 0; }
+.reports-generation-tip .reports-generation-message { display: block; width: 100%; }
 .reports-period-popover { padding: 12px 14px; }
 .reports-period-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .reports-period-nav-btn {

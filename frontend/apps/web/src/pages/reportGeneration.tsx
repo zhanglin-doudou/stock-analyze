@@ -18,6 +18,7 @@ import type {
 } from "@sa/api-client";
 import { api } from "../client";
 import { Spinner } from "../components/ui/spinner";
+import { HintTooltip } from "../components/ui/tooltip";
 import type { ReportType } from "./reportPeriod";
 
 /** SSE 重连上限（指数退避 500ms × attempt）。 */
@@ -398,7 +399,10 @@ export function ReportGenerationStatus({ compact = false }: { compact?: boolean 
             ) : null}
             <span className="reports-generation-label">{summary.label}</span>
             {summary.message ? (
-              <span className="reports-generation-message">{summary.message}</span>
+              // 单行省略；整条 hover（含键盘聚焦）用 tooltip 显示完整内容。
+              <HintTooltip content={summary.message} className="reports-generation-tip">
+                <span className="reports-generation-message">{summary.message}</span>
+              </HintTooltip>
             ) : null}
           </div>
         );

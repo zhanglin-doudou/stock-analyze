@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatTimelineEventOut, ChatTraceOut } from "@sa/api-client";
-import { TimelineList, TraceDetailTimeline } from "./timeline";
+import { TimelineList, TraceDetailTimeline, ExecutionProcess } from "./timeline";
 
 afterEach(() => cleanup());
 
@@ -109,6 +109,96 @@ const TRACE: ChatTraceOut = {
     },
   ],
 };
+
+describe("ExecutionProcess（星星助手执行过程）", () => {
+  const EVENTS = [
+    event(1, "understanding.started"),
+    event(2, "plan.created", { calls: [{}] }),
+    event(3, "tool.call.started", { title: "流水查询", source: "builtin" }, "call_1"),
+    event(4, "tool.call.succeeded", { title: "流水查询", row_count: 12 }, "call_1"),
+  ];
+
+  it("默认折叠：摘要行常驻显示最新消息，时间线不可访问且 aria-expanded=false", () => {
+    render(<ExecutionProcess events={EVENTS} running />);
+
+    const toggle = screen.getByRole("button", { name: /正在执行/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const panelId = toggle.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    expect(document.getElementById(panelId as string)?.hasAttribute("hidden")).toBe(true);
+    // 折叠时历史时间线不在无障碍树里。
+    expect(screen.queryByRole("list", { name: "执行过程" })).toBeNull();
+
+    // 摘要行始终可见，只显示最新一条。
+    expect(screen.getByText("流水查询调用成功（12 行）")).toBeTruthy();
+    // 折叠的历史步骤只留在 DOM 里，不在无障碍树中。
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("展开后显示完整历史时间线，最新一条不在时间线里重复", () => {
+    render(<ExecutionProcess events={EVENTS} />);
+
+    const toggle = screen.getByRole("button", { name: /执行过程/ });
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.getElementById(toggle.getAttribute("aria-controls") as string);
+    expect(panel?.hasAttribute("hidden")).toBe(false);
+
+    const texts = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
+    expect(texts).toHaveLength(3);
+    expect(texts[0]).toContain("正在理解用户意图");
+    expect(texts[1]).toContain("计划调用 1 个工具");
+    expect(texts[2]).toContain("正在调用内部工具：流水查询");
+    // 最新一条只在摘要行出现一次。
+    expect(screen.getAllByText("流水查询调用成功（12 行）")).toHaveLength(1);
+    // 历史列表末项不是当前步骤，不能标成运行中。
+    expect(screen.getByRole("list", { name: "执行过程" }).querySelectorAll('[data-status="run"]')).toHaveLength(0);
+  });
+
+  it("再次点击折叠，aria-expanded 回到 false", () => {
+    render(<ExecutionProcess events={EVENTS} />);
+    const toggle = screen.getByRole("button", { name: /执行过程/ });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("list", { name: "执行过程" })).toBeNull();
+  });
+
+  it("长消息单行省略，title 与 DOM 文本保留全量文案", () => {
+    const longError = `查询失败${"、超时".repeat(60)}`;
+    const { container } = render(
+      <ExecutionProcess
+        events={[event(1, "tool.call.failed", { title: "流水查询", error_message: longError })]}
+      />,
+    );
+    const label = `流水查询调用失败：${longError}`;
+    const node = screen.getByText(label);
+    expect(node.getAttribute("title")).toBe(label);
+    expect(node.className).toContain("sa-timeline-latest-text");
+    expect(container.querySelector(".sa-timeline-focus")?.textContent).toBe(">");
+    // 只有一条事件时，展开后给出明确的空态而不是空白列表。
+    fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
+    expect(screen.getByText("暂无更早步骤。")).toBeTruthy();
+  });
+
+  it("摘要行样式集中在 assistant.css：底部 border + 单行省略", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/assistant/assistant.css"), "utf8");
+    expect(css).toMatch(/\.sa-timeline-latest\s*\{[^}]*border-bottom:\s*1px solid var\(--line\)/);
+    expect(css).toMatch(/\.sa-timeline-latest-text\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.sa-timeline-latest-text\s*\{[^}]*text-overflow:\s*ellipsis/);
+  });
+
+  it("showLatestSummary=false + 展开时回到纯时间线（报告页共用的默认观感）", () => {
+    const { container } = render(
+      <ExecutionProcess events={EVENTS} defaultCollapsed={false} showLatestSummary={false} />,
+    );
+    expect(container.querySelector(".sa-timeline-latest")).toBeNull();
+    const texts = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
+    expect(texts).toHaveLength(4);
+    expect(texts[3]).toContain("流水查询调用成功（12 行）");
+  });
+});
 
 describe("TraceDetailTimeline", () => {
   it("按时间合并 events、工具与模型调用，并展示 token 估算/实际 usage", () => {

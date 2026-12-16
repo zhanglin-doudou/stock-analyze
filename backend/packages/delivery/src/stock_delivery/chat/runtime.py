@@ -801,7 +801,9 @@ class ChatRuntime:
             "resolved_query": self._understanding.resolved_query,
             "intents": [item.value for item in self._understanding.intents],
             "status": self._template.status.value,
-            "results": _compact_results_for_llm(state.get("results") or []),
+            "results": _compact_results_for_llm(
+                state.get("results") or [], state.get("tool_logs") or []
+            ),
         }
         system_prompt = ANSWER_SYSTEM
         if self._understanding.needs_citations:
@@ -823,7 +825,7 @@ class ChatRuntime:
                     {"role": "user", "content": user},
                 ],
                 max_tokens=self.settings.llm_max_output_tokens,
-                prompt_version="chat.answer.v2",
+                prompt_version="chat.answer.v3",
             )
             parsed = _parse_answer(result.content)
             claims = tuple(
@@ -920,7 +922,9 @@ class ChatRuntime:
         self._emit("validation.started", "validate", {"retry": int(state.get("retry_count") or 0)})
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
-        allowed = _allowed_numbers(state.get("results") or [])
+        # 证据包已附带工具入参（条件查询的子集），入参里的数字同样允许出现在回答里。
+        args_evidence = [log.get("args") or {} for log in state.get("tool_logs") or []]
+        allowed = _allowed_numbers([*(state.get("results") or []), *args_evidence])
         understanding = _understanding_payload(state)
         period = understanding.get("period") or {}
         if period.get("value"):
@@ -1722,6 +1726,7 @@ _LLM_ITEMS_TAIL = 10
 
 def _compact_results_for_llm(
     results: Sequence[Mapping[str, Any]],
+    tool_logs: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """给 LLM 的证据包瘦身：去掉逐条 citations 与旗标配置，items 按头尾截断。
 
@@ -1730,11 +1735,27 @@ def _compact_results_for_llm(
     （code/label_zh/description_zh），保留给模型解释逐个 code；flag_config 是阈值配置，
     回答用不到，继续剔除。只影响送模型的上下文：递归剔除 null / 空字符串字段以省 token；
     落库 result、trace API 与前端展示仍用原始结构。
+
+    每条结果附带该工具本次的入参 `args`（取自 `tool_logs`），让模型知道这是**按条件
+    查询的子集**（如限定期间/证券/排序），不要把“没有列出的数据”误判为缺数据；
+    同一工具多次调用按出现顺序一一配对。
     """
+    pending_args: dict[str, list[dict[str, Any]]] = {}
+    for log in tool_logs:
+        name = str(log.get("tool_name") or "")
+        args = log.get("args")
+        if name and isinstance(args, Mapping):
+            pending_args.setdefault(name, []).append(dict(args))
+
     compacted: list[dict[str, Any]] = []
     for result in results:
         # citations 统一走顶层 citations/citation_sources，避免同一批引用重复两遍。
         slim_result = {key: value for key, value in result.items() if key != "citations"}
+        queue = pending_args.get(str(result.get("tool") or ""))
+        if queue:
+            args = queue.pop(0)
+            if args:
+                slim_result["args"] = args
         data = result.get("data")
         if not isinstance(data, dict):
             compacted.append(slim_result)

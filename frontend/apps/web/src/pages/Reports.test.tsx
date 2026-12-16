@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigationType, useSearchParams } from "react-router-dom";
 import type {
   ChatTraceOut,
@@ -408,6 +409,46 @@ describe("Reports", () => {
     expect(screen.queryByText("排队中")).toBeNull();
   });
 
+  it("生成状态消息单行省略，hover 用 tooltip 显示完整内容", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_msg",
+      period: CURRENT,
+      status: "running",
+      preview: "",
+    };
+    listReports.mockResolvedValue({ items: [running], next_cursor: null });
+    const longMessage = "正在汇总本期全部交易回合并按旗标归因，请稍候，这一步可能需要一些时间";
+    reportEvents.mockImplementation(
+      (_reportId: string, opts: { signal?: AbortSignal } = {}) =>
+        (async function* () {
+          yield {
+            id: "1",
+            event: "progress",
+            data: {
+              report_id: "rpt_msg",
+              period: CURRENT,
+              status: "running",
+              progress: 40,
+              latest_message: longMessage,
+            },
+          } satisfies ReportEvent;
+          await new Promise<void>((resolve) => {
+            opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+        })(),
+    );
+
+    const user = userEvent.setup();
+    renderReports();
+    const message = await screen.findByText(longMessage);
+    expect(message.className).toContain("reports-generation-message");
+
+    await user.hover(message);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(within(tooltip).getByText(longMessage)).toBeTruthy();
+  });
+
   it("年报期间选择默认平铺年份，不出现月份", async () => {
     listTrades.mockResolvedValue({
       items: [{ trade_date: "2023-05-06" }],
@@ -546,6 +587,32 @@ describe("Reports", () => {
       type: "annual",
       period: currentPeriodOf("annual"),
     });
+  });
+
+  it("打开与切换 tab 时先展示 loading，接口返回后才显示空态", async () => {
+    const pending: Array<() => void> = [];
+    listReports.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(() => resolve({ items: [], next_cursor: null }));
+        }),
+    );
+    const flush = () => pending.splice(0).forEach((resolve) => resolve());
+
+    renderReports("/reports?type=monthly");
+    expect(screen.getAllByText("加载报告列表…").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/还没有 .*月报/)).toBeNull();
+
+    await act(async () => flush());
+    await waitFor(() => expect(screen.getByText(/还没有 .*月报/)).toBeTruthy());
+    expect(screen.queryAllByText("加载报告列表…")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("tab", { name: "年报" }));
+    expect(screen.getAllByText("加载报告列表…").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/还没有 .*年报/)).toBeNull();
+
+    await act(async () => flush());
+    await waitFor(() => expect(screen.getByText(/还没有 .*年报/)).toBeTruthy());
   });
 
   it("数据加载自动选中最新报告时同样写 URL", async () => {

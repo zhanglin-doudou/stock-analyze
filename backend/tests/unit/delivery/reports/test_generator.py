@@ -929,32 +929,40 @@ async def test_truncated_output_is_retried_then_fails(settings: Settings) -> Non
     assert any(call[0] == "mark_failed" for call in store.calls)
 
 
-async def test_period_coverage_gate_fails_before_plan(settings: Settings) -> None:
-    """本期账单未覆盖 → 在 plan 前直接 failed，不调用 LLM 生成空壳报告。"""
+async def test_period_coverage_gate_generates_empty_period_report(settings: Settings) -> None:
+    """本期没有任何账单数据 → 不失败；按「本期内没有任何操作」生成，正文顶部加引用提示。"""
     coverage = {
         "period": "2026-06",
         "period_start": "2026-06-01",
         "period_end": "2026-06-30",
         "period_covered": False,
         "status": "insufficient",
+        "has_period_data": False,
         "reason": "账单止于 2026-05-20，未覆盖本期开始 2026-06-01。",
         "what_to_do": "先导入 2026-06 账单（需覆盖 2026-06-01 至 2026-06-30），再重新生成报告。",
     }
     tools = _Tools(coverage=coverage)
-    llm = FakeProvider([])
+    llm = FakeProvider(
+        [
+            _plan(("builtin.performance_metrics", {"period": "2026-06"})),
+            "## 本月概览\n本期没有交易操作，账户保持平稳。",
+        ]
+    )
     chat = _FakeChat()
     store = _FakeReportStore()
     result = await _generator(
         settings, llm, chat, store, tools=tools, extra_specs=(_DQ_SPEC,)
     ).generate(_request())
 
-    assert result.status == "failed"
-    assert result.error and "本期没有账单数据" in result.error
-    assert "2026-06" in result.error
-    assert llm.calls == []
-    assert not [m for m in chat.messages if m["role"] == "assistant"]
-    failed = [call for call in store.calls if call[0] == "mark_failed"]
-    assert failed and "本期没有账单数据" in failed[0][1]["error"]
+    assert result.status == "succeeded"
+    # 正文顶部固定是 Markdown 引用提示。
+    assert result.content.startswith("> 本期没有账单数据")
+    assistant = [m for m in chat.messages if m["role"] == "assistant"]
+    assert assistant and assistant[-1]["content"].startswith("> 本期没有账单数据")
+    # compose 提示明确要求按「本期内没有任何操作」生成。
+    compose = next(call for call in llm.calls if call["purpose"] == "report.compose")
+    assert "本期内没有任何操作" in compose["messages"][1]["content"]
+    assert not [call for call in store.calls if call[0] == "mark_failed"]
 
 
 async def test_period_coverage_gate_allows_covered_period(settings: Settings) -> None:

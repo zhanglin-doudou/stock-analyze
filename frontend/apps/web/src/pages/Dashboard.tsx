@@ -605,11 +605,6 @@ export function Dashboard(): ReactElement {
               value={shown(history.max_profit_display, history.max_profit)}
               testId="kpi-max-profit"
             />
-            <Kpi
-              label="最大收益 / 峰值成本"
-              value={history.max_profit_cost_pct}
-              testId="kpi-max-profit-cost"
-            />
           </div>
 
           <div className="dash-drawdown" data-testid="kpi-max-drawdown">

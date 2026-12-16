@@ -2,7 +2,7 @@
 
 - 日期：2026-12-13
 - 状态：设计 v1.0（依据已批准 spec/tasks r2，评审见 `docs/prd/llm-skill-md-reports/review.md`）
-- **交付状态（2026-12-16）**：已交付。API-039~041 / 125~128 / **129（SSE）** 上线；`/reports` 为真实页（月/年报 Tab、期间选择、SSE 生成状态、详情 trace、模板编辑器）；默认模板首屏四段 + 附录、收益桥接与工具收口见 §13。
+- **交付状态（2026-12-16）**：已交付。API-039~041 / 125~128 / **129（SSE）** 上线；`/reports` 为真实页（月/年报 Tab、期间选择、SSE 生成状态、详情 trace、模板编辑器）；默认模板首屏四段 + 附录、收益桥接与工具收口见 §13。**2026-12-16 覆盖闸门调整**：本期没有任何账单数据时不再失败，按「本期内没有任何操作」生成、正文顶部加 Markdown 引用提示，compose 提示词升 `report.compose.v4`。
 - 需求来源：[spec.md](../prd/llm-skill-md-reports/spec.md)、[tasks.md](../prd/llm-skill-md-reports/tasks.md)
 - 取代：[2026-10-28-monthly-report.md](./2026-10-28-monthly-report.md)（确定性模板，已 superseded）
 
