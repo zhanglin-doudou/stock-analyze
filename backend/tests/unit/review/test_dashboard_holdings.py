@@ -17,7 +17,6 @@ from stock_platform.ports import Bar, MarketCapabilities, Quote
 from stock_review.application.bond_alias import build_bond_alias
 from stock_review.application.dashboard import (
     _annualized_cagr,
-    _drawdown_segments,
     _first_cash_gap,
     _holdings_at,
 )
@@ -386,45 +385,6 @@ def test_first_cash_gap_keeps_money_fund_oversell_as_income() -> None:
         rows.append(row)
     # 09-30 现金多出 12.27（超卖份额的赎回款）；旧逻辑会把它当缺口。
     assert _first_cash_gap(rows, trades) is None
-
-
-def test_degraded_rows_do_not_break_drawdown_segments() -> None:
-    """历史 degraded 行（新股/债券按成本估值）日收益仍有效，不得报 MDD_GAPS。"""
-    # 资产表周末不写行：01-01 周四、01-02 周五，下一工作日是 01-05。
-    days = [date(2026, 1, day) for day in (1, 2, 5, 6, 7, 8)]
-    rows = [
-        _asset_row(days[0], status="ok", daily_return_units=None),  # 首日锚点
-        _asset_row(days[1], status="ok", daily_return_units=100),
-        _asset_row(days[2], status="degraded", daily_return_units=200),
-        _asset_row(days[3], status="degraded", daily_return_units=300),
-        _asset_row(days[4], status="ok", daily_return_units=400),
-        _asset_row(days[5], status="ok", daily_return_units=500),
-    ]
-
-    segments, has_gaps, valid_obs = _drawdown_segments(rows)
-
-    assert has_gaps is False
-    assert valid_obs == 5
-    assert len(segments) == 1
-    assert len(segments[0][1]) == 5
-
-
-def test_blocked_row_still_breaks_drawdown_segments() -> None:
-    """blocked 行（真实断链）必须继续断链，不能因放宽 degraded 而吞掉。"""
-    days = [date(2026, 1, day) for day in (1, 2, 5, 6, 7)]
-    rows = [
-        _asset_row(days[0], status="ok", daily_return_units=None),
-        _asset_row(days[1], status="ok", daily_return_units=100),
-        _asset_row(days[2], status="blocked", daily_return_units=None),
-        _asset_row(days[3], status="ok", daily_return_units=300),
-        _asset_row(days[4], status="ok", daily_return_units=400),
-    ]
-
-    segments, has_gaps, valid_obs = _drawdown_segments(rows)
-
-    assert has_gaps is True
-    assert valid_obs == 3
-    assert [len(returns) for _, returns in segments] == [1, 2]
 
 
 def test_current_streak_first_buys_resets_after_full_close() -> None:

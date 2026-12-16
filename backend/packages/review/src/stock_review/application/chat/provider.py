@@ -201,7 +201,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "nav_summary",
         "净值摘要",
         "返回 TWR/回撤等净值摘要，以及金额口径期间净收益与银证净转入。",
-        "用户问净值、年化、TWR、XIRR、某期净赚多少时使用。",
+        "用户问净值、年化、TWR、XIRR、某期净赚多少时使用；回撤按日收益计算，已剔除银证转入转出。",
         ("nav.read",),
         _schema({"period": _PERIOD, "view": _VIEW}),
         max_calls_per_turn=2,

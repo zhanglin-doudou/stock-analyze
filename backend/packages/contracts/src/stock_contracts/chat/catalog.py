@@ -982,7 +982,7 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         key_fields=("total_pnl", "factors[].contrib", "residual"),
     ),
     "builtin.nav_summary": _contract(
-        answers="TWR/净值回撤，以及金额口径期间净收益与银证净转入（可与期初/期末构成桥接）。",
+        answers="TWR/净值回撤，以及金额口径期间净收益与银证净转入（可与期初/期末构成桥接）；回撤按日收益复利净值计算，已剔除银证转入转出。",
         excludes="总资产金额（用 portfolio_snapshot）；注意 twr_pct/max_drawdown_pct 是 nav 字段，不是 metric_id。",
         user_examples=("净值/年化多少", "这个月净赚多少"),
         params=(
@@ -997,9 +997,24 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         outputs=(
             FieldSpec("summary.latest_total_assets", "currency", "最新总资产"),
             FieldSpec("summary.twr_pct", "pct", "时间加权收益率"),
-            FieldSpec("summary.max_drawdown_pct", "pct", "本期（区间）最大回撤"),
-            FieldSpec("summary.max_drawdown_peak_date", "date", "回撤峰值日"),
-            FieldSpec("summary.max_drawdown_trough_date", "date", "回撤谷值日"),
+            FieldSpec(
+                "summary.max_drawdown_pct",
+                "pct",
+                "本期（区间）最大回撤（按日收益复利净值，已剔除银证转入转出与超卖净卖款）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.max_drawdown_peak_date",
+                "date",
+                "回撤峰值日（净值高点；回撤为 0 时为空）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "summary.max_drawdown_trough_date",
+                "date",
+                "回撤谷值日（净值低点；回撤为 0 时为空）",
+                nullable=True,
+            ),
             FieldSpec("summary.days", "count", "统计天数"),
             FieldSpec("summary.trading_days", "count", "交易日数（按真实 A 股日历）"),
             FieldSpec("summary.non_trading_days", "count", "休市日数（法定节假日）"),
