@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -82,6 +83,74 @@ async def test_progress_committed_visible_before_business_tx_commits(
             job = await _load(db, queue, job_id)
             assert job.progress == 10
             assert job.stage == "recomputing"
+    finally:
+        await app_db.dispose()
+
+
+async def test_progress_committed_skips_job_enqueued_in_open_tx(
+    db: Database, settings: Settings, user_id: uuid.UUID, clock: FrozenClock
+) -> None:
+    """回归（seed 自等待）：job 与 queued 事件未提交时，独立连接上报进度不得等待。
+
+    现场：CLI 在同一未提交事务里 enqueue → commit_batch → progress_committed
+    另开连接读不到 job（也读不到 seq=1 的 queued 事件），旧实现会用 seq=1 插入，
+    撞 `uq_job_event_seq` 后等待主事务，而主事务正在等这条插入 → 永久挂起。
+    修复后应先确认 job 可见，0 行则跳过（不写事件、不等待）。
+    """
+    app_db = Database(settings, role="app")
+    queue = JobQueue(app_db, clock)
+    try:
+        async with app_db.tenant_tx(user_id) as business:
+            job_id, _reused = await queue.enqueue(
+                business,
+                kind="import_commit",
+                user_id=user_id,
+                scope_key=f"{user_id}:seed-open-tx",
+                params={"preview_id": "pv-open", "mode": "full"},
+            )
+            # 未提交：必须快速返回（修复前会阻塞在 uq_job_event_seq 上直到超时）。
+            assert (
+                await asyncio.wait_for(
+                    queue.progress_committed(
+                        user_id, job_id, percent=5, stage="parsing", message=None
+                    ),
+                    timeout=3,
+                )
+                is False
+            )
+        # 主事务提交后：queued 事件在，跳过的进度没有写任何事件、也没改 job 进度。
+        assert [event.type for event in await _events(db, job_id)] == ["queued"]
+        pending = await _load(db, queue, job_id)
+        assert pending.progress == 0
+        assert pending.stage == "queued"
+
+        # 已提交 job 的进度上报恢复正常，seq 接在 queued 之后。
+        assert await queue.progress_committed(
+            user_id, job_id, percent=35, stage="writing", message=None
+        )
+        events = await _events(db, job_id)
+        assert [(event.type, event.seq) for event in events] == [("queued", 1), ("progress", 2)]
+        job = await _load(db, queue, job_id)
+        assert (job.progress, job.stage) == (35, "writing")
+    finally:
+        await app_db.dispose()
+
+
+async def test_progress_committed_concurrent_seq_is_serialized(
+    db: Database, settings: Settings, user_id: uuid.UUID, clock: FrozenClock
+) -> None:
+    """同一 job 的并发进度写入按 job 串行取号：不撞 uq_job_event_seq。"""
+    app_db = Database(settings, role="app")
+    queue = JobQueue(app_db, clock)
+    try:
+        job_id, _reused = await _enqueue(db, queue, user_id, scope=f"{user_id}:seq-race")
+        await asyncio.gather(
+            queue.progress_committed(user_id, job_id, percent=10, stage="a", message=None),
+            queue.progress_committed(user_id, job_id, percent=20, stage="b", message=None),
+        )
+        events = await _events(db, job_id)
+        assert [event.seq for event in events] == [1, 2, 3]
+        assert [event.type for event in events] == ["queued", "progress", "progress"]
     finally:
         await app_db.dispose()
 

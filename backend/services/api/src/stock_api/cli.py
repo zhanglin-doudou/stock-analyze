@@ -681,7 +681,11 @@ async def _import_bill(
             params=params,
         )
         job = {"id": job_id, "user_id": str(user_id), "params": params}
-        result = await commit_batch(queue, session, job, clock)
+        # 同步导入与 enqueue 共用一个未提交事务：此时不能让 commit_batch 走
+        # `progress_committed`（它另开连接写 job_event，看不到未提交的 job/queued 事件，
+        # 会撞 uq_job_event_seq 并等待本事务 → 跨连接自等待）。终态事件仍由
+        # 本事务内的 queue.finish 写出。
+        result = await commit_batch(queue, session, job, clock, publish_progress=False)
         emit(f"  提交结果：{json.dumps(result, ensure_ascii=False, default=str)}")
 
         emit("  分类：已按类型确认结果写入")

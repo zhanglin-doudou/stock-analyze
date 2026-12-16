@@ -22,11 +22,14 @@ from stock_platform.cursor import decode_cursor, encode_cursor
 from stock_platform.db import Database
 from stock_platform.ids import job_id as new_job_id
 from stock_platform.models import Job, JobEvent
+from stock_platform.obs import get_logger
 
 LEASE_SECONDS = 90
 HEARTBEAT_SECONDS = 20
 DEFAULT_MAX_ATTEMPTS = 3
 USER_CONCURRENT_LIMIT = 4
+
+log = get_logger("stock_platform.jobs")
 
 
 def canonical_params(params: dict[str, Any]) -> str:
@@ -245,10 +248,10 @@ class JobQueue:
 
     async def progress(
         self, session: AsyncSession, job_id: str, *, percent: int, stage: str, message: str | None
-    ) -> None:
+    ) -> bool:
         # 顺带续租：handler 在长循环里上报进度时刷新租约，避免被 reaper 误回收。
         now = self._clock.now()
-        await session.execute(
+        updated = await session.scalar(
             update(Job)
             .where(Job.id == job_id)
             .values(
@@ -258,8 +261,13 @@ class JobQueue:
                 heartbeat_at=now,
                 lease_until=now + timedelta(seconds=LEASE_SECONDS),
             )
+            .returning(Job.id)
         )
-        await self.emit(
+        if updated is None:
+            # 当前连接的快照看不到该 job（未提交/不存在）：直接跳过，绝不等待对方事务。
+            log.warning("job.progress_skipped_invisible", job=job_id, stage=stage)
+            return False
+        return await self.emit(
             session, job_id, "progress", {"progress": percent, "stage": stage, "message": message}
         )
 
@@ -271,7 +279,7 @@ class JobQueue:
         percent: int,
         stage: str,
         message: str | None = None,
-    ) -> None:
+    ) -> bool:
         """独立短事务上报进度（只在 stage 边界调用），提交后 SSE 立即可见。
 
         为什么不用 `progress()`：worker 把整个 handler 包在一个长事务里，`emit()` 只
@@ -280,12 +288,18 @@ class JobQueue:
 
         实现要点：
         - 另开一条连接（同一 app 池 + RLS 租户上下文），不共享 handler 的会话；
-        - 先 `UPDATE job` 拿行锁、再在 `emit()` 里算 `seq`，与 `finish()`/`fail_or_retry()`
-          串行，避免 `uq_job_event_seq` 冲突；
+        - 先 `UPDATE job ... RETURNING id` 确认 job 在本连接可见：0 行说明 job 还没
+          提交（例如调用方把 enqueue 和业务处理放在同一未提交事务里）或根本不存在，
+          此时跳过并 warning，绝不去抢 `uq_job_event_seq` 而等待对方事务（跨连接自
+          等待：持有方只是 idle in transaction，PG 死锁检测不会触发）；
+        - 可见时由 `emit()` 在 `pg_advisory_xact_lock(job_id)` 内取号，与
+          `finish()`/`fail_or_retry()` 串行，避免 `uq_job_event_seq` 冲突；
         - 进度是 best-effort：业务数据仍只由 handler 主事务提交，终态以 done/error 为准。
         """
         async with self._db.tenant_tx(user_id) as session:
-            await self.progress(session, job_id, percent=percent, stage=stage, message=message)
+            return await self.progress(
+                session, job_id, percent=percent, stage=stage, message=message
+            )
 
     async def emit_committed(
         self,
@@ -297,18 +311,19 @@ class JobQueue:
         percent: int | None = None,
         stage: str | None = None,
         message: str | None = None,
-    ) -> None:
+    ) -> bool:
         """独立短事务写一条自定义事件（提交后 SSE 立即可见）。
 
         与 `progress_committed` 同源：worker 的长事务里 `emit()` 只 flush 不提交，
         实时进度必须另开连接立即提交。`percent` 给出时顺带推进 job 进度（含续租）。
+        job 在本连接不可见（未提交/不存在）时整体跳过，行为同 `progress_committed`。
         """
         async with self._db.tenant_tx(user_id) as session:
-            if percent is not None:
-                await self.progress(
-                    session, job_id, percent=percent, stage=stage or "generate", message=message
-                )
-            await self.emit(session, job_id, event_type, payload)
+            if percent is not None and not await self.progress(
+                session, job_id, percent=percent, stage=stage or "generate", message=message
+            ):
+                return False
+            return await self.emit(session, job_id, event_type, payload)
 
     async def get_latest_for_report(
         self,
@@ -487,16 +502,33 @@ class JobQueue:
     # ── 事件（SSE 重放）─────────────────────────────────────
     async def emit(
         self, session: AsyncSession, job_id: str, event_type: str, payload: dict[str, Any]
-    ) -> None:
-        # 会话 autoflush=False：先 flush 让本事务里先前 add 的事件落到 DB，
-        # 否则 `max(seq)` 读不到它们，连续两次 emit 会算出同一个 seq 而撞唯一约束。
+    ) -> bool:
+        """写一条 job 事件；job 在本连接不可见时跳过（返回 False）。
+
+        会话 autoflush=False：先 flush 让本事务里先前 add 的事件落到 DB，
+        否则 `max(seq)` 读不到它们，连续两次 emit 会算出同一个 seq 而撞唯一约束。
+
+        seq 在 `pg_advisory_xact_lock(job_id)` 内取号：同一 job 的并发写入者
+        （主事务 finish / 独立连接的 progress）按事务串行，避免都读到旧
+        `max(seq)` 后撞 `uq_job_event_seq`。锁随事务结束自动释放，无需迁移加列。
+        """
         await session.flush()
+        visible = await session.scalar(select(Job.id).where(Job.id == job_id))
+        if visible is None:
+            # 跨连接快照看不到未提交/不存在的 job：绝不插入（否则会等待对方事务）。
+            log.warning("job.event_skipped_invisible", job=job_id, event_type=event_type)
+            return False
+        await session.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:job_id, 0))"),
+            {"job_id": job_id},
+        )
         seq = await session.scalar(
             select(func.coalesce(func.max(JobEvent.seq), 0)).where(JobEvent.job_id == job_id)
         )
         session.add(
             JobEvent(job_id=job_id, seq=int(seq or 0) + 1, type=event_type, payload=payload)
         )
+        return True
 
     async def events_since(
         self, session: AsyncSession, job_id: str, *, after_seq: int = 0

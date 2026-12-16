@@ -200,9 +200,21 @@ def _discarded_quarantine_rows(
 
 
 async def commit_batch(
-    queue: JobQueue, session: AsyncSession, job: dict[str, Any], clock: Clock
+    queue: JobQueue,
+    session: AsyncSession,
+    job: dict[str, Any],
+    clock: Clock,
+    *,
+    publish_progress: bool = True,
 ) -> dict[str, Any]:
-    """提交一次导入：解析原文件 → 去重去孤 → 写明细 → 收口批次 + 留痕。"""
+    """提交一次导入：解析原文件 → 去重去孤 → 写明细 → 收口批次 + 留痕。
+
+    `publish_progress=False` 供同步调用方（CLI seed）使用：这类调用方把
+    `enqueue` 与 `commit_batch` 放在同一个未提交事务里，而 `progress_committed`
+    会另开连接写 `job_event`——新连接看不到未提交的 job/`queued` 事件，会因
+    `uq_job_event_seq` 等待主事务，形成跨连接自等待。API（返回 202，事务先提交）
+    与 worker（claim 已提交 job）保持默认 True 行为不变。
+    """
     user_id = uuid.UUID(str(job["user_id"]))
     job_id = str(job["id"])
     params: dict[str, Any] = dict(job.get("params") or {})
@@ -225,7 +237,10 @@ async def commit_batch(
             )
 
         preview = await preview_repo.by_id(user_id, preview_id, now=clock.now())
-        await queue.progress_committed(user_id, job_id, percent=5, stage="parsing", message=None)
+        if publish_progress:
+            await queue.progress_committed(
+                user_id, job_id, percent=5, stage="parsing", message=None
+            )
 
         adopted_id = params.get("batch_id")
         batch = await batch_repo.by_id(user_id, str(adopted_id)) if adopted_id is not None else None
@@ -282,7 +297,10 @@ async def commit_batch(
             )
             return {"job_id": job_id, "cancelled": True}
 
-        await queue.progress_committed(user_id, job_id, percent=35, stage="writing", message=None)
+        if publish_progress:
+            await queue.progress_committed(
+                user_id, job_id, percent=35, stage="writing", message=None
+            )
 
         if batch is not None:
             # 收养 API-011 同步创建的 PENDING 批次；快照字段保持提交时原值。
@@ -443,9 +461,10 @@ async def commit_batch(
         if quarantine_payloads:
             await QuarantineRepository(session).add_many(user_id, quarantine_payloads)
 
-        await queue.progress_committed(
-            user_id, job_id, percent=85, stage="finalizing", message=None
-        )
+        if publish_progress:
+            await queue.progress_committed(
+                user_id, job_id, percent=85, stage="finalizing", message=None
+            )
         coverage_from = replace_from if replace_from is not None else bill_from
         coverage_to = replace_to if replace_to is not None else bill_to
         ranges: dict[str, Any] = (
