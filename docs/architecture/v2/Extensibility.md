@@ -20,6 +20,8 @@
 | X-7 | 新增端点/新增表 **租户隔离不回归** | 越权负向用例；DDL 检查 | 新端点 100% 有跨租户 404 用例；新表缺 `user_id`/RLS → CI 失败（首版列名 `user_id`，见 §4） | `backend/tests/api_acceptance/test_tenant_isolation.py` + `tools/ci/check_ddl.py` |
 | X-8 | 新增页面 **只加文件 + 1 行注册** | `frontend/apps/web/src/routes/registry.ts` 变更 | 路由文件 1 个；registry **+1 行**；api-client 自动生成 | 路由契约测试 + Playwright 冒烟 |
 
+> **报告扩展口径变更（2026-12-13）**：报告已改为 LLM 按可编辑 skill.md + 只读工具生成 Markdown，**不再有 `ReportBlock`/HTML 渲染框架**。X-4、EP-7 与 §11.3 的“报告区块”扩展方式作废；新增报告内容 = 改默认模板（`config/report_templates/*.md`）或新增只读工具（登记 `BUILTIN_SPECS` + 数据契约），无需改渲染框架。
+
 ### 1.2 改动成本预算表（超出预算即架构退化）
 
 | 变更类型 | 允许触碰 | 禁止触碰 | 需同步版本 | 工时 |

@@ -342,6 +342,8 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("post", "/chat/turns/{turn_id}/clarify"),
     # 2026-12-13（API-041）：报告详情跨租户 404
     ("get", "/reports/{report_id}"),
+    # 2026-12-15（API-129）：报告进度 SSE 必须在建流前完成归属校验
+    ("get", "/reports/{report_id}/events"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -412,6 +414,7 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/reports"),
     ("get", "/reports"),
     ("get", "/reports/{report_id}"),
+    ("get", "/reports/{report_id}/events"),
     ("get", "/reports/auto/status"),
     ("get", "/report-templates/{type}"),
     ("put", "/report-templates/{type}"),
@@ -549,6 +552,7 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/reports"),
     ("get", "/reports/auto/status"),
     ("get", "/reports/{report_id}"),
+    ("get", "/reports/{report_id}/events"),
     ("get", "/report-templates/{type}"),
     ("put", "/report-templates/{type}"),
     ("post", "/report-templates/{type}/revert"),

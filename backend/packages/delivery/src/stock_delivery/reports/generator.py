@@ -307,7 +307,8 @@ def _tool_lines(catalog: ToolCatalog) -> str:
 #: 单个工具结果进入 compose 上下文的 JSON 字符预算；超出按列表长度收缩。
 #: 与旧实现（6000 字截断）一致，保证 `load_report` 的上期正文不被额外砍短。
 _COMPACT_DATA_MAX_CHARS = 6000
-#: 列表类证据字段的保留条数（正文只叙述结论，不需要全量明细）。
+#: 列表类证据字段的**单边**保留条数：列表长度超过 `2 × 该值` 时，取前 N 条 + 后 N 条。
+#: 正文只叙述结论，不需要全量明细；保留两端可同时覆盖榜首与榜尾，避免只看头部失真。
 _COMPACT_LIST_LIMITS: dict[str, int] = {
     "items": 10,
     "points": 8,
@@ -320,7 +321,7 @@ _COMPACT_LIST_LIMITS: dict[str, int] = {
     "flag_glossary": 12,
     "missing": 8,
 }
-#: 按工具的列表保留条数覆盖（指标是报告正文的主证据，不能缺口径）。
+#: 按工具的列表**单边**保留条数覆盖（指标是报告正文的主证据，不能缺口径）。
 _COMPACT_TOOL_LIST_LIMITS: dict[str, dict[str, int]] = {
     "performance_metrics": {"items": 24},
     "assets_query": {"items": 8},
@@ -347,7 +348,11 @@ _COMPACT_DETAIL_KEYS = frozenset(
 def _shrink_detail(
     value: Any, *, drop_detail: bool, limits: Mapping[str, int] = _COMPACT_LIST_LIMITS
 ) -> Any:
-    """递归收缩证据明细：零结果剔除明细/词表，列表按上限截断并标记 `*_truncated`。"""
+    """递归收缩证据明细：零结果剔除明细/词表；超长列表取前后各 N 条并标记 `*_truncated`。
+
+    `limits[name]` 是**单边**条数：列表长度超过 `2 × N` 时保留 `头部 N + 尾部 N`，
+    长度不超过 `2 × N` 则原样保留（避免头尾重叠重复条目）。
+    """
     if isinstance(value, Mapping):
         out: dict[str, Any] = {}
         for key, item in value.items():
@@ -357,10 +362,10 @@ def _shrink_detail(
             if isinstance(item, (list, tuple)):
                 sequence = list(item)
                 limit = limits.get(name)
-                if limit is not None and len(sequence) > limit:
+                if limit is not None and len(sequence) > limit * 2:
                     out[name] = [
                         _shrink_detail(entry, drop_detail=drop_detail, limits=limits)
-                        for entry in sequence[:limit]
+                        for entry in sequence[:limit] + sequence[-limit:]
                     ]
                     out[f"{name}_truncated"] = True
                     continue
@@ -831,10 +836,6 @@ class ReportGenerator:
             # 报告 compose 只要结论字段：nav 关闭 points、portfolio 关闭跨期 history、
             # rounds/trades 词表只留命中 code（工具侧按 view 裁剪）。
             args["view"] = "report"
-        if tool_name == "trades_query":
-            # 报告「行为特征/主要操作」依赖逐笔流水；trades_query 默认已改为 summary，
-            # 这里显式要 full，避免默认值变更后报告静默丢失明细证据。
-            args["mode"] = "full"
         if tool_name != "load_report":
             return args
         args.setdefault("type", self._request.report_type)

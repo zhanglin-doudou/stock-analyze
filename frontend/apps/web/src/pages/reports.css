@@ -24,7 +24,7 @@
 }
 .reports-tab.is-active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .reports-body { display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 16px; }
-.reports-period { flex: 0 0 300px; min-width: 0; position: sticky; top: var(--topbar-h); z-index: var(--z-topbar);}
+.reports-period { flex: 0 0 300px; min-width: 0; position: sticky; top: var(--topbar-h); z-index: 18;}
 @media (max-width: 960px) {
   .reports-body { flex-direction: column; }
   .reports-period { flex: none; width: 100%; background: var(--bg); padding: 12px 0;}

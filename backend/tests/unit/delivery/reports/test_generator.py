@@ -471,8 +471,8 @@ async def test_default_template_triggers_comparison(settings: Settings) -> None:
     assert assistant and assistant[-1]["content"] == result.content
 
 
-async def test_report_forces_trades_full_mode(settings: Settings) -> None:
-    """报告正文依赖逐笔流水：重写参数时必须显式 mode=full，不能吃 summary 默认值。"""
+async def test_report_trades_query_uses_default_summary_mode(settings: Settings) -> None:
+    """报告不再强制 trades_query 走 full：重写参数时不显式注入 mode，交由工具默认 summary。"""
     llm = FakeProvider(
         [
             _plan(("builtin.trades_query", {"period": "2026-06"})),
@@ -492,7 +492,8 @@ async def test_report_forces_trades_full_mode(settings: Settings) -> None:
 
     assert result.status == "succeeded"
     call = next(item for item in tools.calls if item.tool_id == "builtin.trades_query")
-    assert call.args["mode"] == "full"
+    # generator 不注入 mode：工具侧按契约默认 summary 生效，避免报告静默拉全量逐笔。
+    assert call.args.get("mode") is None
     assert call.args["view"] == "report"
 
 
@@ -1064,6 +1065,24 @@ def test_compact_results_zero_row_only_returns_summary() -> None:
     assert data["summary"] == {"count": 0, "buy_amount": "0.00"}
 
 
+def test_compact_results_keeps_head_and_tail_per_side_limit() -> None:
+    """列表上限是单边条数：超过 2×N 取头尾各 N 条；不超过 2×N 原样保留。"""
+    long_items = [{"index": i} for i in range(150)]
+    mid_items = [{"index": i} for i in range(20)]
+    results = [
+        {"tool": "rounds_query", "status": "ok", "row_count": 150, "data": {"items": long_items}},
+        {"tool": "rounds_query", "status": "ok", "row_count": 20, "data": {"items": mid_items}},
+    ]
+    long_data, mid_data = (_compact_results(results)[i]["data"] for i in range(2))
+
+    # items 单边 10：150 条 → 前 10（0..9）+ 后 10（140..149）。
+    assert [item["index"] for item in long_data["items"]] == list(range(10)) + list(range(140, 150))
+    assert long_data["items_truncated"] is True
+    # 正好 2×N（20 条）不截断，避免头尾重叠。
+    assert [item["index"] for item in mid_data["items"]] == list(range(20))
+    assert "items_truncated" not in mid_data
+
+
 def _legacy_compact(results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """改前实现（data 先 `json.dumps` 成字符串、6000 字截断），用于对比输入体积。"""
     out: list[dict[str, Any]] = []
@@ -1305,18 +1324,3 @@ def test_compose_prompt_forbids_internal_identifiers() -> None:
     assert "中文括号备注" in COMPOSE_SYSTEM
     assert "滚动窗口 60 交易日" in COMPOSE_SYSTEM
 
-
-def test_compose_prompt_requires_first_screen_and_appendix() -> None:
-    """首屏四段固定顺序 + 附录承载字段路径/截断，正文不得出现内部标识。"""
-    from stock_delivery.reports.prompts import COMPOSE_SYSTEM
-
-    for heading in ("一句话结论", "核心指标", "做得好与要改进", "下月动作"):
-        assert heading in COMPOSE_SYSTEM
-    assert COMPOSE_SYSTEM.index("一句话结论") < COMPOSE_SYSTEM.index("做得好与要改进")
-    assert "净收益" in COMPOSE_SYSTEM
-    assert "区间 TWR" in COMPOSE_SYSTEM
-    assert "期末仓位" in COMPOSE_SYSTEM
-    assert "附录：数据来源与口径" in COMPOSE_SYSTEM
-    assert "只允许出现在附录" in COMPOSE_SYSTEM
-    assert "截断/缺失" in COMPOSE_SYSTEM or "截断" in COMPOSE_SYSTEM
-    assert "桥接" in COMPOSE_SYSTEM

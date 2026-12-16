@@ -128,7 +128,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | `chat/graph.py` | 固定 LangGraph 拓扑；可选注入 checkpointer，启用时含 `await_clarification`（interrupt） |
 | `chat/state.py` | `ChatState` TypedDict（含 events/event_seq/graph_version/clarify_count/pending_prompt） |
 | `chat/runtime.py` | 节点实现、工具执行、答案/校验/降级/持久化、事件发射 |
-| `chat/context.py` | 10 轮窗口、160K 压缩、understanding messages |
+| `chat/context.py` | 10 轮窗口、800K 压缩、understanding messages |
 | `chat/understanding.py` | 意图/期间/实体/指代 + 规则回落 |
 | `chat/provider.py` | OpenAI-compatible / Fake provider、供应商工厂、错误映射 |
 | `chat/composer.py` | 确定性模板答案 + citations/claims |

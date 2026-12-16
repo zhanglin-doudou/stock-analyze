@@ -1714,14 +1714,21 @@ def _parse_answer(content: str) -> dict[str, Any]:
     return _AnswerIn.model_validate(parsed).model_dump()
 
 
+#: 给 LLM 的证据包里，`data.items` 超过该长度即只保留头尾各 10 条（保留排序两端）。
+_LLM_ITEMS_HEAD_TAIL_THRESHOLD = 20
+_LLM_ITEMS_HEAD = 10
+_LLM_ITEMS_TAIL = 10
+
+
 def _compact_results_for_llm(
     results: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """给 LLM 的证据包瘦身：去掉逐条 citations 与旗标配置，items 最多 10 行。
+    """给 LLM 的证据包瘦身：去掉逐条 citations 与旗标配置，items 按头尾截断。
 
-    旗标词表已是精简版（code/label_zh/description_zh），保留给模型解释逐个 code；
-    flag_config 是阈值配置，回答用不到，继续剔除。
-    只影响送模型的上下文：递归剔除 null / 空字符串字段以省 token；
+    所有工具的 `data.items` 统一策略：超过 20 条时保留前 10 + 后 10，兼顾排序两端
+    （既能看到榜首也能看到榜尾），≤20 条原样保留。旗标词表已是精简版
+    （code/label_zh/description_zh），保留给模型解释逐个 code；flag_config 是阈值配置，
+    回答用不到，继续剔除。只影响送模型的上下文：递归剔除 null / 空字符串字段以省 token；
     落库 result、trace API 与前端展示仍用原始结构。
     """
     compacted: list[dict[str, Any]] = []
@@ -1735,8 +1742,8 @@ def _compact_results_for_llm(
         slim = dict(data)
         slim.pop("flag_config", None)
         items = slim.get("items")
-        if isinstance(items, list) and len(items) > 10:
-            slim["items"] = items[:10]
+        if isinstance(items, list) and len(items) > _LLM_ITEMS_HEAD_TAIL_THRESHOLD:
+            slim["items"] = items[:_LLM_ITEMS_HEAD] + items[-_LLM_ITEMS_TAIL:]
             slim["items_truncated_for_llm"] = True
         compacted.append({**slim_result, "data": slim})
     return [prune_empty_fields(item) for item in compacted]

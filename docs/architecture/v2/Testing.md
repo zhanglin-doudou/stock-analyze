@@ -144,7 +144,8 @@
 | 8 | 导入撤销 `POST /imports/{batch_id}/revoke` | B revoke A 的 batch | 404；A 批次 `status` 与行数不变 | `test_imports_isolation.py::test_revoke_cross_tenant_404` |
 | 9 | 隔离区 `GET /imports/{id}/quarantine` | B 传 A 的 batch id | 404；不泄露行号/原始摘要 | `::test_quarantine_cross_tenant` |
 | 10 | 导出下载 `GET /exports/{id}/download` | B 下载 A 的导出包 | 404，**且无** `Content-Disposition`/`Content-Length` 泄露（防长度侧信道） | `test_exports_isolation.py::test_download_cross_tenant_404` |
-| 11 | 报告下载 `GET /reports/{id}/download` | B 下载 A 的月报 | 404；与"不存在"响应体全等 | `test_reports_isolation.py::test_report_download_cross_tenant` |
+| 11 | 报告详情 `GET /reports/{id}` | B 读 A 的月报 | 404；与"不存在"响应体全等 | `test_api_039_041_reports.py::test_get_report_cross_tenant_not_found` |
+| 11b | 报告 SSE `GET /reports/{id}/events` | B 订阅 A 的报告事件流 | 404 且**连接不建立** | `test_api_129_report_events.py::test_report_events_404_for_unknown_and_cross_tenant` |
 | 12 | 分享链接（FR-D8） | 匿名用 A 的 share token，附加 `?report_id=<B 的报告>` | 404/410；链接**只**绑定创建时那份报告 | `test_shares.py::test_share_token_single_target` |
 | 13 | 任务轮询 `GET /jobs/{id}` | B 轮询 A 的 `job_id` | 404；`GET /jobs` 列表只含 B 的 | `test_jobs_isolation.py::test_poll_cross_tenant_404` |
 | 14 | SSE `GET /jobs/{id}/events` | B 订阅 A 的 job 事件流 | 404 且**连接不建立**；若建立则 0 帧（不得出现 `progress`/结果摘要） | `::test_sse_cross_tenant_no_frames` |
@@ -317,7 +318,7 @@ uv run python tools/ci/gate_endpoint_coverage.py --ops /tmp/ops.json --collect /
 | E1 | `auth.spec.ts` | 注册 → 登录 → 看板 | 空数据引导文案；access 仅存内存，refresh 仅在 HttpOnly cookie（ADR-0027） |
 | E2 | `import.spec.ts` | 上传 → preview → commit → 轮询 → 回合列表 | 202 后显示 job 进度；终态后回合出现；用 `expect().toPass()` 不用 `waitForTimeout` |
 | E3 | `blocked.spec.ts` | 断链区间看板 | 净值卡显示"不敢给你算收益"，**DOM 无**数字收益；对账页红字 + 断点行 |
-| E4 | `report.spec.ts` | 生成月报 → 轮询 → 下载 HTML | `Content-Disposition` 触发下载；报告内 3 个数字与 API 脚本比对一致 |
+| E4 | `report.spec.ts` | 生成月报 → SSE/轮询 → 详情 Markdown + trace 时间线 | 状态经 step/progress 推进，终态展示正文；trace 含工具/LLM 调用；无下载入口 |
 | E5 | `export.spec.ts` | 导出 → 下载 Excel | 文件可被 `xlsx` 解析；含 `meta.definition_version` |
 | E6 | `token.spec.ts` | 创建 PAT → 复制明文 → 撤销 | 明文只显示一次；刷新后列表无明文 |
 | E7 | `authz.spec.ts` | 手工改 URL 访问他人 `round_id` | 渲染 404 页（非 500/白屏），无数据闪现 |

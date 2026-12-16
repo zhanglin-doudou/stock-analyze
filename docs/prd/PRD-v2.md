@@ -44,7 +44,7 @@
 | FR-R1 | "同库视图" → 同一 PostgreSQL 内跨 schema 只读查询（仍无水位线） | 调整 |
 | FR-R2~R8 | **口径完全不变**；计算改为**异步 Job**（`202 + job_id`），可重算可取消 | 增强 |
 | FR-A1~A4 | 新增：PAT、OpenAPI 契约单源与可验收性、限流配额、审计日志 | 新增 |
-| FR-D1~D3 | SSR → React SPA；月报改为异步生成 + 下载（HTML/PDF） | 重写 |
+| FR-D1~D3 | SSR → React SPA；月报改为异步生成 + Markdown 详情（原 HTML/PDF 下载已于 2026-12-13 移除） | 重写 |
 | FR-D4~D8 | 语义保留，改为 API + 前端消费 | 调整 |
 | NFR-6 | 无鉴权 → 认证授权 + 多租户隔离（RLS 第二道防线） | 替换 |
 | NFR-13~15 | 新增：服务级可用性与灾备、安全基线、可观测性与运维接口 | 新增 |
@@ -115,7 +115,7 @@ v2.0 的起点变化：产品**不再假设本机运行**。第一版即面向�
 | G3 | **API 优先可验收** | 每条 FR 均有可脚本执行的 API 验收判据；OpenAPI 覆盖率 100%（每个端点有示例与错误码）；验收套件一键运行全绿 |
 | G4 | 多用户安全隔离 | 跨用户越权读取/写入 **0 成功**（含 ID 猜测与批量接口）；RLS 与仓储层双层拦截均有测试证据 |
 | G5 | 云上可运营 | 月度可用性 ≥99.9%；API p95 读延迟 ≤300ms；滚动升级期间 5xx 率 <0.1%；RPO ≤5min、RTO ≤30min |
-| G6 | 程序化可用 | PAT 可完成"导入→触发计算→取指标→下载月报"全流程，且无需人工介入 |
+| G6 | 程序化可用 | PAT 可完成"导入→触发计算→取指标→生成并读取月报"全流程，且无需人工介入 |
 | G7 | Web 可用但薄 | React SPA 覆盖 5 张卡片、回合下钻、月报、日志、设置；前端不含口径代码（架构约束测试可验证） |
 | G8 | 复盘以对话完成 | 回答中每个数字可追溯；金额由后端计算填充，LLM 只组织语言；LLM 不可用时金额类问题仍可答 |
 
@@ -149,14 +149,16 @@ curl -X POST -H "Authorization: Bearer $PAT" -H "Idempotency-Key: $UUID" \
 # 2) 取指标
 curl -H "Authorization: Bearer $PAT" \
      "https://api.example.com/api/v1/metrics?period=2026-09&ids=win_rate,pnl_ratio,de"
-# 3) 生成并下载月报
-curl -X POST -H "Authorization: Bearer $PAT" -d '{"period":"2026-09"}' \
+# 3) 生成并读取月报（无下载端点）
+curl -X POST -H "Authorization: Bearer $PAT" -H "Idempotency-Key: $UUID" \
+     -d '{"type":"monthly","period":"2026-09"}' \
      https://api.example.com/api/v1/reports
+# → 202 {report_id, job_id}；GET /reports/{report_id} 取 Markdown 正文
 ```
 **成功标准**：全程无网页操作、无人工等待、每步可脚本判断成败。
 
 **场景 C｜Web 复盘（便利层）**
-登录 → 看板 5 卡 → 点数字下钻到"怎么算的 / 涉及哪几笔" → 生成月报 → 保存/分享。
+登录 → 看板 5 卡 → 点数字下钻到"怎么算的 / 涉及哪几笔" → 生成月报 → 查看详情与执行过程（分享属三期）。
 
 **场景 D｜Web 写交易日志**：买入后记一句理由 → 卖出后自动弹"理由还成立吗" → 季度看"我说的 vs 实际发生的"。
 
@@ -435,12 +437,15 @@ Internet ──TLS──▶   │  nginx  :443  ──静态资源──▶ Reac
 - **API 验收**（前端依赖的契约）：SPA 所需的全部数据端点已在《API-Catalog》登记且 100% 通过验收套件；前端构建产物由 `GET /` 提供且 `200`。
 - **UI 验收**：必须（全部页面可访问）。
 
-#### FR-D2 月度复盘报告 —— P0
+#### FR-D2 月度复盘报告（月报/年报）—— P0
 
-- 异步生成：`POST /api/v1/reports` → `202 + job_id`；完成后提供 HTML（可打印 PDF）与元数据。
-- 内容同 v1.1（概览、归因、最赚最亏、行为、重复错误、一条行动、口径脚注）；`blocked` 区间降级为"数据质量说明单"。
-- **API 验收**：`POST /api/v1/reports` → 202；`GET /api/v1/reports/{id}` → `status=succeeded`，含 `html_url/pdf_url/checksum/data_as_of`；`GET /api/v1/reports/{id}/download?format=html` → 200 `text/html`；内容中每个数字与 `GET /api/v1/metrics` 同周期一致（脚本比对）；同一 `(period, spec_hash)` 重复请求复用同一报告（`report_id` 相同）；`blocked` 区间生成的是说明单（断言不含收益结论字段）。
-- **UI 验收**：必须（生成 + 下载 + 预览）。
+> **实现变更（2026-12-13 交付）**：原“HTML/PDF 下载 + 区块模板”方案已被 [LLM 可定制报告设计](../architecture/2026-12-13-llm-skill-md-reports.md) 取代；不再有 `html_url/pdf_url/download`（API-042 已移除）。正文为 LLM 按用户可编辑 skill.md + 只读工具生成的 Markdown，存报告专用会话，详情返回 `content` + `turn_id`。
+
+- 异步生成：`POST /api/v1/reports {type, period}` → `202 {report_id, job_id}`；生成进度用 `GET /reports/{report_id}/events`（API-129 SSE）或轮询。
+- 内容：LLM 只叙述工具返回的数字；默认模板首屏固定四段（结论 / 4 KPI / 2 好 2 改 / 3 个下月动作），字段路径、截断/缺失与口径细节只进附录。
+- `blocked`/无本期账单：生成前 `data_quality` 覆盖闸门拦截或按账单止日降级；正文未知数字触发 `unknown_number` 重试 1 次，仍失败则 `failed`。
+- **API 验收**：`POST` → 202；`GET /reports` 按 period 最新 2 份；`GET /reports/{id}` → `status=succeeded` 且 `content` 非空、`turn_id` 可调 trace；`GET /reports/{id}/events` 推送 `meta/step/progress/done`；跨租户 404；无下载端点。
+- **UI 验收**：必须（期间选择 + 生成 + SSE 状态 + 详情预览 + trace 时间线；无下载入口）。
 
 #### FR-D3 结论人话层与可追溯下钻 —— P0
 

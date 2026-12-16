@@ -80,6 +80,43 @@ describe("GuideApp · 星星助手介绍", () => {
   });
 });
 
+describe("GuideApp · 月报与年报介绍", () => {
+  it("介绍期间差异、自定义模板与生成步骤", () => {
+    render(<GuideApp />);
+
+    const section = document.querySelector("#reports");
+    expect(section).toBeTruthy();
+
+    expect(screen.getByRole("heading", { name: "月报与年报：把复盘沉淀成一份报告" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByRole("heading", { name: "月报" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByRole("heading", { name: "年报" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByRole("heading", { name: "自定义报告模板" })).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/适合每月固定回看一次/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/适合年末回顾与来年规划/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/保存只影响之后的新报告/)).toBeTruthy();
+
+    // 生成入口、期间差异、页面级状态、账单覆盖与详情
+    expect(within(section as HTMLElement).getByText(/左侧「数据 → 月报」/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/上一期为上一年/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/排队中与生成中状态/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/只有部分账单则按已有范围生成/)).toBeTruthy();
+    expect(within(section as HTMLElement).getByText(/生成过程/)).toBeTruthy();
+
+    // 冗余的「历史报告、深链与注意事项」表格已移除
+    expect(within(section as HTMLElement).queryByText("历史报告、深链与注意事项")).toBeNull();
+  });
+
+  it("顶部导航与页脚提供报告锚点", () => {
+    render(<GuideApp />);
+
+    const nav = screen.getByRole("navigation", { name: "页面导航" });
+    expect(within(nav).getByRole("link", { name: "报告" }).getAttribute("href")).toBe("#reports");
+
+    const footer = document.querySelector(".guide-footer") as HTMLElement;
+    expect(within(footer).getByRole("link", { name: "月报·年报" }).getAttribute("href")).toBe("#reports");
+  });
+});
+
 describe("GuideApp · 看板截图轮播", () => {
   it("默认展示第 1 张，左右按钮可无限循环切换", () => {
     render(<GuideApp />);

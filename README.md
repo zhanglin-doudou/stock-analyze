@@ -4,7 +4,7 @@
 
 **线上地址**：<https://www.xingst.site>
 
-> **当前阶段（2026-12-08）**
+> **当前阶段（2026-12-16）**
 >
 > - **一期**：已完成（认证/多租户/RLS、导入、任务队列、流水维护、契约链路），30/30 端点有验收。
 > - **二期核心**：已完成验收或已落地——FIFO 回合、`GET /nav`、资产表、18 指标引擎与 `/metrics`、**Dashboard 两板块（API-084）**、`POST /jobs/rebuild-period`（API-083）、**板块数据底座（API-087/088 + `/sectors`）**。
@@ -13,14 +13,14 @@
 > - **Period2-19 用户偏好配置**：**P0 + P1-1 + P1-2 + P1-3 已交付（2026-11-13）**——迁移 `0014_user_setting_preferences`、`GET /settings`（API-055）与 `PATCH /settings`（API-096）、`POST /settings/trade-flags/rebuild`（API-097）；账单旗标阈值/窗口参数化并带 `flags_hash` 过期识别与「立即重算」、看板/回合 stale 横幅；概念过滤 `off/hide/exclude` 接入 API-087（additive `concept.filters`/`filtered_*`/条件 ETag 与 `Cache-Control`）。设计见 [2026-11-11-user-preferences.md](docs/architecture/2026-11-11-user-preferences.md)。
 > - **Period2-20 导入映射重构（2026-11-13）**：迁移 `0015_import_mapping_v2`，两阶段导入确认（列映射 API-098 → 账单类型 API-099 → 提交 API-011）、预览刷新 API-106、列映射模板 API-100/101、管理员列规则 API-102~105；追加平安证券预设 `sys:pingan`、券商模板锁定与预设类型复制。2026-12-08 起 legacy 单步链路已下线（迁移 `0028`），所有客户端统一走「映射 → 类型 → 就绪 → 提交」。
 > - **2026-11-15~19 增量（未在原 DEV-PLAN 任务表内）**：超卖卖出人工修订 API-107~109（注入资金腿+买入腿、可撤回、重算回合/资产）；账单数据治理 API-110（重置本人账单数据）与 API-111（旗标重建状态/未覆盖原因）；前端 Tailwind + Radix 组件层**全局化**（取代导入页 H-1 限定域）；行情 `sync-market` 改增量同步并输出未到当日证券；货基口径收口至 2.4、送股/转增并入 `rights`。
-> - **智能分析助手（2026-11-20，前后端已落地）**：迁移 `0020_chat_assistant` + `0021_chat_message_status_width`（单会话/消息/轮次/工具/LLM 调用 5 表 + RLS）；GLM-4.7-Flash / GLM-4-Flash provider（2026-11-22 扩展为多供应商）；`ChatQueryFacade` 10 个只读工具（含资产表、流水/回合旗标 + 顶层解释）；10 轮/160K 压缩；语义理解/指代；LangGraph 单轮编排；API-077/078/112~116；回放 deterministic/llm/full；前端悬浮窗「星星助手」+ 数据菜单「问答历史」已接入 assistant-ui；回答通过 SSE 增量显示。设计见 [完整开发设计](docs/architecture/2026-11-20-intelligent-assistant-design.md)。
-> - **模型供应商与 Planner（2026-11-22/25）**：`config/llm_providers.json` 支持智谱（`glm-4.7-flash`/`glm-4-flash`）与小米（`mimo-v2.6-flash`/`mimo-v2.6-pro`）动态切换（迁移 `0024_user_llm_prefs`，设置页切换无需重启）；`chat.plan.v1` LLM Planner（`CHAT_PLANNER_MODE=auto/rules/llm`，迁移 `0025_llm_planner_plan`）与能力发现 API-120；前端能力介绍弹窗与空态建议同源。
+> - **智能分析助手（2026-11-20，前后端已落地）**：迁移 `0020_chat_assistant` + `0021_chat_message_status_width`（单会话/消息/轮次/工具/LLM 调用 5 表 + RLS）；GLM-4.7-Flash / GLM-4-Flash provider（2026-11-22 扩展为多供应商）；`ChatQueryFacade` 13 个内置只读工具（**11 个启用**：资产、流水、回合、回合详情、资产快照、期间资产摘要、净值、指标、质量、解释、上期报告；`attribution_summary` 与 `sector_exposure` 于 2026-12-15 下线，实现与契约保留）；10 轮/160K 压缩；语义理解/指代；LangGraph 单轮编排；API-077/078/112~116；回放 deterministic/llm/full；前端悬浮窗「星星助手」+ 数据菜单「问答历史」已接入 assistant-ui；回答通过 SSE 增量显示。设计见 [完整开发设计](docs/architecture/2026-11-20-intelligent-assistant-design.md)。
+> - **模型供应商与 Planner（2026-11-22/25）**：`config/llm_providers.json` 支持智谱（`glm-4.7-flash`/`glm-4-flash`）与小米（`mimo-v2.6-flash`/`mimo-v2.6-pro`）动态切换（迁移 `0024_user_llm_prefs`，设置页切换无需重启）；`chat.plan.v3` LLM Planner（`CHAT_PLANNER_MODE=auto/rules/llm`，迁移 `0025_llm_planner_plan`）与能力发现 API-120；前端能力介绍弹窗与空态建议同源。
 > - **星星助手暂停/恢复与澄清等待（2026-12-06/07）**：停止改为可恢复暂停（API-122）、断点续跑（API-123）、澄清补充（API-124）；LangGraph checkpointer 默认开启（迁移 `0027_chat_pause_resume`），新 turn 会作废旧 pending turn，重开对话自动续接待澄清输入；另有 API-121 昵称更新与在途闸门 `CHAT_MAX_INFLIGHT`。
 > - **邮箱验证码 + 忘记密码（2026-11-22）**：迁移 `0023_email_verification`，新增 API-117/118/119：注册邮箱验证码、认证验证策略、找回密码（全量 refresh/PAT 撤销）；阿里云 DM 默认凭据、精确 60s IP/邮箱冷却、10 分钟 TTL、10 次失败锁定；前端注册页验证码、登录页找回入口与 `/forgot-password`。设计见 [2026-11-22-email-verification](docs/architecture/2026-11-22-email-verification.md)。
-> - **LLM 可定制报告（2026-12-13，Period2-09/13 重做）**：`review.report`/`report_template`/`report_schedule_event`（迁移 `0029_report`/`0030_report_auto_prefs`）；LLM 按用户可编辑 skill.md 模板 + 只读工具生成 Markdown，正文存报告专用会话（不进问答历史、清空对话仍可读）；worker `report_generate` + 自动调度（最后交易日 16:30、宽限 3 天、超窗 missed、部分唯一索引硬去重）；API-039~041（生成/列表/详情）、API-125~128（模板 + 自动状态），**原 HTML/PDF 下载 API-042 已移除**；前端 [`/reports`](http://127.0.0.1:5173/reports) 真实页（Markdown + trace + 模板编辑器）与设置「自动报告」开关。设计见 [2026-12-13-llm-skill-md-reports.md](docs/architecture/2026-12-13-llm-skill-md-reports.md)。
+> - **LLM 可定制报告（2026-12-13 交付，2026-12-15/16 收口）**：`review.report`/`report_template`/`report_schedule_event`（迁移 `0029_report`/`0030_report_auto_prefs`）；LLM 按用户可编辑 skill.md 模板 + 只读工具生成 Markdown，正文存报告专用会话（不进问答历史、清空对话仍可读）；worker `report_generate`（plan-execute→至多一轮 replan→compose→validate）+ 自动调度（最后交易日 16:30、宽限 3 天、超窗 missed、部分唯一索引硬去重）；API-039~041（生成/列表/详情）、**API-129 生成进度 SSE**、API-125~128（模板 + 自动状态），**原 HTML/PDF 下载 API-042 已移除**；前端 [`/reports`](http://127.0.0.1:5173/reports) 真实页（月/年报 Tab、期间选择、SSE 生成状态、Markdown 详情 + trace 时间线 + 模板编辑器）与设置「自动报告」开关。默认模板首屏固定四段（一句话结论 / 4 KPI / 2 好 2 改 / 3 个下月动作），字段路径/截断/缺失/口径集中进附录；收益桥接用 `period_summary.net_transfer` + `nav_summary.summary.pnl`（公式 `期末−期初−净转入−其他外部资金流`，并与区间 TWR 做方向校验）。生成前强制 `data_quality` 覆盖闸门（本期无账单失败、部分覆盖按账单止日降级），正文未知数字触发 `unknown_number` 重试 1 次。设计见 [2026-12-13-llm-skill-md-reports.md](docs/architecture/2026-12-13-llm-skill-md-reports.md)。
 > - **二期剩余（5 项）**：导出（2-10）、设置基准/隐私 API-056/057（2-11 收尾）、导出前端页（2-13 剩余）、`verify-p2` 与越权全量（2-14）、前端零口径完整规则（2-15，基础数值门禁已启用）。`/exports` 仍是占位入口，验收按缺失清单 SKIP，不伪造数据。
 > - **三期 / 交付**：三期未开始；交付阶段进行中（Docker + nginx/Caddy 编排与部署准入清单已落地，8 项完成、9 项待运行验收，见 [部署准入清单](docs/DEPLOYMENT.md)）。
-> - **进度口径**：原始规划 55 项任务中，32 项完成、2 项部分完成（2-11 设置收尾、2-15 完整规则待补）、21 项未开始；Period3-07 后端已落地但前端/完整验收未完成，暂不计入完成。按 DEV-PLAN 估时剩余约 **36 人日**（二期 5 + 三期 23 + 交付 8），约占最初 96 人日基线的 **38%**。端点：API-Catalog 登记 126 个，已实现 101 个，未实现 25 个（二期 5 + 三期 20）。[DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
+> - **进度口径**：原始规划 55 项任务中，32 项完成、2 项部分完成（2-11 设置收尾、2-15 完整规则待补）、21 项未开始；Period3-07 后端已落地但前端/完整验收未完成，暂不计入完成。按 DEV-PLAN 估时剩余约 **36 人日**（二期 5 + 三期 23 + 交付 8），约占最初 96 人日基线的 **38%**。端点：API-Catalog 登记 127 个，已实现 102 个，未实现 25 个（二期 5 + 三期 20）。[DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
 >
 > 设计与验收记录见 [Dashboard 设计](docs/architecture/2026-10-28-dashboard.md)、[LLM 可定制报告设计](docs/architecture/2026-12-13-llm-skill-md-reports.md)、[S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)、[回合洞察设计](docs/architecture/2026-11-04-fifo-round-insights.md)。
 
@@ -28,7 +28,7 @@
 
 ![stock-analyze 运行时架构](.archify/architecture-stock-analyze-runtime-20261201-215905/visual-check/stock-analyze-runtime.visual-check.2048x1320.light.png)
 
-主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命。助手对话走 API `/chat`（SSE）→ LangGraph 编排 → 智谱 / 小米 LLM（出站 HTTPS），10 个只读工具经 review 应用层查询、不直连 SQL。行情 / 板块源只在 `MARKET_MODE=live` 时经 CLI 同步进 `market.*` 缓存，API 读路径不联网。
+主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命。助手对话走 API `/chat`（SSE）→ LangGraph 编排 → 智谱 / 小米 LLM（出站 HTTPS），11 个启用中的只读工具（13 个内置，归因/板块已下线）经 review 应用层查询、不直连 SQL。行情 / 板块源只在 `MARKET_MODE=live` 时经 CLI 同步进 `market.*` 缓存，API 读路径不联网。
 
 > 图由 [Archify](https://github.com/tt-a1i/archify) 依据代码生成，绑定提交 `7d4f567`（17 处源码证据）。[交互版](.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html)（明暗主题 / 查找 / 路径 / 导出）
 
@@ -48,7 +48,7 @@
 - **板块数据**：同花顺 THS 行业（扁平一级，互斥，Σ权重=1，分母 `E_map`）+ 概念板块（THS，多归属，不可加总）；`GET /sectors/overview`（集中度 HHI/TopK/主动权重/概念暴露 + `caveat`）、`GET /sectors`（公共目录树）；Dashboard 子块 + `/sectors` 详情页（行业一级、概念警示）；公共缓存落 `market.sector*`，replay 夹具 `fixtures/market/sectors.json`。
 - **用户偏好**：`/settings` 配置账单贴近阈值/追涨止损阈值/短线窗口、市场时段偏好与概念过滤；保存偏好**不会自动重算**历史账单旗标——新偏好写入独立 `flags_hash`，旧行由 `stale_months` 标为过期，需在设置页点「立即重算」（API-097）重建；API-111 提供「是否需要重建 + 未覆盖月份/原因」的状态查询；概念过滤在读路径生效（`off` 严格零变化，`hide/exclude` 只裁剪行/TopN 并显式披露 `filters`/`filtered_*`）；前端只渲染后端结论。
 - **数据治理**：设置页支持重置本人账单数据（API-110，不可撤销、需二次确认），清空 `ledger`/`review` 业务数据（含导入批次/模板/列规则、回合/资产/指标/旗标等）以便从头重导；保留账号、用户偏好与审计。
-- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner + 能力发现；10 个只读工具覆盖资产表、流水/回合旗标及解释；10 轮窗口 + 160K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。
+- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner（`chat.plan.v3`，报告类问题优先 `load_report`）+ 能力发现；11 个启用中的只读工具（13 个内置；含资产快照 `portfolio_snapshot` 与期间资产摘要 `period_summary`；`trades_query` 默认 `summary`、`rounds_query` 仅 7 个展示字段 + 顶层旗标聚合；归因/板块 2026-12-15 下线）覆盖资产表、流水/回合旗标及解释；10 轮窗口 + 800K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。
 - **质量与契约**：OpenAPI 快照 → `api-check` → 前端 SDK；标度整数零 float；RLS/越权/端点/租户/金标门禁；pytest/vitest。
 
 ## 技术栈

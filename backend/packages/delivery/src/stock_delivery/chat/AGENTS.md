@@ -139,7 +139,7 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 `context.py`：
 
 - 默认窗口：`LLM_HISTORY_TURNS=10` 轮。
-- 触发压缩：`LLM_CONTEXT_WINDOW_TOKENS * LLM_CONTEXT_COMPRESS_RATIO`（默认 200K × 0.8 = 160K）。
+- 触发压缩：`LLM_CONTEXT_WINDOW_TOKENS * LLM_CONTEXT_COMPRESS_RATIO`（默认 1M × 0.8 = 800K）。
 - 压缩输出写回 `chat_conversation.summary`；会话历史仍只落业务表，checkpoint 表仅存执行断点。
 - `build(..., exclude_message_id=...)` 必须排除当前已落库的用户消息，避免当前问题在上下文里出现两次。
 - 历史消息按 `created_at + id` 稳定排序；同一轮 user/assistant 的 `created_at` 可能完全相同，不能只按时间排序。
@@ -298,7 +298,7 @@ make sdk
 | `state.py` | `ChatState` TypedDict（含事件快照/graph_version/clarify_count） |
 | `runtime.py` | 节点实现、恢复回灌、工具选择、答案/校验/降级/持久化 |
 | `tools/` | `ToolRegistry`/`ToolCatalog`/`ToolExecutor`/`RulePlanner`（P0 工具平台） |
-| `context.py` | 10 轮窗口、160K 压缩、understanding messages |
+| `context.py` | 10 轮窗口、800K 压缩、understanding messages |
 | `understanding.py` | 意图/期间/实体/指代与规则回落 |
 | `provider.py` | OpenAI-compatible/Fake provider、错误映射、动态工厂（2026-11-22） |
 | `composer.py` | 确定性模板答案 + citations/claims |

@@ -42,7 +42,7 @@ flowchart TB
         GR["graph.py 固定 StateGraph\n可选 checkpointer；启用时 await_clarification + interrupt"]
         RT2["runtime.py 节点实现\nrestore_from_state 回灌"]
         UD["understanding.py 意图/期间/指代"]
-        CTX["context.py 10 轮窗口 + 160K 压缩"]
+        CTX["context.py 10 轮窗口 + 800K 压缩"]
         PROV["provider.py OpenAiCompat / Fake"]
         CMP["composer.py 模板答案"]
         VAL["validator.py 数字/引用/建议/HTML 校验"]
@@ -417,7 +417,7 @@ sequenceDiagram
 [context.py L47-L118](../../../backend/packages/delivery/src/stock_delivery/chat/context.py#L47-L118)：
 
 - 滑动窗口 `LLM_HISTORY_TURNS` 默认 10 轮（[config.py L177](../../../backend/packages/platform/src/stock_platform/config.py#L177)）。
-- 触发压缩阈值 `LLM_CONTEXT_WINDOW_TOKENS × LLM_CONTEXT_COMPRESS_RATIO` = 200K × 0.8 = 160K（[config.py L175-L176](../../../backend/packages/platform/src/stock_platform/config.py#L175-L176)）。
+- 触发压缩阈值 `LLM_CONTEXT_WINDOW_TOKENS × LLM_CONTEXT_COMPRESS_RATIO` = 1M × 0.8 = 800K（[config.py L175-L176](../../../backend/packages/platform/src/stock_platform/config.py#L175-L176)）。
 - 压缩链：工具结果瘦身 → 滚动摘要写回 `chat_conversation.summary` → 硬截断。**不新增表、不做 RAG/向量**。
 - 历史按 `created_at + id` 稳定排序（同一轮时间戳可能完全相同）；构建时必须排除当前已落库的用户消息（[chat/AGENTS.md §4](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L117-L126)）。
 
@@ -460,7 +460,7 @@ sequenceDiagram
 
 ### 5.5 工具白名单（双路径，不允许任意工具调用）
 
-12 个内置只读工具定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 临时下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
+13 个内置只读工具（**11 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
 
 两条路径并存（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
 

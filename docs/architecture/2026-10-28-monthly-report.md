@@ -2,7 +2,7 @@
 
 > **⚠️ Superseded（2026-12-13）**：本设计已被 [LLM 驱动的可定制报告（月报/年报）](2026-12-13-llm-skill-md-reports.md) 取代——现实现为 LLM 按用户可编辑 skill.md 模板自由生成 Markdown，**不再提供 HTML 自包含产物与 API-042 下载**，表结构/端点也以新设计为准；本文仅保留历史决策与早期口径，请勿按本文实现。需求与任务证据见 [PRD tasks](../prd/llm-skill-md-reports/tasks.md)。
 >
-> 状态：**v0.1 设计稿 — 待交叉评审 + 人工拍板；本阶段只出文档，不写生产代码、不改 API/契约/数据库**
+> 状态：**superseded（2026-12-13）** — 原 v0.1 设计稿（未实施，确定性模板）；现行实现见上方新设计。
 > 日期：2026-10-28 ｜ 作者：AI（Team Lead）
 > 需求来源：`docs/DEV-PLAN-v2.md` §3.2 **Period2-09「月度报告」**；`docs/prd/PRD-v2.md` **FR-D2**；`docs/architecture/v2/API-Catalog.md` **API-039~042、API-062**；`docs/Architecture-v2.md` §6/§9/§10/§14；`docs/architecture/v2/Extensibility.md` EP-7/§11.3；`docs/architecture/v2/Testing.md` §9/§12。
 > 事实基线（2026-10-28）：

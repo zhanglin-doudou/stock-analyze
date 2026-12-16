@@ -66,7 +66,7 @@
 .guide-theme-toggle:hover { color: var(--text); }
 
 /* ── 按钮之外的通用区块 ── */
-.guide-section { padding: var(--s7) 0; }
+.guide-section { padding: var(--s7) 0; scroll-margin-top: calc(var(--topbar-h) + var(--s3)); }
 .guide-section-head { max-width: 720px; margin: 0 auto var(--s6); text-align: center; }
 .guide-section-eyebrow { color: var(--accent); font-size: var(--fs-xs); letter-spacing: 2px; margin-bottom: var(--s2); }
 .guide-section-head h2 { font-family: var(--font-display); font-size: var(--fs-h1); line-height: var(--lh-tight); margin: 0 0 var(--s3); font-weight: 600; }

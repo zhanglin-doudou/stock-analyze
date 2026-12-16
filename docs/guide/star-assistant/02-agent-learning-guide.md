@@ -226,7 +226,7 @@ CI 用 `FakeProvider`，不花真钱、不依赖网络。
 
 ### 4.3 长上下文
 
-策略是「滑动窗口 + 压缩」而不是「无限堆 token」：默认取最近 10 轮，超 160K token 就压缩（工具结果瘦身 → 滚动摘要 → 截断），摘要写回 `chat_conversation.summary`（[context.py L47-L118](../../../backend/packages/delivery/src/stock_delivery/chat/context.py#L47-L118)）。
+策略是「滑动窗口 + 压缩」而不是「无限堆 token」：默认取最近 10 轮，超 800K token 就压缩（工具结果瘦身 → 滚动摘要 → 截断），摘要写回 `chat_conversation.summary`（[context.py L47-L118](../../../backend/packages/delivery/src/stock_delivery/chat/context.py#L47-L118)）。
 
 > 入门要点：**上下文不是越大越好**，越大越贵越慢、模型注意力越分散。先想好「一轮回答真正需要哪些历史」，再决定窗口和压缩策略。
 
@@ -266,7 +266,7 @@ CI 用 `FakeProvider`，不花真钱、不依赖网络。
 | 定位 | 嵌入股票复盘工具的**垂直领域**问答 Agent | 通用大模型 + 推理模型（R1），开放 API | 通用助手 + 企业办公 + 开放平台（火山方舟） |
 | 编排 | **固定图**，模型在节点内受控调用 | 提供模型能力 + function calling，**编排由调用方自定** | 提供模型 + Managed Agents 框架（记忆、沙箱工具等） |
 | 推理 | 用 LLM 做理解/措辞，无显式 CoT | R1 有显式深度思考（推理链） | 支持 `thinking` / `reasoning_effort` 深度思考 |
-| 上下文 | 10 轮窗口 + 160K 压缩 | 最高 128K 上下文 | 长上下文 + 可挂载 MemoryStore |
+| 上下文 | 10 轮窗口 + 800K 压缩 | 最高 128K 上下文 | 长上下文 + 可挂载 MemoryStore |
 
 ### 6.2 星星助手的优势
 

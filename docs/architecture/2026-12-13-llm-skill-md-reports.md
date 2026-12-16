@@ -2,6 +2,7 @@
 
 - 日期：2026-12-13
 - 状态：设计 v1.0（依据已批准 spec/tasks r2，评审见 `docs/prd/llm-skill-md-reports/review.md`）
+- **交付状态（2026-12-16）**：已交付。API-039~041 / 125~128 / **129（SSE）** 上线；`/reports` 为真实页（月/年报 Tab、期间选择、SSE 生成状态、详情 trace、模板编辑器）；默认模板首屏四段 + 附录、收益桥接与工具收口见 §13。
 - 需求来源：[spec.md](../prd/llm-skill-md-reports/spec.md)、[tasks.md](../prd/llm-skill-md-reports/tasks.md)
 - 取代：[2026-10-28-monthly-report.md](./2026-10-28-monthly-report.md)（确定性模板，已 superseded）
 
@@ -38,7 +39,7 @@
 | `review` schema 已存在，模型集中在 `stock_review/models.py`（`SCHEMA="review"`） | `review/src/stock_review/models.py:40` | `review.report*` 模型放此处 |
 | 无 cron/调度器，worker 仅 `_loop` + `_reaper` | `worker/runner.py:80-97` | 需新增独立 `_scheduler` 协程 |
 | 迁移头 `0028_retire_import_legacy`，`SCHEMA_VERSION="0028..."` | 版本目录 + `stock_api/version.py:4` | 新迁移 = `0029_report`，同步 bump `SCHEMA_VERSION` |
-| `/reports` 前端为占位 | `frontend/apps/web/src/router.tsx:96` | 替换为真实页 |
+| `/reports` 前端为占位 | `frontend/apps/web/src/router.tsx:96` | 已替换为真实页（2026-12-13；SSE/期间选择/详情 trace 后续补齐） |
 
 ---
 
@@ -48,7 +49,7 @@
 
 报告正文中的所有数值必须来自工具返回的**定点字符串**（`Money/Price/Qty` 序列化结果）。LLM 只做叙述与对比，**不得**自行计算/换算/近似。前端只渲染 `content`，不做 `Number()/parseFloat`。
 
-> 判定：若正文出现工具结果中不存在的数值，视为可疑；CI 不做语义校验（LLM 非确定），但 trace 保留工具输入输出供人工复核。
+> 判定：正文出现工具结果中不存在的数值 → `unknown_number:<token>`，compose 重试 1 次，仍失败则报告 `failed`（§11.3）；CI 不再做语义比对（LLM 非确定），trace 保留工具输入输出供人工复核。
 
 ### 3.2 period 与 data_as_of
 
@@ -268,7 +269,7 @@ ALTER TABLE platform.user_setting
 | 设置 | 「自动月报/自动年报」开关（默认关），说明 16:30 触发 |
 | 数值 | 一律渲染后端字符串；禁止 `Number()/parseFloat` |
 
-状态轮询：生成中轮询 `GET /reports/{id}`（或 `GET /jobs/{job_id}`），终态停止。
+状态获取：生成中优先订阅 `GET /reports/{report_id}/events`（API-129，见 §5.4），SSE 不可用时轮询 `GET /reports/{id}`（或 `GET /jobs/{job_id}`）兜底，终态停止。
 
 ### 5.4 报告生成进度 SSE（API-129，2026-12-15）
 

@@ -523,7 +523,7 @@ function ReportsContent() {
             {activeLabel ? (
               <>
                 <span className="reports-generate-icon" aria-hidden="true">
-                  <Spinner />
+                  <Spinner style={{ color: 'inherit' }} />
                 </span>
                 {activeLabel}
               </>
