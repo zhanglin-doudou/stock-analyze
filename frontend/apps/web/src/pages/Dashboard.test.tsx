@@ -899,7 +899,6 @@ describe("Dashboard 看板", () => {
       "kpi-win-pct",
       "kpi-loss-pct",
       "kpi-max-profit",
-      "kpi-max-profit-cost",
       "kpi-max-drawdown",
     ]) {
       expect(screen.getByTestId(testId), testId).toBeTruthy();
@@ -913,7 +912,6 @@ describe("Dashboard 看板", () => {
     expect(screen.getByTestId("kpi-win-count").textContent).toContain("2");
     expect(screen.getByTestId("kpi-win-pct").textContent).toContain("66.67%");
     expect(screen.getByTestId("kpi-max-profit").textContent).toContain("2,000.00");
-    expect(screen.getByTestId("kpi-max-profit-cost").textContent).toContain("2.00%");
     expect(screen.getByTestId("kpi-max-drawdown").textContent).toContain("0.00%");
     expect(screen.getByTestId("kpi-max-drawdown").textContent).toContain("92");
 

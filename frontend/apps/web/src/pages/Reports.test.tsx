@@ -548,6 +548,32 @@ describe("Reports", () => {
     });
   });
 
+  it("打开与切换 tab 时先展示 loading，接口返回后才显示空态", async () => {
+    const pending: Array<() => void> = [];
+    listReports.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(() => resolve({ items: [], next_cursor: null }));
+        }),
+    );
+    const flush = () => pending.splice(0).forEach((resolve) => resolve());
+
+    renderReports("/reports?type=monthly");
+    expect(screen.getAllByText("加载报告列表…").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/还没有 .*月报/)).toBeNull();
+
+    await act(async () => flush());
+    await waitFor(() => expect(screen.getByText(/还没有 .*月报/)).toBeTruthy());
+    expect(screen.queryAllByText("加载报告列表…")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("tab", { name: "年报" }));
+    expect(screen.getAllByText("加载报告列表…").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/还没有 .*年报/)).toBeNull();
+
+    await act(async () => flush());
+    await waitFor(() => expect(screen.getByText(/还没有 .*年报/)).toBeTruthy());
+  });
+
   it("数据加载自动选中最新报告时同样写 URL", async () => {
     renderReports();
     await screen.findByRole("heading", { name: "2026-05 月报" });

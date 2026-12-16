@@ -99,8 +99,7 @@
 | H4 | 盈利占比 | `history_overview.win_pct` | 盈利占比 | `kpi-win-pct` | H2/closed_round_count |
 | H5 | 亏损占比 | `history_overview.loss_pct` | 亏损占比 | `kpi-loss-pct` | H3/closed_round_count |
 | H6 | 历史最大收益额 | `history_overview.max_profit` | 历史最大单笔收益 | `kpi-max-profit` | 全历史 closed rounds max pnl |
-| H7 | 最大收益额/最大成本比率 | `history_overview.max_profit_cost_pct` | 最大收益/峰值成本 | `kpi-max-profit-cost` | H6/A6（D-03） |
-| H8 | 最大回撤时间段 + 回撤收益率 | `history_overview.max_drawdown.{from,to,duration_days,mdd_pct}` | 最大回撤区间/幅度 | `kpi-max-drawdown` | 全历史 asset_daily 日收益（D-05） |
+| H7 | 最大回撤时间段 + 回撤收益率 | `history_overview.max_drawdown.{from,to,duration_days,mdd_pct}` | 最大回撤区间/幅度 | `kpi-max-drawdown` | 全历史 asset_daily 日收益（D-05） |
 | A8 | 账单起止时间 | `asset_overview.bill_start_date` → `bill_end_date` | 账单 起始 → 截止 | `kpi-bill-range` | 全历史流水首/末交易日（D-20） |
 | A9 | 初始资金 | `asset_overview.initial_capital` | 初始资金 | `kpi-initial-capital` | 桥接期初现金 + 期初持仓成本（D-20） |
 | A10 | 年化收益率（CAGR） | `asset_overview.annualized_return_pct` | 年化收益率（CAGR） | `kpi-annualized-return` | 全历史峰值成本复合年化（D-21，2026-11-20 修订） |

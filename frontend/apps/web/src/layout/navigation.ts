@@ -54,7 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/import", label: "导入账单", icon: "import" },
       { to: "/imports", label: "导入记录", icon: "history" },
       { to: "/chat/history", label: "问答历史", icon: "chat" },
-      { to: "/reports", label: "月报", icon: "report" },
+      { to: "/reports", label: "报告", icon: "report" },
       // { to: "/exports", label: "导出", icon: "export", placeholder: true },
     ],
   },
@@ -105,7 +105,7 @@ const STATIC_PAGES: Record<string, PageMeta> = {
   "/import": { title: "导入账单", breadcrumb: ["数据", "导入账单"] },
   "/imports": { title: "导入记录", breadcrumb: ["数据", "导入记录"] },
   "/chat/history": { title: "问答历史", breadcrumb: ["数据", "问答历史"] },
-  "/reports": { title: "月报", breadcrumb: ["数据", "月报"] },
+  "/reports": { title: "报告", breadcrumb: ["数据", "报告"] },
   "/exports": { title: "导出", breadcrumb: ["数据", "导出"] },
   "/settings": { title: "设置", breadcrumb: ["设置"] },
 };
