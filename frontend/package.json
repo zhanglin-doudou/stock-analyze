@@ -8,6 +8,9 @@
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
+    "e2e": "pnpm --filter @sa/e2e e2e",
+    "e2e:list": "pnpm --filter @sa/e2e e2e:list",
+    "e2e:install": "pnpm --filter @sa/e2e e2e:install",
     "budget": "node scripts/check-budget.mjs"
   }
 }

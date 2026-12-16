@@ -1,0 +1,17 @@
+{
+  "name": "@sa/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Playwright 端到端用例（独立 workspace 包，不进入 apps/web 运行依赖）",
+  "scripts": {
+    "e2e": "playwright test",
+    "e2e:list": "playwright test --list",
+    "e2e:install": "playwright install chromium",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.3"
+  }
+}
