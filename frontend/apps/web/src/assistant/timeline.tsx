@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useId, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import type {
   ChatLlmCallTraceOut,
@@ -157,7 +157,20 @@ function TimelineEventItem({
   );
 }
 
-export function TimelineList({ events }: { events: ChatTimelineEventOut[] }) {
+/**
+ * 事件时间线。
+ *
+ * `markLastRunning`：最后一条是否代表“当前正在执行”。聊天窗口把最新一条移到摘要行后，
+ * 历史列表的末项已不是当前步骤，需要关掉，避免旧事件被标成运行中。
+ * 默认 `true`，保持报告页/历史回放等既有调用方的观感不变。
+ */
+export function TimelineList({
+  events,
+  markLastRunning = true,
+}: {
+  events: ChatTimelineEventOut[];
+  markLastRunning?: boolean;
+}) {
   return (
     <ol className="sa-timeline-list" aria-label="执行过程" aria-live="polite">
       {events.map((event, index) => (
@@ -165,7 +178,7 @@ export function TimelineList({ events }: { events: ChatTimelineEventOut[] }) {
           key={`${event.seq}-${event.kind}`}
           event={event}
           previous={events[index - 1]}
-          isLast={index === events.length - 1}
+          isLast={markLastRunning && index === events.length - 1}
         />
       ))}
     </ol>
@@ -489,6 +502,88 @@ export function TraceDetailTimeline({
   );
 }
 
+/**
+ * 「最新消息」摘要行：始终可见的单行状态。
+ *
+ * - 左侧 `>` 是当前任务焦点示意，纯装饰，不进无障碍树；
+ * - 文本超出时由 CSS 省略，`title` 与 DOM 文本都保留全量文案；
+ * - 底部边框把它与下方的完整执行过程隔开。
+ */
+function LatestEventRow({
+  event,
+  previous,
+}: {
+  event: ChatTimelineEventOut;
+  previous: ChatTimelineEventOut | undefined;
+}) {
+  const status = statusOf(event, true);
+  const label = eventLabel(event, previous);
+  return (
+    <div className="sa-timeline-latest" data-status={status} aria-live="polite" aria-atomic="true">
+      <span className="sa-timeline-focus" aria-hidden="true">
+        &gt;
+      </span>
+      <span className="sa-timeline-latest-text" title={label}>
+        {label}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * 星星助手聊天消息里的执行过程。
+ *
+ * 默认折叠：摘要行常驻显示最新状态，展开后仍能看到完整历史时间线；最新一条已在摘要行出现，
+ * 不再在时间线里重复。报告页复用的 `TraceDetailTimeline` 不经过本组件，行为保持不变。
+ */
+export function ExecutionProcess({
+  events,
+  running = false,
+  defaultCollapsed = true,
+  showLatestSummary = true,
+}: {
+  events: ChatTimelineEventOut[];
+  running?: boolean;
+  defaultCollapsed?: boolean;
+  showLatestSummary?: boolean;
+}) {
+  const [open, setOpen] = useState(!defaultCollapsed);
+  const panelId = useId();
+  if (events.length === 0) return null;
+
+  const summary = summaryOf(events);
+  const latest = events[events.length - 1];
+  const history = showLatestSummary ? events.slice(0, -1) : events;
+  return (
+    <div className="sa-execution">
+      {showLatestSummary ? <LatestEventRow event={latest} previous={events[events.length - 2]} /> : null}
+      <div className="sa-timeline">
+        <button
+          type="button"
+          className="sa-timeline-summary"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span className="sa-timeline-chevron" aria-hidden="true">
+            {open ? "▾" : "▸"}
+          </span>
+          <span className="sa-timeline-summary-text">
+            {running ? "正在执行" : "执行过程"} · {summary}
+          </span>
+        </button>
+        <div className="sa-timeline-panel" id={panelId} hidden={!open}>
+          {history.length > 0 ? (
+            <TimelineList events={history} markLastRunning={!showLatestSummary} />
+          ) : (
+            <p className="sa-timeline-empty">暂无更早步骤。</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ExecutionTimeline() {
   const timeline = useAuiState(
     (state) =>
@@ -496,24 +591,7 @@ export function ExecutionTimeline() {
         ?.timeline,
   );
   const running = useAuiState((state) => state.message.status?.type === "running");
-  const [open, setOpen] = useState(true);
-
-  useEffect(() => {
-    if (running) setOpen(true);
-  }, [running]);
 
   if (!timeline?.length) return null;
-  const summary = summaryOf(timeline);
-  return (
-    <details
-      className="sa-timeline"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="sa-timeline-summary">
-        {running ? "正在执行" : "执行过程"} · {summary}
-      </summary>
-      <TimelineList events={timeline} />
-    </details>
-  );
+  return <ExecutionProcess events={timeline} running={running} />;
 }

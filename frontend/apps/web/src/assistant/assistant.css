@@ -352,23 +352,63 @@
 .sa-load-earlier-button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .sa-load-earlier-error { display: block; margin-top: 4px; color: var(--danger); font-size: 11px; }
 
-/* 执行过程时间线（P0-5）：只消费 tokens。 */
-.sa-timeline {
+/* 执行过程时间线（P0-5）：只消费 tokens。外框统一在 .sa-execution 上。 */
+.sa-execution {
   margin: 0 0 9px;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-2);
   font-size: 11.5px;
   color: var(--text-2);
+  overflow: hidden;
+}
+.sa-timeline { min-width: 0; }
+/* 最新消息摘要行：常驻单行，底部 border 与完整执行过程隔离。 */
+.sa-timeline-latest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  font: 500 11.5px/1.35 var(--font-ui);
+}
+.sa-timeline-focus {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-weight: 700;
+}
+.sa-timeline-latest[data-status="warn"] .sa-timeline-focus { color: var(--warn); }
+.sa-timeline-latest[data-status="error"] .sa-timeline-focus { color: var(--danger); }
+.sa-timeline-latest-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
 }
 .sa-timeline-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: transparent;
   cursor: pointer;
   padding: 6px 8px;
   color: var(--muted);
   font: 500 11px/1.3 var(--font-ui);
-  list-style-position: inside;
+  text-align: left;
 }
-.sa-timeline-summary:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.sa-timeline-summary:hover { color: var(--text); }
+/* 外框 overflow:hidden 会裁掉外发光焦点环，这里用内描边保证键盘焦点可见。 */
+.sa-timeline-summary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.sa-timeline-chevron { flex: 0 0 auto; }
+.sa-timeline-summary-text { flex: 1; min-width: 0; }
+.sa-timeline-panel[hidden] { display: none; }
+.sa-timeline-empty { margin: 0; padding: 2px 8px 7px; color: var(--muted); }
 .sa-timeline-list {
   margin: 0;
   padding: 2px 8px 7px;
