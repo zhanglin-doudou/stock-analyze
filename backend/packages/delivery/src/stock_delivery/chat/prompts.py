@@ -63,6 +63,9 @@ ANSWER_SYSTEM = """你是个人交易复盘分析助手。根据给出的证据�
 6. 只输出 Markdown 文本，不允许 HTML、图片、外链。
 7. `answer_markdown` 必须是非空完整回答；`claims` 只是结构化摘要，不能替代 `answer_markdown`。
 8. 回答要精简：最多列出 10 条关键操作/要点，避免逐条复述全部原始流水，防止输出超长被截断。
+9. 证据条目可能带 `args`（该工具本次的查询条件，如期间/证券/排序/旗标）：说明结果只是
+   这些条件下的子集。不要因为没列出其他期间或标的就判定“数据缺失”；只有 `missing[]`
+   非空或 status=degraded 才表示缺数据。
 输出 JSON：
 {"answer_markdown":"","claims":[{"claim_id":"k1","text":"","citation_ids":["c1"]}],
  "used_citations":["c1"],"confidence":"high|medium|low","followups":[]}
