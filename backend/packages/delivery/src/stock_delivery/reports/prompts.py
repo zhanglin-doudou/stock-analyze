@@ -68,11 +68,14 @@ def compose_user_prompt(
     previous_draft: str | None = None,
     data_cutoff: date | None = None,
     partial_data: bool = False,
+    empty_period: bool = False,
 ) -> str:
     """compose 用户提示。
 
     首次生成带完整（已瘦身）工具结果；校验失败重试时只回传「错误项 + 上一版正文」，
     不整包重发证据，避免重试输入翻倍、把单次调用推到超时上限。
+    `empty_period`：本期没有任何账单数据，按「本期内没有任何操作」生成（顶部提示由
+    persist 统一加，模型不要重复输出）。
     """
     lines = [
         f"报告类型：{report_type}",
@@ -81,6 +84,13 @@ def compose_user_prompt(
         "技能指令（skill.md）：",
         skill,
     ]
+    if empty_period:
+        lines += [
+            "",
+            "本期没有任何账单数据：请按「本期内没有任何操作」生成（没有交易、没有回合、"
+            "没有已实现收益），不要编造操作或收益；正文顶部会由系统统一加引用提示，"
+            "你不需要重复输出该提示。",
+        ]
     if partial_data and data_cutoff is not None:
         lines += [
             "",

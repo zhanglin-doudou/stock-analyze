@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigationType, useSearchParams } from "react-router-dom";
 import type {
   ChatTraceOut,
@@ -406,6 +407,46 @@ describe("Reports", () => {
     expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
     // 未收到 SSE queued 时展示「生成中」，不展示「排队中」。
     expect(screen.queryByText("排队中")).toBeNull();
+  });
+
+  it("生成状态消息单行省略，hover 用 tooltip 显示完整内容", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_msg",
+      period: CURRENT,
+      status: "running",
+      preview: "",
+    };
+    listReports.mockResolvedValue({ items: [running], next_cursor: null });
+    const longMessage = "正在汇总本期全部交易回合并按旗标归因，请稍候，这一步可能需要一些时间";
+    reportEvents.mockImplementation(
+      (_reportId: string, opts: { signal?: AbortSignal } = {}) =>
+        (async function* () {
+          yield {
+            id: "1",
+            event: "progress",
+            data: {
+              report_id: "rpt_msg",
+              period: CURRENT,
+              status: "running",
+              progress: 40,
+              latest_message: longMessage,
+            },
+          } satisfies ReportEvent;
+          await new Promise<void>((resolve) => {
+            opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+        })(),
+    );
+
+    const user = userEvent.setup();
+    renderReports();
+    const message = await screen.findByText(longMessage);
+    expect(message.className).toContain("reports-generation-message");
+
+    await user.hover(message);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(within(tooltip).getByText(longMessage)).toBeTruthy();
   });
 
   it("年报期间选择默认平铺年份，不出现月份", async () => {
