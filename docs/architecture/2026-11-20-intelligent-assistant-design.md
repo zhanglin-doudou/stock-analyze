@@ -4,6 +4,7 @@
 > 2026-11-21 后续：工具注册、MCP 对外开放/接入、执行时间线重构见 [2026-11-21-tool-platform-refactor.md](2026-11-21-tool-platform-refactor.md)；本文的工具枚举/固定图、聊天保留与删除、MCP 相关部分以新设计为准。LLM Planner 的 intent/capability/工具数据契约与选择策略见 [2026-11-25-llm-planner-design.md](2026-11-25-llm-planner-design.md)；**P1（语义契约 + LLM Planner）与 P2（能力发现 API-120 + 「能力介绍」弹窗/同源建议）已于 2026-11-29 交付**。
 > **2026-12-07 增补（架构变更）**：暂停/恢复与澄清等待已落地（LangGraph `AsyncPostgresSaver` + `interrupt` / `Command(resume)`，`thread_id=turn_id`），「停止」语义改为可恢复的暂停。因此本文 §2.2「为什么不用 LangGraph checkpointer」与 §2.4「`graph.compile()` 不传 checkpointer」的结论**已被取代**；现行口径以 [暂停/恢复与澄清等待设计](2026-12-07-chat-pause-resume-checkpointer-design.md) 与 [开发者架构说明](../guide/star-assistant/01-developer-architecture.md) 为准。业务事实与回放仍以 `chat_*` 表为唯一来源，checkpoint 只存执行断点。
 > **2026-12-14 增补（API-113）**：trace 聚合增加调用 ↔ 事件的读取时稳定关联（调用侧 `call_id`/`event_seq`/`event_kind`，事件侧 `ref_type`/`ref_id`），报告 turn 同口径；不改表结构（DB head 保持 `0030_report_auto_prefs`），详见 §9.2。
+> **2026-12-16 配置更新**：默认 `LLM_CONTEXT_WINDOW_TOKENS=1000000`、`LLM_MAX_OUTPUT_TOKENS=8192`；压缩比例仍为 0.8，即默认 800K 触发压缩。本文后续 `200000` / `4096` 为原设计默认值，已被本增补取代；部署仍需按实际模型能力设置上下文与输出上限。
 > 需求基线：[PRD-v2 FR-D7](../prd/PRD-v2.md)、[DEV-PLAN Period3-07](../DEV-PLAN-v2.md)、[ADR-0022](v2/ADR.md)、[API-Catalog API-077/078](v2/API-Catalog.md)。
 > 本设计取代 [2026-11-19 调研稿](2026-11-19-intelligent-assistant-research.md) 中的 L0/L1 隐私分层与“不做历史端点”结论；调研稿的其他分析保留参考价值。
 > 已拍板：GLM-4.7-Flash 免费版验证、单会话、对话/工具/LLM 调用全量入库可回放、滑动窗口 10 轮 + 200K 的 80% 压缩、语义理解与指代替换、业务数据可全量使用、不做 RAG、LLM 故障输出降级原因与服务不可用提示。

@@ -1,4 +1,4 @@
-"""上下文窗口、token 预算与压缩（10 轮 / 200K*80%）。"""
+"""上下文窗口、token 预算与压缩（10 轮 / 1M*80%）。"""
 
 from __future__ import annotations
 

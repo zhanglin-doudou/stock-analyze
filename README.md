@@ -48,7 +48,7 @@
 - **板块数据**：同花顺 THS 行业（扁平一级，互斥，Σ权重=1，分母 `E_map`）+ 概念板块（THS，多归属，不可加总）；`GET /sectors/overview`（集中度 HHI/TopK/主动权重/概念暴露 + `caveat`）、`GET /sectors`（公共目录树）；Dashboard 子块 + `/sectors` 详情页（行业一级、概念警示）；公共缓存落 `market.sector*`，replay 夹具 `fixtures/market/sectors.json`。
 - **用户偏好**：`/settings` 配置账单贴近阈值/追涨止损阈值/短线窗口、市场时段偏好与概念过滤；保存偏好**不会自动重算**历史账单旗标——新偏好写入独立 `flags_hash`，旧行由 `stale_months` 标为过期，需在设置页点「立即重算」（API-097）重建；API-111 提供「是否需要重建 + 未覆盖月份/原因」的状态查询；概念过滤在读路径生效（`off` 严格零变化，`hide/exclude` 只裁剪行/TopN 并显式披露 `filters`/`filtered_*`）；前端只渲染后端结论。
 - **数据治理**：设置页支持重置本人账单数据（API-110，不可撤销、需二次确认），清空 `ledger`/`review` 业务数据（含导入批次/模板/列规则、回合/资产/指标/旗标等）以便从头重导；保留账号、用户偏好与审计。
-- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner（`chat.plan.v3`，报告类问题优先 `load_report`）+ 能力发现；11 个启用中的只读工具（13 个内置；含资产快照 `portfolio_snapshot` 与期间资产摘要 `period_summary`；`trades_query` 默认 `summary`、`rounds_query` 仅 7 个展示字段 + 顶层旗标聚合；归因/板块 2026-12-15 下线）覆盖资产表、流水/回合旗标及解释；10 轮窗口 + 160K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。
+- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner（`chat.plan.v3`，报告类问题优先 `load_report`）+ 能力发现；11 个启用中的只读工具（13 个内置；含资产快照 `portfolio_snapshot` 与期间资产摘要 `period_summary`；`trades_query` 默认 `summary`、`rounds_query` 仅 7 个展示字段 + 顶层旗标聚合；归因/板块 2026-12-15 下线）覆盖资产表、流水/回合旗标及解释；10 轮窗口 + 800K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。
 - **质量与契约**：OpenAPI 快照 → `api-check` → 前端 SDK；标度整数零 float；RLS/越权/端点/租户/金标门禁；pytest/vitest。
 
 ## 技术栈

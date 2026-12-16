@@ -97,6 +97,8 @@ async def test_chat_llm_path_with_fake_provider(client: httpx.AsyncClient, user,
     from stock_delivery.chat.provider import FakeProvider
 
     app.state.sa.settings.llm_provider = "auto"
+    # 本用例只验证 understanding → answer，避免 auto LLM Planner 额外消费 FakeProvider 响应。
+    app.state.sa.settings.chat_planner_mode = "rules"
     app.state.sa.llm = FakeProvider(
         [
             json.dumps(
