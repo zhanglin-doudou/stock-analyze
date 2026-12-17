@@ -67,7 +67,7 @@ make gate-golden             # nightly/release：再加人工审批 + COVERAGE �
   `MANIFEST.goldens` 一致；新增/改 golden 后需更新 MANIFEST（见 §5）。
 - **approval**：25 份全部 `approved=true` 且 reviewer 非作者、`COVERAGE.json` 的 required 场景
   全部有 golden 且 `expect_status/sample_status/value_present` 断言成立，才会绿。
-- 当前 22 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（24/25；`perf.fee_breakeven/golden.blocked.json` 按生产 flag 装配修正后置 `approved:false`，待重签）。**nightly 已改跑 `gate-golden-structure`**（approval 矩阵 SKIP，原因见 Dashboard 设计 §7 第 7 行）；待 §4 补齐并签署后，把 nightly 改回 `make gate-golden`。
+- 当前 22 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（25/25；`perf.fee_breakeven/golden.blocked.json` 按生产 flag 装配修正后已由 `zhang` 于 2026-12-17 重签）。**nightly 已改跑 `gate-golden-structure`**（approval 矩阵 SKIP，原因见 Dashboard 设计 §7 第 7 行）；待 §4 补齐并签署后，把 nightly 改回 `make gate-golden`。
 
 ## 4. 补一个缺失用例
 
@@ -102,6 +102,6 @@ PY
 | 项 | 说明 |
 |---|---|
 | `timing.chase` / `timing.fly` | 当前实现为"20 根内 >3% 命中率"，与已批准 A17/A16 分位/z 口径不一致；已随人工审批签署，设计层冲突仍需单独裁决 |
-| `perf.fee_breakeven` blocked | 已按生产 flag 装配（`recon_blocked`/`degraded_rows`）改为 `blocked/blocked`、`decomposition={}`，与 `COVERAGE` 一致；当前 `approved:false`，**待原 reviewer `zhang` 重签**，approval 模式该项仅剩「未审批」 |
+| `perf.fee_breakeven` blocked | 已按生产 flag 装配（`recon_blocked`/`degraded_rows`）改为 `blocked/blocked`、`decomposition={}`，与 `COVERAGE` 一致；已由 reviewer `zhang` 于 2026-12-17 重签（`approved:true`） |
 | 其他缺失场景 | `_skeleton/` 22 份模板 + `COVERAGE.required`，按 §4 补齐后再签 |
 | HITL 阻断 | `COVERAGE.hitl` 在 approval 模式下是 **error**；本次人工审批后标记已移除，后续新增 HITL 仍会阻断 |
