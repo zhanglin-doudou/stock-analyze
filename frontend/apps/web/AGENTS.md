@@ -19,6 +19,8 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 
 - 金额、价格、数量、比率及 `*_display` / `*_pct` 直接渲染后端字符串；前端不聚合、不换算、不补零、不四舍五入。
 - 业务源码禁止 `parseFloat` / `parseInt` / `Number()` / `toFixed`。`eslint.config.js` 与 `src/charts/zero-caliber.test.ts` 双重门禁，测试文件与 `src/charts/geometry.ts` 是唯一豁免。
+- `eslint.config.js` 同时禁止：口径字段（`amount` / `price` / `*_pct` / `*_display` / `*_units` / `row.value` 等）参与 `+ - * / %` 算术；用模板字符串或字符串相加把口径字段拼成结论；裸 `fetch` / `XMLHttpRequest`（必须走 `@sa/api-client`）；把专有指标名或后端指标/旗标编码直接写进 JSX 文本。豁免只有 `src/charts/geometry.ts`、测试文件与 `src/ui/format.ts`、`src/ui/status.ts`、`src/ui/*Glossary.tsx`、`src/lib/signed.ts` 这些 labels/词表/格式化落点；页面里每个 `eslint-disable` 必须在同一行写明理由。
+- `src/charts/zero-caliber.test.ts` 用 ESLint `Linter` 直接跑 `eslint.config.js`，锁住上述规则真的生效与豁免边界；新增/调整零口径规则必须同步补断言。
 - `geometry.ts` 的豁免只用于 domain → pixel 几何投影，不得借此解析或计算业务指标。
 - 后端契约本身提供的计数、标度整数等 `number` 字段可直接渲染或交给 Nivo；禁止先把定点字符串转成 `number`。纯视觉的坐标、尺寸和刻度计算不得演变成业务聚合。
 - 金额/比率列右对齐并使用 `font-variant-numeric: tabular-nums`；空值按现有展示辅助处理，禁止用 0 冒充缺失。

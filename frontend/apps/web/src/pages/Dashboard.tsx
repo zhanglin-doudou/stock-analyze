@@ -609,6 +609,8 @@ export function Dashboard(): ReactElement {
 
           <div className="dash-drawdown" data-testid="kpi-max-drawdown">
             <div>
+              {/* KPI 标题是页面静态文案：数值仍直接渲染后端 max_drawdown 字段，Dashboard 不加载指标目录。 */}
+              {/* eslint-disable-next-line no-restricted-syntax -- 静态 KPI 标题，不是把后端指标编码渲染给用户 */}
               <span className="dash-kpi-label">最大回撤</span>
               <strong className={drawdownValue.startsWith("-") ? "num is-neg" : "num"}>
                 {drawdownValue}
