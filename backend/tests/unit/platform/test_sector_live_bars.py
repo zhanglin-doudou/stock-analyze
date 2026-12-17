@@ -347,12 +347,17 @@ def test_sector_fixture_series_is_deterministic_and_covers_span() -> None:
 
 
 def test_sector_series_dates_align_with_quotes_business_days() -> None:
-    """行业指数参考日必须与个股行情参考日一致（设计 §4.2-5）。"""
+    """行业指数参考日必须与个股行情参考日一致（设计 §4.2-5）。
+
+    quotes 夹具已向前扩到 2025-06-30（覆盖 E2E 12 个月账单），板块夹具仍从
+    2026-01-30 起；因此比对「板块区间 == quotes 尾部同长度区间」。
+    """
     quotes = json.loads(generate_market_quotes().decode("utf-8"))
     quotes_dates = [row["date"] for row in quotes["series"]["hs300_tr"]]
     payload = _fixture_payload()
     for rows in payload["series"].values():
-        assert [row["date"] for row in rows] == quotes_dates
+        sector_dates = [row["date"] for row in rows]
+        assert sector_dates == quotes_dates[-len(sector_dates) :]
 
 
 def test_sector_series_closes_differ_across_boards() -> None:

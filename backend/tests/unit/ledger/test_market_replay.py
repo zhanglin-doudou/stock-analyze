@@ -103,7 +103,8 @@ async def test_replay_reads_tracked_fixture_row_by_row() -> None:
     assert isinstance(source, MarketDataSource)
     payload = _native_payload()
     for symbol, rows in payload["series"].items():
-        bars = await source.get_daily_bars([symbol], date(2026, 1, 1), date(2026, 12, 31))
+        # 夹具已扩到 2025-06-30 起（覆盖 12 个月 E2E 账单区间），取全量区间逐行比对。
+        bars = await source.get_daily_bars([symbol], date(2025, 1, 1), date(2026, 12, 31))
         assert [bar.symbol for bar in bars] == [symbol] * len(rows)
         assert [bar.trade_date.isoformat() for bar in bars] == [row["date"] for row in rows]
         assert [bar.close_units for bar in bars] == [
