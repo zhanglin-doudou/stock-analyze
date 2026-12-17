@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from stock_review.metrics.context import MetricContextData
@@ -17,6 +17,7 @@ from stock_review.metrics.views import (
     AssetDailyView,
     BarView,
     BenchmarkView,
+    RoundView,
     TradeView,
     empty_viewset,
     weekday_days,
@@ -103,6 +104,7 @@ def _context(
     period_end: date,
     as_of: date,
     observed_trading_days: int,
+    rounds: tuple[RoundView, ...] = (),
     trades: tuple[TradeView, ...] = (),
     asset_daily: tuple[AssetDailyView, ...] = (),
     bars: tuple[BarView, ...] = (),
@@ -119,7 +121,7 @@ def _context(
         params={},
         benchmark=benchmark,
         rf_annual=RF,
-        rounds=(),
+        rounds=rounds,
         fills=(),
         trades=trades,
         asset_daily=asset_daily,
@@ -188,6 +190,101 @@ def make_turnover_context() -> MetricContextData:
         as_of=JUNE_END,
         observed_trading_days=60,
         trades=trades,
+        asset_daily=rows,
+    )
+
+
+def make_turnover_empty_context() -> MetricContextData:
+    """空区间：无成交、无资产日 → num=0、n_used=0，换手率取 0（§7.3.2）。"""
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+    )
+
+
+# ── behavior.de：无处置效应 / 单侧无处置机会 ──
+
+
+def _round_row(
+    round_id: str,
+    *,
+    status: str,
+    pnl: int,
+    day: date,
+    holding_days: int = 3,
+) -> RoundView:
+    return RoundView(
+        id=round_id,
+        security_code="600519",
+        status=status,
+        open_date=day,
+        close_date=day if status == "closed" else None,
+        quantity_units=0,
+        cost_units=0,
+        proceeds_units=0,
+        dividend_units=0,
+        pnl_units=pnl,
+        return_rate_units=0,
+        holding_days=holding_days,
+        data_error=False,
+        oversell_units=0,
+        rebuilt_at=datetime(2026, 6, 30, 15, 0, tzinfo=UTC),
+    )
+
+
+def make_de_no_effect_context() -> MetricContextData:
+    """卖盈=纸面盈、卖亏=纸面亏（各 2）→ PGR=PLR、DE=0；n=8<10 无 bootstrap CI。"""
+    rounds = (
+        _round_row("rnd_de_g1", status="closed", pnl=100_000, day=date(2026, 6, 5)),
+        _round_row("rnd_de_g2", status="closed", pnl=100_000, day=date(2026, 6, 8)),
+        _round_row("rnd_de_l1", status="closed", pnl=-100_000, day=date(2026, 6, 12)),
+        _round_row("rnd_de_l2", status="closed", pnl=-100_000, day=date(2026, 6, 15)),
+        _round_row("rnd_de_pg1", status="open", pnl=80, day=date(2026, 6, 18)),
+        _round_row("rnd_de_pg2", status="open", pnl=80, day=date(2026, 6, 19)),
+        _round_row("rnd_de_pl1", status="open", pnl=-80, day=date(2026, 6, 20)),
+        _round_row("rnd_de_pl2", status="open", pnl=-80, day=date(2026, 6, 21)),
+    )
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        rounds=rounds,
+    )
+
+
+def make_de_one_side_context() -> MetricContextData:
+    """只有已平仓盈利、无亏损侧（含纸面）→ PLR 无定义，DE 结构性无定义。"""
+    rounds = (
+        _round_row("rnd_de_only1", status="closed", pnl=100_000, day=date(2026, 6, 5)),
+        _round_row("rnd_de_only2", status="closed", pnl=50_000, day=date(2026, 6, 9)),
+    )
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        rounds=rounds,
+    )
+
+
+# ── behavior.hhi：全现金（无持仓、无成交）──
+
+
+def make_hhi_cash_only_context() -> MetricContextData:
+    """10 个资产日全现金 → HHI_total=1.0、HHI_eq 无定义。"""
+    rows = tuple(_asset(day, mv=0, cash=1_000_000, total=1_000_000, ret=None) for day in JUNE[:10])
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
         asset_daily=rows,
     )
 
@@ -510,9 +607,13 @@ __all__ = [
     "make_dd_chain_60_context",
     "make_dd_monotonic_context",
     "make_dd_small_context",
+    "make_de_no_effect_context",
+    "make_de_one_side_context",
     "make_fee_breakeven_blocked_context",
     "make_fee_breakeven_context",
+    "make_hhi_cash_only_context",
     "make_hhi_main_context",
     "make_multilot_context",
     "make_turnover_context",
+    "make_turnover_empty_context",
 ]

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.expectancy",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_all_win"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.expectancy.all_win",
+  "expected": {
+    "value": "4875.92",
+    "unit": "CNY",
+    "n": 3,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "mean_pnl": "487592",
+      "p": "100000000",
+      "win_loss_ratio": null,
+      "p_star": null,
+      "n_win": 3,
+      "n_loss": 0,
+      "n_zero": 0
+    }
+  },
+  "tolerance": {"kind": "cny", "eps": "0.01"},
+  "expected_source": {"kind": "hand_calc", "ref": "§7.1.7 手算：全胜 p=1、W=(513125+566350+383300)/3=487591.67 分 → E=4875.92 元；p*=null（无亏损侧）", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "全胜 → win_loss_ratio/p_star 均 null（结构性无定义）",
+    "E 有理数合并后一次 half-up 舍入到分",
+    "n=3 < min_n=10 → insufficient，无 bootstrap CI"
+  ]
+}

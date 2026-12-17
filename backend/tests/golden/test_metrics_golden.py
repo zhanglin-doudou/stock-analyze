@@ -22,8 +22,10 @@ from support.fx_metrics_core import (
     make_data_error_context,
     make_fx_context,
     make_hhi_small_context,
+    make_multi_fill_context,
     make_n5_context,
     make_n10_context,
+    make_n30_context,
     make_no_winner_context,
 )
 from support.fx_metrics_domains import (
@@ -37,11 +39,15 @@ from support.fx_metrics_domains import (
     make_dd_chain_60_context,
     make_dd_monotonic_context,
     make_dd_small_context,
+    make_de_no_effect_context,
+    make_de_one_side_context,
     make_fee_breakeven_blocked_context,
     make_fee_breakeven_context,
+    make_hhi_cash_only_context,
     make_hhi_main_context,
     make_multilot_context,
     make_turnover_context,
+    make_turnover_empty_context,
 )
 from support.tolerance import assert_within_tolerance, parse_tolerance
 
@@ -71,6 +77,13 @@ FIXTURE_BUILDERS: dict[str, Callable[[], MetricContextData]] = {
     "fx_avg_down_no_addon": make_averaging_down_no_addon_context,
     "fx_dd_monotonic": make_dd_monotonic_context,
     "fx_beta_missing_benchmark": make_beta_missing_benchmark_context,
+    # batch2（COVERAGE 样本量/空态/单侧）
+    "fx_n30": make_n30_context,
+    "fx_multi_fill": make_multi_fill_context,
+    "fx_de_no_effect": make_de_no_effect_context,
+    "fx_de_one_side": make_de_one_side_context,
+    "fx_turnover_empty": make_turnover_empty_context,
+    "fx_hhi_cash_only": make_hhi_cash_only_context,
 }
 
 _COMPUTED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.win_rate",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_n30"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.win_rate.n30",
+  "expected": {
+    "value": "0.60000000",
+    "unit": "ratio",
+    "n": 30,
+    "ci_low": "0.42320360",
+    "ci_high": "0.75409372",
+    "sample_status": "ok",
+    "status": "ok",
+    "decomposition": {
+      "n_closed": 30,
+      "n_open": 0,
+      "n_data_error": 0,
+      "wins": 18,
+      "n_zero": 0,
+      "n_all": 30,
+      "win_rate_all": "60000000"
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§7.1.1：18/30=0.6；Wilson 校验值 wilson(18,30)=(0.42320360, 0.75409372)", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "n=30 ≥ ci_min_n=10 → 出 Wilson CI（Z_95=1.959963985）",
+    "无 open 回合 → win_rate_all 与 value 同值"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "behavior.de",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_de_one_side"},
+  "period": "2026-06",
+  "scope": "round",
+  "params": {},
+  "scenario": "behavior.de.one_side",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 2,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_sold_gain": 2,
+      "n_sold_loss": 0,
+      "n_paper_gain": 0,
+      "n_paper_loss": 0,
+      "n_zero": 0,
+      "n_data_error": 0,
+      "pgr": "100000000",
+      "plr": null,
+      "holding_days_diff": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "A15/D-20：只有已平仓盈利（2 笔）、无任何亏损侧 → PLR 无定义，DE 结构性无定义", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "L+l=0 → value null（结构性无定义），pgr=1.0、plr=null",
+    "无亏损样本 → holding_days_diff null",
+    "n=2 < min_n=10 → insufficient，无 CI"
+  ]
+}
