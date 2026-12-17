@@ -148,7 +148,7 @@ def make_fee_breakeven_context(*, blocked: bool = False) -> MetricContextData:
             *rows[4:],
         )
     trades = (_trade("trd_fee_1", JUNE[1], category="buy", amount=-1_001_000, commission=1000),)
-    return _context(
+    ctx = _context(
         period="2026-06",
         period_start=date(2026, 6, 1),
         period_end=JUNE_END,
@@ -157,6 +157,15 @@ def make_fee_breakeven_context(*, blocked: bool = False) -> MetricContextData:
         trades=trades,
         asset_daily=rows,
     )
+    if blocked:
+        # 镜像 `stock_review.metrics.datasets` 的生产 flag 装配：本期存在 blocked 资产日
+        # → recon_blocked（任意 blocked 行）且 degraded_rows（degraded/blocked 行）。
+        # 只改行 status 不置位 flags 是「def 隔离视角」，测不到生产门禁的 blocked 分支。
+        ctx = dataclasses.replace(
+            ctx,
+            flags={**ctx.flags, "degraded_rows": True, "recon_blocked": True},
+        )
+    return ctx
 
 
 def make_fee_breakeven_blocked_context() -> MetricContextData:

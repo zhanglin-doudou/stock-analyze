@@ -12,17 +12,15 @@
     "n": 0,
     "ci_low": null,
     "ci_high": null,
-    "sample_status": "insufficient",
-    "status": "ok",
-    "decomposition": {
-      "fee_amount": 1000,
-      "n_blocked_days": 1
-    }
+    "sample_status": "blocked",
+    "status": "blocked",
+    "decomposition": {}
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "2026-10-30 决策 5：period 内任一 blocked 资产日 → 指标整体拒答", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-10-30", "note": "2026-10-30 决策 5 口径变更，待人工复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "按生产 flag 装配（recon_blocked/degraded_rows）修正为 status=blocked；待原 reviewer zhang 重签"},
   "boundaries": [
-    "period 内 1 个 blocked 行 → value=None、n=0、decomp 仅保留 fee_amount/n_blocked_days"
+    "本期 1 个 blocked 资产日 → 装配层置 recon_blocked（任意 blocked 行）+ degraded_rows → 门禁整体 blocked：不 compute",
+    "blocked 时 value/ci 为 null、n=0、decomposition={}（引擎短路，不输出 fee_amount/n_blocked_days）"
   ]
 }
