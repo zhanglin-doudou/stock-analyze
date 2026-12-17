@@ -830,3 +830,127 @@ def test_compact_results_for_llm_attaches_tool_args() -> None:
     # 同工具多次调用按出现顺序一一配对。
     assert out[2]["args"] == {"period": "2026-01"}
     assert out[3]["args"] == {"period": "2026-02"}
+
+
+# ── 校验重试上限（2026-12-17：残留 validation_errors 曾导致图内死循环）──────
+_UNDERSTANDING = json.dumps(
+    {
+        "intents": ["portfolio"],
+        "confidence": 0.9,
+        "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+        "entities": [],
+        "resolved_query": "本月赚了多少",
+        "needs_clarification": False,
+    }
+)
+
+
+def _answer_response(text: str) -> str:
+    return json.dumps(
+        {
+            "answer_markdown": text,
+            "claims": [],
+            "used_citations": ["c1_1"],
+            "confidence": "medium",
+            "followups": [],
+        }
+    )
+
+
+def _runtime_for_retry(settings: Any, provider: FakeProvider) -> ChatRuntime:
+    return ChatRuntime(
+        repo=_Repo(),  # type: ignore[arg-type]
+        data_port=_Data(),
+        llm=provider,
+        clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        settings=settings,
+        user_id=uuid.uuid4(),
+        conversation={
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        turn_id="trn_1",
+        question="本月赚了多少",
+    )
+
+
+async def test_validation_retry_then_success_uses_exactly_two_answer_calls(settings) -> None:
+    """首答被校验拒绝、二次通过后必须立刻 persist，不能因残留错误继续重试。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            _UNDERSTANDING,
+            _answer_response("本月收益 999.99 元。"),
+            _answer_response("本月收益 -1,234.56 元 [[1]]"),
+            _answer_response("这条不应该被调用"),
+        ]
+    )
+    runtime = _runtime_for_retry(settings, provider)
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "ok"
+    assert "-1,234.56" in final["answer"]["answer_markdown"]
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
+    kinds = [event["kind"] for event in runtime.events()]
+    assert kinds.count("validation.passed") == 1
+    completed = runtime.events()[-1]
+    assert completed["kind"] == "turn.completed"
+    assert completed["payload"]["answer_attempts"] == 2
+
+
+async def test_validation_failure_stops_after_two_answer_calls(settings) -> None:
+    """两次作答都不过校验 → 直接降级，不再发起第三次 answer 调用。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            _UNDERSTANDING,
+            _answer_response("本月收益 999.99 元。"),
+            _answer_response("本月收益 888.88 元。"),
+            _answer_response("这条不应该被调用"),
+        ]
+    )
+    runtime = _runtime_for_retry(settings, provider)
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "degraded"
+    assert final["degrade_reason"] == "ANSWER_VALIDATION_FAILED"
+    assert final["answer"]["retryable"] is False
+    assert "切换到" not in (final["answer"].get("what_to_do") or "")
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
+
+
+async def test_llm_call_budget_degrades_without_extra_calls(settings: Any) -> None:
+    """单轮 LLM 调用次数超预算：直接降级，不再发起后续调用。"""
+    settings.llm_provider = "auto"
+    settings.chat_max_llm_calls_per_turn = 1
+    provider = FakeProvider(
+        [
+            _UNDERSTANDING,
+            _answer_response("本月收益 -1,234.56 元 [[1]]"),
+        ]
+    )
+    runtime = _runtime_for_retry(settings, provider)
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "degraded"
+    assert final["degrade_reason"] == "LLM_CALL_BUDGET_EXCEEDED"
+    assert final["answer"]["retryable"] is False
+    assert [call["purpose"] for call in provider.calls] == ["understanding"]
+    kinds = [event["kind"] for event in runtime.events()]
+    assert "llm.budget.exceeded" in kinds
+
+
+async def test_turn_deadline_budget_blocks_llm_calls(settings: Any) -> None:
+    """整轮墙钟超预算：理解/作答都不再出站，直接降级。"""
+    settings.llm_provider = "auto"
+    settings.chat_llm_budget_seconds = 0.000001
+    provider = FakeProvider([_UNDERSTANDING, _answer_response("本月收益 -1,234.56 元 [[1]]")])
+    runtime = _runtime_for_retry(settings, provider)
+    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
+
+    assert final["status"] == "degraded"
+    assert final["degrade_reason"] == "LLM_CALL_BUDGET_EXCEEDED"
+    assert provider.calls == []

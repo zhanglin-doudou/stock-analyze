@@ -83,8 +83,12 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
       return "正在整理回答";
     case "validation.started":
       return "正在校验数字与引用";
+    case "validation.passed":
+      return "数字与引用校验通过";
     case "validation.failed":
       return "校验未通过，正在修正";
+    case "llm.budget.exceeded":
+      return "已触达本轮模型调用预算，提前收尾";
     case "fallback.triggered":
       return "已降级为结构化摘要";
     case "turn.completed":

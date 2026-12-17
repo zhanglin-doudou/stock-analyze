@@ -69,7 +69,9 @@ AsyncConnectionPool(...); await saver.setup()   # 错：checkpointer 生命周�
 ```
 
 - 拓扑固定；新增/删除节点必须同步 `graph.py`、`state.py`、`runtime.py`、`chat/AGENTS.md` §1 与 `test_runtime.py`。
-- `answer` 只允许重试一次（`retry_count == 1`）；禁止无限自循环。
+- `answer` 只允许重试一次（`retry_count == 1`，另有 `answer_attempts >= 2` 硬上限）；禁止无限自循环。
+- 单轮 LLM 预算由 `_check_budget()` 统一兜底（`CHAT_MAX_LLM_CALLS_PER_TURN` / `CHAT_LLM_BUDGET_SECONDS`，默认 300s），超限降级 `LLM_CALL_BUDGET_EXCEEDED`。
+- `validate` 通过必须回写 `validation_errors: []`；planner 零工具调用（`action != call` 或 `calls` 为空）时 `compose` 直接作答并走 `persist`：LLM planner 返回其 `reason`，规则 planner 返回固定可读提示，跳过 `answer/validate`。
 - **checkpoint 边界（2026-12-07）**：`build_graph(runtime, checkpointer=None)`；`CHAT_CHECKPOINTER_ENABLED=true`（默认开）时 API 注入 `AsyncPostgresSaver` 单例（`stock_platform.chat_checkpointer`，懒启动 `setup()` 建表），调用时必须带 `config={"configurable": {"thread_id": turn_id}}`。未启用时保持旧行为（无断点、澄清一次性回答）。
 - **停止 = 暂停**：`pause_persist()` 只把 turn 置 `paused`，**不落 assistant 消息/留痕/事件**；恢复由 API 的 `resume`/`clarify` 从 checkpoint 续跑，最终 `persist()` 以 `assistant_message_id` 幂等，避免重复写。
 - **澄清等待**：启用 checkpointer 时 `understand → await_clarification`，节点内 `interrupt(prompt)` 挂起；恢复用 `Command(resume={"text": ...})`；追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，超限结束为 `abort`。未启用时保持 `clarify → compose`。

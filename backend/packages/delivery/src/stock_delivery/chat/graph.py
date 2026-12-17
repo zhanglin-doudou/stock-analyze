@@ -69,7 +69,7 @@ def build_graph(runtime: ChatRuntime, checkpointer: Any | None = None) -> Any:
     graph.add_conditional_edges(
         "compose",
         runtime.route_after_compose,
-        {"answer": "answer", "validate": "validate"},
+        {"answer": "answer", "validate": "validate", "persist": "persist"},
     )
     graph.add_edge("answer", "validate")
     graph.add_conditional_edges(

@@ -14,6 +14,9 @@ _NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?%?")
 _HTML = re.compile(r"<[^>]+>")
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _MARKER = re.compile(r"\[\[(c\d+(?:_\d+)?|\d+)\]\]")
+#: Markdown 行首/列表项/标题前缀（「1. 」「- 2) 」「## 3、」的序号不是财务数字）。
+_LIST_LINE_PREFIX = re.compile(r"\s*(?:[-*+]\s+|#{1,6}\s+)?")
+_LIST_ORDINAL = re.compile(r"\d{1,2}(?:[.)](?:\s|$)|、)")
 _BANNED = (
     "建议买入",
     "建议卖出",
@@ -64,6 +67,12 @@ def _is_nonfinancial_number(text: str, match: re.Match[str]) -> bool:
         return True
     window = text[max(0, start - 10) : min(len(text), end + 10)]
     if re.search(r"\d{4}-\d{1,2}-\d{1,2}", window):
+        return True
+    # Markdown 有序列表/小标题序号：「1. 」「- 2) 」「## 3、」不是业务数字。
+    line_start = text.rfind("\n", 0, start) + 1
+    if _LIST_LINE_PREFIX.fullmatch(text[line_start:start]) and _LIST_ORDINAL.match(
+        text[start:]
+    ):
         return True
     return any(char in suffix for char in "年月日号条笔个次只项名家位张份")
 

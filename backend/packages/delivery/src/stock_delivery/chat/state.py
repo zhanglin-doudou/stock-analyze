@@ -16,6 +16,8 @@ class ChatState(TypedDict, total=False):
     degrade_reason: str | None
     validation_errors: list[str]
     retry_count: int
+    #: answer 节点（LLM 作答）实际调用次数，用于硬性限制重试（防校验脏状态导致死循环）。
+    answer_attempts: int
     # ── 状态提升：跨节点共享的运行时产物（JSON 快照；state 是唯一真相来源）──
     bundle: dict[str, Any]
     citations: list[dict[str, Any]]
