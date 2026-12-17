@@ -37,6 +37,13 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - `src/router.tsx` 的 `RequireAuth` 只负责登录态：未登录访问根路径跳 `/guide`，访问深层受保护页跳 `/login?next=...`；当前没有角色 403 路由守卫。
 - `/rounds/insights` 必须先于 `/rounds/:roundId` 注册，激活匹配也不能被 `/rounds` 前缀吞掉。
 - 未完成的导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载；`/reports` 已真实化（2026-12-13），不得回退占位。
+- `/audit` 是独立顶层语义路由（本人审计），只在全局导航「数据」组有一个入口；不得在 Settings/Dashboard 等页面内嵌子路由或标签。
+
+### 本人审计页 `/audit`（API-065）
+
+- 只读本人事件列表：`action`/`target_type`/`from`/`to` 筛选 + 服务端游标（`limit`/`cursor`/`has_more`），复用 `DataTable`/`FilterBar`/`Cursor`/`ProblemView`，不引入新状态库。
+- 只渲染后端字段：`source=null` 显示「未记录」，`request_id`/`ip_hash` 为空显示占位符且不隐藏列；`at` 是后端 UTC 字符串，页面按浏览器本地时区展示，不做时区推断或切桶。
+- 不做导出、图表、admin 聚合与前端聚合/脱敏；`INVALID_CURSOR` 等 RFC 7807 错误原样展示。
 
 ### Vite 开发代理
 

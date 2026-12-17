@@ -453,6 +453,14 @@ export type AttributionMissing = NonNullable<Attribution["missing"]>[number];
 export type AttributionUnattributed = NonNullable<NonNullable<AttributionCoverage["unattributed"]>[number]>;
 export type AttributionLinks = Attribution["links"];
 
+// 2026-12-17：本人审计（API-065；UTC 时间、`source` 可为 null）
+/** 单条审计事件：`target` 与 `source`/`request_id`/`ip_hash` 均可能为 null。 */
+export type AuditEvent = ApiSchemas["AuditEventOut"];
+export type AuditActor = ApiSchemas["AuditActorOut"];
+export type AuditTarget = ApiSchemas["AuditTargetOut"];
+/** API-065 响应：服务端游标分页，`has_more=false` 即末页。 */
+export type AuditLogPage = ApiSchemas["AuditLogPage"];
+
 // ── 编译期断言：后端契约变化必须在这里/typecheck 里炸出来 ─────────────────
 
 /** http.ts / UI 读取的核心字段必须仍存在于 generated schema。 */
@@ -651,6 +659,18 @@ export type AssertSectorCatalogPageFields = Assert<
     SectorCatalogPage,
     "as_of" | "taxonomy" | "items" | "next_cursor" | "has_more" | "missing" | "sector_data_state" | "catalog_version"
   >
+>;
+/** API-065：审计页渲染的字段与游标 envelope 必须仍存在于契约。 */
+export type AssertAuditEventFields = Assert<
+  FieldsPresent<
+    AuditEvent,
+    "event_id" | "actor" | "action" | "target" | "at" | "request_id" | "ip_hash" | "source" | "metadata"
+  >
+>;
+export type AssertAuditLogPageFields = Assert<FieldsPresent<AuditLogPage, "items" | "next_cursor" | "has_more">>;
+/** 审计端点必须仍以 `listAuditLogs` 出现在契约里（后端移除 → tsc 失败）。 */
+export type AssertAuditListOperation = Assert<
+  "listAuditLogs" extends keyof ApiOperations ? true : false
 >;
 
 

@@ -63,6 +63,7 @@ const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m
 const ChatHistory = lazy(() =>
   import("./pages/ChatHistory").then((m) => ({ default: m.ChatHistory })),
 );
+const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
 
 /** 路由表（导出供测试用 memory router 复放；顺序即匹配优先级）。 */
 export const appRoutes: RouteObject[] = [
@@ -94,6 +95,7 @@ export const appRoutes: RouteObject[] = [
       { path: "imports", element: <Imports /> },
       { path: "chat/history", element: <ChatHistory /> },
       { path: "reports", element: <Reports /> },
+      { path: "audit", element: <Audit /> },
       {
         path: "exports",
         element: (
