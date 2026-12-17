@@ -59,6 +59,11 @@ export async function loginViaUi(page: Page, email: string, password: string): P
   await expectAuthenticated(page);
 }
 
+/** 用 seed-full 固定账号登录，供资产/指标/回合/报告/助手等数据页用例复用。 */
+export async function loginAsSeed(page: Page): Promise<void> {
+  await loginViaUi(page, SEED_EMAIL, SEED_PASSWORD);
+}
+
 /** 导入向导里的可选确认弹窗（未映射列 / 不会导入的行）。 */
 export async function dismissWizardDialogIfAny(page: Page): Promise<void> {
   const dialog = page.getByRole("alertdialog");

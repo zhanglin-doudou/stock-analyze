@@ -70,6 +70,9 @@ help:
 	@echo "  make gate-golden-structure  金标结构门禁（PR-fast，无人工依赖）"
 	@echo "  make sdk            由 openapi.json 生成前端 SDK"
 	@echo "  make verify-p1      一期全部断言（一条命令全绿）"
+	@echo "  make verify-p2      二期验收集成（P2 门禁逐项 PASS/FAIL/SKIP）"
+	@echo "  make e2e            Playwright 关键路径（自动复用/启动服务 + seed-full）"
+	@echo "  make verify-p3      三期验收集成（e2e + 变异 + 性能门禁，逐项清单）"
 	@echo "  make demo-p1        5 分钟演示脚本"
 
 # ── 环境 ────────────────────────────────────────────────────
@@ -472,6 +475,22 @@ mutation-full:
 .PHONY: verify-p1
 verify-p1:
 	@$(PY) -m stock_api.cli verify-p1
+
+# ── 分期验收集成（逐项 PASS/FAIL/SKIP；失败非零退出）──────────
+# verify-p2：test-p2 + test-metrics 拆成独立条目 + gate-golden（approval）
+# e2e：Playwright 关键路径；无 E2E_BASE_URL 时自动 seed-full 并启动 api/worker/web
+# verify-p3：e2e + 全量变异 + Pf-10 性能门禁，P3 未实现项显式 SKIP
+.PHONY: verify-p2
+verify-p2:
+	@bash scripts/ci/verify_p2.sh
+
+.PHONY: e2e
+e2e:
+	@bash scripts/ci/run_e2e.sh
+
+.PHONY: verify-p3
+verify-p3:
+	@bash scripts/ci/verify_p3.sh
 
 .PHONY: demo-p1
 demo-p1:
