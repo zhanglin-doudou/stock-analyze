@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "metric_id": "behavior.averaging_down",
+  "definition_version": "1.1",
+  "fixture": {"id": "fx_avg_down_no_addon"},
+  "period": "2026-06",
+  "scope": "trade",
+  "params": {},
+  "scenario": "behavior.averaging_down.no_addon",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_avg_down": 0,
+      "n_addon": 0,
+      "avg_depth": null,
+      "fwd20_excess_mean": null,
+      "n_first_build": 1,
+      "n_zero_cost": 0,
+      "n_invalid_price": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "D-25：period 内唯一买入且 qty_before=0 → 只计 n_first_build=1，加仓候选 n_addon=0 → value:null", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "首建仓（qty_before=0）不计入加仓候选，只计 n_first_build",
+    "n_addon=0 → value null + insufficient（结构性无定义）"
+  ]
+}

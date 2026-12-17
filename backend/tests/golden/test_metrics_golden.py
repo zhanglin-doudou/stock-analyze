@@ -18,25 +18,43 @@ from stock_review.metrics.registry import build_registry
 
 from golden.loader import GoldenCase, load_all
 from support.fx_metrics_core import (
+    make_all_win_context,
     make_data_error_context,
     make_fx_context,
     make_hhi_small_context,
+    make_multi_fill_context,
     make_n5_context,
     make_n10_context,
+    make_n30_context,
+    make_no_rounds_context,
+    make_no_winner_context,
 )
 from support.fx_metrics_domains import (
+    make_averaging_down_no_addon_context,
     make_bars_chase_context,
     make_bars_fly_context,
     make_beta_context,
+    make_beta_missing_benchmark_context,
+    make_beta_n59_context,
+    make_beta_sxx_zero_context,
     make_bhar20_context,
     make_bhar60_context,
+    make_bhar_no_event_context,
+    make_bhar_pending_context,
+    make_dd_blocked_context,
     make_dd_chain_60_context,
+    make_dd_monotonic_context,
     make_dd_small_context,
+    make_de_no_effect_context,
+    make_de_one_side_context,
     make_fee_breakeven_blocked_context,
     make_fee_breakeven_context,
+    make_fee_missing_columns_context,
+    make_hhi_cash_only_context,
     make_hhi_main_context,
     make_multilot_context,
     make_turnover_context,
+    make_turnover_empty_context,
 )
 from support.tolerance import assert_within_tolerance, parse_tolerance
 
@@ -60,6 +78,28 @@ FIXTURE_BUILDERS: dict[str, Callable[[], MetricContextData]] = {
     "fx_hhi_main": make_hhi_main_context,
     "fx_bhar20": make_bhar20_context,
     "fx_bhar60": make_bhar60_context,
+    # batch1（COVERAGE 结构性边界）
+    "fx_all_win": make_all_win_context,
+    "fx_no_winner": make_no_winner_context,
+    "fx_avg_down_no_addon": make_averaging_down_no_addon_context,
+    "fx_dd_monotonic": make_dd_monotonic_context,
+    "fx_beta_missing_benchmark": make_beta_missing_benchmark_context,
+    # batch2（COVERAGE 样本量/空态/单侧）
+    "fx_n30": make_n30_context,
+    "fx_multi_fill": make_multi_fill_context,
+    "fx_de_no_effect": make_de_no_effect_context,
+    "fx_de_one_side": make_de_one_side_context,
+    "fx_turnover_empty": make_turnover_empty_context,
+    "fx_hhi_cash_only": make_hhi_cash_only_context,
+    # batch3（COVERAGE pending/blocked/空事件）
+    "fx_beta_n59": make_beta_n59_context,
+    "fx_dd_blocked": make_dd_blocked_context,
+    "fx_bhar_no_event": make_bhar_no_event_context,
+    # batch4（口径收口：n=0 键、费用缺失、Sxx=0、BHAR 待定窗口）
+    "fx_no_rounds": make_no_rounds_context,
+    "fx_fee_missing_columns": make_fee_missing_columns_context,
+    "fx_beta_sxx_zero": make_beta_sxx_zero_context,
+    "fx_bhar_pending": make_bhar_pending_context,
 }
 
 _COMPUTED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)

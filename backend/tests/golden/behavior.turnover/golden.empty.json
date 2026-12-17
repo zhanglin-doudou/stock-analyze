@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "metric_id": "behavior.turnover",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_turnover_empty"},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "behavior.turnover.empty",
+  "expected": {
+    "value": "0.00000000",
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "double_sided_amount": 0,
+      "buy_amount": 0,
+      "sell_amount": 0,
+      "avg_market_value": 0,
+      "raw_turnover": null,
+      "n_trading_days": 0,
+      "n_natural_days_used": 0,
+      "n_blocked_days": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§7.3.2：空区间无成交、无资产日 → num=0、n_used=0 → value=0（不是 null）", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "num=0 → value=0；avg_mv=0 且 num=0 不触发『不可用』",
+    "raw_turnover 分母为 0 → null",
+    "n_used=0 < min_n=10 → insufficient"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.pnl_ratio",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_no_winner"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.pnl_ratio.all_loss",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 3,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_win": 0,
+      "n_loss": 3,
+      "n_zero": 0,
+      "avg_win": null,
+      "avg_loss": "149091",
+      "median_win": null,
+      "median_loss": "66963",
+      "pnl_ratio_median": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§8.4 手算：A2/A4/B2 三亏 316575/66963/63735，无盈利 → value:null；avg_loss=(316575+66963+63735)/3=149091；median_loss=66963", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "全亏缺盈利样本 → pnl_ratio 结构性无定义（value null + insufficient）",
+    "avg_loss 仅一次 half-up 舍入（§7.1.2）"
+  ]
+}

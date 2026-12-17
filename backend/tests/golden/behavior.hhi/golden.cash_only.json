@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "metric_id": "behavior.hhi",
+  "definition_version": "1.1",
+  "fixture": {"id": "fx_hhi_cash_only"},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "behavior.hhi.cash_only",
+  "expected": {
+    "value": "1.00000000",
+    "unit": "ratio",
+    "n": 10,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "ok",
+    "status": "ok",
+    "decomposition": {
+      "hhi_total_max": "100000000",
+      "hhi_total_end": "100000000",
+      "hhi_eq_mean": null,
+      "hhi_eq_max": null,
+      "hhi_eq_end": null,
+      "avg_holding_count": 0,
+      "avg_cash_weight": "100000000",
+      "n_days_used": 10,
+      "n_blocked_days": 0,
+      "n_days_empty": 10,
+      "n_recon_mismatch": 0,
+      "n_missing_price": 0,
+      "n_oversell": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "A19 手算：10 个资产日 mv=0、cash=10000.00 → HHI_total=cash²/total²=1、HHI_eq 无权益 → null", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "空仓日 HHI_total=1.0 计入均值（D-13）",
+    "无权益 → HHI_eq 全为 null；avg_holding_count=0",
+    "n=10 恰好达到 min_n → ok，无 CI（ci=none）"
+  ]
+}

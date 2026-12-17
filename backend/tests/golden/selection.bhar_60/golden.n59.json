@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "selection.bhar_60",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_bhar_pending"},
+  "period": "2026-06",
+  "scope": "trade",
+  "params": {},
+  "scenario": "selection.bhar_60.n59",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "n_pending": 1,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "pending_window",
+    "status": "ok",
+    "decomposition": {
+      "median": null,
+      "t": null,
+      "hit_rate": null,
+      "n": 0,
+      "n_pending": 1,
+      "n_excluded_suspended": 0,
+      "n_excluded_delisted": 0,
+      "n_excluded_noprice": 0,
+      "mean_benchmark_return": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "D-26：仅有 59 个基准日、买入在末端，前向 60 日窗口未走完 → n_pending=1、n_valid=0 → pending_window", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（5A 引擎规则），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "n=0 且 n_pending>0 → pending_window（第 4A 项引擎规则）",
+    "60 日窗口需 60 个基准日，59 日数据必然 pending"
+  ]
+}

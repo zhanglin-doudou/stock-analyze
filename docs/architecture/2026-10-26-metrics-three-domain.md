@@ -121,18 +121,18 @@
 | 2 | `perf.pnl_ratio` | perf | A11 平均盈利/|平均亏损|；decomp median 版 | round | core | rounds | ratio | 全胜/全亏 → null+insufficient |
 | 3 | `perf.holding_days` | perf | A13 交易日均值；decomp median/自然日/资金占用 | round + fill | expl | rounds,fills | days | open 回合（holding_days=0）排除；工作日近似 |
 | 4 | `perf.concentration` | perf | A14 Top3/全部盈利；decomp CR1/Gini/n_pos | round | expl | rounds | ratio | 仅 pnl>0；n_pos<2 insufficient |
-| 5 | `perf.fee` | perf | A21 费用/双边成交额；decomp 四桶/成交额 | trade | core | trades | ratio | 禁二次扣费；turnover=0 → insufficient |
+| 5 | `perf.fee` | perf | A21 费用/双边成交额；decomp 四桶/成交额 | trade | core | trades | ratio | 禁二次扣费；turnover=0 → insufficient；费用三列全 0（账单未提供）按 0 计且 `status=ok`，不判 unreliable |
 | 6 | `perf.fee_breakeven` | perf | A22 年化费用/年化平均持仓市值 + 吃掉收益比例 | trade + asset_daily | core | perf.fee, asset_daily | ratio | D<28/blocked 行/TWR 链断 → unreliable/blocked |
 | 7 | `perf.expectancy` | perf | A12 `E=p·W−(1−p)·L`；decomp p* | round | expl | win_rate, pnl_ratio | CNY | 全胜 → p*=null；零回合偏差（decomp mean_pnl） |
 | 8 | `timing.chase` | timing | A17 追涨分位均值；decomp z 版/coverage | 日线 bars + trade | core | bars_daily | ratio | <20 bar → pending；max=min 事件剔除；密度<0.8 → unreliable |
 | 9 | `timing.fly` | timing | A16 卖飞率（z>1，h=20）；decomp h=5/10 | 日线 bars + benchmark + round | expl | bars, benchmark | ratio | 停牌>50%/未走完/退市剔除；缺基准 blocked |
-| 10 | `timing.beta` | timing | A23 β；decomp α 年化/t/IR/TE/超额（算术+几何） | asset_daily + benchmark | core | asset_daily, benchmark, rf | ratio | n_days<60 pending_window；Sxx=0 blocked |
+| 10 | `timing.beta` | timing | A23 β；decomp α 年化/t/IR/TE/超额（算术+几何） | asset_daily + benchmark | core | asset_daily, benchmark, rf | ratio | n_days<60 pending_window；Sxx=0 → `ok`+`insufficient`（value null、decomp `sxx_zero=1`），不升级 blocked |
 | 11 | `timing.drawdown` | timing | A18 MDD；decomp 持续/恢复/水下/Ulcer/Calmar | asset_daily | core | asset_daily | ratio | blocked 行断链→blocked；<60 pending_window；\|r\|>1 unreliable |
 | 12 | `behavior.de` | behavior | A15 `DE=PGR−PLR`（Odean，D-20）+ bootstrap CI；decomp PGR/PLR/持有差 | round (+bars) | core | rounds, bars(期末价) | ratio | 任一侧无处置机会 → null+insufficient；CI n≥10 |
 | 13 | `behavior.turnover` | behavior | 期间双边成交额/逐日平均持仓市值（年化） | trade + asset_daily | expl | trades, asset_daily | ratio | avg_mv=0 且 num>0 → unreliable |
 | 14 | `behavior.averaging_down` | behavior | 摊平买入占比（D-25 定义）；decomp 次数/深度/fwd20 | trades + bars + benchmark | expl | trades, bars | ratio | n_addon=0 → null+insufficient；首次建仓剔除 |
 | 15 | `behavior.hhi` | behavior | A19 HHI_total 均值；decomp HHI_eq 均值/最大/期末 | 内存重建持仓 + bars | expl | bars, asset_daily | ratio | 空仓日不进 eq 均值；覆盖率<50% blocked/<90% unreliable |
-| 16 | `selection.bhar_20` | selection | A24 BHAR_20 均值；decomp 中位数/t/n/剔除计数 | 日线 bars + benchmark + trade | core | bars, benchmark | ratio | 窗口未走完→pending；无事件→n=0；全剔除→blocked |
+| 16 | `selection.bhar_20` | selection | A24 BHAR_20 均值；decomp 中位数/t/n/剔除计数 | 日线 bars + benchmark + trade | core | bars, benchmark | ratio | 窗口未走完→n_pending；`n_valid=0 且 n_pending>0` → `pending_window`（引擎优先于 insufficient）；无事件→n=0；全剔除→blocked |
 | 17 | `selection.bhar_60` | selection | A24 BHAR_60 均值；同上 | 日线 bars + benchmark | core | 同 16 | ratio | 60 日窗口样本更少 |
 | 18 | `selection.bhar_hit` | selection | BHAR_20>0 占比 + Wilson（exploratory，可砍） | 日线 bars + benchmark | expl | selection.bhar_20 | ratio | BHAR=0 不计 hit；n=0 → insufficient |
 
@@ -302,7 +302,7 @@ class MetricContext:
 - 日收益：`r_p=asset_daily.daily_return_units`（现金流调整）；`r_b`=基准同日收益（缺失日剔除）；`rf_d=(1+rf_a)^(1/244)−1`。
 - OLS（**超额收益回归**；`x_t=r_b,t−rf_d`、`y_t=r_p,t−rf_d`）：`Sxx=n·Σxx−(Σx)²`、`Sxy=n·Σxy−Σx·Σy`、`Syy=n·Σyy−(Σy)²`；`β=Sxy/Sxx`（scale 8）；**`α_d=ȳ−β·x̄`**（x/y 已扣 rf，不再重复减 rf）；`α_ann=α_d×244`；`SSE=(Syy−Sxy²/Sxx)/n`、`s²=SSE/(n−2)`、**`SE(α)=sqrt(s²·(1/n+n·x̄²/Sxx))`**、`t=α_d/SE(α)`；`TE=stdev(excess,ddof=1)×√244`；`IR=mean(excess)/stdev(excess)×√244`；超额算术 `mean(excess)×244`；超额几何 `((1+R_p)/(1+R_b))^(244/n)−1`。**公式校验值**（6 点示例）：β=1.15984016、α_ann=−0.00078896、SE=0.00071462、t=−0.0045、TE=0.02690477、IR=3.0230079、超额算术 0.08133333、几何 0.08302747。
   示例输入（百分比）：`r_b=[0.40,−0.30,0.90,0.20,−0.60,0.70]`、`r_p=[0.55,−0.20,1.10,0.30,−0.85,0.60]`、`rf_a=0.015`、`A=244`（rf_d=(1+rf_a)^(1/A)−1）。
-- 样本门槛：`n_days<60` → `pending_window`（A26，**无 value**）；`Sxx=0`（基准恒定）→ `blocked`；方差=0 → `unreliable`。
+- 样本门槛：`n_days<60` → `pending_window`（A26，**无 value**）；`Sxx=0`（基准恒定）→ **结构性无定义**：`status=ok` + `sample_status=insufficient` + value 缺省 + decomp `sxx_zero=1`（blocked 保留给数据/门禁失败）；方差=0 → `unreliable`。
 - BHAR 聚类 t：事件日聚类，`G=事件日去重数`；`u_g=Σ_{i∈g}(BHAR_i−mean)`；`SS=Σu_g²`；`Var(mean)=G/(G−1)·SS/n²`；`t=mean·n·sqrt((G−1)/(G·SS))`（整数平方根 + 半进位）；`G<2` → `t=null`；单例聚类时 t 等于单样本 t（golden 自证）。
 
 ### 5.6 回撤族（A18）
@@ -553,6 +553,7 @@ for date in every natural day in [period_start, period_end]:                 # �
 - A24：`BHAR = ch/c0 − bh/b0`（`Π(1+r)` 望远镜恒等，**一次整数除法**）：`j0=最后一个 bench_date≤buy_date 的 j`；`j1=j0+h`；**两腿统一锚在 `bench_date[j0]`**：`c0=close_on_or_before(个股,bench_date[j0])`、`ch=close_on_or_before(个股,bench_date[j1])`；`b0/bh` 取 `bench_close[j0]/[j1]`；decomp 记 `c0_lag_days`（个股停牌时的起点滞后）。
 - `value=mean(BHAR)`（一次舍入）；decomp `median/t(事件日聚类)/hit_rate/n/n_pending/n_excluded_suspended/n_excluded_delisted/n_excluded_noprice/mean_benchmark_return`。
 - 剔除（D-26）：窗口未走完（`j1` 不存在或 `bench_date[j1]>as_of`）→ `n_pending` 不进分母；停牌=窗口 bar 覆盖率<50%；退市=尾部 5 个基准交易日无 bar 且累计覆盖<90%；事件日无价 → `n_excluded_noprice`；无买入事件 → `n=0` 返回空结果不报错（FR-R4）；全部剔除 → `status=blocked`（reason=ALL_EVENTS_EXCLUDED，不得按 0 处理）。
+- 样本状态（2026-12-17 收口）：`n_valid=0 且 n_pending>0` → `sample_status=pending_window`（引擎在 `n<min_n` 之前判定，覆盖"事件全部待定"；无事件 `n_pending=0` 仍为 `insufficient`）。
 - CI：均值 bootstrap（B=1000、percentile 95%、n≥10）。t 值：事件日聚类（公式 §5.5）；单例聚类=单样本 t（golden 自证）。
 - golden：手算三事件（+0.05/−0.07/+0.05 → mean=0.01、median=0.05、hit=2/3、t=0.2500）；`fx_selection_bhar20`（含 pending/suspended/empty 变体）；容差 1bp。
 - 变异：减基准改加；h 用 19/自然日；聚类键用 symbol；去掉 `G/(G−1)`；pending 入分母。

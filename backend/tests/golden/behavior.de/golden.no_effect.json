@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "behavior.de",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_de_no_effect"},
+  "period": "2026-06",
+  "scope": "round",
+  "params": {},
+  "scenario": "behavior.de.no_effect",
+  "expected": {
+    "value": "0.00000000",
+    "unit": "ratio",
+    "n": 8,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_sold_gain": 2,
+      "n_sold_loss": 2,
+      "n_paper_gain": 2,
+      "n_paper_loss": 2,
+      "n_zero": 0,
+      "n_data_error": 0,
+      "pgr": "50000000",
+      "plr": "50000000",
+      "holding_days_diff": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "A15/D-20 手算：PGR=2/(2+2)=0.5、PLR=2/(2+2)=0.5 → DE=0；持有日差 3.00−3.00=0", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "卖盈/纸面盈与卖亏/纸面亏等量 → DE=0（无处置效应）",
+    "n=8 < ci_min_n=10 → 无 bootstrap CI；『CI 含 0』子断言需独立 seed/inputs_hash 规格实现，仍未覆盖",
+    "n=8 < min_n=10 → insufficient（value 仍给出 0）"
+  ]
+}

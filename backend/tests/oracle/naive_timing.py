@@ -128,6 +128,16 @@ def _q(value: Decimal, scale: int) -> int:
     return int(value.scaleb(scale).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+_EMPTY_REGRESSION_KEYS: dict[str, None] = {
+    "alpha_annual": None,
+    "alpha_t": None,
+    "ir": None,
+    "tracking_error": None,
+    "excess_arith": None,
+    "excess_geo": None,
+}
+
+
 def beta(ctx: Any) -> OracleResult:
     base: dict[str, int | str | None] = {
         "benchmark_id": ctx.benchmark,
@@ -187,7 +197,9 @@ def beta(ctx: Any) -> OracleResult:
         xs = [_decimal(Fraction(item[1], 10**RATIO_SCALE)) - rf_daily for item in window]
         count = len(window)
         if count < 3:
-            return OracleResult(None, count, {**decomposition, "sxx_zero": 0})
+            return OracleResult(
+                None, count, {**decomposition, "sxx_zero": 0, **_EMPTY_REGRESSION_KEYS}
+            )
 
         mean_x = sum(xs) / count
         mean_y = sum(ys) / count
@@ -196,6 +208,7 @@ def beta(ctx: Any) -> OracleResult:
         syy = sum((value - mean_y) ** 2 for value in ys)
         if sxx <= 0:
             decomposition["sxx_zero"] = 1
+            decomposition.update(_EMPTY_REGRESSION_KEYS)
             return OracleResult(None, count, decomposition)
 
         slope = sxy / sxx

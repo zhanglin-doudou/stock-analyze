@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "metric_id": "timing.beta",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_beta_n59"},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "timing.beta.n59",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 59,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "pending_window",
+    "status": "ok",
+    "decomposition": {
+      "benchmark_id": "hs300_tr",
+      "rf_rate": "0.015",
+      "a_base": 244,
+      "alpha_annual": 0,
+      "alpha_t": 0,
+      "ir": 0,
+      "tracking_error": 0,
+      "excess_arith": 0,
+      "excess_geo": 0,
+      "n_obs": 59,
+      "n_missing": 0,
+      "sxx_zero": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§5.5 OLS：组合日收益 ≡ 基准（±1% 交替）→ β=1、残差/超额恒 0；59<60 → pending_window 不出 value", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch3 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "observed_trading_days=59 < MIN_TRADING_DAYS=60 → sample_status=pending_window、value=null",
+    "decomposition 仍完整输出（n_obs=59、sxx_zero=0），非 ok 状态才清空"
+  ]
+}

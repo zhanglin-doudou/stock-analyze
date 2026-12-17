@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "metric_id": "timing.beta",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_beta_sxx_zero"},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "timing.beta.sxx_zero",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 9,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "benchmark_id": "hs300_tr",
+      "rf_rate": "0.015",
+      "a_base": 244,
+      "alpha_annual": null,
+      "alpha_t": null,
+      "ir": null,
+      "tracking_error": null,
+      "excess_arith": null,
+      "excess_geo": null,
+      "n_obs": 9,
+      "n_missing": 0,
+      "sxx_zero": 1
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§5.5：组合与基准收益恒 0 → Sxx=0、β 结构性无定义（value null、sxx_zero=1）；n=9<10 → insufficient", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（3B 口径改为 ok/insufficient），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "Sxx=0 属结构性无定义：status 保持 ok，sample_status=insufficient，不升级为 blocked",
+    "decomposition 完整输出（sxx_zero=1、α/IR/TE 均为 null）"
+  ]
+}

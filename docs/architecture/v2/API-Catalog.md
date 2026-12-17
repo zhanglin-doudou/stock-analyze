@@ -892,7 +892,7 @@
 | DTO | 字段 | 类型 | 必填 | 说明 | 示例 |
 |---|---|---|---|---|---|
 | MetricResult | metric_id / definition_version | string | 是 | 稳定指标 ID / 口径版本 `^\d+\.\d+$` | `win_rate` / `2.1` |
-| MetricResult | value / n / sample_status / status | decimal-string / integer / enum | 否/是 | blocked 时 value 缺省；样本数；`ok/insufficient/pending_window/blocked`；`ok/stale/blocked/unreliable` | `0.4321` / `12` / `ok` / `ok` |
+| MetricResult | value / n / sample_status / status | decimal-string / integer / enum | 否/是 | blocked 时 value 缺省；样本数；`ok/insufficient/pending_window/blocked`；`ok/stale/blocked/unreliable`；结构性无定义（如 Sxx=0）→ `ok`+`insufficient`+decomp 标记；BHAR 事件全部待定 → `pending_window` | `0.4321` / `12` / `ok` / `ok` |
 | MetricResult | data_as_of / inputs_hash / computed_at | date / string / datetime | 是 | 血缘四件套 | `2026-10-01` / `sha256:9f…` / `2026-10-19T08:00:00Z` |
 | Job | job_id / type | string / enum | 是 | `import_commit/rebuild_rounds/rebuild_period/diagnostics_selection/report_generate/export_create/backup/restore_drill/reclassify/build_assets/rebuild_trade_flags` | `job_01J9Z6` / `report_generate` |
 | Job | status / progress / stage | enum / integer / string | 是 | `pending/running/succeeded/failed/cancelled`；0–100 单调；阶段码 | `running` / `60` / `rendering` |

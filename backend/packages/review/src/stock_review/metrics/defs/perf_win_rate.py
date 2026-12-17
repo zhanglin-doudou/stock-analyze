@@ -97,7 +97,14 @@ class WinRateDef:
             return MetricValue(
                 value_units=None,
                 n=0,
-                decomposition={**base_decomposition, "wins": 0, "n_zero": 0, "n_all": len(opened)},
+                decomposition={
+                    **base_decomposition,
+                    "wins": 0,
+                    "n_zero": 0,
+                    "n_all": len(opened),
+                    # §7.1.1：全样本胜率键恒定存在；无回合时结构性无定义为 null
+                    "win_rate_all": None,
+                },
             )
         wins = sum(1 for item in closed if item.pnl_units > 0)
         n_zero = sum(1 for item in closed if item.pnl_units == 0)

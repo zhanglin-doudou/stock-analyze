@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.concentration",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_no_winner"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.concentration.npos_lt2",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "cr1": null,
+      "gini": null,
+      "n_pos": 0,
+      "top3_k": 0,
+      "top3_amount": 0,
+      "positive_total": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "D-10/§7.1.4：A2/A4/B2 三笔全亏（−316575/−66963/−63735）→ n_pos=0 → value:null；Gini 需 n_pos≥2 亦为 null", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
+  "boundaries": [
+    "n_pos=0 → value null + insufficient；Gini/CR1 只在盈利回合上定义",
+    "COVERAGE 断言 expect_value_present=false：n_pos=1 在实现中会给出 value=1.0，与本断言冲突，另行人工裁决"
+  ]
+}

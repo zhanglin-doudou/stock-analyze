@@ -331,6 +331,120 @@ def make_data_error_context() -> MetricContextData:
     return make_fx_context(rounds=rounds, fills=(), trades=())
 
 
+# ── 结构性边界变体（COVERAGE：win_rate.n0、pnl_ratio.all_win/all_loss、concentration.npos_lt2）──
+
+_ALL_WIN_IDS = ("rnd_A1", "rnd_A3", "rnd_A5")  # §8.4：+513125 / +566350 / +383300
+_NO_WINNER_IDS = ("rnd_A2", "rnd_A4", "rnd_B2")  # §8.4：−316575 / −66963 / −63735
+
+
+def make_no_rounds_context() -> MetricContextData:
+    """0 回合：n=0 → insufficient + value null（win_rate_all 键恒在、值为 null）。"""
+    return make_fx_context(rounds=(), fills=(), trades=())
+
+
+def make_all_win_context() -> MetricContextData:
+    """3 个全胜回合：无亏损样本 → pnl_ratio 结构性无定义（value null）。"""
+    chosen = tuple(item for item in ROUNDS if item.id in _ALL_WIN_IDS)
+    return make_fx_context(rounds=chosen, fills=(), trades=())
+
+
+def make_no_winner_context() -> MetricContextData:
+    """3 个全亏回合：n_pos=0 → concentration 结构性无定义；pnl_ratio 全亏同源。"""
+    chosen = tuple(item for item in ROUNDS if item.id in _NO_WINNER_IDS)
+    return make_fx_context(rounds=chosen, fills=(), trades=())
+
+
+# ── 样本量/多笔 fill 变体（COVERAGE：win_rate.n30、holding_days.multilot）──
+
+
+def make_n30_context() -> MetricContextData:
+    """30 个已平仓回合（18 盈 12 亏）：n=30 → Wilson CI（§7.1.1 校验 18/30）。"""
+    rounds = tuple(
+        RoundView(
+            id=f"rnd_n30_{index:02d}",
+            security_code="600519",
+            status="closed",
+            open_date=date(2026, 8, 3),
+            close_date=date(2026, 9, 1 + index % 28),
+            quantity_units=0,
+            cost_units=0,
+            proceeds_units=0,
+            dividend_units=0,
+            pnl_units=100_000 if index < 18 else -100_000,
+            return_rate_units=0,
+            holding_days=5,
+            data_error=False,
+            oversell_units=0,
+            rebuilt_at=_REBUILT_AT,
+        )
+        for index in range(30)
+    )
+    return make_fx_context(rounds=rounds, fills=(), trades=())
+
+
+def make_multi_fill_context() -> MetricContextData:
+    """单回合拆 3 笔 fill（成本 1/2/3 万、持有 10/14/18 日）→ 资金占用加权 15.33 天。"""
+    round_row = RoundView(
+        id="rnd_multi",
+        security_code="600519",
+        status="closed",
+        open_date=date(2026, 6, 2),
+        close_date=date(2026, 6, 22),
+        quantity_units=0,
+        cost_units=0,
+        proceeds_units=0,
+        dividend_units=0,
+        pnl_units=100_000,
+        return_rate_units=0,
+        holding_days=14,
+        data_error=False,
+        oversell_units=0,
+        rebuilt_at=_REBUILT_AT,
+    )
+    fills = tuple(
+        FillView(
+            round_id="rnd_multi",
+            sequence=index + 1,
+            buy_trade_id=f"rnd_multi_b{index + 1}",
+            sell_trade_id="rnd_multi_s1",
+            quantity_units=0,
+            buy_cost_units=cost,
+            sell_proceeds_units=0,
+            dividend_units=0,
+            pnl_units=0,
+            open_date=date(2026, 6, 2),
+            close_date=date(2026, 6, 22),
+            holding_days=days,
+        )
+        for index, (cost, days) in enumerate(((1_000_000, 10), (2_000_000, 14), (3_000_000, 18)))
+    )
+    views = empty_viewset(period_start=PERIOD_START, period_end=PERIOD_END)
+    return MetricContextData(
+        user_id=USER_ID,
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=date(2026, 6, 30),
+        as_of=date(2026, 6, 30),
+        params={},
+        benchmark=None,
+        rf_annual=RF,
+        rounds=(round_row,),
+        fills=fills,
+        trades=(),
+        asset_daily=(),
+        asset_build=views.asset_build,
+        bars=(),
+        benchmark_series=(),
+        calendar=views.calendar,
+        flags={},
+        upstream={},
+        fingerprints=dict(FINGERPRINTS),
+        market_as_of=date(2026, 6, 30),
+        engine_version="1.0",
+        observed_trading_days=60,
+    )
+
+
 __all__ = [
     "AS_OF",
     "FILLS",
@@ -342,9 +456,14 @@ __all__ = [
     "ROUNDS",
     "TRADES",
     "USER_ID",
+    "make_all_win_context",
     "make_data_error_context",
     "make_fx_context",
     "make_hhi_small_context",
+    "make_multi_fill_context",
     "make_n5_context",
     "make_n10_context",
+    "make_n30_context",
+    "make_no_rounds_context",
+    "make_no_winner_context",
 ]
