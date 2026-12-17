@@ -276,6 +276,21 @@ seed-tenants:
 seed-demo:
 	@$(PY) -m stock_api.cli seed-demo
 
+# E2E / Playwright：重置业务数据 → 12 个月账单 → 派生数据 → 报告/聊天（可重复执行）
+.PHONY: seed-full
+seed-full:
+	@$(PY) -m stock_api.cli seed-full
+
+# 清空业务数据并校正 platform.schema_version（清库后 API 可直接启动）
+.PHONY: seed-reset
+seed-reset:
+	@$(PY) -m stock_api.cli seed-reset
+
+# 重建全部账号的 rounds/assets/nav/metrics/trade_flags（幂等）
+.PHONY: seed-rebuild
+seed-rebuild:
+	@$(PY) -m stock_api.cli seed-rebuild
+
 .PHONY: sync-market
 sync-market:
 	@$(PY) -m stock_api.cli sync-market

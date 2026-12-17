@@ -3,9 +3,9 @@
 全部子命令都用 `uv run python -m stock_api.cli <cmd>` 调用；只依赖标准库
 （`argparse` + `asyncio`），不引入 `click`/`typer` 等三方 CLI 依赖。
 
-子命令一览：seed-tenants / seed-demo / sync-market / sync-sectors / sync-sector-bars /
-api-check / api-snapshot / sdk / api-coverage / verify-p1 / demo-p1 / db-truncate /
-chat-events-cleanup / purge-email-codes。
+子命令一览：seed-tenants / seed-demo / seed-full / seed-reset / seed-rebuild /
+sync-market / sync-sectors / sync-sector-bars / api-check / api-snapshot / sdk /
+api-coverage / verify-p1 / demo-p1 / db-truncate / chat-events-cleanup / purge-email-codes。
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from stock_contracts.clock import SHANGHAI, FrozenClock, SystemClock
 from stock_contracts.enums import ImportBatchStatus, Role
 from stock_contracts.errors import CATALOG, ApiError
+from stock_core.values import Ratio
 from stock_ledger.application.imports import commit_batch
 from stock_ledger.application.preview import (
     create_preview,
@@ -39,7 +40,7 @@ from stock_ledger.application.preview import (
     save_mapping,
     save_types,
 )
-from stock_ledger.fixtures import generate_huatai_bill, generate_market_quotes
+from stock_ledger.fixtures import generate_e2e_bill, generate_huatai_bill, generate_market_quotes
 from stock_ledger.market import create_market_source
 from stock_ledger.models import Trade
 from stock_ledger.parsers.mapping import MappingItem, MappingPlan
@@ -54,7 +55,15 @@ from stock_platform.market_live import (
     sync_pull_end,
     validate_symbols,
 )
-from stock_platform.market_models import DailyBar
+from stock_platform.market_models import BenchmarkMember, DailyBar
+from stock_platform.models import (
+    ChatConversation,
+    ChatLlmCall,
+    ChatMessage,
+    ChatToolCall,
+    ChatTurn,
+    ChatTurnEvent,
+)
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.repositories.email_codes import (
     EmailCodeThrottleRepository,
@@ -65,8 +74,12 @@ from stock_platform.sector_fixture import generate_sector_fixture
 from stock_platform.sector_source import create_live_sector_source
 from stock_platform.security import hasher_for
 from stock_platform.symbols import needs_quote
+from stock_review.application.report_build import build_period
 from stock_review.metrics.context import parse_period_label
+from stock_review.models import Report
 from stock_review.trade_flags import build_trade_flags_for_user, load_flag_config
+
+from stock_api.version import APP_VERSION, SCHEMA_VERSION
 
 # ── 常量 ────────────────────────────────────────────────────────
 API_PREFIX = "/api/v1"
@@ -88,6 +101,8 @@ CATALOG_PATH = REPO_ROOT / "docs/architecture/v2/API-Catalog.md"
 DEV_PLAN_PATH = REPO_ROOT / "docs/DEV-PLAN-v2.md"
 CONTRACTS_PATH = REPO_ROOT / "contracts/openapi.json"
 MARKET_DIR = REPO_ROOT / "fixtures/market"
+# E2E（Playwright）账单：12 个自然月、5 只证券、买卖配对；CLI 导入与自动化上传共用。
+E2E_BILL_NAME = "bill_e2e_12m.xlsx"
 SDK_OUTPUT = REPO_ROOT / "frontend/packages/api-client/src/api/generated/schema.d.ts"
 SDK_INPUT_REL = "../contracts/openapi.json"
 
@@ -784,6 +799,624 @@ async def _seed_tenants() -> int:
     return await _run_seed("seed-tenants（体验账号 / A / B / admin 就绪）", market_bill=False)
 
 
+# ── seed-full / seed-reset / seed-rebuild（E2E / Playwright）──────────
+def _seed_full_plan() -> list[str]:
+    return [
+        "1. 清空本地业务数据（保留表结构与 platform.schema_version）",
+        "2. 写确定性夹具：12 个月 E2E 账单 + 5 只证券/基准行情 + 板块",
+        "3. 写入系统分类规则、4 个账号（1234@dev.com / A / B / admin）",
+        "4. 导入 12 个月账单（5 只证券买卖配对、不超卖），每账号 60 个已平仓回合 + 1 个持仓",
+        "5. 按月重建 rounds → assets → nav → metrics，并构建 trade_flag",
+        "6. 种子月报（succeeded + failed）与聊天回放（turn/tool/LLM trace）",
+        "统一口令：1234（仅限本地）",
+    ]
+
+
+def _display_path(path: Path) -> str:
+    """仓库内路径显示为相对路径；测试/临时目录回退为绝对路径。"""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _write_e2e_bill() -> Path:
+    """写出 E2E 账单（与 API 上传共用同一份可重复生成的 xlsx）。"""
+    MARKET_DIR.mkdir(parents=True, exist_ok=True)
+    path = MARKET_DIR / E2E_BILL_NAME
+    path.write_bytes(generate_e2e_bill())
+    return path
+
+
+async def _reset_business_data() -> str:
+    """清空业务/缓存数据并恢复 schema_version（owner 连接，仅本机）。
+
+    与 `db-truncate` 的区别：额外把 `platform.schema_version` 校正到当前代码版本，
+    保证清库后 API 能直接启动（`_check_schema_version` 要求 id=1 且版本一致）。
+    """
+    settings = get_settings()
+    url = make_url(settings.owner_dsn())
+    if url.host not in _RESET_ALLOWED_HOSTS:
+        raise RuntimeError(f"seed-reset 只允许本机目标，当前 owner DSN 指向 {url.host}")
+    engine = create_async_engine(settings.owner_dsn(), pool_pre_ping=True)
+    try:
+        async with engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "select table_schema, table_name from information_schema.tables "
+                        "where table_schema = any(:schemas) and table_type = 'BASE TABLE'"
+                    ),
+                    {"schemas": list(_RESET_SCHEMAS)},
+                )
+            ).all()
+            targets = [
+                f'"{schema}"."{name}"'
+                for schema, name in rows
+                if (schema, name) not in _RESET_EXCLUDE
+            ]
+            if not targets:
+                raise RuntimeError("未发现可清空的数据表（迁移未执行？请先 make migrate）")
+            await conn.execute(
+                text(f"TRUNCATE TABLE {', '.join(targets)} RESTART IDENTITY CASCADE")
+            )
+            await conn.execute(
+                text(
+                    "insert into platform.schema_version (id, version, app_version) "
+                    "values (1, :version, :app) "
+                    "on conflict (id) do update set version = excluded.version, "
+                    "app_version = excluded.app_version, applied_at = now()"
+                ),
+                {"version": SCHEMA_VERSION, "app": APP_VERSION},
+            )
+    finally:
+        await engine.dispose()
+    return str(url.host)
+
+
+async def _user_months(db: Database, user_id: uuid.UUID) -> list[str]:
+    """该用户有流水的月份（YYYY-MM，升序）；本轮重建按月份逐月幂等执行。"""
+    async with db.session(user_id=user_id, begin=False) as session:
+        rows = await session.execute(
+            select(func.to_char(Trade.trade_date, "YYYY-MM"))
+            .where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
+            .distinct()
+            .order_by(text("1"))
+        )
+    return [str(row[0]) for row in rows]
+
+
+async def _rebuild_user(
+    db: Database, clock: FrozenClock, user_id: uuid.UUID, months: list[str] | None = None
+) -> dict[str, int]:
+    """按月执行 rounds→assets→nav→metrics + trade_flag（幂等，可重复执行）。"""
+    labels = months if months is not None else await _user_months(db, user_id)
+    market = create_market_source(get_settings(), session_factory=db.session, clock=clock)
+    totals = {"months": 0, "rounds_closed": 0, "assets_rows": 0, "metrics": 0, "flag_rows": 0}
+    for label in labels:
+        async with db.session(user_id=user_id, begin=True) as session:
+            built = await build_period(
+                session, user_id=user_id, clock=clock, market_data=market, period=label
+            )
+            period = parse_period_label(label, today=clock.today())
+            config, _ = await load_flag_config(session, user_id)
+            flags = await build_trade_flags_for_user(
+                session,
+                user_id,
+                period=period,
+                market_data=market,
+                clock=clock,
+                config=config,
+            )
+        totals["months"] += 1
+        totals["rounds_closed"] += int(built["rounds"]["rounds_closed"])
+        totals["assets_rows"] += int(built["assets"]["rows_written"])
+        totals["metrics"] += int(built["metrics"]["persisted"])
+        totals["flag_rows"] += int(flags.rows)
+    return totals
+
+
+def _seed_chat_id(prefix: str, user_id: uuid.UUID, suffix: str = "") -> str:
+    return f"{prefix}_{user_id.hex[:16]}{suffix}"[:40]
+
+
+async def _seed_report_and_chat(db: Database, clock: FrozenClock, user_id: uuid.UUID) -> None:
+    """种子一份成功的 2026-06 月报、一份失败月报和一段聊天回放（含 tool/LLM trace）。"""
+    now = clock.now()
+    report_id = _seed_chat_id("rpt_seed", user_id, "_202606")
+    async with db.session(user_id=user_id, begin=True) as session:
+        existing = await session.scalar(
+            select(Report.report_id).where(
+                Report.user_id == user_id,
+                Report.type == "monthly",
+                Report.period == "2026-06",
+            )
+        )
+        if existing:
+            emit("  = 月报/聊天种子已存在，跳过")
+            return
+
+        report_conv = _seed_chat_id("cnv_seedrep", user_id)
+        chat_conv = _seed_chat_id("cnv_seedchat", user_id)
+        session.add(
+            ChatConversation(
+                id=report_conv,
+                user_id=user_id,
+                kind="report",
+                title="月报 2026-06",
+                summary="",
+                summary_tokens=0,
+                summary_version=0,
+                focus={},
+                window_turns=10,
+                turn_count=2,
+            )
+        )
+        session.add(
+            ChatConversation(
+                id=chat_conv,
+                user_id=user_id,
+                kind="chat",
+                title="我的复盘",
+                summary="",
+                summary_tokens=0,
+                summary_version=0,
+                focus={},
+                window_turns=10,
+                turn_count=1,
+            )
+        )
+        await session.flush()
+
+        # ① 成功月报 / ② 失败月报 / ③ 普通问答回放（含 tool/LLM trace）
+        # 先落 turn 再落子表，避免无 ORM relationship 时 UoW 不保证 FK 顺序。
+        turn_ok = _seed_chat_id("trn_seedrep", user_id, "_ok")
+        turn_fail = _seed_chat_id("trn_seedrep", user_id, "_fail")
+        turn_chat = _seed_chat_id("trn_seedchat", user_id, "_1")
+        msg_user_ok = _seed_chat_id("msg_seedrep", user_id, "_u")
+        msg_asst_ok = _seed_chat_id("msg_seedrep", user_id, "_a")
+        msg_user_fail = _seed_chat_id("msg_seedrep", user_id, "_fu")
+        msg_asst_fail = _seed_chat_id("msg_seedrep", user_id, "_fa")
+        msg_user_chat = _seed_chat_id("msg_seedchat", user_id, "_u")
+        msg_asst_chat = _seed_chat_id("msg_seedchat", user_id, "_a")
+        body = (
+            "## 一句话结论\n"
+            "2026-06 组合净值上涨 3.8%，主要来自宁德时代与贵州茅台；最大回撤 -1.2%。\n\n"
+            "## 关键数据\n"
+            "- 期末总资产：1,086,420.00 元\n"
+            "- 当月 TWR：+3.81%\n"
+            "- 已平仓回合：5 个（盈利 3 / 亏损 2）\n\n"
+            "## 下月动作\n"
+            "1. 控制单票仓位不超过 25%；\n"
+            "2. 止损线维持 -8%；\n"
+            "3. 复盘亏损回合的买入理由。\n"
+        )
+        session.add_all(
+            [
+                ChatTurn(
+                    id=turn_ok,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    user_message_id=msg_user_ok,
+                    assistant_message_id=msg_asst_ok,
+                    question="生成 2026-06 月报",
+                    resolved_query="生成 2026-06 月报",
+                    understanding={"intent": "report_generate", "period": "2026-06"},
+                    context_manifest={"kinds": ["rounds", "nav", "metrics"]},
+                    plan={"steps": ["trades_query", "rounds_query", "compose"]},
+                    planner="rules",
+                    status="ok",
+                    llm_used=False,
+                    fallback=False,
+                    latency_ms=1200,
+                    created_at=now,
+                ),
+                ChatTurn(
+                    id=turn_fail,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    user_message_id=msg_user_fail,
+                    assistant_message_id=msg_asst_fail,
+                    question="生成 2026-05 月报",
+                    resolved_query="生成 2026-05 月报",
+                    understanding={"intent": "report_generate", "period": "2026-05"},
+                    status="failed",
+                    degrade_reason=None,
+                    llm_used=True,
+                    fallback=False,
+                    latency_ms=30000,
+                    created_at=now,
+                ),
+                ChatTurn(
+                    id=turn_chat,
+                    conversation_id=chat_conv,
+                    user_id=user_id,
+                    user_message_id=msg_user_chat,
+                    assistant_message_id=msg_asst_chat,
+                    question="我最近 3 个月的收益怎么样？",
+                    resolved_query="最近 3 个月收益",
+                    understanding={"intent": "returns_query", "window": "3m"},
+                    context_manifest={"kinds": ["nav"]},
+                    plan={"steps": ["nav_query", "answer"]},
+                    planner="rules",
+                    status="ok",
+                    llm_used=True,
+                    fallback=False,
+                    latency_ms=860,
+                    created_at=now,
+                ),
+            ]
+        )
+        await session.flush()
+
+        session.add_all(
+            [
+                ChatMessage(
+                    id=msg_user_ok,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    turn_id=turn_ok,
+                    role="user",
+                    content="生成 2026-06 月报",
+                    token_count=8,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatMessage(
+                    id=msg_asst_ok,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    turn_id=turn_ok,
+                    role="assistant",
+                    content=body,
+                    token_count=180,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatMessage(
+                    id=msg_user_fail,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    turn_id=turn_fail,
+                    role="user",
+                    content="生成 2026-05 月报",
+                    token_count=8,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatMessage(
+                    id=msg_asst_fail,
+                    conversation_id=report_conv,
+                    user_id=user_id,
+                    turn_id=turn_fail,
+                    role="assistant",
+                    content="报告生成失败：上游模型超时，请稍后重试。",
+                    token_count=24,
+                    status="error",
+                    created_at=now,
+                ),
+                ChatMessage(
+                    id=msg_user_chat,
+                    conversation_id=chat_conv,
+                    user_id=user_id,
+                    turn_id=turn_chat,
+                    role="user",
+                    content="我最近 3 个月的收益怎么样？",
+                    token_count=12,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatMessage(
+                    id=msg_asst_chat,
+                    conversation_id=chat_conv,
+                    user_id=user_id,
+                    turn_id=turn_chat,
+                    role="assistant",
+                    content="最近 3 个月时间加权收益 +6.2%，最大回撤 -1.8%；盈利主要来自宁德时代。",
+                    token_count=48,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatToolCall(
+                    id=_seed_chat_id("tool_seed", user_id, "_r1"),
+                    turn_id=turn_ok,
+                    user_id=user_id,
+                    seq=1,
+                    tool_name="rounds_query",
+                    args={"period": "2026-06"},
+                    result={"items": 5, "status": "ok"},
+                    status="ok",
+                    row_count=5,
+                    result_bytes=256,
+                    latency_ms=18,
+                    created_at=now,
+                ),
+                ChatLlmCall(
+                    id=_seed_chat_id("llm_seed", user_id, "_r1"),
+                    turn_id=turn_ok,
+                    user_id=user_id,
+                    seq=1,
+                    purpose="compose",
+                    provider="seed",
+                    model="seed-fixture",
+                    prompt_version="report.compose.v1",
+                    request={"period": "2026-06"},
+                    response={"chars": len(body)},
+                    prompt_tokens=800,
+                    completion_tokens=180,
+                    total_tokens=980,
+                    latency_ms=1100,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatToolCall(
+                    id=_seed_chat_id("tool_seed", user_id, "_c1"),
+                    turn_id=turn_chat,
+                    user_id=user_id,
+                    seq=1,
+                    tool_name="nav_query",
+                    args={"period": "2026-04..2026-06"},
+                    result={"twr": "0.062", "points": 63, "status": "ok"},
+                    status="ok",
+                    row_count=63,
+                    result_bytes=512,
+                    latency_ms=22,
+                    created_at=now,
+                ),
+                ChatLlmCall(
+                    id=_seed_chat_id("llm_seed", user_id, "_c1"),
+                    turn_id=turn_chat,
+                    user_id=user_id,
+                    seq=1,
+                    purpose="answer",
+                    provider="seed",
+                    model="seed-fixture",
+                    prompt_version="chat.answer.v1",
+                    request={"question": "我最近 3 个月的收益怎么样？"},
+                    response={"chars": 48},
+                    prompt_tokens=420,
+                    completion_tokens=48,
+                    total_tokens=468,
+                    latency_ms=820,
+                    status="ok",
+                    created_at=now,
+                ),
+                ChatTurnEvent(
+                    id=_seed_chat_id("evt_seed", user_id, "_c1"),
+                    turn_id=turn_chat,
+                    user_id=user_id,
+                    seq=1,
+                    kind="understand",
+                    phase="done",
+                    payload={"intent": "returns_query"},
+                    created_at=now,
+                ),
+                ChatTurnEvent(
+                    id=_seed_chat_id("evt_seed", user_id, "_c2"),
+                    turn_id=turn_chat,
+                    user_id=user_id,
+                    seq=2,
+                    kind="tool",
+                    phase="done",
+                    payload={"tool": "nav_query", "rows": 63},
+                    created_at=now,
+                ),
+                ChatTurnEvent(
+                    id=_seed_chat_id("evt_seed", user_id, "_c3"),
+                    turn_id=turn_chat,
+                    user_id=user_id,
+                    seq=3,
+                    kind="answer",
+                    phase="done",
+                    payload={"chars": 48},
+                    created_at=now,
+                ),
+            ]
+        )
+        await session.flush()
+
+        session.add_all(
+            [
+                Report(
+                    report_id=report_id,
+                    user_id=user_id,
+                    conversation_id=report_conv,
+                    turn_id=turn_ok,
+                    type="monthly",
+                    period="2026-06",
+                    trigger="manual",
+                    status="succeeded",
+                    skill_hash="seed-full-skill-v1",
+                    skill_content="# 月报模板（seed-full）",
+                    data_as_of=date(2026, 6, 30),
+                    created_at=now,
+                    started_at=now,
+                    finished_at=now,
+                ),
+                Report(
+                    report_id=_seed_chat_id("rpt_seed", user_id, "_202605"),
+                    user_id=user_id,
+                    conversation_id=report_conv,
+                    turn_id=turn_fail,
+                    type="monthly",
+                    period="2026-05",
+                    trigger="manual",
+                    status="failed",
+                    skill_hash="seed-full-skill-v1",
+                    skill_content="# 月报模板（seed-full）",
+                    data_as_of=None,
+                    error="LLM_TIMEOUT",
+                    created_at=now,
+                    started_at=now,
+                    finished_at=now,
+                ),
+            ]
+        )
+    emit("  + 月报 succeeded/failed + 聊天回放（tool/LLM trace）已写入")
+
+
+async def _seed_benchmark_members(db: Database, clock: FrozenClock) -> int:
+    """写入 hs300_tr 基准成分权重（5 只证券，确定性；表空时插入）。"""
+    weights: tuple[tuple[str, str], ...] = (
+        ("600519", "0.05320000"),
+        ("000858", "0.01980000"),
+        ("000001", "0.02100000"),
+        ("300750", "0.03650000"),
+        ("601318", "0.04020000"),
+    )
+    as_of = date(2026, 6, 30)
+    async with db.session(begin=True) as session:
+        existing = await session.scalar(select(func.count()).select_from(BenchmarkMember))
+        if existing:
+            return 0
+        for symbol, weight in weights:
+            session.add(
+                BenchmarkMember(
+                    benchmark_id="hs300_tr",
+                    symbol=symbol,
+                    effective_from=as_of,
+                    weight_units=Ratio.from_str(weight).units,
+                    weight_as_of=as_of,
+                    effective_to=None,
+                    source="fixture",
+                    pulled_at=clock.now(),
+                )
+            )
+    return len(weights)
+
+
+async def _list_seed_user_ids() -> list[uuid.UUID]:
+    """owner 连接列出有流水的账号（无 RLS，避免 app 角色在无租户上下文时读不到）。"""
+    settings = get_settings()
+    engine = create_async_engine(settings.owner_dsn(), pool_pre_ping=True)
+    try:
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "select distinct user_id from ledger.trade where deleted_at is null "
+                        "order by user_id"
+                    )
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+    return [row[0] for row in rows]
+
+
+async def _emit_seed_inventory() -> None:
+    """打印种子规模（owner 连接；无 RLS，便于一次性核对）。"""
+    settings = get_settings()
+    engine = create_async_engine(settings.owner_dsn(), pool_pre_ping=True)
+    queries: tuple[tuple[str, str], ...] = (
+        ("platform.user", "platform.user"),
+        ("ledger.import_batch", "ledger.import_batch"),
+        ("ledger.trade", "ledger.trade"),
+        ("review.round", "review.round"),
+        ("review.round_fill", "review.round_fill"),
+        ("review.asset_daily", "review.asset_daily"),
+        ("review.nav_daily", "review.nav_daily"),
+        ("review.metric_result", "review.metric_result"),
+        ("review.trade_flag", "review.trade_flag"),
+        ("review.report", "review.report"),
+        ("platform.chat_turn", "platform.chat_turn"),
+        ("platform.chat_tool_call", "platform.chat_tool_call"),
+        ("platform.chat_llm_call", "platform.chat_llm_call"),
+        ("market.benchmark_member", "market.benchmark_member"),
+    )
+    try:
+        async with engine.connect() as conn:
+            emit("\n== seed-full 数据清单 ==")
+            for label, table in queries:
+                count = await conn.scalar(text(f"select count(*) from {table}"))
+                emit(f"  {label:26s} {int(count or 0)}")
+    finally:
+        await engine.dispose()
+
+
+async def _seed_full() -> int:
+    """E2E 全量种子：重置业务数据 → 夹具 → 账号/账单 → 派生重建 → 报告/聊天。"""
+    settings = get_settings()
+    clock = FrozenClock(DEMO_CLOCK)
+    host = await _reset_business_data()
+    emit(f"1) 已清空 {host} 的业务数据（保留表结构与 platform.schema_version={SCHEMA_VERSION}）")
+    fixtures = write_market_fixtures()
+    e2e_path = _write_e2e_bill()
+    emit("2) 确定性夹具：")
+    for key, path in fixtures.items():
+        emit(f"  - {key}: {_display_path(path)}")
+    emit(f"  - e2e_bill: {_display_path(e2e_path)}（12 个月 / 5 只证券）")
+
+    db = Database(settings, role="app")
+    try:
+        async with db.session(user_id=None) as session:
+            seeded = await seed_system_rules(session)
+        emit(f"3) 系统分类规则：新增 {seeded} 条（幂等）")
+        password_hash = hasher_for().hash(DEFAULT_PASSWORD)
+        bill = generate_e2e_bill()
+        data_user_ids: list[uuid.UUID] = []
+        for email, note, role, seed in DEMO_ACCOUNTS:
+            emit(f"\n账号 {email}：{note}")
+            user_id = await _ensure_user(db, email, note, role, password_hash)
+            if seed is None:
+                emit("  = 管理员仅建账号，不写入业务数据")
+                continue
+            await _import_bill(db, clock, user_id, bill, E2E_BILL_NAME)
+            totals = await _rebuild_user(db, clock, user_id)
+            emit(
+                f"  重建：{totals['months']} 个月 / 已平仓回合 {totals['rounds_closed']} / "
+                f"资产行 {totals['assets_rows']} / 指标 {totals['metrics']} / "
+                f"旗标 {totals['flag_rows']}"
+            )
+            data_user_ids.append(user_id)
+        members = await _seed_benchmark_members(db, clock)
+        emit(f"4) hs300_tr 基准成分：{members} 条（market.benchmark_member）")
+        if data_user_ids:
+            await _seed_report_and_chat(db, clock, data_user_ids[0])
+    except Exception as exc:
+        emit(f"\n❌ seed-full 失败：{type(exc).__name__}: {exc}")
+        emit("   请检查本地 PostgreSQL 可用性、迁移版本与 .env 配置。")
+        return 1
+    finally:
+        await db.dispose()
+    await _emit_seed_inventory()
+    emit("\n✅ seed-full 完成（12 个月账单 / 5 只证券 / 派生数据 / 报告 / 聊天回放）")
+    return 0
+
+
+async def _seed_reset() -> int:
+    host = await _reset_business_data()
+    emit(f"✅ 已清空 {host} 的业务数据；platform.schema_version 已校正为 {SCHEMA_VERSION}")
+    emit("  下一步：make seed-full（或 seed-tenants / seed-demo）")
+    return 0
+
+
+async def _seed_rebuild() -> int:
+    """重建全部有流水账号的派生数据（rounds→assets→nav→metrics + trade_flag）。"""
+    settings = get_settings()
+    clock = FrozenClock(DEMO_CLOCK)
+    user_ids = await _list_seed_user_ids()
+    if not user_ids:
+        emit("ℹ️  没有可重建的流水（先跑 make seed-full / seed-tenants）")
+        return 0
+    db = Database(settings, role="app")
+    try:
+        for user_id in user_ids:
+            totals = await _rebuild_user(db, clock, user_id)
+            emit(
+                f"  {user_id}：{totals['months']} 个月 / 已平仓回合 {totals['rounds_closed']} / "
+                f"资产行 {totals['assets_rows']} / 指标 {totals['metrics']} / "
+                f"旗标 {totals['flag_rows']}"
+            )
+    except Exception as exc:
+        emit(f"\n❌ seed-rebuild 失败：{type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        await db.dispose()
+    emit(f"✅ seed-rebuild 完成：{len(user_ids)} 个账号")
+    return 0
+
+
 # ── demo-p1 ────────────────────────────────────────────────────
 def demo_steps(base: str, bill: Path) -> list[tuple[str, str, str]]:
     """返回（步骤标题, 待执行命令, 预期输出）。命令均在仓库根目录执行。"""
@@ -1401,6 +2034,11 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("seed-tenants", help="造体验账号/A/B/admin 与账单（幂等）")
     subparsers.add_parser("seed-demo", help="造演示数据（含行情回放夹具）")
     subparsers.add_parser(
+        "seed-full", help="E2E 全量种子：12 个月账单 + 派生数据 + 报告/聊天（先重置业务数据）"
+    )
+    subparsers.add_parser("seed-reset", help="清空业务数据并校正 platform.schema_version")
+    subparsers.add_parser("seed-rebuild", help="重建全部账号的 rounds/assets/nav/metrics/旗标")
+    subparsers.add_parser(
         "db-truncate",
         help="清空本机库全部数据表（保留表结构与 schema_version；本机 db-reset 路径）",
     )
@@ -1472,7 +2110,7 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--dry-run", action="store_true", help="只打印脚本，不执行")
     demo.add_argument("--run", action="store_true", help="按脚本实际执行 curl 序列")
 
-    for name in ("seed-tenants", "seed-demo"):
+    for name in ("seed-tenants", "seed-demo", "seed-full"):
         subparsers.choices[name].add_argument(
             "--dry-run", action="store_true", help="只打印计划，不写数据库"
         )
@@ -1496,6 +2134,18 @@ async def _dispatch(args: argparse.Namespace) -> int:
                 emit(f"  {line}")
             return 0
         return await _seed_demo()
+    if command == "seed-full":
+        if args.dry_run:
+            emit("== seed-full（--dry-run：仅打印计划）==")
+            emit(f"  fixtures/market/{E2E_BILL_NAME}（12 个月 / 5 只证券 / 买卖配对）")
+            for line in _seed_full_plan():
+                emit(f"  {line}")
+            return 0
+        return await _seed_full()
+    if command == "seed-reset":
+        return await _seed_reset()
+    if command == "seed-rebuild":
+        return await _seed_rebuild()
     if command == "sync-market":
         symbols = args.symbols
         explicit = tuple(validate_symbols(symbols.split(","))) if symbols else None
@@ -1543,6 +2193,9 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Coroutine[Any, Any, int]]] = 
     (
         "seed-tenants",
         "seed-demo",
+        "seed-full",
+        "seed-reset",
+        "seed-rebuild",
         "sync-market",
         "sync-sectors",
         "sync-sector-industry",

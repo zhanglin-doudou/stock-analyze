@@ -318,7 +318,7 @@ async def test_api_032_missing_market_data_blocks_not_404(client, account_factor
         amount_units=-20_000_00,
         cash_balance_units=80_000_00,
         category="buy",
-        security_code="000858",  # fixtures/market/quotes.json 无此标的
+        security_code="688981",  # fixtures/market/quotes.json 无此标的（5 只证券已覆盖）
     )
 
     r = await client.get("/api/v1/nav", params={"period": "2026-06"}, headers=acc.headers)

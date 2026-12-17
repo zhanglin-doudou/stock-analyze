@@ -13,8 +13,15 @@ export const E2E_PASSWORD = "E2ePassw0rd!23";
 /** 华泰对账单样本（仓库内 fixture，大小写与目录以实际为准）。 */
 export const BILL_PATH = resolve(process.cwd(), "../../fixtures/market/bill_huatai.xlsx");
 
+/** seed-full 生成的 12 个月 E2E 账单（121 行：60 买 + 60 卖 + 1 笔留仓）。 */
+export const BILL_FULL_PATH = resolve(process.cwd(), "../../fixtures/market/bill_e2e_12m.xlsx");
+
 if (!existsSync(BILL_PATH)) {
   throw new Error(`找不到账单样本：${BILL_PATH}`);
+}
+
+if (!existsSync(BILL_FULL_PATH)) {
+  throw new Error(`找不到 12 个月账单样本：${BILL_FULL_PATH}`);
 }
 
 /** 每次运行生成唯一邮箱，避免与既有用户冲突（注册用例不依赖外部状态）。 */
