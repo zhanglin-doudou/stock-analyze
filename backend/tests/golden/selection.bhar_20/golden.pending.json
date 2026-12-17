@@ -30,7 +30,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "D-26：买入日在基准末端、前向 20 日窗口越过数据末端 → n_pending=1、n_valid=0 → pending_window", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（4A 引擎规则），期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（4A 引擎规则），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "全部事件窗口未走完（n=0 且 n_pending>0）→ pending_window，优先于 insufficient",
     "窗口披露出于 PIT：bench_dates[j1] 越过 as_of 也计 pending"

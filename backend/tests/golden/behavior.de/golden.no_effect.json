@@ -29,7 +29,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "A15/D-20 手算：PGR=2/(2+2)=0.5、PLR=2/(2+2)=0.5 → DE=0；持有日差 3.00−3.00=0", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "卖盈/纸面盈与卖亏/纸面亏等量 → DE=0（无处置效应）",
     "n=8 < ci_min_n=10 → 无 bootstrap CI；『CI 含 0』子断言需独立 seed/inputs_hash 规格实现，仍未覆盖",

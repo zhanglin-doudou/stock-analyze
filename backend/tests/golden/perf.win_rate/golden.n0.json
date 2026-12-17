@@ -27,7 +27,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§7.1.1：n=0 → value null；decomp 固定含 win_rate_all（无回合时为 null）", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（1A 补键后），期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（1A 补键后），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "n=0 → insufficient：value/CI 均为 null",
     "win_rate_all 键在 n=0 时仍存在（值为 null），与 oracle/设计一致",

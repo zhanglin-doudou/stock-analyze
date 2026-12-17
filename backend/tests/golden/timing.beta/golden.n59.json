@@ -32,7 +32,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§5.5 OLS：组合日收益 ≡ 基准（±1% 交替）→ β=1、残差/超额恒 0；59<60 → pending_window 不出 value", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch3 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch3 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "observed_trading_days=59 < MIN_TRADING_DAYS=60 → sample_status=pending_window、value=null",
     "decomposition 仍完整输出（n_obs=59、sxx_zero=0），非 ok 状态才清空"

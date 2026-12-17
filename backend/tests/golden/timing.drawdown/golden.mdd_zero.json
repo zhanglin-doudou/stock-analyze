@@ -31,7 +31,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§5.6 手算：60 个观测每日 +1%，指数 I_t=1.01^t 单调 → MDD=0、underwater=0、Ulcer=0；TWR=1.01^60−1=0.81669670；年化 (1.01^60)^(365/91)−1=9.96425090", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "单调上涨 → MDD=0：duration 为 null，Calmar 分母为 0 → null",
     "MDD=0 时 recovery 仍取首个不低于初始峰值的观测（1），与 core 单遍扫描一致"

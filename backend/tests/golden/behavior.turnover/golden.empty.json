@@ -28,7 +28,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§7.3.2：空区间无成交、无资产日 → num=0、n_used=0 → value=0（不是 null）", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch2 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "num=0 → value=0；avg_mv=0 且 num=0 不触发『不可用』",
     "raw_turnover 分母为 0 → null",

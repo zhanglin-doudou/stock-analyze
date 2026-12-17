@@ -30,7 +30,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "D-26：仅有 59 个基准日、买入在末端，前向 60 日窗口未走完 → n_pending=1、n_valid=0 → pending_window", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（5A 引擎规则），期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（5A 引擎规则），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "n=0 且 n_pending>0 → pending_window（第 4A 项引擎规则）",
     "60 日窗口需 60 个基准日，59 日数据必然 pending"

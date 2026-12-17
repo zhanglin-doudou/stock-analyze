@@ -32,7 +32,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§5.5：组合与基准收益恒 0 → Sxx=0、β 结构性无定义（value null、sxx_zero=1）；n=9<10 → insufficient", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（3B 口径改为 ok/insufficient），期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（3B 口径改为 ok/insufficient），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "Sxx=0 属结构性无定义：status 保持 ok，sample_status=insufficient，不升级为 blocked",
     "decomposition 完整输出（sxx_zero=1、α/IR/TE 均为 null）"

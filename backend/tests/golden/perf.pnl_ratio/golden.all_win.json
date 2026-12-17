@@ -28,7 +28,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§8.4 手算：A1/A3/A5 三盈 513125/566350/383300，无亏损 → value:null；avg_win=(513125+566350+383300)/3=487591.67→487592（half-up）；median_win=513125", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "全胜缺亏损样本 → pnl_ratio 结构性无定义（value null + insufficient）",
     "avg_win 仅一次 half-up 舍入（§7.1.2）"

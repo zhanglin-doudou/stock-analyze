@@ -29,7 +29,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "§7.1.5：两腿各 1000.00 元毛额（qty 100 × price 10.00）→ 双边 2000.00 元；佣金/印花税/其他费三列全 0 → 费用合计 0、占比 0", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（2B 口径改为 ok），期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch4 新增（2B 口径改为 ok），期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "账单未提供费用列（三列全 0）按可计算处理：value=0、status=ok（不判 unreliable）",
     "独立费用行（category=fee 且三列全 0）不存在 → standalone_fee=0",

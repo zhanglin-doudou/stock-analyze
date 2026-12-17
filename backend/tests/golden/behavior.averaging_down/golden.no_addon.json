@@ -27,7 +27,7 @@
   },
   "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
   "expected_source": {"kind": "hand_calc", "ref": "D-25：period 内唯一买入且 qty_before=0 → 只计 n_first_build=1，加仓候选 n_addon=0 → value:null", "oracle": null},
-  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": true, "approved_at": "2026-12-17", "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署；zhang 于 2026-12-17 确认签署"},
   "boundaries": [
     "首建仓（qty_before=0）不计入加仓候选，只计 n_first_build",
     "n_addon=0 → value null + insufficient（结构性无定义）"
