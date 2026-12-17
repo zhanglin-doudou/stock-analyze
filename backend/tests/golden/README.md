@@ -65,9 +65,9 @@ make gate-golden             # nightly/release：再加人工审批 + COVERAGE �
 
 - **structure**：不要求 `approved=true`（新人可先提 PR 补用例），但 golden 内容必须与
   `MANIFEST.goldens` 一致；新增/改 golden 后需更新 MANIFEST（见 §5）。
-- **approval**：38 份全部 `approved=true` 且 reviewer 非作者、`COVERAGE.json` 的 required 场景
+- **approval**：42 份全部 `approved=true` 且 reviewer 非作者、`COVERAGE.json` 的 required 场景
   全部有 golden 且 `expect_status/sample_status/value_present` 断言成立，才会绿。
-- 当前 9 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（25/25；`perf.fee_breakeven/golden.blocked.json` 按生产 flag 装配修正后已由 `zhang` 于 2026-12-17 重签）。batch1 新增 6 份、batch2 新增 7 份结构性/空态 golden（`approved:false`，待 `zhang` 复核签署）。**nightly 已改跑 `gate-golden-structure`**（approval 矩阵 SKIP，原因见 Dashboard 设计 §7 第 7 行）；待 §4 补齐并签署后，把 nightly 改回 `make gate-golden`。
+- 当前 5 个缺失场景在 `_skeleton/`，因此 approval 模式会继续红（预期，不阻断 PR-fast）；人工审批已由 reviewer `zhang` 完成（25/25；`perf.fee_breakeven/golden.blocked.json` 按生产 flag 装配修正后已由 `zhang` 于 2026-12-17 重签）。batch1 新增 6 份、batch2 新增 7 份、batch3 新增 4 份结构性/空态 golden（`approved:false`，待 `zhang` 复核签署）。**nightly 已改跑 `gate-golden-structure`**（approval 矩阵 SKIP，原因见 Dashboard 设计 §7 第 7 行）；待 §4 补齐并签署后，把 nightly 改回 `make gate-golden`。
 
 ## 4. 补一个缺失用例
 
@@ -103,7 +103,8 @@ PY
 |---|---|
 | `timing.chase` / `timing.fly` | 当前实现为"20 根内 >3% 命中率"，与已批准 A17/A16 分位/z 口径不一致；已随人工审批签署，设计层冲突仍需单独裁决 |
 | `perf.fee_breakeven` blocked | 已按生产 flag 装配（`recon_blocked`/`degraded_rows`）改为 `blocked/blocked`、`decomposition={}`，与 `COVERAGE` 一致；已由 reviewer `zhang` 于 2026-12-17 重签（`approved:true`） |
-| 其他缺失场景 | `_skeleton/` 9 份模板 + `COVERAGE.required`，按 §4 补齐后再签；batch1 已补 6 份（pnl_ratio.all_win / pnl_ratio.all_loss / concentration.npos_lt2 / averaging_down.no_addon / drawdown.mdd_zero / beta.missing_benchmark），batch2 已补 7 份（win_rate.n30 / holding_days.multilot / expectancy.all_win / de.no_effect / de.one_side / turnover.empty / hhi.cash_only），均 `approved:false` 待签 |
+| 其他缺失场景 | `_skeleton/` 5 份模板 + `COVERAGE.required`，按 §4 补齐后再签；batch1 已补 6 份、batch2 已补 7 份、batch3 已补 4 份（win_rate.n0 / fee.missing_columns / beta.sxx_zero / bhar_20.pending / bhar_60.n59 仍缺），已补项均 `approved:false` 待签 |
+| BHAR `pending_window` | `COVERAGE.selection.bhar_20.pending` 与 `selection.bhar_60.n59` 断言 `expect_sample_status=pending_window`，但两个 def 的 `SamplePolicy.min_trading_days=0`，引擎只会判 `insufficient`（n=0），无法产出 `pending_window`；本批跳过，待人工判定补 `min_trading_days` 还是改 COVERAGE 断言 |
 | `perf.win_rate` n=0 | 设计 §7.1.1 要求 decomp 含 `win_rate_all`（不可定价时 null + `assumptions.all_sample`），但实现 n=0 早退分支不输出该键（独立 oracle 有），三方对拍无法一致；本批跳过，待人工判定补实现还是改设计 |
 | `behavior.de` no_effect CI | DE=0 的 golden 用 n=8（insufficient）锁定无处置效应；`CI 含 0` 需要复刻 `inputs_hash` seed 派生，当前独立 oracle 只覆盖统计量不覆盖 seed，待规格补全后再补 n≥10 变体 |
 | 集中度 n_pos=1 | 设计 §4.2 把 `n_pos<2` 列为结构性无定义（value null），但实现 `perf.concentration` 在 n_pos=1 时返回 1.0；COVERAGE 断言 `expect_value_present=false` 只能由 n_pos=0 满足，n_pos=1 口径需人工裁决 |

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "selection.bhar_20",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_bhar_no_event"},
+  "period": "2026-06",
+  "scope": "trade",
+  "params": {},
+  "scenario": "selection.bhar_20.no_event",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "n_pending": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "median": null,
+      "t": null,
+      "hit_rate": null,
+      "n": 0,
+      "n_pending": 0,
+      "n_excluded_suspended": 0,
+      "n_excluded_delisted": 0,
+      "n_excluded_noprice": 0,
+      "mean_benchmark_return": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "A24/D-26：基准可用但 period 内无 buy 事件 → 事件集为空，n=0 → value null；各剔除计数为 0", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch3 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "无事件 → n=0、value null + insufficient；h=20 待定窗口计数为 0",
+    "基准缺失才是 blocked（本夹具基准可用，不走 blocked）"
+  ]
+}

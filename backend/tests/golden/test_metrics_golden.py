@@ -34,8 +34,11 @@ from support.fx_metrics_domains import (
     make_bars_fly_context,
     make_beta_context,
     make_beta_missing_benchmark_context,
+    make_beta_n59_context,
     make_bhar20_context,
     make_bhar60_context,
+    make_bhar_no_event_context,
+    make_dd_blocked_context,
     make_dd_chain_60_context,
     make_dd_monotonic_context,
     make_dd_small_context,
@@ -84,6 +87,10 @@ FIXTURE_BUILDERS: dict[str, Callable[[], MetricContextData]] = {
     "fx_de_one_side": make_de_one_side_context,
     "fx_turnover_empty": make_turnover_empty_context,
     "fx_hhi_cash_only": make_hhi_cash_only_context,
+    # batch3（COVERAGE pending/blocked/空事件）
+    "fx_beta_n59": make_beta_n59_context,
+    "fx_dd_blocked": make_dd_blocked_context,
+    "fx_bhar_no_event": make_bhar_no_event_context,
 }
 
 _COMPUTED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)

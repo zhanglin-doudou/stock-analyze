@@ -421,6 +421,56 @@ def make_beta_missing_benchmark_context() -> MetricContextData:
     )
 
 
+def make_beta_n59_context() -> MetricContextData:
+    """59 个成对观测（组合≡基准 ±1% 交替）：observed 59<60 → pending_window。"""
+    days = weekday_days(date(2026, 4, 1), JUNE_END)[:59]
+    returns = tuple(1_000_000 if index % 2 == 0 else -1_000_000 for index in range(len(days)))
+    rows = tuple(
+        _asset(day, mv=1_000_000, cash=0, total=1_000_000, ret=returns[index])
+        for index, day in enumerate(days)
+    )
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=59,
+        asset_daily=rows,
+        benchmark="hs300_tr",
+        benchmark_series=tuple(_bench(day, returns[index]) for index, day in enumerate(days)),
+    )
+
+
+def make_dd_blocked_context() -> MetricContextData:
+    """10 个资产日含 1 个 blocked 行，并按生产装配置 recon_blocked/degraded_rows。"""
+    rows = tuple(_asset(day, mv=1_000_000, cash=0, total=1_000_000, ret=0) for day in JUNE[:10])
+    rows = (*rows[:3], dataclasses.replace(rows[3], status="blocked"), *rows[4:])
+    ctx = _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        asset_daily=rows,
+    )
+    return dataclasses.replace(
+        ctx, flags={**ctx.flags, "degraded_rows": True, "recon_blocked": True}
+    )
+
+
+def make_bhar_no_event_context() -> MetricContextData:
+    """基准可用但 period 内无 buy 事件 → BHAR 事件集为空（n=0）。"""
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        benchmark="hs300_tr",
+        benchmark_series=tuple(_bench(day) for day in JUNE[:3]),
+    )
+
+
 # ── timing.drawdown 小例（§8.4）：10 个日收益、n<60 → pending_window ──
 
 _DD_SMALL_RETURNS = (
@@ -602,8 +652,11 @@ __all__ = [
     "make_bars_fly_context",
     "make_beta_context",
     "make_beta_missing_benchmark_context",
+    "make_beta_n59_context",
     "make_bhar20_context",
     "make_bhar60_context",
+    "make_bhar_no_event_context",
+    "make_dd_blocked_context",
     "make_dd_chain_60_context",
     "make_dd_monotonic_context",
     "make_dd_small_context",

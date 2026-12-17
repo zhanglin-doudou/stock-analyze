@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "metric_id": "timing.drawdown",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_dd_blocked"},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "timing.drawdown.blocked",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "blocked",
+    "status": "blocked",
+    "decomposition": {}
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§6.3：本期含 blocked 资产日 → 生产装配置 recon_blocked（同时 degraded_rows）→ 门禁 RECON_BLOCKED 阻断", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch3 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "blocked 断链不可拼接 → status/sample_status 均 blocked，value/CI null",
+    "非 ok 状态生产短路：decomposition 必须为空对象"
+  ]
+}
