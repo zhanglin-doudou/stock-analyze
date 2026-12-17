@@ -208,6 +208,10 @@ def _inputs_payload(
 
 def _sample_status(definition: MetricDef, value: MetricValue, ctx: MetricContext) -> str:
     policy = definition.sample_policy
+    # 样本全在窗口未走完（如 BHAR 买入后前向 N 日不足）：pending_window 优先于 insufficient，
+    # 否则 n_valid=0 会被误判为样本不足。其他指标 n_pending 恒 0，不受影响。
+    if value.n == 0 and value.n_pending > 0:
+        return PENDING_SAMPLE_STATUS
     if value.n < policy.min_n:
         return INSUFFICIENT_SAMPLE_STATUS
     if policy.min_trading_days > 0 and ctx.observed_trading_days < policy.min_trading_days:

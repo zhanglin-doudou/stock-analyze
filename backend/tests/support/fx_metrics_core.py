@@ -331,10 +331,15 @@ def make_data_error_context() -> MetricContextData:
     return make_fx_context(rounds=rounds, fills=(), trades=())
 
 
-# ── 结构性边界变体（COVERAGE：pnl_ratio.all_win/all_loss、concentration.npos_lt2）──
+# ── 结构性边界变体（COVERAGE：win_rate.n0、pnl_ratio.all_win/all_loss、concentration.npos_lt2）──
 
 _ALL_WIN_IDS = ("rnd_A1", "rnd_A3", "rnd_A5")  # §8.4：+513125 / +566350 / +383300
 _NO_WINNER_IDS = ("rnd_A2", "rnd_A4", "rnd_B2")  # §8.4：−316575 / −66963 / −63735
+
+
+def make_no_rounds_context() -> MetricContextData:
+    """0 回合：n=0 → insufficient + value null（win_rate_all 键恒在、值为 null）。"""
+    return make_fx_context(rounds=(), fills=(), trades=())
 
 
 def make_all_win_context() -> MetricContextData:
@@ -459,5 +464,6 @@ __all__ = [
     "make_n5_context",
     "make_n10_context",
     "make_n30_context",
+    "make_no_rounds_context",
     "make_no_winner_context",
 ]

@@ -26,6 +26,7 @@ from support.fx_metrics_core import (
     make_n5_context,
     make_n10_context,
     make_n30_context,
+    make_no_rounds_context,
     make_no_winner_context,
 )
 from support.fx_metrics_domains import (
@@ -35,9 +36,11 @@ from support.fx_metrics_domains import (
     make_beta_context,
     make_beta_missing_benchmark_context,
     make_beta_n59_context,
+    make_beta_sxx_zero_context,
     make_bhar20_context,
     make_bhar60_context,
     make_bhar_no_event_context,
+    make_bhar_pending_context,
     make_dd_blocked_context,
     make_dd_chain_60_context,
     make_dd_monotonic_context,
@@ -46,6 +49,7 @@ from support.fx_metrics_domains import (
     make_de_one_side_context,
     make_fee_breakeven_blocked_context,
     make_fee_breakeven_context,
+    make_fee_missing_columns_context,
     make_hhi_cash_only_context,
     make_hhi_main_context,
     make_multilot_context,
@@ -91,6 +95,11 @@ FIXTURE_BUILDERS: dict[str, Callable[[], MetricContextData]] = {
     "fx_beta_n59": make_beta_n59_context,
     "fx_dd_blocked": make_dd_blocked_context,
     "fx_bhar_no_event": make_bhar_no_event_context,
+    # batch4（口径收口：n=0 键、费用缺失、Sxx=0、BHAR 待定窗口）
+    "fx_no_rounds": make_no_rounds_context,
+    "fx_fee_missing_columns": make_fee_missing_columns_context,
+    "fx_beta_sxx_zero": make_beta_sxx_zero_context,
+    "fx_bhar_pending": make_bhar_pending_context,
 }
 
 _COMPUTED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)

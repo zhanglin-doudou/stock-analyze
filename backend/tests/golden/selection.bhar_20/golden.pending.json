@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "selection.bhar_20",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_bhar_pending"},
+  "period": "2026-06",
+  "scope": "trade",
+  "params": {},
+  "scenario": "selection.bhar_20.pending",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "n_pending": 1,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "pending_window",
+    "status": "ok",
+    "decomposition": {
+      "median": null,
+      "t": null,
+      "hit_rate": null,
+      "n": 0,
+      "n_pending": 1,
+      "n_excluded_suspended": 0,
+      "n_excluded_delisted": 0,
+      "n_excluded_noprice": 0,
+      "mean_benchmark_return": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "D-26：买入日在基准末端、前向 20 日窗口越过数据末端 → n_pending=1、n_valid=0 → pending_window", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（4A 引擎规则），期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "全部事件窗口未走完（n=0 且 n_pending>0）→ pending_window，优先于 insufficient",
+    "窗口披露出于 PIT：bench_dates[j1] 越过 as_of 也计 pending"
+  ]
+}

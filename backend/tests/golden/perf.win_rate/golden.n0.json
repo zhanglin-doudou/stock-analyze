@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.win_rate",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_no_rounds"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.win_rate.n0",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_closed": 0,
+      "n_open": 0,
+      "n_data_error": 0,
+      "wins": 0,
+      "n_zero": 0,
+      "n_all": 0,
+      "win_rate_all": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§7.1.1：n=0 → value null；decomp 固定含 win_rate_all（无回合时为 null）", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（1A 补键后），期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "n=0 → insufficient：value/CI 均为 null",
+    "win_rate_all 键在 n=0 时仍存在（值为 null），与 oracle/设计一致",
+    "assumptions.all_sample 暂未实现（另立任务）"
+  ]
+}

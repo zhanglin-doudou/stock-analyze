@@ -207,9 +207,10 @@
       "id": "perf.fee.missing_columns",
       "metric_id": "perf.fee",
       "file": "perf.fee/golden.missing_columns.json",
-      "reason": "费用列全 0 缺失 → unreliable",
-      "expect_status": "unreliable",
-      "expect_value_present": false
+      "reason": "费用三列全 0（账单未提供）→ 按可计算返回 0，不判 unreliable",
+      "expect_status": "ok",
+      "expect_sample_status": "insufficient",
+      "expect_value_present": true
     },
     {
       "id": "perf.expectancy.all_win",
@@ -263,8 +264,9 @@
       "id": "timing.beta.sxx_zero",
       "metric_id": "timing.beta",
       "file": "timing.beta/golden.sxx_zero.json",
-      "reason": "Sxx=0 → blocked",
-      "expect_status": "blocked",
+      "reason": "Sxx=0 结构性无定义 → ok + insufficient，value null + decomp sxx_zero=1",
+      "expect_status": "ok",
+      "expect_sample_status": "insufficient",
       "expect_value_present": false
     },
     {

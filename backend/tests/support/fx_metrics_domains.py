@@ -471,6 +471,54 @@ def make_bhar_no_event_context() -> MetricContextData:
     )
 
 
+def make_bhar_pending_context() -> MetricContextData:
+    """59 个基准日后买入：前向 20/60 日窗口越过数据末端 → 全部待定（n_pending=1）。"""
+    days = weekday_days(date(2026, 4, 1), JUNE_END)[:59]
+    trades = (_trade("trd_bhar_pending", days[-1], category="buy", amount=-100_000),)
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        trades=trades,
+        benchmark="hs300_tr",
+        benchmark_series=tuple(_bench(day) for day in days),
+    )
+
+
+def make_fee_missing_columns_context() -> MetricContextData:
+    """两腿成交但佣金/印花税/其他费三列全 0（账单未提供费用列）→ 费用占比 0。"""
+    trades = (
+        _trade("trd_fee_missing_b", date(2026, 6, 3), category="buy", amount=-100_000),
+        _trade("trd_fee_missing_s", date(2026, 6, 5), category="sell", amount=100_000),
+    )
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        trades=trades,
+    )
+
+
+def make_beta_sxx_zero_context() -> MetricContextData:
+    """9 个观测、组合与基准收益恒 0 → Sxx=0（β 结构性无定义，n=9<10）。"""
+    days = JUNE[:9]
+    rows = tuple(_asset(day, mv=1_000_000, cash=0, total=1_000_000, ret=0) for day in days)
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        asset_daily=rows,
+        benchmark="hs300_tr",
+        benchmark_series=tuple(_bench(day) for day in days),
+    )
+
+
 # ── timing.drawdown 小例（§8.4）：10 个日收益、n<60 → pending_window ──
 
 _DD_SMALL_RETURNS = (
@@ -653,9 +701,11 @@ __all__ = [
     "make_beta_context",
     "make_beta_missing_benchmark_context",
     "make_beta_n59_context",
+    "make_beta_sxx_zero_context",
     "make_bhar20_context",
     "make_bhar60_context",
     "make_bhar_no_event_context",
+    "make_bhar_pending_context",
     "make_dd_blocked_context",
     "make_dd_chain_60_context",
     "make_dd_monotonic_context",
@@ -664,6 +714,7 @@ __all__ = [
     "make_de_one_side_context",
     "make_fee_breakeven_blocked_context",
     "make_fee_breakeven_context",
+    "make_fee_missing_columns_context",
     "make_hhi_cash_only_context",
     "make_hhi_main_context",
     "make_multilot_context",

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.fee",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_fee_missing_columns"},
+  "period": "2026-06",
+  "scope": "trade",
+  "params": {},
+  "scenario": "perf.fee.missing_columns",
+  "expected": {
+    "value": "0.00000000",
+    "unit": "ratio",
+    "n": 2,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "fee_amount": 0,
+      "commission": 0,
+      "stamp_tax": 0,
+      "other_fee": 0,
+      "standalone_fee": 0,
+      "turnover_gross": 200000,
+      "turnover_net": 200000,
+      "fee_ratio_net": 0,
+      "n_fee_rows": 0
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§7.1.5：两腿各 1000.00 元毛额（qty 100 × price 10.00）→ 双边 2000.00 元；佣金/印花税/其他费三列全 0 → 费用合计 0、占比 0", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch4 新增（2B 口径改为 ok），期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "账单未提供费用列（三列全 0）按可计算处理：value=0、status=ok（不判 unreliable）",
+    "独立费用行（category=fee 且三列全 0）不存在 → standalone_fee=0",
+    "n=2 < min_n=10 → insufficient；turnover>0 不触发结构性无定义"
+  ]
+}

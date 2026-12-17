@@ -3,127 +3,143 @@
   "fixtures": {
     "fx_metrics_core": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_hhi_small": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_n5": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_n10": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_data_error": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_fee_breakeven": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_fee_breakeven_blocked": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_turnover": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_multilot": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_bars_chase": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_bars_fly": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_beta": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_dd_small": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_dd_chain_60": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_hhi_main": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_bhar20": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_bhar60": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_all_win": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_no_winner": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_avg_down_no_addon": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_dd_monotonic": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_beta_missing_benchmark": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_n30": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_multi_fill": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "570c66f1262cee5faf09a72b8d1b43bce1d03da59a17cc3ba2d4040ec43694ee"
+      "sha256": "bfdec14843306f20fa9c57d19a9e93997fa893f2a1b1f7586f622b2e6a976132"
     },
     "fx_de_no_effect": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_de_one_side": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_turnover_empty": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_hhi_cash_only": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_beta_n59": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_dd_blocked": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     },
     "fx_bhar_no_event": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "eba3a981a5b8c2d805693504db5116485c40fe99717e211f3bc7ecdc474ffaa1"
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
+    },
+    "fx_no_rounds": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
+    },
+    "fx_fee_missing_columns": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
+    },
+    "fx_beta_sxx_zero": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
+    },
+    "fx_bhar_pending": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "0dd153ae6740e6398f21ef4dacdd8ff4c171a639f0fa8d0a1f850218f246af5f"
     }
   },
   "definition_versions": {
@@ -162,6 +178,7 @@
     "perf.expectancy/golden.all_win.json": "b5c772f3dea76f45591b4708d1ddabcab3ccbe6549cc6de067dd223e3a878be1",
     "perf.expectancy/golden.json": "6f4d12d9397c82e7c1d35a94b2efbba240bf854d52253da57507160598111920",
     "perf.fee/golden.json": "9d97be2a55c08e2cf84c40cd73aab1e06b32fa806a1129322c774b89b98c9d84",
+    "perf.fee/golden.missing_columns.json": "a95e7419d64c9c9f70729f3ff38feb5d98488df39516da95707c035f927f261a",
     "perf.fee_breakeven/golden.blocked.json": "c5b54890b88bcb58fd651b3c9b10a1e6608aff099b5663ec4768385a65b660c2",
     "perf.fee_breakeven/golden.json": "3b49f878fa37aa945c05b1c8b361949f234780e8991378d2e5d8d1d95b4860da",
     "perf.holding_days/golden.json": "a43910ef39cfb3eb5388136b8151f6f9c6a5d3d5349ecbe2bc7aa3eb51981322",
@@ -171,18 +188,22 @@
     "perf.pnl_ratio/golden.json": "e093b647979285623296430ff35763f5fea20d1977052732084d9672d6faf121",
     "perf.win_rate/golden.data_error.json": "e352d74b86211ca04335065674334183fffeec372c72f4075e3af69306d0c8da",
     "perf.win_rate/golden.json": "2a76c74625dcf6721f8c22263dfd64b6f845ef4a9e017779d537a36c0440f3b8",
+    "perf.win_rate/golden.n0.json": "8725e87b1f7eced960cbf09021aac8555c13d18dec5b3da8e126a0676f386800",
     "perf.win_rate/golden.n10.json": "e364b919bb44de75482a064b7ba5336caf1ea3c66a1cd28c2506fdece472c4ba",
     "perf.win_rate/golden.n30.json": "d59ca6e83a0912ff1e5c5c8b65a8bf040774e7b54f9c6a7088a00a43fafd2af5",
     "perf.win_rate/golden.n5.json": "620bcceea39993000fc3ed4c94b0bb2d802f3e94df099c81c04a1674c6e49841",
     "perf.win_rate/golden.unreliable.json": "a2b0174a91e439c5514cc2d0eafc4463ac9dbc5fa380da7ce58e11fdb355a7e5",
     "selection.bhar_20/golden.json": "0307dc502b4b4116350a36e282001c934a8c8a65f091cf79636a4c55ccee4024",
     "selection.bhar_20/golden.no_event.json": "a493713a2542e3aeb145333e7937aae6a9a4621f97ccc2cdb39f4cb43b488af7",
+    "selection.bhar_20/golden.pending.json": "81ff913ad725bcc7d9c645a7351202aa51bb84e8315ab2b8fc3906c8e8903859",
     "selection.bhar_60/golden.json": "e6f65db24021611621d25e6d5c596de934da3761dc8aea519bd955f19ebe9e1c",
+    "selection.bhar_60/golden.n59.json": "9a9d6f1f85d6c5ddea9d4396d0f82e54a9575a50aba3a0c37dda79f0f6ae0c4a",
     "selection.bhar_hit/golden.json": "5e4502982c4298481324867296c802447c7b6f2c6a80d7a862a0464e0eafd7e0",
     "selection.bhar_hit/golden.n0.json": "d4bac135ee9aa7566bdc878c50ad104d7bf029d24af941653c8f4e2237f0f081",
     "timing.beta/golden.json": "8cc2235a8bdf919b1d2f2347e7f4e4387560ff888734dff80ea420b02a308667",
     "timing.beta/golden.missing_benchmark.json": "9c33eec3036add98b90ef186176fd868d9695bb685b2e5f4163de63e42caf38a",
     "timing.beta/golden.n59.json": "2ce33a28f45c1295145bd3f0f51b68b38aa09c090533a7d70416e172216b0739",
+    "timing.beta/golden.sxx_zero.json": "dff620ea711c541e85fca1f79dc34449e8c60d2aa6e355cef89133779a30b002",
     "timing.chase/golden.json": "c307dba1e69fd9254599ce554fb953f4f5096f8fd140cb5ee3e9baa76dea5dcd",
     "timing.drawdown/golden.blocked.json": "fd77258fb1b1bd9d62b0ade4fecb769fdd392835a3b1c14f1413fa6d8a25a19c",
     "timing.drawdown/golden.chain60.json": "cc0c6915660ce5719a85b13fbfc38696914054a8b247ac665c6292318da1bd3c",
