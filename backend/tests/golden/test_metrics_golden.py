@@ -18,19 +18,24 @@ from stock_review.metrics.registry import build_registry
 
 from golden.loader import GoldenCase, load_all
 from support.fx_metrics_core import (
+    make_all_win_context,
     make_data_error_context,
     make_fx_context,
     make_hhi_small_context,
     make_n5_context,
     make_n10_context,
+    make_no_winner_context,
 )
 from support.fx_metrics_domains import (
+    make_averaging_down_no_addon_context,
     make_bars_chase_context,
     make_bars_fly_context,
     make_beta_context,
+    make_beta_missing_benchmark_context,
     make_bhar20_context,
     make_bhar60_context,
     make_dd_chain_60_context,
+    make_dd_monotonic_context,
     make_dd_small_context,
     make_fee_breakeven_blocked_context,
     make_fee_breakeven_context,
@@ -60,6 +65,12 @@ FIXTURE_BUILDERS: dict[str, Callable[[], MetricContextData]] = {
     "fx_hhi_main": make_hhi_main_context,
     "fx_bhar20": make_bhar20_context,
     "fx_bhar60": make_bhar60_context,
+    # batch1（COVERAGE 结构性边界）
+    "fx_all_win": make_all_win_context,
+    "fx_no_winner": make_no_winner_context,
+    "fx_avg_down_no_addon": make_averaging_down_no_addon_context,
+    "fx_dd_monotonic": make_dd_monotonic_context,
+    "fx_beta_missing_benchmark": make_beta_missing_benchmark_context,
 }
 
 _COMPUTED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)

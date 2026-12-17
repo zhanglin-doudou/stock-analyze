@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "metric_id": "timing.drawdown",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_dd_monotonic"},
+  "period": "2026-04..2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "timing.drawdown.mdd_zero",
+  "expected": {
+    "value": "0.00000000",
+    "unit": "ratio",
+    "n": 60,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "ok",
+    "status": "ok",
+    "decomposition": {
+      "mdd_duration_td": null,
+      "mdd_recovery_td": 1,
+      "recovery_censored": 0,
+      "underwater_ratio": "0",
+      "ulcer": "0",
+      "calmar": null,
+      "twr": "81669670",
+      "ann_twr": "996425090",
+      "n_obs": 60,
+      "n_missing": 0,
+      "n_trading_days": 60
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§5.6 手算：60 个观测每日 +1%，指数 I_t=1.01^t 单调 → MDD=0、underwater=0、Ulcer=0；TWR=1.01^60−1=0.81669670；年化 (1.01^60)^(365/91)−1=9.96425090", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "单调上涨 → MDD=0：duration 为 null，Calmar 分母为 0 → null",
+    "MDD=0 时 recovery 仍取首个不低于初始峰值的观测（1），与 core 单遍扫描一致"
+  ]
+}

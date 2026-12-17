@@ -331,6 +331,24 @@ def make_data_error_context() -> MetricContextData:
     return make_fx_context(rounds=rounds, fills=(), trades=())
 
 
+# ── 结构性边界变体（COVERAGE：pnl_ratio.all_win/all_loss、concentration.npos_lt2）──
+
+_ALL_WIN_IDS = ("rnd_A1", "rnd_A3", "rnd_A5")  # §8.4：+513125 / +566350 / +383300
+_NO_WINNER_IDS = ("rnd_A2", "rnd_A4", "rnd_B2")  # §8.4：−316575 / −66963 / −63735
+
+
+def make_all_win_context() -> MetricContextData:
+    """3 个全胜回合：无亏损样本 → pnl_ratio 结构性无定义（value null）。"""
+    chosen = tuple(item for item in ROUNDS if item.id in _ALL_WIN_IDS)
+    return make_fx_context(rounds=chosen, fills=(), trades=())
+
+
+def make_no_winner_context() -> MetricContextData:
+    """3 个全亏回合：n_pos=0 → concentration 结构性无定义；pnl_ratio 全亏同源。"""
+    chosen = tuple(item for item in ROUNDS if item.id in _NO_WINNER_IDS)
+    return make_fx_context(rounds=chosen, fills=(), trades=())
+
+
 __all__ = [
     "AS_OF",
     "FILLS",
@@ -342,9 +360,11 @@ __all__ = [
     "ROUNDS",
     "TRADES",
     "USER_ID",
+    "make_all_win_context",
     "make_data_error_context",
     "make_fx_context",
     "make_hhi_small_context",
     "make_n5_context",
     "make_n10_context",
+    "make_no_winner_context",
 ]

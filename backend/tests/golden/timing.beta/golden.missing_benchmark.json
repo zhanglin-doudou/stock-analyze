@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "metric_id": "timing.beta",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_beta_missing_benchmark", "flags": {"dataset_missing:benchmark_series": true}},
+  "period": "2026-06",
+  "scope": "day",
+  "params": {},
+  "scenario": "timing.beta.missing_benchmark",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 0,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "blocked",
+    "status": "blocked",
+    "decomposition": {}
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "D-03/§6.3：benchmark=None 且序列为空 + dataset_missing:benchmark_series → 门禁 BENCHMARK_MISSING 阻断", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "基准缺失 → status/sample_status 均为 blocked，value/CI null",
+    "非 ok 状态生产短路：decomposition 必须为空对象"
+  ]
+}

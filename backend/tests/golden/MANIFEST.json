@@ -3,71 +3,91 @@
   "fixtures": {
     "fx_metrics_core": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "82022652b4e29d4bee6f89895d1a12edd91319651e6787d356abb6f3096c4c0e"
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
     },
     "fx_hhi_small": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "82022652b4e29d4bee6f89895d1a12edd91319651e6787d356abb6f3096c4c0e"
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
     },
     "fx_n5": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "82022652b4e29d4bee6f89895d1a12edd91319651e6787d356abb6f3096c4c0e"
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
     },
     "fx_n10": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "82022652b4e29d4bee6f89895d1a12edd91319651e6787d356abb6f3096c4c0e"
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
     },
     "fx_data_error": {
       "module": "support/fx_metrics_core.py",
-      "sha256": "82022652b4e29d4bee6f89895d1a12edd91319651e6787d356abb6f3096c4c0e"
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
     },
     "fx_fee_breakeven": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_fee_breakeven_blocked": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_turnover": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_multilot": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_bars_chase": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_bars_fly": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_beta": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_dd_small": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_dd_chain_60": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_hhi_main": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_bhar20": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     },
     "fx_bhar60": {
       "module": "support/fx_metrics_domains.py",
-      "sha256": "6822df36f35cdd1209e97d583e55c1e5aff96cafdeb53ea9224e4f18a49c8263"
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
+    },
+    "fx_all_win": {
+      "module": "support/fx_metrics_core.py",
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
+    },
+    "fx_no_winner": {
+      "module": "support/fx_metrics_core.py",
+      "sha256": "ee5ff9397c9624e173a803acdfca5a2e3886b1ccc7adb619ed24fa00f4f0c769"
+    },
+    "fx_avg_down_no_addon": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
+    },
+    "fx_dd_monotonic": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
+    },
+    "fx_beta_missing_benchmark": {
+      "module": "support/fx_metrics_domains.py",
+      "sha256": "e80f0dc99c0a532d30360ac9292a2f2bdbf42b816ea7100c54aac0688265f4e6"
     }
   },
   "definition_versions": {
@@ -92,16 +112,20 @@
   },
   "goldens": {
     "behavior.averaging_down/golden.json": "bc05b70e4fd3efa1030c36984cea6b409ceef654bcd6d5a9325c59a75c92ab6f",
+    "behavior.averaging_down/golden.no_addon.json": "9f2e59350e6c8d64b8e23af02e94bf80b4bfee50f7c080901fcd121a06557737",
     "behavior.de/golden.json": "1508481f178024cf3c781bb51d08e254b49ebc46fce8d79b4613f3af2d0f77c6",
     "behavior.hhi/golden.json": "c17761d101d5a139b42bf8c33453367058a5a6aab890b93a09fe254b7f46f257",
     "behavior.hhi/golden.main.json": "125b4d2826e1d0ae5c343930652417006ce74745335edca8a2c897ff12c0f044",
     "behavior.turnover/golden.json": "5e103e79039d8c3f6890ee0cdadebd244d0160cd9e75eebd8523cf164905bb1f",
     "perf.concentration/golden.json": "9d2f399f5b7300c837d44333b3319f82b392a9b9a097b3774cfd49151362add6",
+    "perf.concentration/golden.npos_lt2.json": "634a7ac64c8cd57201b4abf879fbb9b3f0ecb7c6821052a519cb16cdba90c8a6",
     "perf.expectancy/golden.json": "6f4d12d9397c82e7c1d35a94b2efbba240bf854d52253da57507160598111920",
     "perf.fee/golden.json": "9d97be2a55c08e2cf84c40cd73aab1e06b32fa806a1129322c774b89b98c9d84",
     "perf.fee_breakeven/golden.blocked.json": "c5b54890b88bcb58fd651b3c9b10a1e6608aff099b5663ec4768385a65b660c2",
     "perf.fee_breakeven/golden.json": "3b49f878fa37aa945c05b1c8b361949f234780e8991378d2e5d8d1d95b4860da",
     "perf.holding_days/golden.json": "a43910ef39cfb3eb5388136b8151f6f9c6a5d3d5349ecbe2bc7aa3eb51981322",
+    "perf.pnl_ratio/golden.all_loss.json": "13f6c5c3e3124556a2a0dd51c42a151c9b99bce7acf8cfcc8ab52d3598df4212",
+    "perf.pnl_ratio/golden.all_win.json": "dc34db3450aa04031fec946bfc45b686b026acbda8472ebcde7ead6fa3a77080",
     "perf.pnl_ratio/golden.json": "e093b647979285623296430ff35763f5fea20d1977052732084d9672d6faf121",
     "perf.win_rate/golden.data_error.json": "e352d74b86211ca04335065674334183fffeec372c72f4075e3af69306d0c8da",
     "perf.win_rate/golden.json": "2a76c74625dcf6721f8c22263dfd64b6f845ef4a9e017779d537a36c0440f3b8",
@@ -112,8 +136,10 @@
     "selection.bhar_60/golden.json": "e6f65db24021611621d25e6d5c596de934da3761dc8aea519bd955f19ebe9e1c",
     "selection.bhar_hit/golden.json": "5e4502982c4298481324867296c802447c7b6f2c6a80d7a862a0464e0eafd7e0",
     "timing.beta/golden.json": "8cc2235a8bdf919b1d2f2347e7f4e4387560ff888734dff80ea420b02a308667",
+    "timing.beta/golden.missing_benchmark.json": "9c33eec3036add98b90ef186176fd868d9695bb685b2e5f4163de63e42caf38a",
     "timing.chase/golden.json": "c307dba1e69fd9254599ce554fb953f4f5096f8fd140cb5ee3e9baa76dea5dcd",
     "timing.drawdown/golden.chain60.json": "cc0c6915660ce5719a85b13fbfc38696914054a8b247ac665c6292318da1bd3c",
+    "timing.drawdown/golden.mdd_zero.json": "2c3ab2420bb6e58aac63fcc9a839e4e25fcc2f90a08354859493cc38660f0d26",
     "timing.drawdown/golden.pending.json": "bf069bdaf06d6ca8091f7f3b8b6bfcbdb7a4f22fcf941a607a27b68c4a79dba5",
     "timing.fly/golden.json": "245e4f42a83f5989af0c85c6af946dcb3ffcef968c1a2f01bba45d0692cd8acc"
   }

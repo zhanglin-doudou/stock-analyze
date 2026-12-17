@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "metric_id": "perf.pnl_ratio",
+  "definition_version": "1.0",
+  "fixture": {"id": "fx_all_win"},
+  "period": "2026-09",
+  "scope": "round",
+  "params": {},
+  "scenario": "perf.pnl_ratio.all_win",
+  "expected": {
+    "value": null,
+    "unit": "ratio",
+    "n": 3,
+    "ci_low": null,
+    "ci_high": null,
+    "sample_status": "insufficient",
+    "status": "ok",
+    "decomposition": {
+      "n_win": 3,
+      "n_loss": 0,
+      "n_zero": 0,
+      "avg_win": "487592",
+      "avg_loss": null,
+      "median_win": "513125",
+      "median_loss": null,
+      "pnl_ratio_median": null
+    }
+  },
+  "tolerance": {"kind": "ratio_bp", "eps": "0.0001"},
+  "expected_source": {"kind": "hand_calc", "ref": "§8.4 手算：A1/A3/A5 三盈 513125/566350/383300，无亏损 → value:null；avg_win=(513125+566350+383300)/3=487591.67→487592（half-up）；median_win=513125", "oracle": null},
+  "review": {"author": "AI", "reviewer": "zhang", "approved": false, "approved_at": null, "note": "batch1 新增，期望来自手算；待 reviewer zhang 复核签署"},
+  "boundaries": [
+    "全胜缺亏损样本 → pnl_ratio 结构性无定义（value null + insufficient）",
+    "avg_win 仅一次 half-up 舍入（§7.1.2）"
+  ]
+}

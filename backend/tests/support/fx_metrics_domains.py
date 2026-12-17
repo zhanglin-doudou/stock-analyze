@@ -211,6 +211,23 @@ def make_multilot_context() -> MetricContextData:
     )
 
 
+def make_averaging_down_no_addon_context() -> MetricContextData:
+    """period 内只有一笔首建仓（qty_before=0）：n_addon=0 → 结构性无定义（D-25）。"""
+    trades = (
+        _trade(
+            "trd_avg_first", date(2026, 6, 5), category="buy", price=10_000_000, amount=-100_000
+        ),
+    )
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        trades=trades,
+    )
+
+
 # ── timing.chase：单标的追涨 / 未追涨各 1 笔（20 根窗口）──
 
 
@@ -293,6 +310,20 @@ def make_beta_context() -> MetricContextData:
     )
 
 
+def make_beta_missing_benchmark_context() -> MetricContextData:
+    """基准缺失（benchmark=None + 空序列）：门禁 BENCHMARK_MISSING → blocked。"""
+    days = weekday_days(date(2026, 4, 1), JUNE_END)[-60:]
+    rows = tuple(_asset(day, mv=1_000_000, cash=0, total=1_000_000, ret=0) for day in days)
+    return _context(
+        period="2026-06",
+        period_start=date(2026, 6, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        asset_daily=rows,
+    )
+
+
 # ── timing.drawdown 小例（§8.4）：10 个日收益、n<60 → pending_window ──
 
 _DD_SMALL_RETURNS = (
@@ -346,6 +377,20 @@ def make_dd_chain_60_context() -> MetricContextData:
         )
         for index, day in enumerate(days)
     )
+    return _context(
+        period="2026-04..2026-06",
+        period_start=date(2026, 4, 1),
+        period_end=JUNE_END,
+        as_of=JUNE_END,
+        observed_trading_days=60,
+        asset_daily=rows,
+    )
+
+
+def make_dd_monotonic_context() -> MetricContextData:
+    """60 个工作日每日 +1%：指数单调上涨 → MDD=0（回撤族 0 值锚点）。"""
+    days = weekday_days(date(2026, 4, 1), JUNE_END)[:60]
+    rows = tuple(_asset(day, mv=1_000_000, cash=0, total=1_000_000, ret=1_000_000) for day in days)
     return _context(
         period="2026-04..2026-06",
         period_start=date(2026, 4, 1),
@@ -455,12 +500,15 @@ def make_bhar60_context() -> MetricContextData:
 
 
 __all__ = [
+    "make_averaging_down_no_addon_context",
     "make_bars_chase_context",
     "make_bars_fly_context",
     "make_beta_context",
+    "make_beta_missing_benchmark_context",
     "make_bhar20_context",
     "make_bhar60_context",
     "make_dd_chain_60_context",
+    "make_dd_monotonic_context",
     "make_dd_small_context",
     "make_fee_breakeven_blocked_context",
     "make_fee_breakeven_context",
