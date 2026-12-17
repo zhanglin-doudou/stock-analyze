@@ -218,6 +218,11 @@ class Settings(BaseSettings):
     chat_max_tool_calls: int = Field(6, alias="CHAT_MAX_TOOL_CALLS")
     tool_max_concurrency: int = Field(4, alias="TOOL_MAX_CONCURRENCY")
     chat_turn_deadline_seconds: float = Field(60.0, alias="CHAT_TURN_DEADLINE_SECONDS")
+    # 2026-12-17：单轮 LLM 调用次数上限（含理解/规划/作答/重试），防模型异常时无限重试。
+    chat_max_llm_calls_per_turn: int = Field(12, alias="CHAT_MAX_LLM_CALLS_PER_TURN", ge=1)
+    # 单轮 LLM 墙钟预算（与工具 deadline 解耦）：慢模型单次 8–24s，60s 偏紧，默认 300s；
+    # 0 = 关闭该护栏（仅保留次数上限）。
+    chat_llm_budget_seconds: float = Field(300.0, alias="CHAT_LLM_BUDGET_SECONDS", ge=0)
     chat_timeline_enabled: bool = Field(True, alias="CHAT_TIMELINE_ENABLED")
     # ── 星星助手暂停/恢复 + 澄清等待（2026-12-07）──────────────
     # 关闭时保持旧行为（图不带 checkpointer，澄清为一次性回答）；开启后

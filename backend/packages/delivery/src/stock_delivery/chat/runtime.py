@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, is_dataclass, replace
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Literal, cast
+from typing import Any, Literal, NoReturn, cast
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from stock_contracts.chat.catalog import MetricCatalogEntry
@@ -31,7 +31,13 @@ from stock_contracts.chat.ports import ChatDataPort
 from stock_contracts.chat.tools import ToolCall, ToolContext
 from stock_contracts.clock import Clock
 from stock_platform.config import Settings
-from stock_platform.obs import CHAT_PLANNER_DURATION, CHAT_PLANNER_TOTAL, get_logger
+from stock_platform.obs import (
+    CHAT_ANSWER_CALLS,
+    CHAT_LLM_BUDGET_EXCEEDED,
+    CHAT_PLANNER_DURATION,
+    CHAT_PLANNER_TOTAL,
+    get_logger,
+)
 from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
@@ -68,6 +74,13 @@ def to_jsonable(value: Any) -> Any:
 
 
 log = get_logger("stock_delivery.chat.runtime")
+
+#: 单轮最多调用 answer 节点（LLM 作答）的次数：首答 + 1 次修正。
+#: 不能只依赖 ``retry_count``——校验状态残留曾导致图内无限重试（2026-12-17 排障）。
+_MAX_ANSWER_ATTEMPTS = 2
+
+#: 规则 planner 的「无匹配能力」reason 是内部码，不能直接透给用户。
+_PLAN_TEXT_FALLBACK = "这个问题暂时没有可用的查询能力；可以换个问法（如资产概览、期间收益、绩效指标）后重试。"
 
 
 class TurnCancelledError(Exception):
@@ -334,6 +347,30 @@ class ChatRuntime:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise TurnCancelledError()
 
+    def _check_budget(self, purpose: str) -> None:
+        """单轮 LLM 预算（调用次数 + 墙钟）：超限即降级，禁止继续放大请求。
+
+        2026-12-17 事故：校验状态残留导致 answer 连续调用 32 次、耗时 408s。
+        重试逻辑修好后仍需护栏，防止其它原因（模型超时/规划反复）再次放大。
+        """
+        limit = int(self.settings.chat_max_llm_calls_per_turn)
+        if len(self._llm_logs) >= limit:
+            self._trip_budget("calls", purpose, f"本轮 LLM 调用已达上限 {limit} 次")
+        deadline = float(self.settings.chat_llm_budget_seconds)
+        elapsed = time.monotonic() - self._started
+        if deadline > 0 and elapsed > deadline:
+            self._trip_budget("deadline", purpose, f"本轮耗时 {elapsed:.1f}s 超过预算 {deadline:.0f}s")
+
+    def _trip_budget(self, kind: str, purpose: str, detail: str) -> NoReturn:
+        CHAT_LLM_BUDGET_EXCEEDED.labels(reason=kind).inc()
+        self._emit(
+            "llm.budget.exceeded",
+            "think",
+            {"reason": kind, "purpose": purpose, "detail": detail},
+        )
+        log.warning("chat.llm.budget_exceeded", reason=kind, purpose=purpose, detail=detail)
+        raise LlmError(DegradeReason.LLM_CALL_BUDGET_EXCEEDED, detail)
+
     def _tool_patch(self, results: Sequence[ToolResult]) -> dict[str, Any]:
         """工具节点统一出口：把结果/引用/计划/留痕写回 state（供 persist 与恢复消费）。"""
         return {
@@ -597,8 +634,11 @@ class ChatRuntime:
                     [citation for result in platform_results for citation in result.citations]
                 )
                 return self._tool_patch(platform_results)
-            # 设计 §5.6：planner 明确决定不调工具（answer/clarify）时不回落 legacy 工具链。
-            if self._last_plan is not None and self._last_plan.action != "call":
+            # 设计 §5.6：planner 决定不调工具（answer/clarify，或 call 但零调用）时
+            # 不回落 legacy 工具链——此时 compose 直接返回规划输出。
+            if self._last_plan is not None and (
+                self._last_plan.action != "call" or not self._last_plan.calls
+            ):
                 return self._tool_patch([])
         tools = _tools_for(self._understanding)
         self._emit(
@@ -766,9 +806,44 @@ class ChatRuntime:
         CHAT_PLANNER_TOTAL.labels(mode=planner_name, result=result).inc()
         CHAT_PLANNER_DURATION.labels(mode=planner_name).observe(float(meta.get("duration_s", 0.0)))
 
+    def _plan_direct_answer(self) -> str | None:
+        """planner 没产出工具调用时，直接作为回答的文本；None 表示仍需模板+LLM 作答。
+
+        - LLM planner：`action=answer/clarify` 的 `reason` 就是模型的规划输出，直接返回；
+        - 规则 planner：`reason` 是内部码（「当前工具目录没有匹配的能力」），
+          不能透给用户，换成可读提示。
+        """
+        plan = self._last_plan
+        if plan is None:
+            return None
+        if plan.action == "call" and plan.calls:
+            return None
+        reason = (plan.reason or "").strip()
+        if self._last_planner == "llm":
+            return reason or _PLAN_TEXT_FALLBACK
+        return _PLAN_TEXT_FALLBACK
+
     async def compose(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         assert self._understanding is not None and self._bundle is not None
+        direct = self._plan_direct_answer()
+        if direct is not None:
+            # planner 已判定「不取数」：直接返回规划输出，跳过模板与 answer/validate。
+            # 避免把无需工具/超纲问题误呈现为「取数失败」并触发无意义的 LLM 重试
+            # （2026-12-17 排障）。
+            draft = AnswerDraft(
+                answer_markdown=direct,
+                status=ChatStatus.OK,
+                fallback=False,
+                llm_used=self._llm_used,
+                context_usage=self._bundle.usage if self._bundle else None,
+            )
+            self._template = draft
+            return {
+                "answer": to_jsonable(draft),
+                "status": draft.status.value,
+                "template": to_jsonable(draft),
+            }
         self._emit("answer.started", "answer", {"template": True})
         results = state.get("results") or []
         parsed = [_result_from_dict(item) for item in results]
@@ -786,6 +861,9 @@ class ChatRuntime:
         }
 
     def route_after_compose(self, state: ChatState) -> str:
+        if self._plan_direct_answer() is not None:
+            # 规划输出（无工具调用）直接作答，无需数字校验与 LLM 改写。
+            return "persist"
         understanding = _understanding_payload(state)
         if not self.llm_enabled or not understanding:
             return "validate"
@@ -796,6 +874,7 @@ class ChatRuntime:
     async def answer(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         assert self._understanding is not None and self._template is not None
+        attempts = int(state.get("answer_attempts") or 0) + 1
         evidence: dict[str, Any] = {
             "question": self.question,
             "resolved_query": self._understanding.resolved_query,
@@ -887,6 +966,7 @@ class ChatRuntime:
                 "answer": to_jsonable(draft),
                 "status": draft.status.value,
                 "llm_used": True,
+                "answer_attempts": attempts,
                 "llm_logs": list(self._llm_logs),
             }
         except LlmError as exc:
@@ -897,6 +977,7 @@ class ChatRuntime:
                 "degrade_reason": exc.reason.value,
                 "status": ChatStatus.DEGRADED.value,
                 "llm_used": self._llm_used,
+                "answer_attempts": attempts,
                 "llm_logs": list(self._llm_logs),
             }
         except (json.JSONDecodeError, ValueError) as exc:
@@ -914,6 +995,7 @@ class ChatRuntime:
                 "validation_errors": [str(exc)[:200]],
                 "status": ChatStatus.DEGRADED.value,
                 "llm_used": self._llm_used,
+                "answer_attempts": attempts,
                 "llm_logs": list(self._llm_logs),
             }
 
@@ -941,6 +1023,7 @@ class ChatRuntime:
         warnings = list(result.warnings)
         if re.search(r"\d", template_text) and not re.search(r"\d", numeric_answer):
             warnings.append("missing_numbers")
+        retries = int(state.get("retry_count") or 0)
         if result.ok:
             if warnings:
                 log.warning(
@@ -949,8 +1032,17 @@ class ChatRuntime:
                     model=self.llm.model,
                     warnings=warnings[:8],
                 )
-            return {"status": answer.get("status") or ChatStatus.OK.value}
-        retries = int(state.get("retry_count") or 0)
+            self._emit(
+                "validation.passed",
+                "validate",
+                {"retry": retries, "warnings": len(warnings)},
+            )
+            return {
+                # 校验通过必须清空旧错误：残留的 validation_errors 会让 route_after_validate
+                # 永远判定「仍需重试」，图内死循环（2026-12-17 排障）。
+                "status": answer.get("status") or ChatStatus.OK.value,
+                "validation_errors": [],
+            }
         can_retry = (
             retries == 0
             and self.llm_enabled
@@ -990,7 +1082,8 @@ class ChatRuntime:
             "validation_errors": result.errors,
             "retry_count": retries + 1,
             "status": ChatStatus.DEGRADED.value,
-            "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
+            # 校验失败≠模型格式异常：单独归因，避免误提示「切换模型」。
+            "degrade_reason": DegradeReason.ANSWER_VALIDATION_FAILED.value,
         }
 
     def route_after_validate(self, state: ChatState) -> str:
@@ -998,18 +1091,21 @@ class ChatRuntime:
         if not errors:
             return "persist"
         answer = state.get("answer") or {}
+        attempts = int(state.get("answer_attempts") or 0)
         if (
             self.llm_enabled
             and int(state.get("retry_count") or 0) == 1
+            and attempts < _MAX_ANSWER_ATTEMPTS
             and not answer.get("fallback", False)
         ):
             return "retry"
         return "fallback"
 
     def _what_to_do(self, reason: DegradeReason, default: str) -> str:
-        """降级建议：模型调用失败且非推荐模型时，追加「切换到 RECOMMENDED_MODEL」提示。"""
+        """降级建议：按原因给动作；仅「模型调用失败」才追加切换模型提示。"""
+        base = _REASON_WHAT_TO_DO.get(reason, default)
         hint = _model_switch_hint(reason, self.llm.model)
-        return f"{default} {hint}" if hint else default
+        return f"{base} {hint}" if hint else base
 
     def _fallback_draft(self, reason: DegradeReason) -> AnswerDraft:
         template = self._template
@@ -1020,7 +1116,7 @@ class ChatRuntime:
                 degrade_reason=reason,
                 degrade_message=_degrade_message(reason),
                 what_to_do=self._what_to_do(reason, "稍后重试，或缩小时间范围。"),
-                retryable=True,
+                retryable=_retryable(reason),
                 fallback=True,
                 context_usage=self._bundle.usage if self._bundle else None,
             )
@@ -1034,7 +1130,7 @@ class ChatRuntime:
             degrade_reason=reason,
             degrade_message=_degrade_message(reason),
             what_to_do=self._what_to_do(reason, "稍后重试；金额与引用仍来自本地结构化数据。"),
-            retryable=True,
+            retryable=_retryable(reason),
             fallback=True,
             llm_used=self._llm_used,
             context_usage=self._bundle.usage if self._bundle else None,
@@ -1063,7 +1159,7 @@ class ChatRuntime:
                 degrade_reason=reason,
                 degrade_message="模型或数据处理失败，已返回降级提示。",
                 what_to_do=self._what_to_do(reason, "稍后重试，或缩小时间范围。"),
-                retryable=True,
+                retryable=_retryable(reason),
                 fallback=True,
                 context_usage=self._bundle.usage if self._bundle else None,
             )
@@ -1078,7 +1174,7 @@ class ChatRuntime:
                 degrade_reason=reason,
                 degrade_message=_degrade_message(reason),
                 what_to_do=self._what_to_do(reason, "稍后重试；金额与引用仍来自本地结构化数据。"),
-                retryable=True,
+                retryable=_retryable(reason),
                 fallback=True,
                 llm_used=self._llm_used,
                 context_usage=self._bundle.usage if self._bundle else None,
@@ -1142,6 +1238,9 @@ class ChatRuntime:
                 or _degrade_message(DegradeReason(str(degrade))),
             }
         latency = int((time.monotonic() - self._started) * 1000)
+        attempts = int(state.get("answer_attempts") or 0)
+        if attempts:
+            CHAT_ANSWER_CALLS.observe(attempts)
         self._emit(
             "turn.failed" if status == ChatStatus.ERROR.value else "turn.completed",
             "done",
@@ -1151,6 +1250,7 @@ class ChatRuntime:
                 "steps": self._step,
                 "tool_calls": len(tool_logs),
                 "llm_calls": len(llm_logs),
+                "answer_attempts": attempts,
             },
         )
         append_event = getattr(self.repo, "append_event", None)
@@ -1344,6 +1444,7 @@ class ChatRuntime:
     ) -> LlmResult:
         """统一 LLM 重试：每次失败落 chat_llm_call，成功后落成功记录。"""
         max_retries = max(0, int(self.settings.llm_retry_on_429))
+        self._check_budget(purpose)
         self._emit(
             "model.thinking.started",
             "think",
@@ -1352,6 +1453,9 @@ class ChatRuntime:
         thinking_started = time.monotonic()
         for attempt in range(max_retries + 1):
             self._check_cancel()
+            if attempt > 0:
+                # 重试也要吃预算：内层退避重试不能绕过单轮上限。
+                self._check_budget(purpose)
             self._llm_seq += 1
             try:
                 result = await self.llm.complete_messages(
@@ -1857,6 +1961,8 @@ def _degrade_message(reason: DegradeReason) -> str:
         DegradeReason.LLM_RATE_LIMITED: "免费模型额度/频率受限，已返回结构化摘要。",
         DegradeReason.LLM_AUTH_FAILED: "模型服务鉴权失败。",
         DegradeReason.LLM_BAD_RESPONSE: "模型输出格式异常，已回退结构化摘要。",
+        DegradeReason.ANSWER_VALIDATION_FAILED: "模型输出未通过数字/引用校验，已回退结构化摘要。",
+        DegradeReason.LLM_CALL_BUDGET_EXCEEDED: "本轮对话超出模型调用预算，已提前收尾。",
         DegradeReason.LLM_CONTENT_FILTER: "该问题被模型安全策略拦截，已回退结构化摘要。",
         DegradeReason.LLM_UNAVAILABLE: "智能分析服务暂时不可用。",
         DegradeReason.CONTEXT_OVERFLOW: "对话上下文过长，已压缩。",
@@ -1865,6 +1971,28 @@ def _degrade_message(reason: DegradeReason) -> str:
 
 #: 降级兜底推荐模型（智谱免费档最稳）：非该模型调用失败时提示用户在设置中切换。
 RECOMMENDED_MODEL = "glm-4-flash"
+
+#: 按降级原因给用户动作建议（缺省用调用方传入的 default）。
+_REASON_WHAT_TO_DO: dict[DegradeReason, str] = {
+    DegradeReason.ANSWER_VALIDATION_FAILED: "可以换个问法，或缩小时间范围后重试。",
+    DegradeReason.LLM_CALL_BUDGET_EXCEEDED: "请把问题拆小（单月/单个标的）后重新提问。",
+}
+
+#: 确定性失败：同一问题重试大概率仍失败，标记 `retryable=false`。
+_NON_RETRYABLE_REASONS: frozenset[DegradeReason] = frozenset(
+    {
+        DegradeReason.LLM_NOT_CONFIGURED,
+        DegradeReason.LLM_AUTH_FAILED,
+        DegradeReason.LLM_CONTENT_FILTER,
+        DegradeReason.ANSWER_VALIDATION_FAILED,
+        DegradeReason.LLM_CALL_BUDGET_EXCEEDED,
+    }
+)
+
+
+def _retryable(reason: DegradeReason) -> bool:
+    """是否值得让用户「稍后重试」：只对可恢复的模型/数据故障为 true。"""
+    return reason not in _NON_RETRYABLE_REASONS
 
 #: 属于「模型调用失败」的降级原因（CONTEXT_OVERFLOW/TOOL_* 不算）。
 _MODEL_FAILURE_REASONS: frozenset[DegradeReason] = frozenset(

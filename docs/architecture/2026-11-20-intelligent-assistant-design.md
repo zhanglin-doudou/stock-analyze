@@ -630,7 +630,7 @@ llm = ChatOpenAI(
 3. **禁建议词**：买入/卖出/加仓/减仓/必涨/必跌/抄底建议/目标价等；命中 → 删除该句或回退。
 4. **长度**：默认 ≤2000 字；超长截断。
 5. **一致性**：`status=blocked` 时不得出现资产类数值；`degraded` 必须带说明。
-6. **引用不存在的数字/引用**：`LLM_BAD_RESPONSE` → 修复一次（把错误列表回给模型）；仍失败 → 模板答案 + `fallback=true`。
+6. **引用不存在的数字/引用**：`ANSWER_VALIDATION_FAILED`（2026-12-17 起与解析失败分开）→ 修复一次（把错误列表回给模型）；仍失败 → 模板答案 + `fallback=true`。
 
 > **引用范围**：V1 的回答只允许引用**当前轮** `EvidenceBundle` 的 citations；历史摘要里的 citation id 只用于上下文，不作为本轮引用返回。若回答需要历史数字，必须由本轮工具重新取数。这样 validator 不需要跨轮 citation 解析，回放也更稳定。
 
@@ -642,7 +642,9 @@ llm = ChatOpenAI(
 | `LLM_TIMEOUT` | 30s 超时 | 200 模板 | “模型响应超时，已返回结构化摘要；可稍后重试。” |
 | `LLM_RATE_LIMITED` | 429 且重试后仍失败 | 200 模板 | “免费模型额度/频率受限，请稍后重试。” |
 | `LLM_AUTH_FAILED` | 401/403 | 503 | “模型服务鉴权失败，请联系管理员。” |
-| `LLM_BAD_RESPONSE` | 非法 JSON/校验失败 | 200 模板 | “模型返回格式异常，已回退结构化摘要。” |
+| `LLM_BAD_RESPONSE` | 非法 JSON/结构化解析失败 | 200 模板 | “模型返回格式异常，已回退结构化摘要。” |
+| `ANSWER_VALIDATION_FAILED` | 数字/引用校验两次未通过 | 200 模板 | “模型输出未通过数字/引用校验，已回退结构化摘要。” |
+| `LLM_CALL_BUDGET_EXCEEDED` | 单轮调用次数/墙钟超预算 | 200 模板 | “本轮对话超出模型调用预算，已提前收尾。” |
 | `LLM_CONTENT_FILTER` | 内容过滤 | 200 模板 | “该问题被模型安全策略拦截，已返回结构化摘要。” |
 | `LLM_UNAVAILABLE` | 5xx/连接失败 | 200/503 | “智能分析服务暂时不可用；你仍可使用固定问题查看数据。” |
 | `CONTEXT_OVERFLOW` | 压缩后仍超预算 | 200 | “对话上下文过长，已压缩；请缩小时间范围或新开问题。” |
@@ -651,7 +653,7 @@ llm = ChatOpenAI(
 
 - **原则**：能给出正确结构化答案就 200 + `status=degraded`；完全无法给出安全答案才 503 `LLM_UNAVAILABLE`/`TOOL_UNAVAILABLE`。
 - 所有错误体仍按 RFC 7807；`degrade_reason` 是响应字段，不替代 `ErrorCode`。
-- `retryable`：限流/超时 true；鉴权/配置 false。
+- `retryable`：限流/超时/模型不可用 true；鉴权/配置/内容过滤/校验失败/预算超限 false。
 
 ---
 

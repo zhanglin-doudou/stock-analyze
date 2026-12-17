@@ -47,7 +47,7 @@
 START → load_context → understand
                          ├─ clarify → await_clarification →（interrupt 挂起）→ understand
                          └─ tools   → execute_tools → compose
-compose → (answer | validate)
+compose → (answer | validate | persist)
 answer  → validate
 validate → (persist | retry | fallback)
 fallback → persist → END
@@ -55,7 +55,13 @@ fallback → persist → END
 
 规则：
 
-- 只允许一个 `answer` 重试（`retry_count == 1`），禁止无限自循环。
+- 只允许一个 `answer` 重试（`retry_count == 1`），禁止无限自循环；`answer` 节点另行自增
+  `answer_attempts`，`>= 2` 时 `route_after_validate` 强制 `fallback`（2026-12-17 死循环修复）。
+- `validate` 通过时必须回写 `validation_errors: []`：残留错误会让路由永远判定「仍需重试」。
+- planner 产出零工具调用（`action=answer/clarify` 或 `calls` 为空）时，`compose` 直接输出：
+  LLM planner 用 `plan.reason`（模型的规划输出），规则 planner 用固定可读提示（其 reason 是
+  内部码，禁止透给用户）；随后走 `compose → persist`，跳过 `answer/validate`，不要当成
+  「取数失败」降级。
 - `build_graph(runtime, checkpointer=None)`：未开 `CHAT_CHECKPOINTER_ENABLED` 时澄清仍走旧的
   `clarify → compose`（一次性回答）；开启后澄清走 `await_clarification` + `interrupt`，
   「停止」= 暂停（`paused`，可 resume 续跑）。checkpointer 由 API 层注入，delivery 不建连接池。
@@ -166,6 +172,11 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
   = `LLM_PROVIDER` 非 none/local）；不要在 runtime 内再读 `settings.llm_enabled`。
 - `ChatOpenAI(max_retries=0)`：**不要在 SDK 内自动重试**；runtime 的 `_complete_with_retry()` 统一处理 understanding/answer 的超时、429、5xx、坏响应。
 - 重试次数：`LLM_RETRY_ON_429`（兼容旧名，默认 2 次；即最多 3 次调用），退避 `LLM_RETRY_BACKOFF_SECONDS × 2^attempt`。
+- 单轮预算（2026-12-17）：`CHAT_MAX_LLM_CALLS_PER_TURN`（默认 12 次）+ `CHAT_LLM_BUDGET_SECONDS`
+  （默认 300s，0=关闭；与工具 deadline `CHAT_TURN_DEADLINE_SECONDS` 解耦）
+  在 `_check_budget()` 统一校验，理解/规划/作答/内层重试都计入；超限抛
+  `LlmError(LLM_CALL_BUDGET_EXCEEDED)` 走降级，并 emit `llm.budget.exceeded` +
+  指标 `sa_chat_llm_budget_exceeded_total`。
 - 不重试：`LLM_NOT_CONFIGURED` / `LLM_AUTH_FAILED` / `LLM_CONTENT_FILTER`；每次失败都写 `chat_llm_call`，最终失败再降级。
 - 请求/响应必须进入 `ChatRepository` 的 `chat_llm_call`（`request`/`response`/usage/status/error_code；`provider`/`model` 取自实际调用的 provider）。
 - `.env` / `config/llm_providers.json` 修改后 **必须重启 API**；`Settings` 在进程启动时加载，uvicorn `--reload` 不监听 `.env`。
@@ -207,7 +218,11 @@ handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持
 
 失败处理：
 
-- 首次校验失败可重试一次 `answer`；第二次仍失败 → `fallback`。
+- 首次校验失败可重试一次 `answer`；第二次仍失败 → `fallback`，降级原因记
+  `ANSWER_VALIDATION_FAILED`（与 `LLM_BAD_RESPONSE` 解析失败分开，**不得**据此提示切换模型）。
+- 校验通过必须 emit `validation.passed` 并清空 `validation_errors`；`turn.completed` 带
+  `answer_attempts`，指标 `sa_chat_answer_calls`（正常 1，重试 2，>2 视为异常）。
+- `retryable` 由原因决定：限流/超时/不可用 true；鉴权/配置/内容过滤/校验失败/预算超限 false。
 - 降级原因必须写入 `AnswerDraft.degrade_reason` 与 `chat_turn.degrade_reason`。
 - 禁止只返回空字符串或静默模板；必须给 `degrade_message` / `what_to_do`。
 - 状态列宽度为 32（迁移 `0021_chat_message_status_width`），`needs_clarification` 必须可落库。

@@ -89,6 +89,27 @@ def test_ordinals_dates_and_counts_do_not_blocks() -> None:
     assert any(item.startswith("nonfinancial_number") for item in result.warnings)
 
 
+def test_markdown_ordered_list_ordinals_are_not_financial_numbers() -> None:
+    """有序列表/小标题的序号（1. 2) 3、）不是业务数字，不能触发 unknown_number。"""
+    answer = (
+        "当前证据包没有可用数据。\n"
+        "1. 请补充时间范围\n"
+        "2. 或改问资产概览\n"
+        "3、也可以问绩效指标\n"
+        "## 3. 小结\n"
+    )
+    result = validate(answer=answer, claims=[], citations=[])
+    assert result.ok, result.errors
+    assert any(item.startswith("nonfinancial_number") for item in result.warnings)
+
+
+def test_line_start_business_number_still_rejected() -> None:
+    """放宽只针对列表序号：行首的真实金额仍必须命中白名单。"""
+    result = validate(answer="99.99 元是编造的金额。", claims=[], citations=[_citation()])
+    assert not result.ok
+    assert any(item.startswith("unknown_number") for item in result.errors)
+
+
 def _ratio_citation(value: str) -> Citation:
     return Citation(
         citation_id="c1_10",

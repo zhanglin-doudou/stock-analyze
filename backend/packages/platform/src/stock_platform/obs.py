@@ -56,6 +56,16 @@ CHAT_PLANNER_DURATION = Histogram(
     ["mode"],
     buckets=(0.1, 0.25, 0.5, 1.0, 2.0, 5.0),
 )
+# 单轮 answer LLM 调用次数（正常 1，重试 2；持续 >2 说明校验/循环异常）。
+CHAT_ANSWER_CALLS = Histogram(
+    "sa_chat_answer_calls",
+    "单轮答案 LLM 调用次数",
+    buckets=(1, 2, 3, 4, 5),
+)
+# 单轮调用预算护栏触发次数（reason=calls|deadline），持续增长说明模型/校验异常或过慢。
+CHAT_LLM_BUDGET_EXCEEDED = Counter(
+    "sa_chat_llm_budget_exceeded_total", "聊天单轮 LLM 预算触发次数", ["reason"]
+)
 
 
 def new_request_id_ctx() -> str:

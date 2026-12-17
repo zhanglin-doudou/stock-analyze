@@ -312,8 +312,10 @@ async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> 
     finally:
         settings.chat_planner_mode = original_mode
 
-    # 回合完成（降级而非异常）
-    assert final.get("status")
+    # 回合完成：clarify 决策直接用原因作答，不再走 answer LLM（2026-12-17 修复）
+    assert final["status"] == "ok"
+    assert final["answer"]["answer_markdown"]
+    assert "answer" not in [call["purpose"] for call in provider.calls]
 
     # 不回落规则/legacy：没有任何工具被调用
     assert repo.tool_calls == []
@@ -329,3 +331,183 @@ async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> 
     assert persisted["planner"] == "llm"
     assert persisted["plan"] is not None
     assert persisted["plan"]["action"] == "clarify"
+
+
+async def test_planner_clarify_answers_directly_without_answer_llm(settings: Any) -> None:
+    """超出交易复盘范围（天气）：planner 的 clarify reason 直接作为回答，跳过 answer/validate。"""
+    original_mode = settings.chat_planner_mode
+    settings.llm_provider = "auto"
+    settings.chat_planner_mode = "llm"
+    settings.tool_platform_enabled = True
+    clarify_reason = "这个问题超出交易复盘范围；请改问资产概览、期间收益或绩效指标。"
+    try:
+        provider = FakeProvider(
+            [
+                json.dumps(
+                    {
+                        "intents": ["unknown"],
+                        "confidence": 0.95,
+                        "period": {"kind": "none"},
+                        "entities": [],
+                        "resolved_query": "明天天气怎么样",
+                        "needs_clarification": False,
+                    }
+                ),
+                json.dumps({"action": "clarify", "reason": clarify_reason}),
+            ]
+        )
+        data = _Data()
+        builtin = BuiltinToolProvider(data)
+        registry = ToolRegistry()
+        for spec in BUILTIN_SPECS:
+            registry.register(spec, builtin)
+        repo = _Repo()
+        runtime = ChatRuntime(
+            repo=repo,  # type: ignore[arg-type]
+            data_port=data,
+            llm=provider,
+            clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+            settings=settings,
+            user_id=uuid.uuid4(),
+            conversation={
+                "id": "cnv_1",
+                "summary": "",
+                "focus": {},
+                "window_turns": 10,
+                "summary_version": 0,
+            },
+            turn_id="trn_1",
+            question="明天天气怎么样",
+            tool_registry=registry,
+            tool_executor=ToolExecutor(max_calls_per_turn=6),
+        )
+        final = await build_graph(runtime).ainvoke({"question": "明天天气怎么样"})
+    finally:
+        settings.chat_planner_mode = original_mode
+
+    assert final["status"] == "ok"
+    assert final["answer"]["answer_markdown"] == clarify_reason
+    assert final["answer"]["fallback"] is False
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "planning"]
+    assert repo.tool_calls == []
+    kinds = [event["kind"] for event in runtime.events()]
+    assert "validation.started" not in kinds
+    assert "answer.started" not in kinds
+
+
+async def test_planner_answer_without_tools_returns_plan_text(settings: Any) -> None:
+    """planner 判定无需取数（action=answer）：直接返回规划输出，不调工具也不再调 answer LLM。"""
+    original_mode = settings.chat_planner_mode
+    settings.llm_provider = "auto"
+    settings.chat_planner_mode = "llm"
+    settings.tool_platform_enabled = True
+    plan_text = "我是个人交易复盘助手，只根据你自己的账单与资产数据回答；不需要查询数据库就能说明这一点。"
+    try:
+        provider = FakeProvider(
+            [
+                json.dumps(
+                    {
+                        "intents": ["unknown"],
+                        "confidence": 0.9,
+                        "period": {"kind": "none"},
+                        "entities": [],
+                        "resolved_query": "你是谁",
+                        "needs_clarification": False,
+                    }
+                ),
+                json.dumps({"action": "answer", "reason": plan_text}),
+            ]
+        )
+        data = _Data()
+        builtin = BuiltinToolProvider(data)
+        registry = ToolRegistry()
+        for spec in BUILTIN_SPECS:
+            registry.register(spec, builtin)
+        repo = _Repo()
+        runtime = ChatRuntime(
+            repo=repo,  # type: ignore[arg-type]
+            data_port=data,
+            llm=provider,
+            clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+            settings=settings,
+            user_id=uuid.uuid4(),
+            conversation={
+                "id": "cnv_1",
+                "summary": "",
+                "focus": {},
+                "window_turns": 10,
+                "summary_version": 0,
+            },
+            turn_id="trn_1",
+            question="你是谁",
+            tool_registry=registry,
+            tool_executor=ToolExecutor(max_calls_per_turn=6),
+        )
+        final = await build_graph(runtime).ainvoke({"question": "你是谁"})
+    finally:
+        settings.chat_planner_mode = original_mode
+
+    assert final["status"] == "ok"
+    assert final["answer"]["answer_markdown"] == plan_text
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "planning"]
+    assert repo.tool_calls == []
+
+
+async def test_rules_planner_clarify_uses_readable_text(settings: Any) -> None:
+    """规则 planner 的「无匹配能力」是内部码，不能直接透给用户。
+
+    attribution 能力已下线且无规则路由，正好命中规则 planner 的 clarify 分支。
+    """
+    original_mode = settings.chat_planner_mode
+    settings.llm_provider = "auto"
+    settings.chat_planner_mode = "rules"
+    settings.tool_platform_enabled = True
+    try:
+        provider = FakeProvider(
+            [
+                json.dumps(
+                    {
+                        "intents": ["attribution"],
+                        "confidence": 0.9,
+                        "period": {"kind": "none"},
+                        "entities": [],
+                        "resolved_query": "为什么亏",
+                        "needs_clarification": False,
+                    }
+                )
+            ]
+        )
+        data = _Data()
+        builtin = BuiltinToolProvider(data)
+        registry = ToolRegistry()
+        for spec in BUILTIN_SPECS:
+            registry.register(spec, builtin)
+        repo = _Repo()
+        runtime = ChatRuntime(
+            repo=repo,  # type: ignore[arg-type]
+            data_port=data,
+            llm=provider,
+            clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+            settings=settings,
+            user_id=uuid.uuid4(),
+            conversation={
+                "id": "cnv_1",
+                "summary": "",
+                "focus": {},
+                "window_turns": 10,
+                "summary_version": 0,
+            },
+            turn_id="trn_1",
+            question="为什么亏",
+            tool_registry=registry,
+            tool_executor=ToolExecutor(max_calls_per_turn=6),
+        )
+        final = await build_graph(runtime).ainvoke({"question": "为什么亏"})
+    finally:
+        settings.chat_planner_mode = original_mode
+
+    assert final["status"] == "ok"
+    answer = final["answer"]["answer_markdown"]
+    assert "没有可用的查询能力" in answer
+    assert "工具目录" not in answer
+    assert repo.tool_calls == []
