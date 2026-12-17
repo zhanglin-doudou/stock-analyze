@@ -746,20 +746,33 @@ async def _seed(db: Database, clock: FrozenClock, market_bill: bool) -> int:
     return 0
 
 
+def _ensure_fixture(path: Path, factory: Callable[[], bytes]) -> bool:
+    """夹具只在缺失时生成；已存在一律跳过（返回是否新建）。
+
+    不同 openpyxl 版本写 xlsx 的 docProps/zip 元数据字节可能不同（内容等价），
+    无条件重写会把已跟踪的夹具标脏。夹具是仓库资产：需要升级内容时由人删除后重跑。
+    """
+    if path.exists():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(factory())
+    return True
+
+
 def write_market_fixtures() -> dict[str, Path]:
     """确定性行情/账单夹具（离线可复现，写入 fixtures/market/）。
 
     行情 JSON 与 `stock_ledger.market.ReplayMarketDataSource` 的读取契约同源：
-    由 `generate_market_quotes()` 生成（固定日期/排序、无运行时刻戳），
-    重复执行写出的 bytes 完全一致，不产生非确定性 git diff。
+    由 `generate_market_quotes()` 生成（固定日期/排序、无运行时刻戳）。
+    已存在的文件不重写（避免本机 openpyxl/生成器差异产生非确定性 git diff）；
+    缺失时才按生成器补齐。
     """
-    MARKET_DIR.mkdir(parents=True, exist_ok=True)
     bill = MARKET_DIR / "bill_huatai.xlsx"
-    bill.write_bytes(generate_huatai_bill(seed=42, months=3, count=120))
+    _ensure_fixture(bill, lambda: generate_huatai_bill(seed=42, months=3, count=120))
     quotes = MARKET_DIR / "quotes.json"
-    quotes.write_bytes(generate_market_quotes())
+    _ensure_fixture(quotes, generate_market_quotes)
     sectors = MARKET_DIR / "sectors.json"
-    sectors.write_bytes(generate_sector_fixture())
+    _ensure_fixture(sectors, generate_sector_fixture)
     return {"bill": bill, "quotes": quotes, "sectors": sectors}
 
 
@@ -821,10 +834,9 @@ def _display_path(path: Path) -> str:
 
 
 def _write_e2e_bill() -> Path:
-    """写出 E2E 账单（与 API 上传共用同一份可重复生成的 xlsx）。"""
-    MARKET_DIR.mkdir(parents=True, exist_ok=True)
+    """准备 E2E 账单（与 API 上传共用同一份；已存在不重写，缺失才生成）。"""
     path = MARKET_DIR / E2E_BILL_NAME
-    path.write_bytes(generate_e2e_bill())
+    _ensure_fixture(path, generate_e2e_bill)
     return path
 
 

@@ -8,6 +8,7 @@ import json
 from collections import Counter, defaultdict
 
 from openpyxl import load_workbook
+from stock_api import cli
 from stock_ledger.fixtures import (
     E2E_BILL_MONTHS,
     generate_broken_bill,
@@ -83,3 +84,36 @@ def test_market_quotes_cover_e2e_symbols_and_window() -> None:
         assert dates == sorted(dates)
     moutai = {row["date"]: row["close"] for row in payload["series"]["600519"]}
     assert moutai["2026-06-30"] == "1706.200000"
+
+
+def test_write_market_fixtures_does_not_overwrite_existing(tmp_path, monkeypatch) -> None:
+    """已存在的夹具不得重写（openpyxl 版本差异会改 xlsx docProps 字节 → 脏工作区）。"""
+    monkeypatch.setattr(cli, "MARKET_DIR", tmp_path / "market")
+    paths = cli.write_market_fixtures()
+    assert all(path.exists() for path in paths.values())
+    sentinel = b"user-provided-bytes"
+    paths["bill"].write_bytes(sentinel)
+    quotes_before = paths["quotes"].read_bytes()
+    cli.write_market_fixtures()
+    assert paths["bill"].read_bytes() == sentinel
+    assert paths["quotes"].read_bytes() == quotes_before
+
+
+def test_write_market_fixtures_regenerates_missing_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "MARKET_DIR", tmp_path / "market")
+    paths = cli.write_market_fixtures()
+    paths["bill"].unlink()
+    cli.write_market_fixtures()
+    assert paths["bill"].read_bytes() == generate_huatai_bill(seed=42, months=3, count=120)
+
+
+def test_write_e2e_bill_skips_existing_and_regenerates_missing(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "MARKET_DIR", tmp_path / "market")
+    path = cli._write_e2e_bill()
+    assert path.read_bytes() == generate_e2e_bill()
+    path.write_bytes(b"sentinel")
+    cli._write_e2e_bill()
+    assert path.read_bytes() == b"sentinel"
+    path.unlink()
+    cli._write_e2e_bill()
+    assert path.read_bytes() == generate_e2e_bill()
