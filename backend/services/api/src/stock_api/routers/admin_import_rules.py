@@ -18,6 +18,7 @@ from stock_ledger.repositories.import_mapping import (
     bump_rule_version,
 )
 from stock_platform.audit import record
+from stock_platform.obs import current_request_id
 from stock_platform.tenant import TenantContext
 
 from stock_api.deps import get_state, get_tenant
@@ -158,7 +159,7 @@ async def create_import_column_rule(
                 "target_field": rule.target_field,
                 "version": rule.version,
             },
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
     return _rule_out(rule)
@@ -226,7 +227,7 @@ async def update_import_column_rule(
                 "target_field": rule.target_field,
                 "version": rule.version,
             },
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
     return _rule_out(rule)
@@ -268,7 +269,7 @@ async def delete_import_column_rule(
                 "target_field": rule.target_field,
                 "version": rule.version,
             },
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
     return Response(status_code=204)

@@ -2804,3 +2804,60 @@ class ReportAutoStatusOut(BaseModel):
     next_triggers: list[ReportAutoTriggerOut] = Field(default_factory=list)
     last_tick_at: datetime | None = None
     last_missed: ReportAutoMissedOut | None = None
+
+
+# ── 审计（API-065/066）──────────────────────────────────────
+class AuditActorOut(BaseModel):
+    id: uuid.UUID
+
+
+class AuditTargetOut(BaseModel):
+    type: str | None = None
+    id: str | None = None
+
+
+class AuditEventOut(BaseModel):
+    event_id: int
+    actor: AuditActorOut
+    action: str
+    target: AuditTargetOut | None = None
+    at: datetime
+    request_id: str | None = None
+    ip_hash: str | None = None
+    source: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditEventOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
+class AdminAuditBucketOut(BaseModel):
+    bucket_start: datetime
+    action: str
+    source: str | None = None
+    events: int
+    actors: int
+    failures: int
+    first_at: datetime
+    last_at: datetime
+
+
+class AdminAuditTopActionOut(BaseModel):
+    action: str
+    events: int
+
+
+class AdminAuditSummaryOut(BaseModel):
+    total_events: int
+    distinct_actors: int
+    top_actions: list[AdminAuditTopActionOut] = Field(default_factory=list)
+
+
+class AdminAuditPage(BaseModel):
+    items: list[AdminAuditBucketOut] = Field(default_factory=list)
+    summary: AdminAuditSummaryOut
+    next_cursor: str | None = None
+    has_more: bool = False

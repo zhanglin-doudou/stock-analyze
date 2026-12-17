@@ -40,6 +40,7 @@ from stock_platform.idempotency import IdempotencyStore
 from stock_platform.llm_registry import LlmRegistry
 from stock_platform.market_models import TAXONOMY_CONCEPT, Sector
 from stock_platform.models import UserSetting
+from stock_platform.obs import current_request_id
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
 from stock_review.models import (
@@ -382,7 +383,7 @@ async def patch_settings(
                     "from_version": expected_version,
                     "to_version": updated.version,
                 },
-                request_id=request.headers.get("x-request-id"),
+                request_id=current_request_id(),
                 source="api",
             )
             out = await _settings_out(
@@ -664,7 +665,7 @@ async def reset_bill_data(
             target_type="user",
             target_id=str(user_id),
             meta={"deleted": deleted, "total": out.total},
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
         await state.idempotency.complete(

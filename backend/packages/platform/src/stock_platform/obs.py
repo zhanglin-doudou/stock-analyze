@@ -80,6 +80,13 @@ def get_request_id() -> str:
     return _request_id.get()
 
 
+
+def current_request_id() -> str | None:
+    """当前请求的 request_id；无 HTTP 上下文（如后台 job）返回 None。"""
+    value = _request_id.get()
+    return None if value == "-" else value
+
+
 def set_user_id(user_id: str | None) -> None:
     _user_id.set(user_id or "-")
 

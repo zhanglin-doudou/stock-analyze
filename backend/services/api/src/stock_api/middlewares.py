@@ -47,6 +47,8 @@ class RequestContextMiddleware:
             headers.get("x-request-id") if self.trust_inbound else None
         ) or new_request_id()
         set_request_id(request_id)
+        # 供同步代码（审计等）从 request.state 读取，与 contextvar 保持同源。
+        scope.setdefault("state", {})["request_id"] = request_id
         set_user_id(None)
 
         started = time.perf_counter()
@@ -55,7 +57,11 @@ class RequestContextMiddleware:
         async def send_wrapper(message: dict[str, Any]) -> None:
             if message["type"] == "http.response.start":
                 status_holder["status"] = message["status"]
-                raw = list(message.get("headers", []))
+                raw = [
+                    (key, value)
+                    for key, value in message.get("headers", [])
+                    if key.lower() != b"x-request-id"
+                ]
                 raw.append((b"x-request-id", request_id.encode()))
                 if scope.get("path", "").startswith("/api"):
                     for key, value in SECURITY_HEADERS.items():
