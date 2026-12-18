@@ -7,6 +7,7 @@ blocked 只降覆盖率、以及 API-162 手工规则并发的 DB 部分唯一�
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
@@ -15,12 +16,14 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.clock import FrozenClock
+from stock_ledger.models import Trade
 from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
 from stock_review.application.strategy_eval import run_evaluation_job
+from stock_review.models import TradeContext, TradePositionSnapshot
 
 pytestmark = pytest.mark.api
 
@@ -77,10 +80,19 @@ async def _add_rule(
     return response.json()
 
 
-async def _confirm(client: httpx.AsyncClient, account: Any, strategy_id: str, rule_id: str) -> None:
+async def _confirm(
+    client: httpx.AsyncClient,
+    account: Any,
+    strategy_id: str,
+    rule_id: str,
+    *,
+    if_match: str = '"1"',
+) -> None:
     response = await client.post(
         f"{_API}/strategies/{strategy_id}/rules/{rule_id}/confirm",
-        headers=_headers(account, key=f"eval-confirm-{uuid.uuid4().hex[:8]}", if_match='"1"'),
+        headers=_headers(
+            account, key=f"eval-confirm-{uuid.uuid4().hex[:8]}", if_match=if_match
+        ),
     )
     assert response.status_code == 200, response.text
 
@@ -397,3 +409,495 @@ async def test_api_162_manual_rule_partial_unique_index(
                 },
             )
     assert rule["rule_type"] == "max_single_position_weight"
+
+
+# ── DB 级补充：在途 409 / 取消不落结果 / AC-08 端到端 / API-162 并发 ──
+async def _seed_trade(
+    engine: AsyncEngine,
+    *,
+    user_id: uuid.UUID,
+    trade_date: date,
+    symbol: str,
+    name: str,
+    side: str = "sell",
+    category: str = "sell",
+    summary: str = "证券卖出",
+) -> str:
+    trade_id = f"trd_{uuid.uuid4().hex[:12]}"
+    async with AsyncSession(engine) as session:
+        session.add(
+            Trade(
+                id=trade_id,
+                user_id=user_id,
+                batch_id=None,
+                trade_date=trade_date,
+                security_code=symbol,
+                security_name=name,
+                side=side,
+                quantity_units=1_000_000,
+                price_units=10_000_000,
+                amount_units=100_000_000,
+                commission_units=0,
+                stamp_tax_units=0,
+                other_fee_units=0,
+                cash_balance_units=None,
+                cash_balance_available=False,
+                category=category,
+                occurrence_idx=0,
+                source="import",
+                version=1,
+                summary=summary,
+                dedupe_key=f"{symbol}:{uuid.uuid4().hex[:10]}",
+            )
+        )
+        await session.commit()
+    return trade_id
+
+
+async def _seed_sell_context(
+    engine: AsyncEngine,
+    *,
+    user_id: uuid.UUID,
+    trade_id: str,
+    dedupe_key: str,
+    trade_date: date,
+    symbol: str,
+    name: str,
+    holding_trading_days: int,
+    streak_start_date: date,
+    entry_net_units: int,
+) -> None:
+    async with AsyncSession(engine) as session:
+        session.add(
+            TradeContext(
+                id=f"ctx_{uuid.uuid4().hex[:32]}",
+                user_id=user_id,
+                trade_dedupe_key=dedupe_key,
+                trade_id=trade_id,
+                trade_version=1,
+                side="sell",
+                trade_date=trade_date,
+                security_code=symbol,
+                security_name=name,
+                definition_version="1.0",
+                asset_definition_version="2.9",
+                scenario_code="default",
+                scenario_source="default",
+                scenario_hash="0" * 64,
+                stop_pct_bps=-800,
+                target_pct_bps=2000,
+                horizon_bars=60,
+                industry_status_before="missing",
+                industry_status_after="missing",
+                holding_trading_days=holding_trading_days,
+                status="ok",
+                bars_fingerprint="0" * 64,
+                holding_definition_version="1.0|2.9",
+                holdings_built_through=date(2026, 1, 31),
+                computed_at=_NOW,
+            )
+        )
+        session.add(
+            TradePositionSnapshot(
+                id=f"tps_{uuid.uuid4().hex[:32]}",
+                user_id=user_id,
+                trade_dedupe_key=dedupe_key,
+                trade_id=trade_id,
+                trade_version=1,
+                trade_date=trade_date,
+                side="sell",
+                security_code=symbol,
+                quantity_before_units=1_000_000,
+                quantity_after_units=0,
+                cost_before_units=10_000_000,
+                cost_after_units=0,
+                industry_status_before="missing",
+                industry_status_after="missing",
+                streak_start_date=streak_start_date,
+                streak_first_buy_net_units=entry_net_units,
+                status="ok",
+                holding_definition_version="1.0|2.9",
+                asset_definition_version="2.9",
+                holdings_built_through=date(2026, 1, 31),
+                rebuilt_at=_NOW,
+            )
+        )
+        await session.commit()
+
+
+async def _seed_bars(
+    engine: AsyncEngine, symbol: str, bars: list[tuple[date, int]]
+) -> None:
+    """`market.daily_bar` 是跨用例共享的公共缓存（无 RLS），用 upsert 避免键冲突。"""
+    async with engine.begin() as conn:
+        for day, close in bars:
+            await conn.execute(
+                text(
+                    "insert into market.daily_bar "
+                    "(symbol, adjust, trade_date, close_units, return_units, source, pulled_at) "
+                    "values (:symbol, '', :day, :close, 0, 'replay', :at) "
+                    "on conflict (symbol, adjust, trade_date) do update "
+                    "set close_units = excluded.close_units, pulled_at = excluded.pulled_at"
+                ),
+                {"symbol": symbol, "day": day, "close": close, "at": _NOW},
+            )
+
+
+async def _active_stop_rule_strategy(
+    client: httpx.AsyncClient,
+    account: Any,
+    *,
+    stop_pct: str = "-8",
+    target_pct: str = "20",
+    threshold: str = "1",
+    sample_min: int = 1,
+) -> dict[str, Any]:
+    doc = await _create_strategy(client, account)
+    rule = await _add_rule(
+        client,
+        account,
+        doc["strategy_id"],
+        rule_type="stop_loss_execution",
+        value=threshold,
+        scale=0,
+        sample_min=sample_min,
+        rule_params={
+            "stop_pct": stop_pct,
+            "target_pct": target_pct,
+            "horizon_bars": 60,
+        },
+    )
+    await _confirm(client, account, doc["strategy_id"], rule["rule_id"])
+    await _activate(client, account, doc["strategy_id"])
+    doc["rule_id"] = rule["rule_id"]
+    return doc
+
+
+async def _patch_rule_params(
+    client: httpx.AsyncClient,
+    account: Any,
+    strategy_id: str,
+    rule_id: str,
+    *,
+    rule_version: int,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    response = await client.patch(
+        f"{_API}/strategies/{strategy_id}/rules/{rule_id}",
+        json={"rule_params": params},
+        headers=_headers(account, if_match=f'"{rule_version}"'),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # PATCH 生成新的 draft 规则行（新 rule_id、rule_version+1），旧行变 superseded
+    await _confirm(
+        client, account, strategy_id, body["rule_id"], if_match=f'"{body["rule_version"]}"'
+    )
+    return body
+
+
+async def _run_and_fetch(
+    client: httpx.AsyncClient,
+    account: Any,
+    settings: Settings,
+    strategy_id: str,
+    *,
+    key: str,
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    created = await _create_eval(client, account, strategy_id, key=key)
+    assert created.status_code == 202, created.text
+    run = created.json()
+    outcome = await _run_eval_job(settings, account, run)
+    assert outcome["status"] == "succeeded", outcome
+    detail = (
+        await client.get(f"{_API}/strategy-evaluations/{run['run_id']}", headers=account.headers)
+    ).json()
+    results = (
+        await client.get(
+            f"{_API}/strategy-evaluations/{run['run_id']}/results", headers=account.headers
+        )
+    ).json()["items"]
+    return run, detail, results
+
+
+async def test_api_152_in_flight_conflict(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    doc = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    first = await _create_eval(client, user, doc["strategy_id"], key="eval-inflight-1")
+    assert first.status_code == 202, first.text
+
+    second = await _create_eval(client, user, doc["strategy_id"], key="eval-inflight-2")
+    assert second.status_code == 409, second.text
+    assert second.json()["code"] == "STRATEGY_EVAL_IN_PROGRESS"
+
+
+async def test_api_155_cancel_before_worker_commit_writes_no_result(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    doc = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    created = await _create_eval(client, user, doc["strategy_id"], key="eval-cancel-early")
+    assert created.status_code == 202, created.text
+    run = created.json()
+    job_id = run["links"]["self"].rsplit("/", 1)[-1]
+
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update platform.job set status = 'running' where id = :jid"), {"jid": job_id}
+        )
+
+    cancelled = await client.post(
+        f"{_API}/strategy-evaluations/{run['run_id']}/cancel",
+        headers=_headers(user, key="eval-cancel-early-1"),
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["status"] == "queued"
+
+    outcome = await _run_eval_job(settings, user, run)
+    assert outcome["status"] == "cancelled"
+
+    results = await client.get(
+        f"{_API}/strategy-evaluations/{run['run_id']}/results", headers=user.headers
+    )
+    assert results.status_code == 200
+    assert results.json()["items"] == []
+
+    detail = await client.get(f"{_API}/strategy-evaluations/{run['run_id']}", headers=user.headers)
+    assert detail.json()["status"] == "cancelled"
+
+
+async def test_ac08_rule_params_change_verdict_and_evidence(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """AC-08：改 R08 `rule_params` → 止损延迟/判定/证据随口径变化（真实 DB 链路）。"""
+    doc = await _active_stop_rule_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    trade_id = await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 1, 20),
+        symbol="600519",
+        name="贵州茅台",
+    )
+    await _seed_sell_context(
+        owner_engine,
+        user_id=user.user_id,
+        trade_id=trade_id,
+        dedupe_key=f"600519:{trade_id}",
+        trade_date=date(2026, 1, 20),
+        symbol="600519",
+        name="贵州茅台",
+        holding_trading_days=3,
+        streak_start_date=date(2026, 1, 4),
+        entry_net_units=10_000,
+    )
+    await _seed_bars(
+        owner_engine,
+        "600519",
+        [
+            (date(2026, 1, 5), 9_600),
+            (date(2026, 1, 6), 9_000),
+            (date(2026, 1, 7), 8_800),
+        ],
+    )
+    run1, detail1, results1 = await _run_and_fetch(
+        client, user, settings, doc["strategy_id"], key="ac08-run-1"
+    )
+    assert results1[0]["verdict"] == "pass", results1[0]
+    assert results1[0]["evidence_summary"]["sample_n"] == 1
+    evidence1 = (
+        await client.get(
+            f"{_API}/strategy-evaluations/{run1['run_id']}/evidence",
+            params={"result_id": results1[0]["result_id"]},
+            headers=user.headers,
+        )
+    ).json()["items"]
+    assert evidence1[0]["status"] == "ok"
+    assert evidence1[0]["value"] == {"value": "1", "scale": 0}
+    assert detail1["summary"]["data_coverage"] == 100
+    # 覆盖率是整数百分比（0~100），不允许 float
+    for key in ("data_coverage", "rule_coverage"):
+        value = detail1["summary"][key]
+        assert isinstance(value, int) and not isinstance(value, bool), (key, value)
+        assert 0 <= value <= 100
+
+    # stop_pct -8 → -3：止损价抬到 9700，1/5 即触达 → 延迟 2 天 > 阈值 1 → violation
+    patched2 = await _patch_rule_params(
+        client,
+        user,
+        doc["strategy_id"],
+        doc["rule_id"],
+        rule_version=1,
+        params={"stop_pct": "-3", "target_pct": "20", "horizon_bars": 60},
+    )
+    doc["rule_id"] = patched2["rule_id"]
+    run2, _, results2 = await _run_and_fetch(
+        client, user, settings, doc["strategy_id"], key="ac08-run-2"
+    )
+    assert results2[0]["verdict"] == "violation", results2[0]
+    assert results2[0]["measured"] == {"value": "2", "scale": 0}
+    evidence2 = (
+        await client.get(
+            f"{_API}/strategy-evaluations/{run2['run_id']}/evidence",
+            params={"result_id": results2[0]["result_id"]},
+            headers=user.headers,
+        )
+    ).json()["items"]
+    assert evidence2[0]["value"] == {"value": "2", "scale": 0}
+
+    # stop -8 / target +1：目标价 10100 先于止损（9200）触达 → 样本不适用
+    await _seed_bars(
+        owner_engine,
+        "600519",
+        [
+            (date(2026, 1, 5), 9_600),
+            (date(2026, 1, 6), 10_200),
+            (date(2026, 1, 7), 10_300),
+        ],
+    )
+    patched3 = await _patch_rule_params(
+        client,
+        user,
+        doc["strategy_id"],
+        doc["rule_id"],
+        rule_version=2,
+        params={"stop_pct": "-8", "target_pct": "1", "horizon_bars": 60},
+    )
+    doc["rule_id"] = patched3["rule_id"]
+    _, _, results3 = await _run_and_fetch(
+        client, user, settings, doc["strategy_id"], key="ac08-run-3"
+    )
+    assert results3[0]["verdict"] == "not_applicable", results3[0]
+    assert results3[0]["evidence_summary"]["applicable_n"] == 0
+
+
+async def test_ac08_corporate_action_and_price_jump_fail_closed(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    doc = await _active_stop_rule_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    trade_a = await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 1, 20),
+        symbol="600519",
+        name="贵州茅台",
+    )
+    await _seed_sell_context(
+        owner_engine,
+        user_id=user.user_id,
+        trade_id=trade_a,
+        dedupe_key=f"600519:{trade_a}",
+        trade_date=date(2026, 1, 20),
+        symbol="600519",
+        name="贵州茅台",
+        holding_trading_days=3,
+        streak_start_date=date(2026, 1, 4),
+        entry_net_units=10_000,
+    )
+    await _seed_bars(
+        owner_engine,
+        "600519",
+        [
+            (date(2026, 1, 5), 10_000),
+            (date(2026, 1, 6), 9_900),
+            (date(2026, 1, 7), 9_800),
+        ],
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 1, 8),
+        symbol="600519",
+        name="贵州茅台",
+        side="buy",
+        category="dividend",
+        summary="现金分红",
+    )
+    trade_b = await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 1, 21),
+        symbol="000001",
+        name="平安银行",
+    )
+    await _seed_sell_context(
+        owner_engine,
+        user_id=user.user_id,
+        trade_id=trade_b,
+        dedupe_key=f"000001:{trade_b}",
+        trade_date=date(2026, 1, 21),
+        symbol="000001",
+        name="平安银行",
+        holding_trading_days=3,
+        streak_start_date=date(2026, 1, 4),
+        entry_net_units=10_000,
+    )
+    await _seed_bars(
+        owner_engine,
+        "000001",
+        [
+            (date(2026, 1, 5), 10_000),
+            (date(2026, 1, 6), 13_500),
+            (date(2026, 1, 7), 13_800),
+        ],
+    )
+
+    run, detail, results = await _run_and_fetch(
+        client, user, settings, doc["strategy_id"], key="ac08-blocked"
+    )
+    item = results[0]
+    assert item["verdict"] == "insufficient", item
+    assert item["sample_n"] == 0 and item["applicable_n"] == 2
+    assert item["measured"] is None
+    codes = {row["code"]: row["count"] for row in item["missing"]}
+    assert codes == {"CORPORATE_ACTION": 1, "PRICE_JUMP_REVIEW": 1}
+    assert detail["summary"]["data_coverage"] == 0
+
+    evidence = (
+        await client.get(
+            f"{_API}/strategy-evaluations/{run['run_id']}/evidence",
+            params={"result_id": item["result_id"]},
+            headers=user.headers,
+        )
+    ).json()["items"]
+    assert len(evidence) == 2
+    assert {row["status"] for row in evidence} == {"blocked"}
+    assert all(row["value"] is None for row in evidence)
+
+
+async def test_api_162_concurrent_manual_rule_one_created_one_conflict(
+    client: httpx.AsyncClient, user: Any
+) -> None:
+    doc = await _create_strategy(client, user)
+
+    async def create(key: str) -> httpx.Response:
+        return await client.post(
+            f"{_API}/strategies/{doc['strategy_id']}/rules",
+            json={
+                "rule_type": "max_single_position_weight",
+                "threshold": {"value": "0.20", "scale": 2},
+                "sample_min": 3,
+            },
+            headers=_headers(user, key=key),
+        )
+
+    responses = await asyncio.gather(
+        create("concurrent-rule-a"), create("concurrent-rule-b")
+    )
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [201, 409], [response.text for response in responses]
+    conflict = next(response for response in responses if response.status_code == 409)
+    assert conflict.json()["code"] == "VERSION_CONFLICT"
+
