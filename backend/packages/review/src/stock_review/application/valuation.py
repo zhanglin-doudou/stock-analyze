@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from stock_contracts.errors import ApiError
@@ -178,6 +179,56 @@ def valued_position_units(
     return None, ""
 
 
+@dataclass(frozen=True, slots=True)
+class PositionValue:
+    """单标的估值结果（`position_values` 的逐标的输出）。"""
+
+    security_code: str
+    quantity_units: int
+    close_units: int | None
+    market_value_units: int
+    source: str  # market / cost / new_stock_cost
+
+
+def position_values(
+    holdings: dict[str, int],
+    ladder: dict[str, list[tuple[date, int]]],
+    trade_date: date,
+    *,
+    cost_basis: dict[str, int] | None = None,
+    new_stock_codes: set[str] | None = None,
+) -> tuple[dict[str, PositionValue], list[str]]:
+    """逐标的估值（市值/来源）+ 缺行情标的；是从 `total_market_value` 抽出的共享原语。
+
+    市值口径见 `valued_position_units`；`qty=0` 跳过；缺行情不阻断整段，交由调用方
+    按日期标记 blocked。
+    """
+    values: dict[str, PositionValue] = {}
+    missing: list[str] = []
+    for symbol, qty in holdings.items():
+        if qty == 0:
+            continue
+        close = close_on_or_before(ladder, symbol, trade_date) if needs_quote(symbol) else None
+        value, source = valued_position_units(
+            symbol,
+            qty,
+            close,
+            None if cost_basis is None else cost_basis.get(symbol, 0),
+            new_stock_codes=new_stock_codes,
+        )
+        if value is None:
+            missing.append(symbol)
+            continue
+        values[symbol] = PositionValue(
+            security_code=symbol,
+            quantity_units=qty,
+            close_units=close,
+            market_value_units=value,
+            source=source,
+        )
+    return values, missing
+
+
 def total_market_value(
     holdings: dict[str, int],
     ladder: dict[str, list[tuple[date, int]]],
@@ -198,30 +249,21 @@ def total_market_value(
     新股例外（设计 D11）：`new_stock_codes` 里的标的（认购缴款已入库、尚未上市）缺行情时
     按认购成本兜底计入 `new_stock_fallback`；上市后有了行情就回到市价口径。
     """
-    total = 0
-    missing: list[str] = []
-    cost_fallback: list[str] = []
-    stock_fallback: list[str] = []
-    for symbol, qty in holdings.items():
-        if qty == 0:
-            continue
-        close = close_on_or_before(ladder, symbol, trade_date) if needs_quote(symbol) else None
-        value, source = valued_position_units(
-            symbol,
-            qty,
-            close,
-            None if cost_basis is None else cost_basis.get(symbol, 0),
-            new_stock_codes=new_stock_codes,
-        )
-        if value is None:
-            missing.append(symbol)
-            continue
-        total += value
-        if source == "cost":
-            cost_fallback.append(symbol)
-        elif source == "new_stock_cost":
-            stock_fallback.append(symbol)
-    return total, missing, cost_fallback, stock_fallback
+    values, missing = position_values(
+        holdings,
+        ladder,
+        trade_date,
+        cost_basis=cost_basis,
+        new_stock_codes=new_stock_codes,
+    )
+    cost_fallback = [symbol for symbol, item in values.items() if item.source == "cost"]
+    stock_fallback = [symbol for symbol, item in values.items() if item.source == "new_stock_cost"]
+    return (
+        sum(item.market_value_units for item in values.values()),
+        missing,
+        cost_fallback,
+        stock_fallback,
+    )
 
 
 def market_failure_cause(exc: ApiError) -> str:
@@ -291,6 +333,7 @@ __all__ = [
     "HOLDING_CATEGORIES",
     "PRICE_LOOKBACK",
     "QTY_PRICE_SCALE",
+    "PositionValue",
     "blocked_price_reason",
     "category",
     "close_on_or_before",
@@ -302,6 +345,7 @@ __all__ = [
     "market_failure_cause",
     "new_stock_codes_in_window",
     "new_stock_pending_codes",
+    "position_values",
     "total_market_value",
     "valued_position_units",
 ]

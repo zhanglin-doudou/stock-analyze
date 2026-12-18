@@ -64,6 +64,8 @@ class ErrorCode(StrEnum):
     # ── 报告 / 导出 / 分享 ────────────────────────────────
     REPORT_NOT_READY = "REPORT_NOT_READY"
     REPORT_TEMPLATE_CONFLICT = "REPORT_TEMPLATE_CONFLICT"
+    # 认知策略 P0（API-134）：持仓/暴露基线尚未构建，不能只刷行业列
+    HOLDINGS_BASE_NOT_READY = "HOLDINGS_BASE_NOT_READY"
     EXPORT_EMPTY = "EXPORT_EMPTY"
     EXPORT_EXPIRED = "EXPORT_EXPIRED"
     SHARE_EXPIRED = "SHARE_EXPIRED"
@@ -259,6 +261,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.IMPORT_PREVIEW_EXPIRED, 410, "预览已过期。", "重新上传并预览。", True),
         _p(ErrorCode.IMPORT_PREVIEW_NOT_FOUND, 404, "找不到这次预览。", "重新上传并预览。", False),
         _p(ErrorCode.REPORT_NOT_READY, 409, "报告还在生成中。", "稍后重试或订阅任务事件。", True),
+        _p(
+            ErrorCode.HOLDINGS_BASE_NOT_READY,
+            409,
+            "持仓数据还没构建好。",
+            "先执行完整资产构建（POST /assets/build，mode=full）再刷新行业。",
+            True,
+        ),
         _p(
             ErrorCode.REPORT_TEMPLATE_CONFLICT,
             412,

@@ -147,6 +147,10 @@ class JobQueue:
             )
         )
 
+    async def has_active(self, session: AsyncSession, *, kind: str, scope_key: str) -> bool:
+        """是否存在同 kind/scope 的 pending/running 任务（跨 kind 入队前检查用）。"""
+        return await self._find_active(session, kind=kind, scope_key=scope_key) is not None
+
     async def get(self, session: AsyncSession, job_id: str) -> Job | None:
         return await session.scalar(select(Job).where(Job.id == job_id))
 

@@ -103,6 +103,40 @@ class SectorRepository:
             for row in rows
         ]
 
+    async def membership_timeline(
+        self,
+        *,
+        taxonomy: str,
+        symbols: Sequence[str] | None = None,
+    ) -> dict[str, list[tuple[date, date | None, str]]]:
+        """一次预加载 symbol 的 SCD2 区间，供内存二分（认知策略 P0 行业 PIT）。
+
+        返回 `{symbol: [(effective_from, effective_to, sector_code)]}`（按 `effective_from`
+        升序）。`market.*` 公共缓存，不收 `user_id`（与 `list_catalog` 同一显式例外）；
+        调用方不得逐日查库。
+        """
+        conditions = [SectorMember.taxonomy == taxonomy]
+        if symbols is not None:
+            conditions.append(SectorMember.symbol.in_(tuple(symbols)))
+        stmt = (
+            select(
+                SectorMember.symbol,
+                SectorMember.effective_from,
+                SectorMember.effective_to,
+                SectorMember.sector_code,
+            )
+            .where(*conditions)
+            .order_by(SectorMember.symbol.asc(), SectorMember.effective_from.asc())
+        )
+        timeline: dict[str, list[tuple[date, date | None, str]]] = {}
+        for symbol, effective_from, effective_to, sector_code in (
+            await self._session.execute(stmt)
+        ).all():
+            timeline.setdefault(str(symbol), []).append(
+                (effective_from, effective_to, str(sector_code))
+            )
+        return timeline
+
     # ── 基准权重 ────────────────────────────────────────
     async def benchmark_weights_at(self, *, benchmark_id: str, as_of: date) -> dict[str, int]:
         conditions = [

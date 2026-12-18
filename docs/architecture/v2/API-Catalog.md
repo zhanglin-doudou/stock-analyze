@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（128 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（133 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -179,6 +179,11 @@
 | API-126 | PUT | `/report-templates/{type}` | 保存报告模板（`If-Match: skill_hash` 乐观锁） | D2 | write | 支持 | 同步 | P1 | 200 |
 | API-127 | POST | `/report-templates/{type}/revert` | 恢复默认报告模板 | D2 | write | 幂等 | 同步 | P1 | 200 |
 | API-128 | GET | `/reports/auto/status` | 自动报告调度状态（上次 tick/下次预计/最近 missed） | D2 | read | — | 同步 | P2 | 200 |
+| API-131 | GET | `/holdings/daily` | 每日持仓（exposure 驱动按日分页 + 当前页 items + 全局 build 块） | D1 | read | — | 同步 | P0 | 200 |
+| API-132 | GET | `/portfolio/exposure` | 组合暴露日序列（1 行/日；默认近 1 年、上限 5 年） | D1 | read | — | 同步 | P0 | 200 |
+| API-134 | POST | `/holdings/rebuild` | 仅刷新持仓行业列（`scope=sector`；job `build_assets`） | D1 | write | 必需 | 异步 | P0 | 202 |
+| API-135 | GET | `/trades/{trade_id}/context` | 单笔入场/退出上下文 + 场景 + feature_status/missing | R1/D1 | read | — | 同步 | P0 | 200 |
+| API-136 | GET | `/trade-contexts` | 逐笔上下文列表（期间/证券/方向过滤；默认排除 orphan） | R1/D1 | read | — | 同步 | P0 | 200 |
 
 
 
@@ -865,6 +870,7 @@
 | VERSION_CONFLICT | 409 | If-Match 版本不符 | 这条数据刚被改过。 | 重新获取最新版本后再提交。 | 否 |
 | IDEMPOTENCY_IN_PROGRESS | 409 | 同键请求仍在执行 | 这个请求正在处理中。 | 用返回的 job_id 轮询结果。 | 是（轮询） |
 | JOB_ALREADY_RUNNING | 409 | 同类任务运行中且参数不同 | 已有一个相同任务在跑。 | 复用返回的 job_id 或等待结束。 | 是（轮询） |
+| HOLDINGS_BASE_NOT_READY | 409 | 持仓/暴露基线尚未构建（API-134 sector 刷新前置） | 持仓数据还没构建好。 | 先执行完整资产构建（POST /assets/build，mode=full）再刷新行业。 | 是 |
 | JOB_NOT_CANCELLABLE | 409 | 任务已终态/不可取消阶段 | 任务已结束或不可取消。 | 等待终态或查看结果。 | 否 |
 | IMPORT_ALREADY_REVOKED | 409 | 批次已撤销 | 这次导入已经撤销过了。 | 无需重复操作。 | 否 |
 | REPORT_NOT_READY | 409 | 报告/导出尚未生成完 | 报告还在生成中。 | 稍后重试或订阅任务事件。 | 是 |
@@ -1058,6 +1064,11 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-044 | shares_anonymous_scope | 200 且无 user/email/account/turn_id；no-store/noindex；未知 404；超限 429 | fx_share | P1 |
 | API-045 | shares_revoke | 204；重复 204；撤销后匿名访问 410 SHARE_EXPIRED；可再生成 | fx_share | P1 |
 | API-130 | report_share_echo | 未分享 share=null；创建后 200 含完整 url；撤销后 null | fx_share | P1 |
+| API-131 | holding_daily_list | 200 days[] 每日一行（blocked 金额 null + missing、无持仓日仍返回）；items 仅真实持仓且限定当前页日期；未构建 200+state=missing；stale 旧行+HOLDINGS_STALE；周末不生成 day 行；游标损坏 400；admin 403 | fx_holdings | P0 |
+| API-132 | portfolio_exposure_list | 200 1 行/日；默认近 1 年；超 5 年 422；blocked 金额 null；跨账号空列表；游标损坏 400 | fx_holdings | P0 |
+| API-134 | holdings_rebuild_sector | 非 sector body 422；未构建 409 HOLDINGS_BASE_NOT_READY；202+Location；同参复用/异参 409；admin 403 | fx_holdings | P0 |
+| API-135 | trade_context_detail | 200 含场景/feature_status/missing；未构建 200+status=missing；跨账号 404；admin 403 | fx_holdings | P0 |
+| API-136 | trade_context_list | 200 期间/证券/方向过滤；默认排除 orphan；游标损坏 400；跨账号空列表；admin 403 | fx_holdings | P0 |
 | API-046 | journal_create_link | 201、round_id 关联；跨用户 404 | fx_base | P0 |
 | API-047 | journal_list_filter | 200 按 round_id 过滤，仅本人 | fx_base | P0 |
 | API-048 | journal_update_version | version+1；旧 If-Match 409 | fx_base | P1 |

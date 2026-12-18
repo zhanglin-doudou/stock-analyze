@@ -292,6 +292,17 @@ class AssetBuildState(Base):
     last_rows_written: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
     rows_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # H7：持仓/暴露/快照第二套水位线，全部并入本表（不另建 state 表）。
+    # `holdings_definition_version` = `holding 公式版本|资产会计版本`（如 `1.0|2.9`）；
+    # 资产会计版本复用上面的 `definition_version`，不新增 `asset_definition_version` 列。
+    holdings_definition_version: Mapped[str | None] = mapped_column(String(32))
+    holdings_built_through: Mapped[date | None] = mapped_column(Date)
+    holdings_status: Mapped[str | None] = mapped_column(String(16))
+    holdings_status_reason: Mapped[str | None] = mapped_column(String(256))
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    holding_rows_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    exposure_rows_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    snapshot_rows_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -784,6 +795,338 @@ class ReportShare(Base):
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# 认知策略 P0 状态枚举（设计 2026-12-18 §3.9/§5.1）：
+# - holding_daily 只在非 blocked 日写行，故不含 blocked；
+# - exposure 落库 ok/degraded/blocked（stale 只在读路径派生，不落库）；
+# - snapshot/context 的 orphan 表示软删/撤销；
+# - holdings_status 为 asset_build_state 的构建状态（missing 表示从未构建）。
+HOLDING_STATUSES: tuple[str, ...] = ("ok", "degraded")
+EXPOSURE_STATUSES: tuple[str, ...] = ("ok", "degraded", "blocked")
+SNAPSHOT_STATUSES: tuple[str, ...] = ("ok", "blocked", "orphan")
+HOLDINGS_BUILD_STATUSES: tuple[str, ...] = ("missing", "ok", "degraded", "blocked")
+TRADE_CONTEXT_STATUSES: tuple[str, ...] = ("ok", "degraded", "insufficient", "blocked", "orphan")
+INDUSTRY_STATUSES: tuple[str, ...] = ("pit", "not_covered", "missing", "not_applicable")
+VALUATION_BASES: tuple[str, ...] = ("market", "cost", "new_stock_cost")
+
+
+class HoldingDaily(Base):
+    """逐日持仓（设计附录 A.1）：一行 = 用户 × 交易日 × 非零持仓。
+
+    日期集合只覆盖 `asset_daily.status != 'blocked'` 的日期；blocked 日不写行（A5），
+    避免用 0 冒充缺行情。金额/数量/比率全部标度整数。
+    """
+
+    __tablename__ = "holding_daily"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "trade_date", "security_code", name="uq_holding_daily_user_date_code"
+        ),
+        Index("ix_holding_daily_user_security_date", "user_id", "security_code", "trade_date"),
+        CheckConstraint("quantity_units > 0", name="ck_holding_daily_quantity"),
+        CheckConstraint("cost_units >= 0", name="ck_holding_daily_cost"),
+        CheckConstraint("avg_cost_units >= 0", name="ck_holding_daily_avg_cost"),
+        CheckConstraint("market_value_units >= 0", name="ck_holding_daily_market_value"),
+        CheckConstraint("status in ('ok','degraded')", name="ck_holding_daily_status"),
+        CheckConstraint(
+            "industry_status in ('pit','not_covered','missing','not_applicable')",
+            name="ck_holding_daily_industry_status",
+        ),
+        CheckConstraint(
+            "valuation_basis in ('market','cost','new_stock_cost')",
+            name="ck_holding_daily_valuation_basis",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    security_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    security_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    asset_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    quantity_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    avg_cost_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    close_price_units: Mapped[int | None] = mapped_column(BigInteger)
+    market_value_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    unrealized_pnl_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    weight_mv_total_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_total_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_equity_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_equity_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_industry_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_code: Mapped[str | None] = mapped_column(String(32))
+    industry_name: Mapped[str | None] = mapped_column(String(64))
+    industry_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    industry_effective_from: Mapped[date | None] = mapped_column(Date)
+    classification_version: Mapped[str | None] = mapped_column(String(16))
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    valuation_basis: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    status_reason: Mapped[str | None] = mapped_column(String(256))
+    definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    rebuilt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class PortfolioExposureDaily(Base):
+    """逐日组合暴露（设计附录 A.2）：一行 = 用户 × 交易日，日期集合镜像 asset_daily。
+
+    `asset_daily` 是金额主数据；本表 5 个金额列是同事务副本并写 `asset_daily_id`。
+    blocked 日仍写行，DB 数值列全 0 + `status='blocked'`（API 转 null）。
+    """
+
+    __tablename__ = "portfolio_exposure_daily"
+    __table_args__ = (
+        UniqueConstraint("user_id", "trade_date", name="uq_exposure_daily_user_date"),
+        CheckConstraint(
+            "total_assets_units = cash_units + holding_market_value_units",
+            name="ck_exposure_daily_total",
+        ),
+        CheckConstraint("holding_count >= 0", name="ck_exposure_daily_holding_count"),
+        CheckConstraint("equity_holding_count >= 0", name="ck_exposure_daily_equity_count"),
+        CheckConstraint("classified_holding_count >= 0", name="ck_exposure_daily_classified_count"),
+        CheckConstraint("status in ('ok','degraded','blocked')", name="ck_exposure_daily_status"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    asset_daily_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey(f"{SCHEMA}.asset_daily.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    cash_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    holding_market_value_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    total_assets_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    holding_cost_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    unrealized_pnl_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    equity_market_value_units: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    equity_cost_units: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    non_stock_market_value_units: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    mapped_market_value_units: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    unclassified_market_value_units: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0
+    )
+    coverage_units: Mapped[int | None] = mapped_column(BigInteger)
+    equity_ratio_units: Mapped[int | None] = mapped_column(BigInteger)
+    position_ratio_units: Mapped[int | None] = mapped_column(BigInteger)
+    cash_ratio_units: Mapped[int | None] = mapped_column(BigInteger)
+    holding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    equity_holding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    classified_holding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    top1_mv_total_units: Mapped[int | None] = mapped_column(BigInteger)
+    top3_mv_total_units: Mapped[int | None] = mapped_column(BigInteger)
+    top1_mv_equity_units: Mapped[int | None] = mapped_column(BigInteger)
+    top3_mv_equity_units: Mapped[int | None] = mapped_column(BigInteger)
+    hhi_total_units: Mapped[int | None] = mapped_column(BigInteger)
+    hhi_equity_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    industry_top1_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_hhi_units: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    status_reason: Mapped[str | None] = mapped_column(String(256))
+    missing: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    rebuilt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class TradePositionSnapshot(Base):
+    """逐笔持仓快照（设计附录 A.3）：资产重放副产物，供上下文只读消费。
+
+    行域写死：`side in (buy,sell)`、数量>0、非公司行动、`classify_symbol in (stock,fund)`；
+    bond/other 不生成。blocked 日保留 qty/cost，权重为 null。
+    """
+
+    __tablename__ = "trade_position_snapshot"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "trade_dedupe_key",
+            "holding_definition_version",
+            name="uq_tps_user_dedupe_version",
+        ),
+        Index("ix_tps_user_date", "user_id", "trade_date"),
+        Index("ix_tps_user_trade", "user_id", "trade_id"),
+        CheckConstraint("side in ('buy','sell')", name="ck_tps_side"),
+        CheckConstraint("quantity_before_units >= 0", name="ck_tps_qty_before"),
+        CheckConstraint("quantity_after_units >= 0", name="ck_tps_qty_after"),
+        CheckConstraint("status in ('ok','blocked','orphan')", name="ck_tps_status"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    trade_dedupe_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    trade_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    trade_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    security_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    quantity_before_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quantity_after_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_before_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_after_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    avg_cost_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    avg_cost_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_total_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_total_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_total_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_total_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_equity_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_equity_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_equity_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_equity_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_weight_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_weight_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_status_before: Mapped[str] = mapped_column(String(16), nullable=False)
+    industry_status_after: Mapped[str] = mapped_column(String(16), nullable=False)
+    streak_start_date: Mapped[date | None] = mapped_column(Date)
+    streak_first_buy_net_units: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    missing: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    holding_definition_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    asset_definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    holdings_built_through: Mapped[date] = mapped_column(Date, nullable=False)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    rebuilt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class TradeContext(Base):
+    """逐笔入场/退出上下文（设计附录 A.4）：一行 = 交易 × 口径版本 × 场景。
+
+    只对 snapshot 的 stock/fund 行生成；bond/other 读取时特征全 null 且不产生证据。
+    `missing`/`feature_status`/`forward_status` 为 JSONB，逐特征留状态。
+    """
+
+    __tablename__ = "trade_context"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "trade_dedupe_key",
+            "definition_version",
+            "scenario_hash",
+            name="uq_trade_context_user_dedupe_scenario",
+        ),
+        Index("ix_trade_context_user_date", "user_id", "trade_date", "id"),
+        Index("ix_trade_context_user_trade", "user_id", "trade_id"),
+        Index("ix_trade_context_user_scenario", "user_id", "scenario_hash"),
+        CheckConstraint("side in ('buy','sell')", name="ck_trade_context_side"),
+        CheckConstraint(
+            "status in ('ok','degraded','insufficient','blocked','orphan')",
+            name="ck_trade_context_status",
+        ),
+        CheckConstraint(
+            "scenario_source in ('default','user')", name="ck_trade_context_scenario_source"
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    trade_dedupe_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    trade_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    trade_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    security_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    security_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    asset_definition_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    scenario_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    scenario_source: Mapped[str] = mapped_column(String(16), nullable=False)
+    scenario_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    stop_pct_bps: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_pct_bps: Mapped[int] = mapped_column(Integer, nullable=False)
+    horizon_bars: Mapped[int] = mapped_column(Integer, nullable=False)
+    measure_start_date: Mapped[date | None] = mapped_column(Date)
+    measure_end_date: Mapped[date | None] = mapped_column(Date)
+    entry_net_price_units: Mapped[int | None] = mapped_column(BigInteger)
+    avg_cost_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    position_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    position_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_total_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_total_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_total_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_total_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_equity_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_mv_equity_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_equity_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    weight_cost_equity_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_weight_before_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_weight_after_units: Mapped[int | None] = mapped_column(BigInteger)
+    industry_status_before: Mapped[str] = mapped_column(String(16), nullable=False)
+    industry_status_after: Mapped[str] = mapped_column(String(16), nullable=False)
+    ret_5d_pre_units: Mapped[int | None] = mapped_column(BigInteger)
+    ret_20d_pre_units: Mapped[int | None] = mapped_column(BigInteger)
+    up_streak_pre: Mapped[int | None] = mapped_column(Integer)
+    dist_high_20_units: Mapped[int | None] = mapped_column(BigInteger)
+    dist_high_60_units: Mapped[int | None] = mapped_column(BigInteger)
+    fee_bps_units: Mapped[int | None] = mapped_column(BigInteger)
+    ret_vs_cost_units: Mapped[int | None] = mapped_column(BigInteger)
+    holding_trading_days: Mapped[int | None] = mapped_column(Integer)
+    mfe_pct_units: Mapped[int | None] = mapped_column(BigInteger)
+    mae_pct_units: Mapped[int | None] = mapped_column(BigInteger)
+    mfe_day_index: Mapped[int | None] = mapped_column(Integer)
+    mae_day_index: Mapped[int | None] = mapped_column(Integer)
+    days_to_stop: Mapped[int | None] = mapped_column(Integer)
+    days_to_target: Mapped[int | None] = mapped_column(Integer)
+    first_hit: Mapped[str | None] = mapped_column(String(16))
+    post_buy_5_units: Mapped[int | None] = mapped_column(BigInteger)
+    post_buy_10_units: Mapped[int | None] = mapped_column(BigInteger)
+    post_buy_20_units: Mapped[int | None] = mapped_column(BigInteger)
+    post_sell_5_units: Mapped[int | None] = mapped_column(BigInteger)
+    post_sell_10_units: Mapped[int | None] = mapped_column(BigInteger)
+    post_sell_20_units: Mapped[int | None] = mapped_column(BigInteger)
+    max_close_20_units: Mapped[int | None] = mapped_column(BigInteger)
+    forward_status: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    feature_status: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    missing: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    bars_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    holding_definition_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    holdings_built_through: Mapped[date] = mapped_column(Date, nullable=False)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
 # 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
@@ -801,12 +1144,20 @@ REVIEW_TABLES: tuple[str, ...] = (
     Report.__tablename__,
     ReportTemplate.__tablename__,
     ReportScheduleEvent.__tablename__,
+    HoldingDaily.__tablename__,
+    PortfolioExposureDaily.__tablename__,
+    TradePositionSnapshot.__tablename__,
+    TradeContext.__tablename__,
 )
 
 __all__ = [
     "ASSET_BUILD_MODES",
     "ASSET_BUILD_STATUSES",
     "ASSET_STATUSES",
+    "EXPOSURE_STATUSES",
+    "HOLDINGS_BUILD_STATUSES",
+    "HOLDING_STATUSES",
+    "INDUSTRY_STATUSES",
     "METRIC_STATUSES",
     "METRIC_UNITS",
     "NAV_STATUSES",
@@ -817,11 +1168,16 @@ __all__ = [
     "REVIEW_TABLES",
     "ROUND_STATUSES",
     "SAMPLE_STATUSES",
+    "SNAPSHOT_STATUSES",
+    "TRADE_CONTEXT_STATUSES",
+    "VALUATION_BASES",
     "AssetBuildState",
     "AssetDaily",
+    "HoldingDaily",
     "MetricDependency",
     "MetricResult",
     "NavDaily",
+    "PortfolioExposureDaily",
     "Report",
     "ReportScheduleEvent",
     "ReportShare",
@@ -829,7 +1185,9 @@ __all__ = [
     "Round",
     "RoundBuildState",
     "RoundFill",
+    "TradeContext",
     "TradeFlag",
     "TradeForwardReturn",
+    "TradePositionSnapshot",
     "TradeReason",
 ]

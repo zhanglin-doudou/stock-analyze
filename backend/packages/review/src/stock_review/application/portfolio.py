@@ -22,6 +22,7 @@ from stock_platform.symbols import needs_quote
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.money_fund import money_fund_codes
 from stock_review.application.rebuild import rights_resolution
+from stock_review.application.replay import stable_order
 from stock_review.application.valuation import (
     close_on_or_before,
     holding_delta,
@@ -168,7 +169,7 @@ async def holdings_at(
     names: dict[str, str] = {}
     fund_codes = money_fund_codes(trades)
 
-    for trade in trades:
+    for trade in stable_order(trades):
         if trade.trade_date > as_of:
             break
         raw_code = (trade.security_code or "").strip()
@@ -231,7 +232,7 @@ def current_streak_first_buys(
     fund_codes = money_fund_codes(trades)
     position: dict[str, int] = {}
     streak_start: dict[str, date] = {}
-    for trade in trades:
+    for trade in stable_order(trades):
         if trade.trade_date > as_of:
             break
         raw_code = (trade.security_code or "").strip()

@@ -5234,6 +5234,453 @@
         "title": "ErrorCatalogOut",
         "type": "object"
       },
+      "ExposurePageOut": {
+        "additionalProperties": false,
+        "description": "API-132：组合暴露分页（1 行/日，不返回 count）。",
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/HoldingBuildStateOut"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "definition_version": {
+            "title": "Definition Version",
+            "type": "string"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExposurePointOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingsMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "build",
+          "definition_version"
+        ],
+        "title": "ExposurePageOut",
+        "type": "object"
+      },
+      "ExposurePointOut": {
+        "additionalProperties": false,
+        "description": "API-132：组合暴露日行（金额为 asset_daily 同事务副本）。",
+        "properties": {
+          "cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash"
+          },
+          "cash_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Ratio"
+          },
+          "cash_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Ratio Pct"
+          },
+          "classified_holding_count": {
+            "default": 0,
+            "title": "Classified Holding Count",
+            "type": "integer"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
+          "coverage_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage Pct"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "equity_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Cost"
+          },
+          "equity_holding_count": {
+            "default": 0,
+            "title": "Equity Holding Count",
+            "type": "integer"
+          },
+          "equity_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Market Value"
+          },
+          "equity_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Ratio"
+          },
+          "equity_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Ratio Pct"
+          },
+          "hhi_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hhi Equity"
+          },
+          "hhi_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hhi Total"
+          },
+          "holding_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Cost"
+          },
+          "holding_count": {
+            "default": 0,
+            "title": "Holding Count",
+            "type": "integer"
+          },
+          "holding_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Market Value"
+          },
+          "industry_count": {
+            "default": 0,
+            "title": "Industry Count",
+            "type": "integer"
+          },
+          "industry_hhi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Hhi"
+          },
+          "industry_top1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Top1"
+          },
+          "industry_top1_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Top1 Pct"
+          },
+          "mapped_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Market Value"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingsMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "non_stock_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Non Stock Market Value"
+          },
+          "position_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio"
+          },
+          "position_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio Pct"
+          },
+          "sector_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector As Of"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "top1_mv_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top1 Mv Equity"
+          },
+          "top1_mv_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top1 Mv Total"
+          },
+          "top3_mv_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top3 Mv Equity"
+          },
+          "top3_mv_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top3 Mv Total"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets"
+          },
+          "unclassified_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclassified Market Value"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl"
+          }
+        },
+        "required": [
+          "date",
+          "status"
+        ],
+        "title": "ExposurePointOut",
+        "type": "object"
+      },
       "FlagGlossaryOut": {
         "description": "旗标枚举值的解释（code + 中英文标签与说明），前端零口径直接渲染。",
         "properties": {
@@ -5427,6 +5874,648 @@
           "version"
         ],
         "title": "HealthOut",
+        "type": "object"
+      },
+      "HoldingBuildStateOut": {
+        "additionalProperties": false,
+        "description": "API-131/132 全局 build 块（逐日状态只在 day/item 上）。",
+        "properties": {
+          "definition_version": {
+            "title": "Definition Version",
+            "type": "string"
+          },
+          "exposure_rows_count": {
+            "default": 0,
+            "title": "Exposure Rows Count",
+            "type": "integer"
+          },
+          "holding_definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Definition Version"
+          },
+          "holding_rows_count": {
+            "default": 0,
+            "title": "Holding Rows Count",
+            "type": "integer"
+          },
+          "holdings_built_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdings Built Through"
+          },
+          "holdings_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "ok",
+                  "degraded",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdings Status"
+          },
+          "holdings_status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdings Status Reason"
+          },
+          "last_built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Built At"
+          },
+          "last_built_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Built Through"
+          },
+          "sector_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector As Of"
+          },
+          "snapshot_rows_count": {
+            "default": 0,
+            "title": "Snapshot Rows Count",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "current",
+              "stale",
+              "blocked"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "definition_version"
+        ],
+        "title": "HoldingBuildStateOut",
+        "type": "object"
+      },
+      "HoldingDailyPageOut": {
+        "additionalProperties": false,
+        "description": "API-131：按日分页（`days[]` + `items[]`；不返回 count）。",
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/HoldingBuildStateOut"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingDayOut"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingsMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "days",
+          "items",
+          "build"
+        ],
+        "title": "HoldingDailyPageOut",
+        "type": "object"
+      },
+      "HoldingDayOut": {
+        "additionalProperties": false,
+        "description": "API-131 `days[]`：每个资产日一行（blocked 日金额 null + missing）。",
+        "properties": {
+          "cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash"
+          },
+          "cash_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Ratio"
+          },
+          "cash_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Ratio Pct"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "exposure_status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "blocked"
+            ],
+            "title": "Exposure Status",
+            "type": "string"
+          },
+          "holding_count": {
+            "default": 0,
+            "title": "Holding Count",
+            "type": "integer"
+          },
+          "holding_market_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Market Value"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingsMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "position_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio"
+          },
+          "position_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Ratio Pct"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets"
+          }
+        },
+        "required": [
+          "date",
+          "exposure_status"
+        ],
+        "title": "HoldingDayOut",
+        "type": "object"
+      },
+      "HoldingItemOut": {
+        "additionalProperties": false,
+        "description": "API-131 `items[]`：真实持仓行（数量/成本/市值/权重/行业）。",
+        "properties": {
+          "asset_class": {
+            "enum": [
+              "stock",
+              "fund",
+              "bond",
+              "other"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "avg_cost": {
+            "title": "Avg Cost",
+            "type": "string"
+          },
+          "classification_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Version"
+          },
+          "close_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Price"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Code"
+          },
+          "industry_effective_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Effective From"
+          },
+          "industry_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Name"
+          },
+          "industry_status": {
+            "enum": [
+              "pit",
+              "not_covered",
+              "missing",
+              "not_applicable"
+            ],
+            "title": "Industry Status",
+            "type": "string"
+          },
+          "market_value": {
+            "title": "Market Value",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "sector_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector As Of"
+          },
+          "security_code": {
+            "title": "Security Code",
+            "type": "string"
+          },
+          "security_name": {
+            "title": "Security Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "unrealized_pnl": {
+            "title": "Unrealized Pnl",
+            "type": "string"
+          },
+          "valuation_basis": {
+            "enum": [
+              "market",
+              "cost",
+              "new_stock_cost"
+            ],
+            "title": "Valuation Basis",
+            "type": "string"
+          },
+          "weight_cost_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Equity"
+          },
+          "weight_cost_equity_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Equity Pct"
+          },
+          "weight_cost_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Total"
+          },
+          "weight_cost_total_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Total Pct"
+          },
+          "weight_industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Industry"
+          },
+          "weight_industry_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Industry Pct"
+          },
+          "weight_mv_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Equity"
+          },
+          "weight_mv_equity_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Equity Pct"
+          },
+          "weight_mv_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Total"
+          },
+          "weight_mv_total_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Total Pct"
+          }
+        },
+        "required": [
+          "date",
+          "security_code",
+          "security_name",
+          "asset_class",
+          "quantity",
+          "cost",
+          "avg_cost",
+          "market_value",
+          "unrealized_pnl",
+          "industry_status",
+          "valuation_basis",
+          "status"
+        ],
+        "title": "HoldingItemOut",
+        "type": "object"
+      },
+      "HoldingRebuildAccepted": {
+        "additionalProperties": false,
+        "description": "API-134：202 专用响应（同参复用返回同一 job）。",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "links": {
+            "$ref": "#/components/schemas/JobLinks"
+          },
+          "status": {
+            "const": "pending",
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "type": {
+            "const": "build_assets",
+            "default": "build_assets",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "links"
+        ],
+        "title": "HoldingRebuildAccepted",
+        "type": "object"
+      },
+      "HoldingRebuildIn": {
+        "additionalProperties": false,
+        "description": "API-134：仅允许 `scope=sector`（全量回填走 API-082 mode=full）。",
+        "properties": {
+          "scope": {
+            "const": "sector",
+            "default": "sector",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "title": "HoldingRebuildIn",
+        "type": "object"
+      },
+      "HoldingsMissingOut": {
+        "additionalProperties": false,
+        "description": "持仓/上下文缺失项（`code` 是响应字段，不是 ErrorCode）。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code"
+        ],
+        "title": "HoldingsMissingOut",
         "type": "object"
       },
       "ImportCommitIn": {
@@ -13283,6 +14372,709 @@
           }
         },
         "title": "SummaryRulePatchIn",
+        "type": "object"
+      },
+      "TradeContextOut": {
+        "additionalProperties": false,
+        "description": "API-135：单笔上下文（金额/价格/比率一律定点字符串；缺失显式 null）。",
+        "properties": {
+          "asset_definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Definition Version"
+          },
+          "avg_cost_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Before"
+          },
+          "bars_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bars Fingerprint"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "context_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Id"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "days_to_stop": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Stop"
+          },
+          "days_to_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Target"
+          },
+          "definition_version": {
+            "title": "Definition Version",
+            "type": "string"
+          },
+          "dist_high_20": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dist High 20"
+          },
+          "dist_high_60": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dist High 60"
+          },
+          "entry_net_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Net Price"
+          },
+          "feature_status": {
+            "additionalProperties": true,
+            "title": "Feature Status",
+            "type": "object"
+          },
+          "fee_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Bps"
+          },
+          "first_hit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "target",
+                  "both_same_day",
+                  "pending",
+                  "neither"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Hit"
+          },
+          "forward_status": {
+            "additionalProperties": true,
+            "title": "Forward Status",
+            "type": "object"
+          },
+          "holding_definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Definition Version"
+          },
+          "holding_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding Trading Days"
+          },
+          "holdings_built_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdings Built Through"
+          },
+          "industry_status_after": {
+            "enum": [
+              "pit",
+              "not_covered",
+              "missing",
+              "not_applicable"
+            ],
+            "title": "Industry Status After",
+            "type": "string"
+          },
+          "industry_status_before": {
+            "enum": [
+              "pit",
+              "not_covered",
+              "missing",
+              "not_applicable"
+            ],
+            "title": "Industry Status Before",
+            "type": "string"
+          },
+          "industry_weight_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight After"
+          },
+          "industry_weight_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Weight Before"
+          },
+          "mae_day_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae Day Index"
+          },
+          "mae_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mae Pct"
+          },
+          "max_close_20": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Close 20"
+          },
+          "measure_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measure End Date"
+          },
+          "measure_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measure Start Date"
+          },
+          "mfe_day_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe Day Index"
+          },
+          "mfe_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfe Pct"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/HoldingsMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "position_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position After"
+          },
+          "position_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position Before"
+          },
+          "post_buy_10": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Buy 10"
+          },
+          "post_buy_20": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Buy 20"
+          },
+          "post_buy_5": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Buy 5"
+          },
+          "post_sell_10": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Sell 10"
+          },
+          "post_sell_20": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Sell 20"
+          },
+          "post_sell_5": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Sell 5"
+          },
+          "ret_20d_pre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 20D Pre"
+          },
+          "ret_5d_pre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret 5D Pre"
+          },
+          "ret_vs_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ret Vs Cost"
+          },
+          "scenario": {
+            "$ref": "#/components/schemas/TradeContextScenarioOut"
+          },
+          "sector_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector As Of"
+          },
+          "security_code": {
+            "title": "Security Code",
+            "type": "string"
+          },
+          "security_name": {
+            "title": "Security Name",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "insufficient",
+              "blocked",
+              "orphan",
+              "missing"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trade_date": {
+            "format": "date",
+            "title": "Trade Date",
+            "type": "string"
+          },
+          "trade_id": {
+            "title": "Trade Id",
+            "type": "string"
+          },
+          "trade_version": {
+            "title": "Trade Version",
+            "type": "integer"
+          },
+          "up_streak_pre": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up Streak Pre"
+          },
+          "weight_cost_equity_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Equity After"
+          },
+          "weight_cost_equity_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Equity Before"
+          },
+          "weight_cost_total_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Total After"
+          },
+          "weight_cost_total_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Cost Total Before"
+          },
+          "weight_mv_equity_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Equity After"
+          },
+          "weight_mv_equity_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Equity Before"
+          },
+          "weight_mv_total_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Total After"
+          },
+          "weight_mv_total_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Mv Total Before"
+          }
+        },
+        "required": [
+          "trade_id",
+          "trade_version",
+          "trade_date",
+          "side",
+          "security_code",
+          "security_name",
+          "definition_version",
+          "status",
+          "scenario",
+          "industry_status_before",
+          "industry_status_after"
+        ],
+        "title": "TradeContextOut",
+        "type": "object"
+      },
+      "TradeContextPageOut": {
+        "additionalProperties": false,
+        "description": "API-136：上下文列表（默认排除 orphan；游标分页）。",
+        "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeContextOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TradeContextPageOut",
+        "type": "object"
+      },
+      "TradeContextScenarioOut": {
+        "additionalProperties": false,
+        "description": "API-135：场景参数（stop/target 为 bps，horizon 为 bar 数）。",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "horizon_bars": {
+            "title": "Horizon Bars",
+            "type": "integer"
+          },
+          "scenario_hash": {
+            "title": "Scenario Hash",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "default",
+              "user"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "stop_pct_bps": {
+            "title": "Stop Pct Bps",
+            "type": "integer"
+          },
+          "target_pct_bps": {
+            "title": "Target Pct Bps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "source",
+          "scenario_hash",
+          "stop_pct_bps",
+          "target_pct_bps",
+          "horizon_bars"
+        ],
+        "title": "TradeContextScenarioOut",
         "type": "object"
       },
       "TradeFlagCountOut": {
@@ -21422,6 +23214,589 @@
         "x-required-scope": "public"
       }
     },
+    "/api/v1/holdings/daily": {
+      "get": {
+        "description": "API-131：按日分页的每日持仓 + 当前页真实持仓 items。",
+        "operationId": "listHoldingDaily",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "security_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Security Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "industry_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry Code"
+            }
+          },
+          {
+            "description": "ok|degraded",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ok|degraded",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "build": {
+                    "assumption": "back_solved",
+                    "definition_version": "1.0",
+                    "has_new_market_data": false,
+                    "last_built_at": "2026-09-30T09:30:00Z",
+                    "last_built_through": "2026-09-30",
+                    "last_mode": "incremental",
+                    "last_rebuild_from": "2026-08-17",
+                    "last_rows_written": 45,
+                    "last_status": "ok",
+                    "rows_count": 125,
+                    "session_notice": "market_open",
+                    "state": "current",
+                    "status_reason": null
+                  },
+                  "days": [
+                    {
+                      "cash": "1234.56",
+                      "cash_ratio": "示例",
+                      "cash_ratio_pct": "示例",
+                      "date": "2026-09-30",
+                      "exposure_status": "ok",
+                      "holding_count": 0,
+                      "holding_market_value": "示例",
+                      "missing": [
+                        {
+                          "code": "MISSING_CASH_BALANCE",
+                          "field": "示例"
+                        }
+                      ],
+                      "position_ratio": "示例",
+                      "position_ratio_pct": "示例",
+                      "total_assets": "示例"
+                    }
+                  ],
+                  "has_more": false,
+                  "items": [
+                    {
+                      "asset_class": "stock",
+                      "avg_cost": "示例",
+                      "classification_version": "SW2021",
+                      "close_price": "示例",
+                      "cost": "1234.56",
+                      "date": "2026-09-30",
+                      "industry_code": "示例",
+                      "industry_effective_from": "2026-09-30",
+                      "industry_name": "示例",
+                      "industry_status": "pit",
+                      "market_value": "示例",
+                      "quantity": "100",
+                      "sector_as_of": "2026-09-30",
+                      "security_code": "600519",
+                      "security_name": "贵州茅台",
+                      "status": "ok",
+                      "status_reason": "示例",
+                      "unrealized_pnl": "1234.56",
+                      "valuation_basis": "market",
+                      "weight_cost_equity": "示例",
+                      "weight_cost_equity_pct": "示例",
+                      "weight_cost_total": "示例",
+                      "weight_cost_total_pct": "示例",
+                      "weight_industry": "示例",
+                      "weight_industry_pct": "示例",
+                      "weight_mv_equity": "示例",
+                      "weight_mv_equity_pct": "示例",
+                      "weight_mv_total": "示例",
+                      "weight_mv_total_pct": "示例"
+                    }
+                  ],
+                  "missing": [
+                    {
+                      "code": "MISSING_CASH_BALANCE",
+                      "field": "示例"
+                    }
+                  ],
+                  "next_cursor": "cursor_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/HoldingDailyPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INVALID_CURSOR",
+                  "detail": "分页游标无效。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "INVALID_CURSOR",
+                  "type": "https://stock-analyze.local/errors/INVALID_CURSOR",
+                  "user_message": "分页游标无效。",
+                  "what_to_do": "从第一页重新翻页。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Holding Daily Endpoint",
+        "tags": [
+          "holdings"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_PERIOD",
+          "INVALID_CURSOR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/holdings/rebuild": {
+      "post": {
+        "description": "API-134：仅刷新行业列（`scope=sector`）；全量回填走 API-082 mode=full。",
+        "operationId": "rebuildHoldings",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldingRebuildIn",
+                "default": {
+                  "scope": "sector"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "job_id": "job_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "links": {
+                    "events": "/api/v1/jobs/job_01J9Z6ABCDEFGHJKMNPQRSTVWX/events",
+                    "self": "/api/v1/jobs/job_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                  },
+                  "status": "pending",
+                  "type": "build_assets"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/HoldingRebuildAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "IDEMPOTENCY_IN_PROGRESS",
+                  "detail": "这个请求正在处理中。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "IDEMPOTENCY_IN_PROGRESS",
+                  "type": "https://stock-analyze.local/errors/IDEMPOTENCY_IN_PROGRESS",
+                  "user_message": "这个请求正在处理中。",
+                  "what_to_do": "用返回的 job_id 轮询结果。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源状态冲突"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "IDEMPOTENCY_KEY_REUSED",
+                  "detail": "幂等键被用于了不同请求。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "IDEMPOTENCY_KEY_REUSED",
+                  "type": "https://stock-analyze.local/errors/IDEMPOTENCY_KEY_REUSED",
+                  "user_message": "幂等键被用于了不同请求。",
+                  "what_to_do": "换一个新的 Idempotency-Key。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "QUOTA_EXCEEDED",
+                  "detail": "同时运行的任务已达上限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "QUOTA_EXCEEDED",
+                  "type": "https://stock-analyze.local/errors/QUOTA_EXCEEDED",
+                  "user_message": "同时运行的任务已达上限。",
+                  "what_to_do": "等运行中的任务结束。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求过于频繁"
+          }
+        },
+        "summary": "Rebuild Holdings Endpoint",
+        "tags": [
+          "holdings"
+        ],
+        "x-async": true,
+        "x-error-codes": [
+          "IDEMPOTENCY_KEY_REUSED",
+          "IDEMPOTENCY_IN_PROGRESS",
+          "JOB_ALREADY_RUNNING",
+          "HOLDINGS_BASE_NOT_READY",
+          "QUOTA_EXCEEDED",
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": true,
+        "x-required-scope": "write"
+      }
+    },
     "/api/v1/imports": {
       "get": {
         "description": "API-012：导入批次列表（游标分页，仅本人）。",
@@ -27616,6 +29991,306 @@
           "TOKEN_EXPIRED",
           "TOKEN_REVOKED",
           "MULTIPLE_CREDENTIALS",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/portfolio/exposure": {
+      "get": {
+        "description": "API-132：组合暴露日序列（默认近 1 年，上限 5 年）。",
+        "operationId": "listPortfolioExposure",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "build": {
+                    "assumption": "back_solved",
+                    "definition_version": "1.0",
+                    "has_new_market_data": false,
+                    "last_built_at": "2026-09-30T09:30:00Z",
+                    "last_built_through": "2026-09-30",
+                    "last_mode": "incremental",
+                    "last_rebuild_from": "2026-08-17",
+                    "last_rows_written": 45,
+                    "last_status": "ok",
+                    "rows_count": 125,
+                    "session_notice": "market_open",
+                    "state": "current",
+                    "status_reason": null
+                  },
+                  "data_as_of": "2026-09-30",
+                  "definition_version": "1.0",
+                  "has_more": false,
+                  "items": [
+                    {
+                      "cash": "1234.56",
+                      "cash_ratio": "示例",
+                      "cash_ratio_pct": "示例",
+                      "classified_holding_count": 0,
+                      "coverage": "0.123",
+                      "coverage_pct": "96.00%",
+                      "data_as_of": "2026-09-30",
+                      "date": "2026-09-30",
+                      "equity_cost": "示例",
+                      "equity_holding_count": 0,
+                      "equity_market_value": "示例",
+                      "equity_ratio": "示例",
+                      "equity_ratio_pct": "示例",
+                      "hhi_equity": "示例",
+                      "hhi_total": "示例",
+                      "holding_cost": "1234.56",
+                      "holding_count": 0,
+                      "holding_market_value": "示例",
+                      "industry_count": 0,
+                      "industry_hhi": "示例",
+                      "industry_top1": "示例",
+                      "industry_top1_pct": "示例",
+                      "mapped_market_value": "示例",
+                      "missing": [
+                        {
+                          "code": "MISSING_CASH_BALANCE",
+                          "field": "示例"
+                        }
+                      ],
+                      "non_stock_market_value": "示例",
+                      "position_ratio": "示例",
+                      "position_ratio_pct": "示例",
+                      "sector_as_of": "2026-09-30",
+                      "status": "ok",
+                      "status_reason": "示例",
+                      "top1_mv_equity": "示例",
+                      "top1_mv_total": "示例",
+                      "top3_mv_equity": "示例",
+                      "top3_mv_total": "示例",
+                      "total_assets": "示例",
+                      "unclassified_market_value": "示例",
+                      "unrealized_pnl": "1234.56"
+                    }
+                  ],
+                  "missing": [
+                    {
+                      "code": "MISSING_CASH_BALANCE",
+                      "field": "示例"
+                    }
+                  ],
+                  "next_cursor": "cursor_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ExposurePageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INVALID_CURSOR",
+                  "detail": "分页游标无效。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "INVALID_CURSOR",
+                  "type": "https://stock-analyze.local/errors/INVALID_CURSOR",
+                  "user_message": "分页游标无效。",
+                  "what_to_do": "从第一页重新翻页。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Portfolio Exposure Endpoint",
+        "tags": [
+          "portfolio"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_PERIOD",
+          "INVALID_CURSOR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
           "ADMIN_CANNOT_READ_TRADES"
         ],
         "x-idempotent": false,
@@ -35085,6 +37760,379 @@
         "x-required-scope": "write"
       }
     },
+    "/api/v1/trade-contexts": {
+      "get": {
+        "description": "API-136：上下文列表（默认排除 orphan；期间/证券/方向过滤）。",
+        "operationId": "listTradeContexts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "security_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Security Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "side",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Side"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scenario_hash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scenario Hash"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "has_more": false,
+                  "items": [
+                    {
+                      "asset_definition_version": "示例",
+                      "avg_cost_before": "示例",
+                      "bars_fingerprint": "示例",
+                      "computed_at": "2026-09-30T09:30:00Z",
+                      "context_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "data_as_of": "2026-09-30",
+                      "days_to_stop": 1,
+                      "days_to_target": 1,
+                      "definition_version": "1.0",
+                      "dist_high_20": "示例",
+                      "dist_high_60": "示例",
+                      "entry_net_price": "示例",
+                      "feature_status": {},
+                      "fee_bps": "示例",
+                      "first_hit": "stop",
+                      "forward_status": {},
+                      "holding_definition_version": "示例",
+                      "holding_trading_days": 1,
+                      "holdings_built_through": "2026-09-30",
+                      "industry_status_after": "pit",
+                      "industry_status_before": "pit",
+                      "industry_weight_after": "示例",
+                      "industry_weight_before": "示例",
+                      "mae_day_index": 1,
+                      "mae_pct": "示例",
+                      "max_close_20": "示例",
+                      "measure_end_date": "2026-09-30",
+                      "measure_start_date": "2026-09-30",
+                      "mfe_day_index": 1,
+                      "mfe_pct": "示例",
+                      "missing": [
+                        {
+                          "code": "MISSING_CASH_BALANCE",
+                          "field": "示例"
+                        }
+                      ],
+                      "position_after": "示例",
+                      "position_before": "示例",
+                      "post_buy_10": "示例",
+                      "post_buy_20": "示例",
+                      "post_buy_5": "示例",
+                      "post_sell_10": "示例",
+                      "post_sell_20": "示例",
+                      "post_sell_5": "示例",
+                      "ret_20d_pre": "示例",
+                      "ret_5d_pre": "示例",
+                      "ret_vs_cost": "示例",
+                      "scenario": {
+                        "code": "MISSING_CASH_BALANCE",
+                        "horizon_bars": 1,
+                        "scenario_hash": "示例",
+                        "source": "default",
+                        "stop_pct_bps": 1,
+                        "target_pct_bps": 1
+                      },
+                      "sector_as_of": "2026-09-30",
+                      "security_code": "600519",
+                      "security_name": "贵州茅台",
+                      "side": "buy",
+                      "status": "ok",
+                      "trade_date": "2026-09-30",
+                      "trade_id": "trd_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                      "trade_version": 1,
+                      "up_streak_pre": 1,
+                      "weight_cost_equity_after": "示例",
+                      "weight_cost_equity_before": "示例",
+                      "weight_cost_total_after": "示例",
+                      "weight_cost_total_before": "示例",
+                      "weight_mv_equity_after": "示例",
+                      "weight_mv_equity_before": "示例",
+                      "weight_mv_total_after": "示例",
+                      "weight_mv_total_before": "示例"
+                    }
+                  ],
+                  "next_cursor": "cursor_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/TradeContextPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INVALID_CURSOR",
+                  "detail": "分页游标无效。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "INVALID_CURSOR",
+                  "type": "https://stock-analyze.local/errors/INVALID_CURSOR",
+                  "user_message": "分页游标无效。",
+                  "what_to_do": "从第一页重新翻页。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trade Contexts Endpoint",
+        "tags": [
+          "trade-contexts"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_PERIOD",
+          "INVALID_CURSOR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/trades": {
       "get": {
         "description": "API-017：游标分页 + 字段裁剪 + ETag/If-None-Match（304 空 body）。",
@@ -36154,6 +39202,270 @@
         ],
         "x-idempotent": true,
         "x-required-scope": "write"
+      }
+    },
+    "/api/v1/trades/{trade_id}/context": {
+      "get": {
+        "description": "API-135：单笔入场/退出上下文 + 场景 + `feature_status/missing`。",
+        "operationId": "getTradeContext",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trade_id",
+            "required": true,
+            "schema": {
+              "title": "Trade Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scenario_hash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scenario Hash"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "asset_definition_version": "示例",
+                  "avg_cost_before": "示例",
+                  "bars_fingerprint": "示例",
+                  "computed_at": "2026-09-30T09:30:00Z",
+                  "context_id": "obj_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "data_as_of": "2026-09-30",
+                  "days_to_stop": 1,
+                  "days_to_target": 1,
+                  "definition_version": "1.0",
+                  "dist_high_20": "示例",
+                  "dist_high_60": "示例",
+                  "entry_net_price": "示例",
+                  "feature_status": {},
+                  "fee_bps": "示例",
+                  "first_hit": "stop",
+                  "forward_status": {},
+                  "holding_definition_version": "示例",
+                  "holding_trading_days": 1,
+                  "holdings_built_through": "2026-09-30",
+                  "industry_status_after": "pit",
+                  "industry_status_before": "pit",
+                  "industry_weight_after": "示例",
+                  "industry_weight_before": "示例",
+                  "mae_day_index": 1,
+                  "mae_pct": "示例",
+                  "max_close_20": "示例",
+                  "measure_end_date": "2026-09-30",
+                  "measure_start_date": "2026-09-30",
+                  "mfe_day_index": 1,
+                  "mfe_pct": "示例",
+                  "missing": [
+                    {
+                      "code": "MISSING_CASH_BALANCE",
+                      "field": "示例"
+                    }
+                  ],
+                  "position_after": "示例",
+                  "position_before": "示例",
+                  "post_buy_10": "示例",
+                  "post_buy_20": "示例",
+                  "post_buy_5": "示例",
+                  "post_sell_10": "示例",
+                  "post_sell_20": "示例",
+                  "post_sell_5": "示例",
+                  "ret_20d_pre": "示例",
+                  "ret_5d_pre": "示例",
+                  "ret_vs_cost": "示例",
+                  "scenario": {
+                    "code": "MISSING_CASH_BALANCE",
+                    "horizon_bars": 1,
+                    "scenario_hash": "示例",
+                    "source": "default",
+                    "stop_pct_bps": 1,
+                    "target_pct_bps": 1
+                  },
+                  "sector_as_of": "2026-09-30",
+                  "security_code": "600519",
+                  "security_name": "贵州茅台",
+                  "side": "buy",
+                  "status": "ok",
+                  "trade_date": "2026-09-30",
+                  "trade_id": "trd_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "trade_version": 1,
+                  "up_streak_pre": 1,
+                  "weight_cost_equity_after": "示例",
+                  "weight_cost_equity_before": "示例",
+                  "weight_cost_total_after": "示例",
+                  "weight_cost_total_before": "示例",
+                  "weight_mv_equity_after": "示例",
+                  "weight_mv_equity_before": "示例",
+                  "weight_mv_total_after": "示例",
+                  "weight_mv_total_before": "示例"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/TradeContextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "detail": "找不到该资源。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "NOT_FOUND",
+                  "type": "https://stock-analyze.local/errors/NOT_FOUND",
+                  "user_message": "找不到该资源。",
+                  "what_to_do": "确认 ID；跨账号资源按不存在处理。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源不存在"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Trade Context Endpoint",
+        "tags": [
+          "trade-contexts"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
       }
     },
     "/api/v1/trades/{trade_id}/history": {

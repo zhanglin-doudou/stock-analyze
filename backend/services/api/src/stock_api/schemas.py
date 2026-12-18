@@ -1061,6 +1061,245 @@ class AssetBuildFailed(StrictModel):
     missing: list[AssetBuildMissingOut]
 
 
+# ── 认知策略 P0（API-131/132/134/135/136）────────────────────
+class HoldingsMissingOut(StrictModel):
+    """持仓/上下文缺失项（`code` 是响应字段，不是 ErrorCode）。"""
+
+    field: str
+    code: str
+
+
+class HoldingBuildStateOut(StrictModel):
+    """API-131/132 全局 build 块（逐日状态只在 day/item 上）。"""
+
+    state: Literal["missing", "current", "stale", "blocked"]
+    holdings_status: Literal["missing", "ok", "degraded", "blocked"] | None = None
+    holdings_status_reason: str | None = None
+    sector_as_of: date | None = None
+    holdings_built_through: date | None = None
+    last_built_at: datetime | None = None
+    last_built_through: date | None = None
+    definition_version: str
+    holding_definition_version: str | None = None
+    holding_rows_count: int = 0
+    exposure_rows_count: int = 0
+    snapshot_rows_count: int = 0
+
+
+class HoldingDayOut(StrictModel):
+    """API-131 `days[]`：每个资产日一行（blocked 日金额 null + missing）。"""
+
+    date: date
+    exposure_status: Literal["ok", "degraded", "blocked"]
+    total_assets: str | None = None
+    cash: str | None = None
+    holding_market_value: str | None = None
+    position_ratio: str | None = None
+    position_ratio_pct: str | None = None
+    cash_ratio: str | None = None
+    cash_ratio_pct: str | None = None
+    holding_count: int = 0
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class HoldingItemOut(StrictModel):
+    """API-131 `items[]`：真实持仓行（数量/成本/市值/权重/行业）。"""
+
+    date: date
+    security_code: str
+    security_name: str
+    asset_class: Literal["stock", "fund", "bond", "other"]
+    quantity: str
+    cost: str
+    avg_cost: str
+    close_price: str | None = None
+    market_value: str
+    unrealized_pnl: str
+    weight_mv_total: str | None = None
+    weight_mv_total_pct: str | None = None
+    weight_cost_total: str | None = None
+    weight_cost_total_pct: str | None = None
+    weight_mv_equity: str | None = None
+    weight_mv_equity_pct: str | None = None
+    weight_cost_equity: str | None = None
+    weight_cost_equity_pct: str | None = None
+    weight_industry: str | None = None
+    weight_industry_pct: str | None = None
+    industry_code: str | None = None
+    industry_name: str | None = None
+    industry_status: Literal["pit", "not_covered", "missing", "not_applicable"]
+    industry_effective_from: date | None = None
+    classification_version: str | None = None
+    sector_as_of: date | None = None
+    valuation_basis: Literal["market", "cost", "new_stock_cost"]
+    status: Literal["ok", "degraded"]
+    status_reason: str | None = None
+
+
+class HoldingDailyPageOut(StrictModel):
+    """API-131：按日分页（`days[]` + `items[]`；不返回 count）。"""
+
+    days: list[HoldingDayOut]
+    items: list[HoldingItemOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    build: HoldingBuildStateOut
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class ExposurePointOut(StrictModel):
+    """API-132：组合暴露日行（金额为 asset_daily 同事务副本）。"""
+
+    date: date
+    status: Literal["ok", "degraded", "blocked"]
+    status_reason: str | None = None
+    cash: str | None = None
+    holding_market_value: str | None = None
+    total_assets: str | None = None
+    holding_cost: str | None = None
+    unrealized_pnl: str | None = None
+    equity_market_value: str | None = None
+    equity_cost: str | None = None
+    non_stock_market_value: str | None = None
+    mapped_market_value: str | None = None
+    unclassified_market_value: str | None = None
+    coverage: str | None = None
+    coverage_pct: str | None = None
+    equity_ratio: str | None = None
+    equity_ratio_pct: str | None = None
+    position_ratio: str | None = None
+    position_ratio_pct: str | None = None
+    cash_ratio: str | None = None
+    cash_ratio_pct: str | None = None
+    holding_count: int = 0
+    equity_holding_count: int = 0
+    classified_holding_count: int = 0
+    top1_mv_total: str | None = None
+    top3_mv_total: str | None = None
+    top1_mv_equity: str | None = None
+    top3_mv_equity: str | None = None
+    hhi_total: str | None = None
+    hhi_equity: str | None = None
+    industry_count: int = 0
+    industry_top1: str | None = None
+    industry_top1_pct: str | None = None
+    industry_hhi: str | None = None
+    data_as_of: date | None = None
+    sector_as_of: date | None = None
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class ExposurePageOut(StrictModel):
+    """API-132：组合暴露分页（1 行/日，不返回 count）。"""
+
+    items: list[ExposurePointOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    build: HoldingBuildStateOut
+    definition_version: str
+    data_as_of: date | None = None
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class HoldingRebuildIn(StrictModel):
+    """API-134：仅允许 `scope=sector`（全量回填走 API-082 mode=full）。"""
+
+    scope: Literal["sector"] = "sector"
+
+
+class HoldingRebuildAccepted(StrictModel):
+    """API-134：202 专用响应（同参复用返回同一 job）。"""
+
+    job_id: str
+    type: Literal["build_assets"] = "build_assets"
+    status: Literal["pending"] = "pending"
+    links: JobLinks
+
+
+class TradeContextScenarioOut(StrictModel):
+    """API-135：场景参数（stop/target 为 bps，horizon 为 bar 数）。"""
+
+    code: str
+    source: Literal["default", "user"]
+    scenario_hash: str
+    stop_pct_bps: int
+    target_pct_bps: int
+    horizon_bars: int
+
+
+class TradeContextOut(StrictModel):
+    """API-135：单笔上下文（金额/价格/比率一律定点字符串；缺失显式 null）。"""
+
+    context_id: str | None = None
+    trade_id: str
+    trade_version: int
+    trade_date: date
+    side: Literal["buy", "sell"]
+    security_code: str
+    security_name: str
+    definition_version: str
+    asset_definition_version: str | None = None
+    status: Literal["ok", "degraded", "insufficient", "blocked", "orphan", "missing"]
+    scenario: TradeContextScenarioOut
+    measure_start_date: date | None = None
+    measure_end_date: date | None = None
+    entry_net_price: str | None = None
+    avg_cost_before: str | None = None
+    position_before: str | None = None
+    position_after: str | None = None
+    weight_mv_total_before: str | None = None
+    weight_mv_total_after: str | None = None
+    weight_cost_total_before: str | None = None
+    weight_cost_total_after: str | None = None
+    weight_mv_equity_before: str | None = None
+    weight_mv_equity_after: str | None = None
+    weight_cost_equity_before: str | None = None
+    weight_cost_equity_after: str | None = None
+    industry_weight_before: str | None = None
+    industry_weight_after: str | None = None
+    industry_status_before: Literal["pit", "not_covered", "missing", "not_applicable"]
+    industry_status_after: Literal["pit", "not_covered", "missing", "not_applicable"]
+    ret_5d_pre: str | None = None
+    ret_20d_pre: str | None = None
+    up_streak_pre: int | None = None
+    dist_high_20: str | None = None
+    dist_high_60: str | None = None
+    fee_bps: str | None = None
+    ret_vs_cost: str | None = None
+    holding_trading_days: int | None = None
+    mfe_pct: str | None = None
+    mae_pct: str | None = None
+    mfe_day_index: int | None = None
+    mae_day_index: int | None = None
+    days_to_stop: int | None = None
+    days_to_target: int | None = None
+    first_hit: Literal["stop", "target", "both_same_day", "pending", "neither"] | None = None
+    post_buy_5: str | None = None
+    post_buy_10: str | None = None
+    post_buy_20: str | None = None
+    post_sell_5: str | None = None
+    post_sell_10: str | None = None
+    post_sell_20: str | None = None
+    max_close_20: str | None = None
+    forward_status: dict[str, Any] = Field(default_factory=dict)
+    feature_status: dict[str, Any] = Field(default_factory=dict)
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+    bars_fingerprint: str | None = None
+    holding_definition_version: str | None = None
+    holdings_built_through: date | None = None
+    data_as_of: date | None = None
+    sector_as_of: date | None = None
+    computed_at: datetime | None = None
+
+
+class TradeContextPageOut(StrictModel):
+    """API-136：上下文列表（默认排除 orphan；游标分页）。"""
+
+    items: list[TradeContextOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
 class AssetChartPointOut(StrictModel):
     """API-085：图表点（v 为后端归一化无量纲字符串，前端只做几何投影）。
 

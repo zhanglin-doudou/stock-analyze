@@ -302,6 +302,15 @@ async def rebuild_period_endpoint(
     }
 
     async with state.db.session(user_id=user_id, begin=True) as session:
+        # 083 入队前检查：已有活跃 build_assets（082/134）时直接 409，避免跨 kind
+        # 运行期拿不到 `{user}:assets` advisory lock 后才以可重试失败暴露。
+        if await state.queue.has_active(
+            session, kind="build_assets", scope_key=f"{user_id}:assets"
+        ):
+            raise ApiError(
+                ErrorCode.JOB_ALREADY_RUNNING,
+                detail="该用户的资产构建正在执行，请稍后重试",
+            )
         try:
             record = await state.idempotency.begin(
                 session,

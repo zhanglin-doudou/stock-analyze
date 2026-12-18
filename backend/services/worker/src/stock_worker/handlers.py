@@ -74,6 +74,25 @@ async def _enqueue_rebuild(
         )
 
 
+async def _enqueue_trade_context(queue: JobQueue, session: AsyncSession, job: JobPayload) -> None:
+    """资产构建成功后投递逐笔上下文构建；失败只记日志（不阻塞资产结果）。"""
+    user_id = uuid.UUID(str(job["user_id"]))
+    try:
+        await queue.enqueue(
+            session,
+            kind="build_trade_context",
+            user_id=user_id,
+            scope_key=f"{user_id}:trade_context",
+            params={"scope": "auto"},
+        )
+    except ApiError as exc:
+        log.warning(
+            "worker.trade_context_enqueue_skipped",
+            user_id=str(user_id),
+            code=exc.code.value,
+        )
+
+
 async def _import_commit(
     queue: JobQueue,
     session: AsyncSession,
@@ -135,10 +154,19 @@ async def _build_assets(
     clock: Clock,
     services: WorkerServices,
 ) -> dict[str, Any] | None:
-    """Period2-16（API-082）：构建/增量更新每日资产快照（行情估值需要行情端口）。"""
+    """Period2-16（API-082）/ T-CS-06（API-134）：构建资产或仅刷新行业列。"""
+    params = dict(job.get("params") or {})
+    if params.get("scope") == "sector":
+        from stock_review.application.holdings import refresh_holdings_sector_job
+
+        return await refresh_holdings_sector_job(queue, session, job, clock, services)
+
     from stock_review.application.assets import build_assets_job
 
-    return await build_assets_job(queue, session, job, clock, services.market_data)
+    result = await build_assets_job(queue, session, job, clock, services.market_data)
+    if not result.get("cancelled"):
+        await _enqueue_trade_context(queue, session, job)
+    return result
 
 
 async def _rebuild_period(
@@ -151,7 +179,23 @@ async def _rebuild_period(
     """API-083：按月一键编排 rounds → assets → nav → metrics。"""
     from stock_review.application.rebuild_period import rebuild_period_job
 
-    return await rebuild_period_job(queue, session, job, clock, services.market_data)
+    result = await rebuild_period_job(queue, session, job, clock, services.market_data)
+    if not result.get("cancelled"):
+        await _enqueue_trade_context(queue, session, job)
+    return result
+
+
+async def _build_trade_context(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-09/10/11：消费 snapshot/exposure/bar/forward，增量构建逐笔上下文。"""
+    from stock_review.application.trade_context import build_trade_context_job
+
+    return await build_trade_context_job(queue, session, job, clock, services.market_data)
 
 
 async def _rebuild_trade_flags(
@@ -467,6 +511,7 @@ HANDLERS: dict[str, JobHandler] = {
     "reclassify": _reclassify,
     "rebuild_rounds": _rebuild_rounds,
     "build_assets": _build_assets,
+    "build_trade_context": _build_trade_context,
     "rebuild_period": _rebuild_period,
     "rebuild_trade_flags": _rebuild_trade_flags,
     "refresh_round_insights": _refresh_round_insights,

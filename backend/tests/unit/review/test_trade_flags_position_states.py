@@ -6,7 +6,7 @@ from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
-from stock_review.trade_flags.service import _position_states
+from stock_review.application.replay import position_states
 
 
 def _trade(
@@ -58,5 +58,5 @@ def test_position_states_counts_fee_once() -> None:
         quantity_units=1_000_000,
         amount_units=100_990,
     )
-    state = _position_states([buy, sell])[sell.id]
+    state = position_states([buy, sell])[sell.id]
     assert state.avg_cost_before == 10_005_000

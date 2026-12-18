@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -22,6 +23,8 @@ from stock_platform.ports import Bar
 from stock_review.application.nav import compute_nav_points, investor_cashflows
 
 _USER = uuid.uuid4()
+# 同日多笔必须用文件行号破平局（与仓储 `balances_ordered` 一致）；测试按创建顺序编号。
+_LINE_NO = itertools.count(1)
 
 
 def cents(value: str) -> int:
@@ -68,7 +71,7 @@ def _trade(
         cash_balance_available=cash_balance_units is not None,
         category=category,
         occurrence_idx=0,
-        line_no=0,
+        line_no=next(_LINE_NO),
         source="import",
         version=1,
         summary=category,

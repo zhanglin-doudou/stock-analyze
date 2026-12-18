@@ -81,6 +81,11 @@ _REVIEW_TABLES = (
     "report_schedule_event",
     # 2026-12-18：报告分享（能力表，无 RLS；仍需逐用例清空）
     "report_share",
+    # 2026-12-18：认知策略 P0（迁移 0033/0034）
+    "holding_daily",
+    "portfolio_exposure_daily",
+    "trade_position_snapshot",
+    "trade_context",
 )
 # market schema（迁移 0005）是公共行情缓存：跨用例共享、跨全量测试保留，
 # 避免重复拉取。测试缓存本身的用例（unit/platform/test_market_cache.py）自清理。
