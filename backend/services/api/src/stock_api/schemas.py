@@ -2800,6 +2800,12 @@ class ReportShareMetaOut(BaseModel):
     share: ReportShareOut | None = None
 
 
+class ReportShareCreatedOut(BaseModel):
+    """API-043：创建/复用分享链接（share 必填，与 API-130 同形状）。"""
+
+    share: ReportShareOut
+
+
 class SharedReportMetaOut(BaseModel):
     """匿名分享可见的报告元数据（不含 report_id/turn_id/账号信息）。"""
 
