@@ -3,6 +3,11 @@
 分层铁律 L5：跨上下文只经 contracts DTO 或事件。
 """
 
+from stock_contracts.audit_actions import (
+    AUDIT_ACTIONS,
+    is_registered_action,
+    require_registered_action,
+)
 from stock_contracts.constants import (
     ANNUALIZATION_BASE,
     EPS_AMT,
@@ -29,6 +34,7 @@ from stock_contracts.errors import ApiError, ErrorCode, Problem, problem_catalog
 
 __all__ = [
     "ANNUALIZATION_BASE",
+    "AUDIT_ACTIONS",
     "EPS_AMT",
     "EPS_CUM",
     "EPS_R",
@@ -49,5 +55,7 @@ __all__ = [
     "ScopeType",
     "Side",
     "TokenScope",
+    "is_registered_action",
     "problem_catalog",
+    "require_registered_action",
 ]

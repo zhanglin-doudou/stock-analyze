@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -30,6 +31,19 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
 }
 
+# 分享链接把 token 放在路径里：日志/指标必须脱敏（NFR-1，2026-12-18）。
+_SHARE_TOKEN_PATH = re.compile(r"(/shares/)[^/]+")
+
+
+def _log_route(scope: dict[str, Any]) -> str:
+    """日志/指标用的路由键：优先已匹配的路由模板，回退时脱敏 `/shares/<token>`。"""
+    route = scope.get("route")
+    template = getattr(route, "path", None)
+    if isinstance(template, str) and template:
+        # 已匹配路由模板（如 `/api/v1/shares/{share_token}`）不含真实 token。
+        return template
+    return _SHARE_TOKEN_PATH.sub(r"\1<redacted>", str(scope.get("path", "-")))
+
 
 class RequestContextMiddleware:
     """注入 request_id（透传来自客戶端/网关的 X-Request-ID）+ 访问日志 + 指标。"""
@@ -47,6 +61,8 @@ class RequestContextMiddleware:
             headers.get("x-request-id") if self.trust_inbound else None
         ) or new_request_id()
         set_request_id(request_id)
+        # 供同步代码（审计等）从 request.state 读取，与 contextvar 保持同源。
+        scope.setdefault("state", {})["request_id"] = request_id
         set_user_id(None)
 
         started = time.perf_counter()
@@ -55,7 +71,11 @@ class RequestContextMiddleware:
         async def send_wrapper(message: dict[str, Any]) -> None:
             if message["type"] == "http.response.start":
                 status_holder["status"] = message["status"]
-                raw = list(message.get("headers", []))
+                raw = [
+                    (key, value)
+                    for key, value in message.get("headers", [])
+                    if key.lower() != b"x-request-id"
+                ]
                 raw.append((b"x-request-id", request_id.encode()))
                 if scope.get("path", "").startswith("/api"):
                     for key, value in SECURITY_HEADERS.items():
@@ -69,7 +89,7 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send_wrapper)
         finally:
             HTTP_INFLIGHT.dec()
-            route = scope.get("path", "-")
+            route = _log_route(scope)
             elapsed = time.perf_counter() - started
             HTTP_REQUESTS.labels(
                 method=method, route=route, status=str(status_holder["status"])

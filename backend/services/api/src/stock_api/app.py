@@ -41,6 +41,7 @@ from stock_api.routers import (
     admin_import_rules,
     assets,
     attribution,
+    audit,
     auth,
     chat,
     dashboard,
@@ -55,6 +56,7 @@ from stock_api.routers import (
     rounds,
     rules,
     sectors,
+    shares,
     tokens,
     trades,
 )
@@ -201,6 +203,7 @@ def create_app(
     for module in (
         ops,
         auth,
+        audit,
         tokens,
         jobs,
         trades,
@@ -219,6 +222,7 @@ def create_app(
         chat,
         report_templates,
         reports,
+        shares,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     # 探针/根路由按容器惯例不带前缀（/healthz、/readyz、/version、/metrics、/）

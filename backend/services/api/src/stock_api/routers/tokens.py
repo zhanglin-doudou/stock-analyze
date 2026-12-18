@@ -10,6 +10,7 @@ from stock_contracts.constants import PAT_MAX_DAYS
 from stock_contracts.errors import ApiError, ErrorCode, FieldError, NotFoundError
 from stock_platform import audit
 from stock_platform.ids import token_id as new_token_id
+from stock_platform.obs import current_request_id
 from stock_platform.repositories import ApiTokenRepository
 from stock_platform.security import generate_pat
 from stock_platform.tenant import TenantContext
@@ -84,7 +85,7 @@ async def create_token(
             target_type="api_token",
             target_id=str(record.id),
             meta={"name": payload.name, "scopes": list(payload.scopes), "prefix": prefix},
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
         secret = PatMetaWithSecret(**_meta(record).model_dump(), token=raw)
@@ -125,7 +126,7 @@ async def revoke_token(
             actor_id=user_id,
             target_type="api_token",
             target_id=str(token_id),
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
     return Response(status_code=204)

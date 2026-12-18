@@ -29,7 +29,7 @@ from stock_ledger.application.trades import (
 )
 from stock_ledger.parsers.dedupe import dedupe_key as compute_dedupe_key
 from stock_ledger.repositories.trades import TradeRepository
-from stock_platform.obs import get_logger
+from stock_platform.obs import current_request_id, get_logger
 from stock_platform.tenant import TenantContext
 from stock_review.application.revisions import (
     OversellRevision,
@@ -354,7 +354,7 @@ async def patch_trade_endpoint(
             expected_version=expected_version,
             clock=state.clock,
             actor_id=user_id,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
         rows = await reason_service.active_by_dedupe(session, user_id, [compute_dedupe_key(dto)])
         reason = ReasonDTO.from_row(rows[compute_dedupe_key(dto)]) if rows else None
@@ -381,7 +381,7 @@ async def delete_trade_endpoint(
                 trade_id=trade_id,
                 clock=state.clock,
                 actor_id=user_id,
-                request_id=request.headers.get("x-request-id"),
+                request_id=current_request_id(),
             )
     return Response(status_code=204)
 
@@ -414,7 +414,7 @@ async def restore_trade_endpoint(
                 trade_id=trade_id,
                 clock=state.clock,
                 actor_id=user_id,
-                request_id=request.headers.get("x-request-id"),
+                request_id=current_request_id(),
             )
     response.headers["ETag"] = f'"{dto.version}"'
     return TradeRestoreOut(trade=_trade_out(dto))
@@ -507,7 +507,7 @@ async def put_trade_reason(
             expected_version=expected_version,
             clock=state.clock,
             calendar=calendar,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
     if created:
         response.status_code = 201
@@ -543,7 +543,7 @@ async def delete_trade_reason(
             trade=trade,
             expected_version=expected_version,
             clock=state.clock,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
     return Response(status_code=204)
 
@@ -640,7 +640,7 @@ async def put_oversell_revision(
             is_new_stock=payload.is_new_stock,
             clock=state.clock,
             actor_id=user_id,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
         rebuild_job_id, assets_job_id = await _enqueue_revision_rebuilds(state, session, user_id)
     return OversellRevisionMutationOut(
@@ -671,7 +671,7 @@ async def delete_oversell_revision(
             sell_trade_id=trade_id,
             clock=state.clock,
             actor_id=user_id,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
         rebuild_job_id, assets_job_id = await _enqueue_revision_rebuilds(state, session, user_id)
     return OversellRevisionMutationOut(

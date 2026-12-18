@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.errors import ErrorCode
 from stock_ledger.models import ImportBatch, ImportPreview, ImportTemplate, SummaryRule, Trade
-from stock_platform.models import ApiToken, ChatConversation, ChatTurn, Job, JobEvent
+from stock_platform.models import ApiToken, AuditLog, ChatConversation, ChatTurn, Job, JobEvent
 from stock_review.application.assets import ASSET_DEFINITION_VERSION
 from stock_review.models import Report
 
@@ -130,6 +130,20 @@ async def _seed_template(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
         )
         await session.commit()
     return template_id
+
+
+async def _seed_audit(engine: AsyncEngine, *, user_id: uuid.UUID) -> None:
+    async with AsyncSession(engine) as session:
+        session.add(
+            AuditLog(
+                actor_id=user_id,
+                action="auth.login",
+                meta={},
+                request_id=f"req_{uuid.uuid4().hex[:12]}",
+                source="api",
+            )
+        )
+        await session.commit()
 
 
 async def _seed_job(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
@@ -442,12 +456,16 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/imports/templates"),
     # 2026-12-13（API-040）：报告列表（owner 有报告，B 的列表为空）
     ("get", "/reports"),
+    # 2026-12-17（API-065）：本人审计列表
+    ("get", "/audit-logs"),
 ]
 
 #: 无凭证 → 401：覆盖全部受保护端点（gate_tenant_coverage.py 逐端点校验完整性）。
 #: 少数端点 body/header 校验先于认证依赖执行，测试侧用 `_unauth_kwargs` 补最小合法载荷，
 #: 保证断言的是「认证层」而不是 422。
 UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
+    ("get", "/audit-logs"),
+    ("get", "/admin/audit-logs"),
     ("post", "/auth/logout"),
     ("get", "/auth/me"),
     ("patch", "/auth/me"),
@@ -779,6 +797,7 @@ async def test_cross_account_list_isolated(
     template_id = await _seed_template(owner_engine, user_id=owner.user_id)
     asset_date = await _seed_asset_row(owner_engine, user_id=owner.user_id)
     report_id = await _seed_report(owner_engine, user_id=owner.user_id)
+    await _seed_audit(owner_engine, user_id=owner.user_id)
 
     url = api_prefix + template + _required_query(method, template)
     resp = await _call(client, method, url, intruder.headers)
@@ -837,6 +856,18 @@ async def test_cross_account_list_isolated(
         owner_resp = await _call(client, method, url, owner.headers)
         assert owner_resp.status_code == 200
         assert owner_resp.json()["identity"] != body["identity"], "A 的桥接结果应包含自己的数据"
+        return
+
+    if template == "/audit-logs":
+        assert all(
+            item["actor"]["id"] == str(intruder.user_id) for item in body["items"]
+        ), "B 的审计列表看到了 A 的事件"
+        owner_resp = await _call(client, method, url, owner.headers)
+        assert owner_resp.status_code == 200
+        assert any(
+            item["actor"]["id"] == str(owner.user_id)
+            for item in owner_resp.json()["items"]
+        ), "A 自己的审计事件应可见（防止假阳性）"
         return
 
     id_field = {

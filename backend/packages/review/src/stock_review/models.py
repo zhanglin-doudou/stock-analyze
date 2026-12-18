@@ -730,7 +730,62 @@ class ReportScheduleEvent(Base):
     )
 
 
+class ReportShare(Base):
+    """报告分享链接（2026-12-18）：一报告一活跃链接，撤销后可再生成。
+
+    **RLS 例外（能力表）**：匿名访问没有 `app.user_id`，本表按 `platform.api_token`
+    先例不开 RLS——token 是 bearer 能力凭证，唯一匿名入口是 `token_hash` 精确查询；
+    仓储对 owner 侧操作（创建/查询/撤销）仍显式收 `user_id` 过滤。文档见
+    `docs/architecture/2026-12-18-report-share.md`。
+
+    - `token_hash` 用于查找（sha256），`token_plain` 仅用于刷新回显完整 URL
+      （明文入库，等价于链接本身的泄露面：DB 泄露 == 链接泄露，需同等级保护）。
+    - `content_snapshot` 是创建时的完整 Markdown 快照（含附录），不存 trace/工具
+      调用/LLM 原文/用户信息；报告重生成不影响已分享内容。
+    - 一活跃链接：部分唯一索引 `uq_report_share_active`（`revoked_at IS NULL`）。
+    """
+
+    __tablename__ = "report_share"
+    __table_args__ = (
+        Index(
+            "uq_report_share_active",
+            "report_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_report_share_user_at", "user_id", text("created_at DESC")),
+        {"schema": SCHEMA},
+    )
+
+    share_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    report_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("review.report.report_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    token_plain: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    content_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    type: Mapped[str] = mapped_column(String(16), nullable=False)
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 永久到撤销：默认 NULL；列保留以便未来引入有效期而不改表结构。
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    access_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
+# 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
     Round.__tablename__,
     RoundFill.__tablename__,
@@ -769,6 +824,7 @@ __all__ = [
     "NavDaily",
     "Report",
     "ReportScheduleEvent",
+    "ReportShare",
     "ReportTemplate",
     "Round",
     "RoundBuildState",

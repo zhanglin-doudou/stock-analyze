@@ -319,6 +319,10 @@ build-trade-flags:
 purge-email-codes:
 	@$(PY) -m stock_api.cli purge-email-codes $(ARGS)
 
+.PHONY: purge-audit
+purge-audit:
+	@$(PY) -m stock_api.cli purge-audit $(ARGS)
+
 # ── 质量 ────────────────────────────────────────────────────
 .PHONY: lint
 lint:

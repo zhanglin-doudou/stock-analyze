@@ -32,7 +32,7 @@ from stock_platform.email_verification import (
     VerifyOutcome,
 )
 from stock_platform.mail import EmailMessage
-from stock_platform.obs import get_logger
+from stock_platform.obs import current_request_id, get_logger
 from stock_platform.repositories import (
     ApiTokenRepository,
     EmailCodeThrottleRepository,
@@ -46,6 +46,7 @@ from stock_platform.security import (
     generate_refresh_token,
     hash_token,
     hasher_for,
+    sha256_hex,
     validate_password_strength,
 )
 from stock_platform.tenant import TenantContext
@@ -131,7 +132,7 @@ async def _issue_session(
         target_type="user",
         target_id=str(user.id),
         meta={"device_name": device_name},
-        request_id=request.headers.get("x-request-id"),
+        request_id=current_request_id(),
         source="api",
     )
     out = AuthOut(
@@ -272,7 +273,7 @@ async def send_email_code(payload: SendEmailCodeIn, request: Request) -> SendEma
     email = _normalize_email(payload.email)
     now = state.clock.now()
     ip_hash = client_ip_hash(request, settings)
-    request_id = request.headers.get("x-request-id")
+    request_id = current_request_id()
     prepared: PreparedCode | None = None
 
     if payload.purpose == "register":
@@ -483,7 +484,7 @@ async def reset_password(payload: PasswordResetIn, request: Request) -> Response
                 "pat_revoked": pat_revoked,
                 "email_verified_promoted": promoted,
             },
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             ip_hash=client_ip_hash(request, settings),
             source="api",
         )
@@ -513,6 +514,20 @@ async def login(payload: LoginIn, request: Request, response: Response) -> AuthO
         failures = await state.limiter.record_login_attempt(
             session, email=str(payload.email), ip_hash=ip_hash, success=verified
         )
+        if not verified:
+            # 登录失败留痕：actor 未知，只存邮箱哈希；与失败计数同事务提交。
+            # 若审计写入失败，异常会连同登录失败一起回滚（fail-closed）。
+            await audit.record(
+                session,
+                action="auth.login_failed",
+                actor_id=None,
+                target_type="email",
+                target_id=sha256_hex(str(payload.email).strip().lower()),
+                meta={"reason": "bad_credentials"},
+                request_id=current_request_id(),
+                ip_hash=ip_hash,
+                source="api",
+            )
         if verified and user is not None:
             # 先记录本次登录时间，随后 /auth/me 可回显最近一次成功登录。
             await users.mark_login(user, now=state.clock.now())
@@ -605,7 +620,7 @@ async def logout(
             actor_id=user_id,
             target_type="user",
             target_id=str(user_id),
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
     _clear_refresh_cookie(response)
@@ -689,7 +704,7 @@ async def delete_account(
             target_type="user",
             target_id=str(user_id),
             meta={"idempotency_key": idempotency_key},
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
         await UserRepository(session).hard_delete(user_id)

@@ -24,6 +24,7 @@ from stock_delivery.chat.runtime import ChatRuntime, TurnCancelledError, to_json
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
 from stock_platform import audit
 from stock_platform.ids import new_id
+from stock_platform.obs import current_request_id
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
@@ -678,7 +679,7 @@ async def delete_conversation(
             target_type="chat_conversation",
             target_id=str(user_id),
             meta={"hard_delete": True, "timeline": "cleared"},
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
             source="api",
         )
         await repo.delete_conversation(user_id=user_id)

@@ -1846,6 +1846,64 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "ADMIN_CANNOT_READ_TRADES",
         ],
     },
+    "createReportShare": {
+        "api_id": "API-043",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "REPORT_NOT_READY",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "VALIDATION_ERROR",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getReportShare": {
+        "api_id": "API-130",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "VALIDATION_ERROR",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "revokeReportShare": {
+        "api_id": "API-045",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "VALIDATION_ERROR",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getSharedReport": {
+        "api_id": "API-044",
+        "scope": "public",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "SHARE_EXPIRED",
+            "RATE_LIMITED",
+            "VALIDATION_ERROR",
+        ],
+    },
     "getReportAutoStatus": {
         "api_id": "API-128",
         "scope": "read",
@@ -1857,6 +1915,37 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "MULTIPLE_CREDENTIALS",
             "INSUFFICIENT_SCOPE",
             "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "listAuditLogs": {
+        "api_id": "API-065",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "INVALID_CURSOR",
+            "UNKNOWN_QUERY_PARAM",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "RATE_LIMITED",
+        ],
+    },
+    "adminListAuditLogs": {
+        "api_id": "API-066",
+        "scope": "admin",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "INVALID_CURSOR",
+            "UNKNOWN_QUERY_PARAM",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "RATE_LIMITED",
         ],
     },
 }
@@ -2277,6 +2366,49 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
                 }
             ],
             "next_cursor": None,
+        }
+    },
+    "createReportShare": {
+        "201": {
+            "share": {
+                "share_id": "shr_" + _ID_SUFFIX,
+                "url": "http://localhost:5173/s/shr_" + _ID_SUFFIX,
+                "token_prefix": "shr_01J9",
+                "created_at": _DATETIME,
+                "expires_at": None,
+            }
+        },
+        "200": {
+            "share": {
+                "share_id": "shr_" + _ID_SUFFIX,
+                "url": "http://localhost:5173/s/shr_" + _ID_SUFFIX,
+                "token_prefix": "shr_01J9",
+                "created_at": _DATETIME,
+                "expires_at": None,
+            }
+        },
+    },
+    "getReportShare": {
+        "200": {
+            "share": {
+                "share_id": "shr_" + _ID_SUFFIX,
+                "url": "http://localhost:5173/s/shr_" + _ID_SUFFIX,
+                "token_prefix": "shr_01J9",
+                "created_at": _DATETIME,
+                "expires_at": None,
+            }
+        }
+    },
+    "getSharedReport": {
+        "200": {
+            "report": {
+                "type": "monthly",
+                "period": "2026-06",
+                "data_as_of": _DATE,
+                "generated_at": _DATETIME,
+            },
+            "content": "## 本月概览\n本期账户运行平稳……",
+            "expires_at": None,
         }
     },
     "getReport": {
