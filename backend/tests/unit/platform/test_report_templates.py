@@ -63,7 +63,10 @@ def _split_sections(content: str) -> tuple[str, str]:
 
 
 def _split_body_and_appendix(write: str) -> tuple[str, str]:
-    """写作区再拆「正文（首屏+正文小节）」与「附录」：附录是字段路径/截断的唯一落点。"""
+    """写作区再拆「正文（首屏+正文小节）」与「附录」：截断/缺失与口径细节只进附录。
+
+    2026-12-19：默认模板不再示例「字段路径」（period_summary.* 等内部标识不进模板），
+    正文仍严禁出现；字段路径约束保留为写作规范 §三 的禁止项。"""
     assert write.count(_APPENDIX_HEADING) == 1, "附录标题缺失或重复"
     index = write.index(_APPENDIX_HEADING)
     return write[:index], write[index:]
@@ -133,21 +136,17 @@ def test_first_screen_has_three_sections_in_order() -> None:
         assert "不超过 60 字" in body
 
 
-def test_appendix_collects_sources_paths_and_truncation() -> None:
-    """附录集中放数据来源、字段路径、截断/缺失与口径细节。"""
+def test_appendix_collects_sources_and_truncation() -> None:
+    """附录集中放数据来源、截断/缺失与口径细节（2026-12-19 起模板不再示例字段路径）。"""
     for report_type, template in load_default_templates(_default_dir()).items():
         _, write = _split_sections(template.content)
         _, appendix = _split_body_and_appendix(write)
-        for phrase in ("数据来源", "字段路径", "截断", "缺失", "口径细节", "数据截止日期"):
+        for phrase in ("数据来源", "截断", "缺失", "口径细节", "数据截止日期"):
             assert phrase in appendix, f"{report_type} 附录缺少：{phrase}"
-        for field_path in (
-            "period_summary.net_transfer",
-            "period_summary.pnl",
-            "nav_summary.summary.pnl",
-        ):
-            assert field_path in appendix, f"{report_type} 附录缺字段路径：{field_path}"
-        # 字段路径只能出现在附录。
+        # 字段路径（内部标识）不进默认模板：正文与附录都不出现。
         body, _ = _split_body_and_appendix(write)
+        assert "period_summary." not in appendix
+        assert "nav_summary." not in appendix
         assert "period_summary." not in body
         assert "nav_summary." not in body
 
