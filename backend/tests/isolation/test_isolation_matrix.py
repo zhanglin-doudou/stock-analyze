@@ -429,9 +429,9 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("get", "/strategies/{strategy_id}/rules"),
     ("post", "/strategies/{strategy_id}/extract"),
     ("post", "/strategies/{strategy_id}/rules"),
-    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -528,9 +528,9 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/strategies/{strategy_id}/rules"),
     ("post", "/strategies/{strategy_id}/extract"),
     ("post", "/strategies/{strategy_id}/rules"),
-    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -699,9 +699,9 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/strategies/{strategy_id}/rules"),
     ("post", "/strategies/{strategy_id}/extract"),
     ("post", "/strategies/{strategy_id}/rules"),
-    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
-    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -710,7 +710,8 @@ _PLACEHOLDERS = {
     "batch_id": "bat_01J9Z6PLACEHOLDER",
     "job_id": "job_01J9Z6PLACEHOLDER",
     "token_id": "tok_01J9Z6PLACEHOLDER",
-    "rule_id": "rul_01J9Z6PLACEHOLDER",
+    # 策略规则路由的 `{rule_id}` 是 UUID 类型（summary-rules 是 str，UUID 串两者都合法）
+    "rule_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e61",
     "round_id": "rnd_01J9Z6PLACEHOLDER",
     "metric_id": "perf.placeholder",
     "preview_id": "prv_01J9Z6PLACEHOLDER",
@@ -852,12 +853,12 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
             "threshold": {"value": "0.1", "scale": 2},
             "sample_min": 3,
         }
-    elif template == "/strategies/{strategy_id}/rules/{strategy_rule_id}" and method == "patch":
+    elif template == "/strategies/{strategy_id}/rules/{rule_id}" and method == "patch":
         kwargs["headers"] = {"If-Match": '"1"'}
         kwargs["json"] = {"sample_min": 5}
     elif template in {
-        "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm",
-        "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject",
+        "/strategies/{strategy_id}/rules/{rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{rule_id}/reject",
     }:
         kwargs["headers"] = {
             "If-Match": '"1"',
@@ -902,6 +903,9 @@ async def test_cross_account_returns_404(
     ids["strategy_rule_id"] = await _seed_strategy_rule(
         owner_engine, user_id=owner.user_id, strategy_id=ids["strategy_id"]
     )
+    if "/strategies/{strategy_id}/rules/{rule_id}" in template:
+        # 策略规则路由与 summary-rules 共用 `{rule_id}`；这里换成策略规则自身的 UUID
+        ids["rule_id"] = ids["strategy_rule_id"]
     ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
     ids["report_id"] = await _seed_report(owner_engine, user_id=owner.user_id)
     headers = dict(intruder.headers)
@@ -916,7 +920,7 @@ async def test_cross_account_returns_404(
             "threshold": {"value": "0.1", "scale": 2},
             "sample_min": 3,
         }
-    elif "/rules/{strategy_rule_id}" in template and method == "patch":
+    elif "/rules/{rule_id}" in template and method == "patch":
         headers["If-Match"] = '"1"'
         json_body = {"sample_min": 5}
     elif template.endswith("/confirm") or template.endswith("/reject"):
@@ -1148,12 +1152,12 @@ async def test_admin_forbidden_on_business_data(
             "threshold": {"value": "0.1", "scale": 2},
             "sample_min": 3,
         }
-    elif template == "/strategies/{strategy_id}/rules/{strategy_rule_id}" and method == "patch":
+    elif template == "/strategies/{strategy_id}/rules/{rule_id}" and method == "patch":
         headers["If-Match"] = '"1"'
         json_body = {"sample_min": 5}
     elif template in {
-        "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm",
-        "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject",
+        "/strategies/{strategy_id}/rules/{rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{rule_id}/reject",
     }:
         headers["If-Match"] = '"1"'
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20

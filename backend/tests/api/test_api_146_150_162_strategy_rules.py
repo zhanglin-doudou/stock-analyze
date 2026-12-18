@@ -18,9 +18,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from stock_contracts.clock import FrozenClock
 from stock_contracts.strategy import (
+    EXTRACTION_ERROR_LLM_UNAVAILABLE,
     EXTRACTION_PROMPT_VERSION,
     ExtractionMeta,
     ExtractionResponse,
+    StrategyExtractionError,
 )
 from stock_platform.config import Settings
 from stock_platform.db import Database
@@ -368,6 +370,8 @@ async def _run_extract(
     user: Any,
     doc: dict[str, Any],
     payload: dict[str, Any],
+    *,
+    port: Any | None = None,
 ) -> dict[str, Any]:
     db = Database(settings, role="app")
     queue = JobQueue(db, FrozenClock(_NOW))
@@ -395,7 +399,7 @@ async def _run_extract(
                 session,
                 {"id": job_id, "user_id": str(user.user_id), "params": params},
                 FrozenClock(_NOW),
-                extraction=_FakePort(payload),
+                extraction=port or _FakePort(payload),
             )
     finally:
         await db.dispose()
@@ -453,3 +457,33 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
             {"rid": uuid.UUID(versions[-1]["rule_id"]), "uid": user.user_id},
         )
     assert span and span.get("source_missing") is True
+
+
+# ── LLM 适配器失败走 job 状态（不放宽为 200）────────────────
+class _FailingPort:
+    """模拟适配器重试耗尽：抛 `StrategyExtractionError`，由 job 收口。"""
+
+    async def extract(self, *, content_md: str) -> ExtractionResponse:
+        raise StrategyExtractionError(
+            EXTRACTION_ERROR_LLM_UNAVAILABLE, "upstream boom"
+        )
+
+
+async def test_extraction_adapter_failure_marks_job_and_version_failed(
+    client: httpx.AsyncClient, user: Any, settings: Settings
+) -> None:
+    doc = await _create(client, user)
+    result = await _run_extract(
+        settings, user, doc, {}, port=_FailingPort()
+    )
+    assert result["status"] == "failed"
+    assert result["error_code"] == EXTRACTION_ERROR_LLM_UNAVAILABLE
+
+    detail = await client.get(f"{_API}/strategies/{doc['strategy_id']}", headers=user.headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["current_version"]["extraction_status"] == "failed"
+
+    job = await client.get(f"{_API}/jobs/{result['job_id']}", headers=user.headers)
+    assert job.status_code == 200, job.text
+    assert job.json()["status"] == "failed"
+    assert job.json()["error"]["code"] == "LLM_UNAVAILABLE"
