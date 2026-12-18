@@ -1,11 +1,11 @@
-# 认知策略 P1：策略文档 / 规则评估 / 人物画像 开发设计（v1.3）
+# 认知策略 P1：策略文档 / 规则评估 / 人物画像 开发设计（v1.4）
 
-> 状态：v1.3 复审修订稿（2026-12-18），关闭技术负责人复审 2 blocker / 4 major / 2 minor；待技术负责人复审。
-> 产品基线：[PRD v2](../prd/cognitive-strategy-skill.md)（基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；本轮 B-1/B-3 对齐修订已纳入补丁，以补丁内文件为准）。
-> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.7](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动。
+> 状态：v1.4 复审修订稿（2026-12-18），关闭技术负责人终审 1 blocker / 2 文档级 major；待技术负责人复审。
+> 产品基线：[PRD v2.2](../prd/cognitive-strategy-skill.md)（基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；本轮 B-1/B-3 对齐修订已纳入补丁，以补丁内文件为准）。
+> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.8](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动。
 > 本文只定义 P1 设计与契约，不写实现、不改前端。§15 只保留真正未决项；评审已给推荐结论的条目直接写为已关闭口径并注明来源。
 
-## 0. v1.3 关闭摘要
+## 0. v1.4 关闭摘要
 
 | 编号 | 评审问题 | v1.1 结论 | 关闭位置 |
 |---|---|---|---|
@@ -27,9 +27,17 @@
 | P-07 | 迁移缺列/唯一键/FK/schema_version | `change_note`、`extraction_summary/meta`、`missing`、`features_version/force`、persona 唯一键含 `inputs_hash`、current_version_id deferrable FK；0035~0037 升降级；7 张 RLS | §4 |
 | P-08 | 验收不足 | AC-01~AC-12 映射、7 表 RLS、hash 跨期/跨引擎、重抽取、激活、blocked 只降覆盖、性能目标 | §12 |
 
-> v1.0 的 API 编号已重排；v1.2 新增 API-162 手工规则端点，完整范围为 API-137~162，以 §10 与任务文档 v1.7 为准。
+> v1.0 的 API 编号已重排；v1.2 新增 API-162 手工规则端点，完整范围为 API-137~162，以 §10 与任务文档 v1.8 为准。
 
-### 0.1 v1.3 评审关闭清单
+### 0.1 v1.4 终审关闭清单
+
+| 编号 | 关闭结论 | 位置 |
+|---|---|---|
+| M-2 | R01~R04 双条件（样本不足且覆盖<50%）才 insufficient；逐笔仅样本；`sample_n=0` 且 `applicable_n>0` 亦 insufficient | §7.6/AC-09 |
+| B-2 样例 | 抽取样例 R01 `rule_params=null`，单列 R08 样例带 `rule_params` | §6.2 |
+| M-7 AC-12 | 17b 验收改为 AC-11/12（对比部分），权限/归档归 16a | §14 |
+
+### 0.2 v1.3 评审关闭清单
 
 | 编号 | 关闭结论 | 位置 |
 |---|---|---|
@@ -41,7 +49,7 @@
 | B-4 | 任务卡改为 P0 分支合并测试基线后启动，合并前只做契约/迁移草稿 | 任务 v1.7 |
 | minor 1~2 | 幂等示例改 API-149/155；任务 §6.4 去重 | §10.4 |
 
-### 0.2 v1.2 评审关闭清单
+### 0.3 v1.2 评审关闭清单
 
 | 编号 | 关闭结论 | 位置 |
 |---|---|---|
@@ -435,8 +443,19 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
       "threshold": {"value": "15", "scale": 2},
       "threshold_max": null,
       "sample_min": 10,
-      "rule_params": {"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60},
+      "rule_params": null,
       "explanation": "按总资产口径限制单票市值权重"
+    },
+    {
+      "clause_key": "c2",
+      "span": {"start": 210, "end": 258, "quote": "止损 -8%，目标 +20%，观察 60 个交易日"},
+      "confidence_ppm": 900000,
+      "rule_type": "stop_loss_execution",
+      "threshold": {"value": "3", "scale": 0},
+      "threshold_max": null,
+      "sample_min": 3,
+      "rule_params": {"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60},
+      "explanation": "按用户确认的止损/目标/观察窗口重算"
     }
   ],
   "ambiguities": [
@@ -590,11 +609,14 @@ not_applicable → insufficient → violation → pass
 ```
 
 1. `applicable_n=0` → `not_applicable`，`sample_n=0`。
-2. `sample_n < sample_min` → `insufficient`，`measured=null`；单日 blocked 只降低 `data_coverage`，不单独强制 insufficient。
+2. 样本门槛（`measured=null` 时判 `insufficient`）：
+   - R01~R04：`sample_n < sample_min` **且** `data_coverage < 50%` → `insufficient`；
+   - 逐笔规则（R05~R10）：`sample_n < sample_min` → `insufficient`；
+   - `sample_n=0` 且 `applicable_n>0` → `insufficient`。
 3. 任一有效样本违反 → `violation`。
 4. 全部有效样本满足 → `pass`。
-5. `sample_n=0`（含全部 blocked）→ `insufficient`；`applicable_n=0` 才是 `not_applicable`。
-6. `data_coverage < 50%` 只影响总体符合度展示，不改变单条规则四态。
+5. `applicable_n=0` → `not_applicable`（已在第 1 步）。
+6. 总体符合度的 `data_coverage < 50%` 只抑制总体展示；R01~R04 的覆盖率分支属于**规则样本门槛**，不是总体门槛。
 7. `violation` 必须能定位到具体日期/交易/回合/指标。
 
 ### 7.7 总体符合度（PRD §7）
@@ -849,7 +871,7 @@ If-Match: "3"
 | AC-06 | 入场 | `ret_5d_pre/ret_20d_pre/up_streak/dist_high_20`；无未来数据 |
 | AC-07 | 退出 | MFE/MAE 收盘口径；days_to_stop/target 独立；post_sell 不计分 |
 | AC-08 | 止损/场景 | `rule_params` 重算 first_hit/days_to_stop；修改 stop/target/horizon 后 first_hit/days_to_stop/证据变化；公司行动/异常跳跃 fail-closed；不直接引用 P0 reference_v1 scenario_hash |
-| AC-09 | 样本/N/M | `sample_n=valid_n`、`applicable_n` 分离；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；M<3 不出总体；双覆盖 |
+| AC-09 | 样本/N/M | `sample_n=valid_n`、`applicable_n` 分离；R01~R04 仅 `sample_n<min` 且 `coverage<50%` 才 insufficient；逐笔 `sample_n<min`；`sample_n=0且applicable_n>0` insufficient；M<3 不出总体；双覆盖 |
 | AC-10 | 画像 | 中性标签/样本/证据；无评分/排名/污名词；季度默认 |
 | AC-11 | 呈现/无建议 | 模块齐全；证据深链；缺失有原因；无买卖建议；LLM 失败降级 |
 | AC-12 | 对比/IA/权限 | 三种对比；口径提示；跨用户 404；归档只读；admin 403（16a 只验权限/归档/路由） |
@@ -870,7 +892,7 @@ If-Match: "3"
 - 不双写；策略层失败不影响 Dashboard/报告。
 - API-137 只读，可独立上线；模板/特征目录无用户数据。
 
-## 14. 任务拆分（同步任务文档 v1.7）
+## 14. 任务拆分（同步任务文档 v1.8）
 
 | 任务 | 范围 | 依赖 | 验收 |
 |---|---|---|---|
@@ -878,7 +900,7 @@ If-Match: "3"
 | T-CS-16b | 抽取端口/adapter、`strategy_extract.v1`、规则身份/重抽取、API-146~150、162 | 16a | AC-03/04；注入/未注册/span/重抽取；手工规则 |
 | T-CS-16c | 迁移 0036、评估 job、API-152~157、取消/复用/force/失效 | 16b | AC-05/06/07/08/09；hash/幂等/性能 |
 | T-CS-17a | 迁移 0037、画像 job、API-158~160、样本/标签/跨期 | 16c | AC-10；partial/insufficient |
-| T-CS-17b | 对比 API-161、声明/期间/版本对比、解释文案 | 17a | AC-11（仅归 17b）；口径提示；不改 verdict |
+| T-CS-17b | 对比 API-161、声明/期间/版本对比、解释文案 | 17a | AC-11/12（对比部分）；口径提示；不改 verdict |
 | T-CS-19 | 前端策略中心/详情/审核/报告/画像/对比 | 16c、17a、17b | IA/零口径/安全 Markdown/移动端 |
 
 > P0 分支（`feat/cognitive-strategy-p0`）合并测试基线后才启动 16a；合并前只做契约/迁移草稿，不联调、不声称已合并。
@@ -887,7 +909,7 @@ If-Match: "3"
 
 ### 15.1 仍开放（按推荐结论，待签字）
 
-1. **PRD 冻结签字**：PRD v2.1 已完成与设计 v1.3 对齐，待产品/技术负责人签字后冻结；签字前不进入编码。
+1. **PRD 冻结签字**：PRD v2.2 已完成与设计 v1.4 对齐，待产品/技术负责人签字后冻结；签字前不进入编码。
 2. **R12 数据前提**：以 `ledger.trade.note` 为准；真实账单覆盖率低时默认 `insufficient`，缺省文案待产品确认。
 3. **LLM 解释开关**：P1 **默认关闭**，全部走确定性模板；开启需产品确认并保留证据引用。
 4. **画像本人百分位**：P1 **不展示本人历史百分位**；后续是否开放待产品确认，不做对他人百分位。
@@ -920,8 +942,8 @@ If-Match: "3"
 | 文档 | 变更 |
 |---|---|
 | `docs/prd/cognitive-strategy-skill.md` | 纳入 PRD v2 对齐版（本轮补丁） |
-| `docs/architecture/2026-12-18-cognitive-strategy-p1-design.md` | 本文 v1.3 |
-| `docs/tasks/2026-12-18-cognitive-strategy-tasks.md` | v1.7；16a~16c/17a~17b/19 |
+| `docs/architecture/2026-12-18-cognitive-strategy-p1-design.md` | 本文 v1.4 |
+| `docs/tasks/2026-12-18-cognitive-strategy-tasks.md` | v1.8；16a~16c/17a~17b/19 |
 | `docs/architecture/v2/API-Catalog.md` | 落地时新增 137~162、错误码、AC 矩阵 |
 | `contracts/openapi.json` | 契约落地后快照 |
 | `docs/architecture/2026-12-18-cognitive-strategy-data-design.md` | 引用本文；P1 边界更新（评审后） |
