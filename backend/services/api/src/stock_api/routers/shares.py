@@ -32,6 +32,7 @@ from stock_api.deps import get_state, get_tenant
 from stock_api.request_ip import client_ip_hash
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
+    ReportShareCreatedOut,
     ReportShareMetaOut,
     ReportShareOut,
     SharedReportMetaOut,
@@ -80,8 +81,10 @@ async def _report_content(
 @router.post(
     "/reports/{report_id}/shares",
     status_code=201,
-    response_model=ReportShareOut,
-    responses={200: {"model": ReportShareOut, "description": "已存在活跃分享链接，返回现有链接"}},
+    response_model=ReportShareCreatedOut,
+    responses={
+        200: {"model": ReportShareCreatedOut, "description": "已存在活跃分享链接，返回现有链接"}
+    },
     operation_id="createReportShare",
 )
 async def create_report_share(
@@ -89,7 +92,7 @@ async def create_report_share(
     request: Request,
     response: Response,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
-) -> ReportShareOut:
+) -> ReportShareCreatedOut:
     """API-043：创建（或返回已有）报告分享链接。"""
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()
@@ -111,7 +114,7 @@ async def create_report_share(
         existing = await repo.get_active(user_id, report_id, now=now)
         if existing is not None:
             response.status_code = 200
-            return _share_out(base, existing)
+            return ReportShareCreatedOut(share=_share_out(base, existing))
 
         raw, prefix, digest = generate_share_token()
         share_id = new_id(PREFIX_SHARE)
@@ -136,7 +139,7 @@ async def create_report_share(
             if existing is None:  # pragma: no cover - 唯一索引只可能是活跃链接冲突
                 raise ApiError(ErrorCode.INTERNAL_ERROR, detail="分享链接创建失败") from None
             response.status_code = 200
-            return _share_out(base, existing)
+            return ReportShareCreatedOut(share=_share_out(base, existing))
 
         await audit.record(
             session,
@@ -152,7 +155,7 @@ async def create_report_share(
             request_id=request.headers.get("x-request-id"),
             source="api",
         )
-    return _share_out(base, share)
+    return ReportShareCreatedOut(share=_share_out(base, share))
 
 
 @router.get(

@@ -10415,6 +10415,19 @@
         "title": "ReportListOut",
         "type": "object"
       },
+      "ReportShareCreatedOut": {
+        "description": "API-043：创建/复用分享链接（share 必填，与 API-130 同形状）。",
+        "properties": {
+          "share": {
+            "$ref": "#/components/schemas/ReportShareOut"
+          }
+        },
+        "required": [
+          "share"
+        ],
+        "title": "ReportShareCreatedOut",
+        "type": "object"
+      },
       "ReportShareMetaOut": {
         "description": "API-130：报告当前分享链接；无活跃链接时 `share=null`。",
         "properties": {
@@ -29815,7 +29828,7 @@
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/ReportShareOut"
+                  "$ref": "#/components/schemas/ReportShareCreatedOut"
                 }
               }
             },
@@ -29834,7 +29847,7 @@
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/ReportShareOut"
+                  "$ref": "#/components/schemas/ReportShareCreatedOut"
                 }
               }
             },
