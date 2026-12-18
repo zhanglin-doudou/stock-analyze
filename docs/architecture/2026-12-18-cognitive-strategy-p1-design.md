@@ -2,7 +2,7 @@
 
 > 状态：v1.5 定点确认稿（2026-12-18），关闭 M-2 残留（R11~R12 期间规则样本门槛）与 R08 样例 `threshold` minor；待技术负责人确认。
 > 产品基线：[PRD v2.3](../prd/cognitive-strategy-skill.md)（基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；后续 B-1/B-3 与 M-2 对齐修订已纳入补丁，以补丁内文件为准）。
-> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.9](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动。
+> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.9](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`13597e3`（原 62cc56f 重写后），未 push），合并进测试基线后 T-CS-16a 启动。
 > 本文只定义 P1 设计与契约，不写实现、不改前端。§15 只保留真正未决项；评审已给推荐结论的条目直接写为已关闭口径并注明来源。
 
 ## 0. v1.5 关闭摘要
@@ -99,7 +99,7 @@
 
 | 能力 | 现状 | P1 用法 |
 |---|---|---|
-| 持仓/暴露/快照/上下文 | P0 设计冻结，代码在 `feat/cognitive-strategy-p0`（d975448、62cc56f，未 push）；API-131~136 | 规则与证据的数据源 |
+| 持仓/暴露/快照/上下文 | P0 设计冻结，代码在 `feat/cognitive-strategy-p0`（d975448、13597e3（原 62cc56f 重写后），未 push）；API-131~136 | 规则与证据的数据源 |
 | 特征注册表 | `stock_contracts.features`，当前 44 项，仅 entry/exit | 扩展 holding/exposure/period/derived |
 | 任务队列 | `platform.job` + worker | `strategy_extract`/`strategy_eval`/`persona_build` |
 | LLM | delivery.chat 有 provider/偏好 | P1 不复用 chat 会话；新增独立抽取端口 |

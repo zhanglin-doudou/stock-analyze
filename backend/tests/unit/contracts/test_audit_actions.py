@@ -42,11 +42,15 @@ EXPECTED = {
     "import_rule.deleted",
     "auth.login_failed",
     "audit.admin_read",
+    "strategy.create",
+    "strategy.version.create",
+    "strategy.activate",
+    "strategy.archive",
 }
 
 
-def test_registry_has_exactly_29_actions() -> None:
-    assert len(AUDIT_ACTIONS) == 29
+def test_registry_has_exactly_33_actions() -> None:
+    assert len(AUDIT_ACTIONS) == 33
     assert AUDIT_ACTIONS == EXPECTED
 
 
@@ -57,7 +61,7 @@ def test_business_actions_are_24() -> None:
         if not action.startswith("import_rule.")
         and action not in {"auth.login_failed", "audit.admin_read"}
     }
-    assert len(business) == 24
+    assert len(business) == 28
     assert "auth.email_code.send" in business
     assert "report.share.create" in business
     assert "report.share.revoke" in business

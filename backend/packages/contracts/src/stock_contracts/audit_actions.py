@@ -5,7 +5,8 @@
 
 27 个值 = 22 个用户/业务动作（不含 ``import_rule.*``）+ 3 个管理员列规则动作
 + 2 个本期新增动作（``auth.login_failed``、``audit.admin_read``）；2026-12-18 报告
-分享新增 2 个动作（``report.share.create`` / ``report.share.revoke``），共 29 个。
+分享新增 2 个动作（``report.share.create`` / ``report.share.revoke``），认知策略
+新增 4 个动作（``strategy.create/version.create/activate/archive``），共 33 个。
 """
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ AUDIT_ACTIONS: Final[frozenset[str]] = frozenset(
         # 报告分享（2026-12-18）
         "report.share.create",
         "report.share.revoke",
+        # 认知策略（2026-12-18，P1 文档 CRUD）
+        "strategy.archive",
+        "strategy.activate",
+        "strategy.create",
+        "strategy.version.create",
         # PAT
         "token.create",
         "token.revoke",

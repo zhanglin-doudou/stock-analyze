@@ -3142,3 +3142,137 @@ class AdminAuditPage(BaseModel):
     summary: AdminAuditSummaryOut
     next_cursor: str | None = None
     has_more: bool = False
+
+
+# ── 认知策略 P1（API-137~145、151，2026-12-18 设计 §10）────────
+
+
+class ScaledOut(StrictModel):
+    """标度整数边界表示：`value` 是 `*_units` 的十进制字符串，`scale` 为小数位。"""
+
+    value: str
+    scale: int
+
+
+class FeatureOut(StrictModel):
+    feature_key: str
+    label: str
+    scope: str
+    unit: str
+    scale: int
+    source: str
+    available_at: str
+    lookahead: bool
+    version: str
+
+
+class RuleTypeOut(StrictModel):
+    rule_id: str
+    rule_type: str
+    feature_key: str
+    operator: Literal["<=", ">=", "between"]
+    scope: str
+    unit: str
+    scale: int
+    label: str
+    threshold_max_required: bool
+    requires_rule_params: bool
+
+
+class FeatureCatalogOut(StrictModel):
+    """API-137：特征目录 + 12 类规则元数据（同一 `features_version`）。"""
+
+    feature_version: str
+    rule_catalog_version: str
+    features: list[FeatureOut]
+    rule_types: list[RuleTypeOut]
+
+
+class StrategyCreateIn(StrictModel):
+    title: str = Field(min_length=1, max_length=120)
+    template_code: str | None = Field(default=None, max_length=32)
+    content_md: str | None = None
+
+
+class StrategyUpdateIn(StrictModel):
+    content_md: str
+    change_note: str | None = Field(default=None, max_length=500)
+
+
+class StrategyVersionOut(StrictModel):
+    version_id: uuid.UUID
+    strategy_id: uuid.UUID
+    version_no: int
+    content_sha256: str
+    content_bytes: int
+    change_note: str | None
+    extraction_status: Literal["none", "pending", "succeeded", "failed"]
+    created_at: datetime
+
+
+class StrategyVersionDetailOut(StrategyVersionOut):
+    content_md: str
+
+
+class StrategySummaryOut(StrictModel):
+    strategy_id: uuid.UUID
+    title: str
+    template_code: str | None
+    status: Literal["draft", "active", "archived"]
+    current_version_no: int
+    current_version_id: uuid.UUID | None
+    content_sha256: str | None
+    archived_at: datetime | None
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class StrategyRuleOut(StrictModel):
+    rule_id: uuid.UUID
+    rule_key: str
+    rule_version: int
+    rule_type: str
+    clause_key: str
+    status: Literal["draft", "confirmed", "rejected", "superseded"]
+    threshold: ScaledOut
+    threshold_max: ScaledOut | None
+    unit: str
+    sample_min: int
+    rule_params: dict[str, Any] | None
+    manual_edited: bool
+    reconfirm_required: bool
+    confirmed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StrategyDetailOut(StrategySummaryOut):
+    current_version: StrategyVersionDetailOut | None
+    rule_counts: dict[str, int]
+    rules: list[StrategyRuleOut]
+
+
+class StrategyPageOut(StrictModel):
+    items: list[StrategySummaryOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyVersionPageOut(StrictModel):
+    items: list[StrategyVersionOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyTemplateOut(StrictModel):
+    code: str
+    name: str
+    description: str
+    applicable: str
+    rule_count_min: int
+    rule_count_max: int
+    content_sha256: str
+    is_default: bool
+
+
+class StrategyTemplatePageOut(StrictModel):
+    items: list[StrategyTemplateOut] = Field(default_factory=list)

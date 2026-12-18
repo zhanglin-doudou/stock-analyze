@@ -268,6 +268,31 @@ async def _seed_report(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     return report_id
 
 
+async def _seed_strategy(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
+    """直插一条 owner 的策略文档（含 v1）；用于文档/版本/激活/归档越权用例。"""
+    strategy_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into review.strategy_document "
+                "(id, user_id, title, status, current_version_no, current_version_id, "
+                " content_sha256, version) "
+                "values (:id, :uid, '越权探针策略', 'draft', 1, :vid, repeat('a', 64), 1)"
+            ),
+            {"id": strategy_id, "uid": user_id, "vid": version_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_document_version "
+                "(id, user_id, strategy_id, version_no, content_md, content_sha256, content_bytes) "
+                "values (:id, :uid, :sid, 1, '# 越权探针', repeat('a', 64), 7)"
+            ),
+            {"id": version_id, "uid": user_id, "sid": strategy_id},
+        )
+    return str(strategy_id)
+
+
 async def _seed_round(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     """直插一条 owner 的回合（owner 绕过 RLS；走 raw SQL 以避免测试耦合 review 包内部）。"""
     round_id = f"rnd_{uuid.uuid4().hex[:12]}"
@@ -360,6 +385,13 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("get", "/reports/{report_id}/events"),
     # 2026-12-18（API-135）：逐笔上下文详情对他人流水一律 404
     ("get", "/trades/{trade_id}/context"),
+    # 2026-12-18（API-140/141/142/143/144/145）：策略文档/版本跨租户 404
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -441,6 +473,17 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/holdings/rebuild"),
     ("get", "/trades/{trade_id}/context"),
     ("get", "/trade-contexts"),
+    # 2026-12-18（API-137~145/151）：认知策略 P1（身份越权 → 403）
+    ("get", "/features"),
+    ("get", "/strategies"),
+    ("post", "/strategies"),
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    ("get", "/strategy-templates"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -464,6 +507,8 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/imports/templates"),
     # 2026-12-13（API-040）：报告列表（owner 有报告，B 的列表为空）
     ("get", "/reports"),
+    # 2026-12-18（API-138）：策略文档列表（owner 有文档，B 的列表为空）
+    ("get", "/strategies"),
     # 2026-12-17（API-065）：本人审计列表
     ("get", "/audit-logs"),
 ]
@@ -592,6 +637,17 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/holdings/rebuild"),
     ("get", "/trades/{trade_id}/context"),
     ("get", "/trade-contexts"),
+    # 2026-12-18（API-137~145/151 认知策略 P1）
+    ("get", "/features"),
+    ("get", "/strategies"),
+    ("post", "/strategies"),
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    ("get", "/strategy-templates"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -609,8 +665,11 @@ _PLACEHOLDERS = {
     "turn_id": "trn_01J9Z6PLACEHOLDER",
     "report_id": "rpt_01J9Z6PLACEHOLDER",
     "share_id": "shr_01J9Z6PLACEHOLDER",
+    "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+    "version_no": "1",
     "type": "monthly",
 }
+
 
 #: 必填 query 参数的端点（矩阵里的通用请求需要补最小合法 query）；按方法区分，
 #: 避免把 GET 的 query 误加到同路径的 POST（如 `/reports`）。
@@ -646,6 +705,20 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if template == "/account":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+    elif template == "/strategies" and method == "post":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"title": "probe", "content_md": "# probe"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        kwargs["headers"] = {"If-Match": '"1"'}
+        kwargs["json"] = {"content_md": "# probe"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        kwargs["headers"] = {
+            "If-Match": '"1"',
+            "Idempotency-Key": "unauth-probe-" + "x" * 20,
+        }
     elif template == "/tokens" and method == "post":
         kwargs["json"] = {"name": "probe", "scopes": ["read"]}
     elif template == "/trades/{trade_id}" and method == "patch":
@@ -748,6 +821,7 @@ async def test_cross_account_returns_404(
         "round_id": await _seed_round(owner_engine, user_id=owner.user_id),
         "preview_id": await _seed_preview(owner_engine, user_id=owner.user_id),
         "template_id": await _seed_template(owner_engine, user_id=owner.user_id),
+        "strategy_id": await _seed_strategy(owner_engine, user_id=owner.user_id),
     }
     ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
     ids["report_id"] = await _seed_report(owner_engine, user_id=owner.user_id)
@@ -774,6 +848,15 @@ async def test_cross_account_returns_404(
         json_body = {"answer_text": "跨租户越权尝试"}
     elif template == "/trades/{trade_id}/oversell-revision" and method == "put":
         json_body = {"cost": "1.00"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        headers["If-Match"] = '"1"'
+        json_body = {"content_md": "# 跨租户越权尝试"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "cross-tenant-strategy"
     elif method == "put":
         # 2026-11-05（API-090）：理由写入需通过 body 校验才能抵达资源归属判定
         json_body = {"reason_code": "plan_build"}
@@ -816,6 +899,7 @@ async def test_cross_account_list_isolated(
     template_id = await _seed_template(owner_engine, user_id=owner.user_id)
     asset_date = await _seed_asset_row(owner_engine, user_id=owner.user_id)
     report_id = await _seed_report(owner_engine, user_id=owner.user_id)
+    strategy_id = await _seed_strategy(owner_engine, user_id=owner.user_id)
     await _seed_audit(owner_engine, user_id=owner.user_id)
 
     url = api_prefix + template + _required_query(method, template)
@@ -898,6 +982,7 @@ async def test_cross_account_list_isolated(
         "/rounds/insights": "round_id",
         "/imports/templates": "template_id",
         "/reports": "report_id",
+        "/strategies": "strategy_id",
     }[template]
     expected = {
         "trade_id": trade_id,
@@ -907,6 +992,7 @@ async def test_cross_account_list_isolated(
         "round_id": round_id,
         "template_id": template_id,
         "report_id": report_id,
+        "strategy_id": strategy_id,
     }[id_field]
     assert body["items"] == [], f"B 的 {template} 泄露了 A 的数据"
     owner_resp = await _call(client, method, url, owner.headers)
@@ -945,6 +1031,18 @@ async def test_admin_forbidden_on_business_data(
     elif template == "/reports":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"type": "monthly", "period": "2026-05"}
+    elif template == "/strategies" and method == "post":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"title": "admin probe", "content_md": "# probe"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        headers["If-Match"] = '"1"'
+        json_body = {"content_md": "# admin probe"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
     elif template == "/report-templates/{type}" and method == "put":
         headers["If-Match"] = "sha256:" + "a" * 64
         json_body = {"content": "admin probe"}

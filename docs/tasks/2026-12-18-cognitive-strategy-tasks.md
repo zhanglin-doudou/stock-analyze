@@ -1,6 +1,6 @@
 # 认知策略 P0/P1 实施任务拆分（v1.9）
 
-> 状态：v1.9（2026-12-18）。P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；**P0 分支合并测试基线后启动 16a；合并前只做契约/迁移草稿、不联调**。P1 产品基线为 [PRD v2.3 对齐版](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
+> 状态：v1.9（2026-12-18）。P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`13597e3`（原 62cc56f 重写后），未 push）；**P0 分支合并测试基线后启动 16a；合并前只做契约/迁移草稿、不联调**。P1 产品基线为 [PRD v2.3 对齐版](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
 >
 > 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
 >
@@ -199,7 +199,7 @@ P0 主干：
 - P1 设计：[2026-12-18-cognitive-strategy-p1-design.md](../architecture/2026-12-18-cognitive-strategy-p1-design.md)（v1.5）
 - P1 PRD：[cognitive-strategy-skill.md](../prd/cognitive-strategy-skill.md)（v2.3 对齐版，基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；以补丁内文件为准）
 - 任务：本文（v1.9）
-- 代码：P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；合并进测试基线后 T-CS-16a 启动。P1 本文只做拆分，未写实现。
+- 代码：P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`13597e3`（原 62cc56f 重写后），未 push）；合并进测试基线后 T-CS-16a 启动。P1 本文只做拆分，未写实现。
 - 复审：技术负责人确认 P0 合并测试基线；P1 的 PRD 冻结签字 + §6.4 仍开放项关闭后，T-CS-16a 才可启动。
 
 ## 6. P1 策略层任务详情（v1.9）

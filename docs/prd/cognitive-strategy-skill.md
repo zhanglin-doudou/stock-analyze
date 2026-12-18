@@ -676,7 +676,7 @@
 
 ### 14.1 依赖
 
-- P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；合并进测试基线后 T-CS-16a 启动。
+- P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`13597e3`（原 62cc56f 重写后），未 push）；合并进测试基线后 T-CS-16a 启动。
 - R08 不直接引用 ambient `scenario_hash`；`rule_params` 保存用户 stop/target/horizon，评估引擎用 P0 bars 纯函数重算 first_hit/days_to_stop；P0 的 `exit.*` 仍为 reference_v1（-5%/+10%/60）。
 - 买入理由以 `ledger.trade.note` 为准；普遍无 `note` 时 R12 只能 `insufficient`。
 - 行业 `E_map` 与 `coverage_status` 可用；行业缺失时 fail-closed。

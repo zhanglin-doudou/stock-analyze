@@ -59,6 +59,7 @@ from stock_api.routers import (
     rules,
     sectors,
     shares,
+    strategies,
     tokens,
     trade_contexts,
     trades,
@@ -229,6 +230,7 @@ def create_app(
         report_templates,
         reports,
         shares,
+        strategies,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     # 探针/根路由按容器惯例不带前缀（/healthz、/readyz、/version、/metrics、/）

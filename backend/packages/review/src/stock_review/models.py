@@ -27,6 +27,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -1127,6 +1128,174 @@ class TradeContext(Base):
     )
 
 
+class StrategyDocument(Base):
+    """认知策略文档（P1，迁移 0035）：正文不原地改，版本行独立不可变。"""
+
+    __tablename__ = "strategy_document"
+    __table_args__ = (
+        Index(
+            "ix_strategy_document_user_status",
+            "user_id",
+            "status",
+            text("updated_at DESC"),
+        ),
+        CheckConstraint(
+            "char_length(title) between 1 and 120", name="ck_strategy_document_title"
+        ),
+        CheckConstraint(
+            "status in ('draft','active','archived')", name="ck_strategy_document_status"
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    template_code: Mapped[str | None] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    current_version_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 指向同文档的版本行；迁移里是 deferrable initially deferred FK（见 0035）。
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    content_sha256: Mapped[str | None] = mapped_column(String(64))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class StrategyDocumentVersion(Base):
+    """策略文档版本（P1）：正文 Markdown + 哈希；历史版本只读。"""
+
+    __tablename__ = "strategy_document_version"
+    __table_args__ = (
+        UniqueConstraint(
+            "strategy_id", "version_no", name="uq_strategy_version_strategy_no"
+        ),
+        Index("ix_strategy_version_strategy", "strategy_id", text("version_no DESC")),
+        CheckConstraint(
+            "extraction_status in ('none','pending','succeeded','failed')",
+            name="ck_strategy_version_extraction_status",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    strategy_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_document.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_md: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    change_note: Mapped[str | None] = mapped_column(Text)
+    extraction_status: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    extraction_job_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    extraction_summary: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    extraction_meta: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    extraction_error_code: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class StrategyRule(Base):
+    """策略规则（P1，不可变版本）：身份 `(source_version_id, clause_key)`。"""
+
+    __tablename__ = "strategy_rule"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_version_id",
+            "clause_key",
+            "rule_version",
+            name="uq_strategy_rule_source_clause_version",
+        ),
+        Index("ix_strategy_rule_strategy_status", "strategy_id", "status"),
+        Index(
+            "ix_strategy_rule_source_clause",
+            "source_version_id",
+            "clause_key",
+            text("rule_version DESC"),
+        ),
+        CheckConstraint("threshold_scale between 0 and 8", name="ck_strategy_rule_scale"),
+        CheckConstraint(
+            "threshold_max_scale is null or threshold_max_scale between 0 and 8",
+            name="ck_strategy_rule_max_scale",
+        ),
+        CheckConstraint(
+            "confidence_ppm is null or confidence_ppm between 0 and 1000000",
+            name="ck_strategy_rule_confidence",
+        ),
+        CheckConstraint(
+            "status in ('draft','confirmed','rejected','superseded')",
+            name="ck_strategy_rule_status",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    strategy_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_document.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_version_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_document_version.id"),
+        nullable=False,
+    )
+    clause_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    rule_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    rule_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    rule_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    threshold_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    threshold_scale: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    threshold_max_units: Mapped[int | None] = mapped_column(BigInteger)
+    threshold_max_scale: Mapped[int | None] = mapped_column(SmallInteger)
+    unit: Mapped[str] = mapped_column(String(16), nullable=False)
+    sample_min: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    confidence_ppm: Mapped[int | None] = mapped_column(Integer)
+    source_span: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    source_quote: Mapped[str | None] = mapped_column(Text)
+    source_quote_sha256: Mapped[str | None] = mapped_column(String(64))
+    explanation_md: Mapped[str | None] = mapped_column(Text)
+    manual_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reconfirm_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    rule_params_hash: Mapped[str | None] = mapped_column(String(64))
+    rule_params: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
 # 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
@@ -1148,6 +1317,10 @@ REVIEW_TABLES: tuple[str, ...] = (
     PortfolioExposureDaily.__tablename__,
     TradePositionSnapshot.__tablename__,
     TradeContext.__tablename__,
+    # 2026-12-18 认知策略 P1（迁移 0035）
+    StrategyDocument.__tablename__,
+    StrategyDocumentVersion.__tablename__,
+    StrategyRule.__tablename__,
 )
 
 __all__ = [
@@ -1185,6 +1358,9 @@ __all__ = [
     "Round",
     "RoundBuildState",
     "RoundFill",
+    "StrategyDocument",
+    "StrategyDocumentVersion",
+    "StrategyRule",
     "TradeContext",
     "TradeFlag",
     "TradeForwardReturn",
