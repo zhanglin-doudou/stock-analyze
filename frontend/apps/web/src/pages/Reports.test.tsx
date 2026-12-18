@@ -200,7 +200,7 @@ beforeEach(() => {
   listTrades.mockResolvedValue({ items: [], next_cursor: null, has_more: false } as never);
   reportEvents.mockImplementation(idleStream);
   getReportShare.mockResolvedValue({ share: null });
-  createReportShare.mockResolvedValue(SHARE);
+  createReportShare.mockResolvedValue({ share: SHARE });
   revokeReportShare.mockResolvedValue(undefined);
 });
 

@@ -5860,6 +5860,13 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * ReportShareCreatedOut
+         * @description API-043：创建/复用分享链接（share 必填，与 API-130 同形状）。
+         */
+        ReportShareCreatedOut: {
+            share: components["schemas"]["ReportShareOut"];
+        };
+        /**
          * ReportShareMetaOut
          * @description API-130：报告当前分享链接；无活跃链接时 `share=null`。
          */
@@ -11748,7 +11755,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReportShareOut"];
+                    "application/json": components["schemas"]["ReportShareCreatedOut"];
                 };
             };
             /** @description Successful Response */
@@ -11757,7 +11764,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReportShareOut"];
+                    "application/json": components["schemas"]["ReportShareCreatedOut"];
                 };
             };
             /** @description 未认证或凭证无效 */

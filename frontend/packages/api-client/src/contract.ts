@@ -99,6 +99,8 @@ export type AssertReportEventsPath = Assert<
 export type AssertReportShareFields = Assert<
   FieldsPresent<ReportShareOut, "share_id" | "url" | "token_prefix" | "created_at" | "expires_at">
 >;
+/** API-043/130：创建与查询统一返回 `{share}` 包装（`null` 表示无活跃链接）。 */
+export type AssertReportShareMetaFields = Assert<FieldsPresent<ReportShareMetaOut, "share">>;
 export type AssertSharedReportFields = Assert<
   FieldsPresent<SharedReportOut, "report" | "content" | "expires_at">
 >;

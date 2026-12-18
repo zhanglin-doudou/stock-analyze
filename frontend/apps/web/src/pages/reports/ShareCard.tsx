@@ -70,9 +70,13 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
     setActionError(null);
     try {
       const next = await api.shares.create(reportId, newIdempotencyKey());
-      setShare(next);
+      if (!next.share) {
+        setActionError("分享链接创建失败，请重试。");
+        return;
+      }
+      setShare(next.share);
       setRevokedNote(false);
-      const copied = await copy(next.url);
+      const copied = await copy(next.share.url);
       toast.success(copied ? "分享链接已生成，已复制。" : "分享链接已生成，请手动复制。");
     } catch (err) {
       setActionError(toProblem(err).user_message);

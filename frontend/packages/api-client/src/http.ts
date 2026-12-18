@@ -79,7 +79,6 @@ import type {
   ReportDetailOut,
   ReportListOut,
   ReportShareMetaOut,
-  ReportShareOut,
   ReportTemplateOut,
   ReportTemplatePutIn,
   SharedReportOut,
@@ -1411,9 +1410,9 @@ export function createClient(options: ClientOptions) {
         path: `/reports/${encodeURIComponent(reportId)}/share`,
       }).then((r) => r.data);
     },
-    /** API-043：创建分享链接；已有活跃链接时后端返回 200 现有链接。 */
+    /** API-043：创建分享链接；响应统一为 `{share}`，已有活跃链接时返回现有链接。 */
     create(reportId: string, idempotencyKey: string) {
-      return send<ReportShareOut>({
+      return send<ReportShareMetaOut>({
         path: `/reports/${encodeURIComponent(reportId)}/shares`,
         method: "POST",
         idempotencyKey,
