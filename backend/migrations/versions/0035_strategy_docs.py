@@ -109,7 +109,7 @@ def upgrade() -> None:
         sa.Column(
             "extraction_status", sa.String(length=16), nullable=False, server_default="none"
         ),
-        sa.Column("extraction_job_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("extraction_job_id", sa.String(length=40), nullable=True),
         sa.Column(
             "extraction_summary",
             postgresql.JSONB(astext_type=sa.Text()),

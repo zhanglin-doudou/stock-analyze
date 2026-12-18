@@ -1215,7 +1215,7 @@ class StrategyDocumentVersion(Base):
     content_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     change_note: Mapped[str | None] = mapped_column(Text)
     extraction_status: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
-    extraction_job_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    extraction_job_id: Mapped[str | None] = mapped_column(String(40))
     extraction_summary: Mapped[dict[str, object]] = mapped_column(
         JSONB, nullable=False, default=dict
     )

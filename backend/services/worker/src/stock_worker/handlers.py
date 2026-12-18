@@ -244,6 +244,55 @@ async def _refresh_round_insights(
     }
 
 
+async def _strategy_extract(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-16b：读版本正文 → LLM 抽取 → core 校验 → draft/重抽取落库。"""
+    from stock_contracts.enums import JobStatus
+    from stock_contracts.errors import ErrorCode
+    from stock_contracts.strategy import (
+        EXTRACTION_ERROR_LLM_UNAVAILABLE,
+        StrategyExtractionPort,
+    )
+    from stock_delivery.strategy.extraction import StrategyExtractionAdapter
+    from stock_review.application.strategy_rules import run_extraction_job
+
+    if not services.settings.llm_enabled:
+        from stock_review.repositories.strategy import StrategyRepository
+
+        user_id = uuid.UUID(str(job["user_id"]))
+        params = dict(job.get("params") or {})
+        version_id = uuid.UUID(str(params.get("version_id")))
+        repo = StrategyRepository(session)
+        await repo.update_version_extraction(
+            user_id=user_id,
+            strategy_id=uuid.UUID(str(params.get("strategy_id"))),
+            version_id=version_id,
+            status="failed",
+            error_code=EXTRACTION_ERROR_LLM_UNAVAILABLE,
+        )
+        await queue.finish(
+            session,
+            str(job["id"]),
+            status=JobStatus.FAILED,
+            result={"version_id": str(version_id)},
+            error_code=ErrorCode.LLM_UNAVAILABLE.value,
+            error={"code": ErrorCode.LLM_UNAVAILABLE.value, "detail": "LLM 未启用"},
+        )
+        return {"job_id": str(job["id"]), "status": "failed"}
+
+    user_id = uuid.UUID(str(job["user_id"]))
+    llm = await _resolve_report_llm(services, session, user_id)
+    adapter: StrategyExtractionPort = StrategyExtractionAdapter(
+        llm=llm, settings=services.settings
+    )
+    return await run_extraction_job(queue, session, job, clock, extraction=adapter)
+
+
 async def _resolve_report_llm(
     services: WorkerServices, session: AsyncSession, user_id: uuid.UUID
 ) -> LlmProvider:
@@ -516,4 +565,5 @@ HANDLERS: dict[str, JobHandler] = {
     "rebuild_trade_flags": _rebuild_trade_flags,
     "refresh_round_insights": _refresh_round_insights,
     "report_generate": _report_generate,
+    "strategy_extract": _strategy_extract,
 }

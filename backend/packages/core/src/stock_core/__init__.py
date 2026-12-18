@@ -12,6 +12,16 @@ from stock_core.nav import (
     build_nav_series,
     compute_xirr,
 )
+from stock_core.strategy_extract import (
+    ParsedExtraction,
+    RejectedClause,
+    normalize_nfc,
+    parse_extraction,
+    parse_scaled,
+    validate_rule_params_values,
+    validate_rule_threshold,
+    validate_sample_min,
+)
 from stock_core.trading_calendar import (
     last_trading_day_of_month,
     last_trading_day_of_year,
@@ -25,9 +35,11 @@ __all__ = [
     "Money",
     "NavPoint",
     "NavSeries",
+    "ParsedExtraction",
     "Price",
     "Qty",
     "Ratio",
+    "RejectedClause",
     "Scaled",
     "SystemClock",
     "back_solve_initial_cash",
@@ -35,5 +47,11 @@ __all__ = [
     "compute_xirr",
     "last_trading_day_of_month",
     "last_trading_day_of_year",
+    "normalize_nfc",
+    "parse_extraction",
+    "parse_scaled",
     "require_clock",
+    "validate_rule_params_values",
+    "validate_rule_threshold",
+    "validate_sample_min",
 ]

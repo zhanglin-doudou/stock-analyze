@@ -3276,3 +3276,53 @@ class StrategyTemplateOut(StrictModel):
 
 class StrategyTemplatePageOut(StrictModel):
     items: list[StrategyTemplateOut] = Field(default_factory=list)
+
+
+# ── 认知策略 P1 抽取与规则（API-146~150、162，T-CS-16b）────────
+
+
+class ScaledIn(StrictModel):
+    """标度整数输入：`value` 十进制字符串、`scale` 小数位（0~8）。"""
+
+    value: str = Field(min_length=1, max_length=32)
+    scale: int = Field(ge=0, le=8)
+
+
+class StrategyExtractIn(StrictModel):
+    version_id: uuid.UUID
+
+
+class StrategyExtractAccepted(StrictModel):
+    """API-146：202 抽取任务（`Location: /jobs/{id}`）。"""
+
+    job_id: str
+    type: Literal["strategy_extract"] = "strategy_extract"
+    status: Literal["pending"] = "pending"
+    version_id: uuid.UUID
+    links: JobLinks
+
+
+class StrategyRulePatchIn(StrictModel):
+    """API-148：所有字段可选；未出现的字段保持原值（`model_fields_set` 区分）。"""
+
+    threshold: ScaledIn | None = None
+    threshold_max: ScaledIn | None = None
+    sample_min: int | None = Field(default=None, ge=1, le=1000)
+    explanation: str | None = Field(default=None, max_length=1000)
+    rule_params: dict[str, Any] | None = None
+
+
+class StrategyRuleCreateIn(StrictModel):
+    """API-162：手工规则；`rule_type` 决定 feature/operator/scope（服务端固定映射）。"""
+
+    rule_type: str = Field(min_length=1, max_length=64)
+    threshold: ScaledIn
+    threshold_max: ScaledIn | None = None
+    sample_min: int = Field(ge=1, le=1000)
+    explanation: str | None = Field(default=None, max_length=1000)
+    rule_params: dict[str, Any] | None = None
+
+
+class StrategyRulePageOut(StrictModel):
+    items: list[StrategyRuleOut] = Field(default_factory=list)
+    next_cursor: str | None = None

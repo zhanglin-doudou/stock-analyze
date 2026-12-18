@@ -3,8 +3,9 @@
 唯一来源：``AUDIT_ACTIONS``。读取侧的 ``action`` 过滤只接受这里的值；写入侧
 保留历史未知值可读（审计是追加日志，不能因为注册表升级而让旧事件消失）。
 
-33 个值 = 28 个用户/业务动作（不含 ``import_rule.*``）+ 3 个管理员列规则动作
+33 个历史值 = 28 个用户/业务动作（不含 ``import_rule.*``）+ 3 个管理员列规则动作
 + 2 个认证/审计动作；2026-12-18 报告分享 2 个、认知策略 4 个已计入业务动作。
+T-CS-16b 追加抽取 1 个 + 规则 4 个，共 38 个。
 """
 
 from __future__ import annotations
@@ -41,6 +42,12 @@ AUDIT_ACTIONS: Final[frozenset[str]] = frozenset(
         "strategy.activate",
         "strategy.create",
         "strategy.version.create",
+        # 认知策略抽取与规则（2026-12-19，T-CS-16b）
+        "strategy.extract",
+        "strategy.rule.confirm",
+        "strategy.rule.create",
+        "strategy.rule.reject",
+        "strategy.rule.update",
         # PAT
         "token.create",
         "token.revoke",

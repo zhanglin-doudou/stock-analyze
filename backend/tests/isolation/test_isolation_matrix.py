@@ -293,6 +293,39 @@ async def _seed_strategy(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     return str(strategy_id)
 
 
+async def _seed_strategy_rule(
+    engine: AsyncEngine, *, user_id: uuid.UUID, strategy_id: str
+) -> str:
+    """在 owner 的 v1 上直插一条 draft 规则（供规则编辑/确认/拒绝越权用例）。"""
+    rule_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        version_id = await conn.scalar(
+            text(
+                "select id from review.strategy_document_version "
+                "where strategy_id = :sid and user_id = :uid limit 1"
+            ),
+            {"sid": uuid.UUID(str(strategy_id)), "uid": user_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_rule "
+                "(id, user_id, strategy_id, source_version_id, clause_key, rule_key, "
+                " rule_version, rule_type, threshold_units, threshold_scale, unit, "
+                " sample_min, status, rule_params) "
+                "values (:id, :uid, :sid, :vid, 'c1', :rk, 1, 'min_cash_ratio', "
+                "10, 2, 'ratio', 3, 'draft', '{}'::jsonb)"
+            ),
+            {
+                "id": rule_id,
+                "uid": user_id,
+                "sid": uuid.UUID(str(strategy_id)),
+                "vid": version_id,
+                "rk": f"rk_{uuid.uuid4().hex[:16]}",
+            },
+        )
+    return str(rule_id)
+
+
 async def _seed_round(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     """直插一条 owner 的回合（owner 绕过 RLS；走 raw SQL 以避免测试耦合 review 包内部）。"""
     round_id = f"rnd_{uuid.uuid4().hex[:12]}"
@@ -392,6 +425,13 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("post", "/strategies/{strategy_id}/archive"),
     ("get", "/strategies/{strategy_id}/versions"),
     ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    # 2026-12-19（API-146~150/162）：抽取与规则跨租户 404
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -484,6 +524,13 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/strategies/{strategy_id}/versions"),
     ("get", "/strategies/{strategy_id}/versions/{version_no}"),
     ("get", "/strategy-templates"),
+    # 2026-12-19（API-146~150/162）：抽取与规则（身份越权 → 403）
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -648,6 +695,13 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/strategies/{strategy_id}/versions"),
     ("get", "/strategies/{strategy_id}/versions/{version_no}"),
     ("get", "/strategy-templates"),
+    # 2026-12-19（API-146~150/162 认知策略 P1 抽取与规则）
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{strategy_rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -666,6 +720,7 @@ _PLACEHOLDERS = {
     "report_id": "rpt_01J9Z6PLACEHOLDER",
     "share_id": "shr_01J9Z6PLACEHOLDER",
     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+    "strategy_rule_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e60",
     "version_no": "1",
     "type": "monthly",
 }
@@ -787,6 +842,27 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/report-templates/{type}" and method == "put":
         kwargs["headers"] = {"If-Match": "sha256:" + "a" * 64}
         kwargs["json"] = {"content": "probe"}
+    elif template == "/strategies/{strategy_id}/extract":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif template == "/strategies/{strategy_id}/rules/{strategy_rule_id}" and method == "patch":
+        kwargs["headers"] = {"If-Match": '"1"'}
+        kwargs["json"] = {"sample_min": 5}
+    elif template in {
+        "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject",
+    }:
+        kwargs["headers"] = {
+            "If-Match": '"1"',
+            "Idempotency-Key": "unauth-probe-" + "x" * 20,
+        }
     return kwargs
 
 
@@ -823,11 +899,30 @@ async def test_cross_account_returns_404(
         "template_id": await _seed_template(owner_engine, user_id=owner.user_id),
         "strategy_id": await _seed_strategy(owner_engine, user_id=owner.user_id),
     }
+    ids["strategy_rule_id"] = await _seed_strategy_rule(
+        owner_engine, user_id=owner.user_id, strategy_id=ids["strategy_id"]
+    )
     ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
     ids["report_id"] = await _seed_report(owner_engine, user_id=owner.user_id)
     headers = dict(intruder.headers)
     json_body: dict[str, Any] | None = None
-    if method == "patch":
+    if template == "/strategies/{strategy_id}/extract":
+        headers["Idempotency-Key"] = "cross-tenant-extract"
+        json_body = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        headers["Idempotency-Key"] = "cross-tenant-rule"
+        json_body = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif "/rules/{strategy_rule_id}" in template and method == "patch":
+        headers["If-Match"] = '"1"'
+        json_body = {"sample_min": 5}
+    elif template.endswith("/confirm") or template.endswith("/reject"):
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "cross-tenant-rule-status"
+    elif method == "patch":
         headers["If-Match"] = '"1"'
         json_body = (
             {"name": "跨租户越权尝试"}
@@ -1040,6 +1135,25 @@ async def test_admin_forbidden_on_business_data(
     elif template in {
         "/strategies/{strategy_id}/activate",
         "/strategies/{strategy_id}/archive",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+    elif template == "/strategies/{strategy_id}/extract":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif template == "/strategies/{strategy_id}/rules/{strategy_rule_id}" and method == "patch":
+        headers["If-Match"] = '"1"'
+        json_body = {"sample_min": 5}
+    elif template in {
+        "/strategies/{strategy_id}/rules/{strategy_rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{strategy_rule_id}/reject",
     }:
         headers["If-Match"] = '"1"'
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20

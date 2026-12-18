@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Request
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.features import (
@@ -34,18 +34,25 @@ from stock_platform.cursor import decode_cursor, encode_cursor
 from stock_platform.idempotency import IdempotencyStore
 from stock_platform.tenant import TenantContext
 from stock_review.application import strategy_docs as app_strategy
+from stock_review.application import strategy_rules as app_rules
 
 from stock_api.deps import get_state, get_tenant
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
     FeatureCatalogOut,
     FeatureOut,
+    JobLinks,
     RuleTypeOut,
     ScaledOut,
     StrategyCreateIn,
     StrategyDetailOut,
+    StrategyExtractAccepted,
+    StrategyExtractIn,
     StrategyPageOut,
+    StrategyRuleCreateIn,
     StrategyRuleOut,
+    StrategyRulePageOut,
+    StrategyRulePatchIn,
     StrategySummaryOut,
     StrategyTemplateOut,
     StrategyTemplatePageOut,
@@ -62,6 +69,11 @@ _STRATEGIES_PREFIX = "/strategies"
 _IDEMPOTENCY_ENDPOINT_CREATE = "strategy.create"
 _IDEMPOTENCY_ENDPOINT_ACTIVATE = "strategy.activate"
 _IDEMPOTENCY_ENDPOINT_ARCHIVE = "strategy.archive"
+_IDEMPOTENCY_ENDPOINT_EXTRACT = "strategy.extract"
+_IDEMPOTENCY_ENDPOINT_RULE_CREATE = "strategy.rule.create"
+_IDEMPOTENCY_ENDPOINT_RULE_CONFIRM = "strategy.rule.confirm"
+_IDEMPOTENCY_ENDPOINT_RULE_REJECT = "strategy.rule.reject"
+_JOBS_PREFIX = "/api/v1/jobs"
 
 
 # ── 边界辅助 ──────────────────────────────────────────────
@@ -129,6 +141,25 @@ def _version_cursor(cursor: str | None) -> int | None:
         return int(payload["v"])
     except (KeyError, ValueError) as exc:
         raise ApiError(ErrorCode.INVALID_CURSOR, detail="游标内容非法") from exc
+
+
+def _rule_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
+    if cursor is None:
+        return None
+    payload = decode_cursor(cursor)
+    try:
+        created_at = datetime.fromisoformat(payload["c"])
+        rule_id = uuid.UUID(payload["i"])
+    except (KeyError, ValueError) as exc:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail="游标内容非法") from exc
+    return created_at, rule_id
+
+
+def _rule_cursor_out(cursor: tuple[datetime, uuid.UUID] | None) -> str | None:
+    if cursor is None:
+        return None
+    created_at, rule_id = cursor
+    return encode_cursor({"c": created_at.isoformat(), "i": str(rule_id)})
 
 
 def _summary_out(row: dict[str, Any]) -> StrategySummaryOut:
@@ -606,6 +637,360 @@ async def list_strategy_templates_endpoint(
     ctx.forbid_admin_trades()
     ctx.require_user()
     return StrategyTemplatePageOut(items=[_template_out(item) for item in TEMPLATES])
+
+
+# ── API-146 抽取（202 + job）──────────────────────────────
+@router.post(
+    "/strategies/{strategy_id}/extract",
+    status_code=202,
+    response_model=StrategyExtractAccepted,
+    operation_id="extractStrategyRules",
+)
+async def extract_strategy_rules_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    payload: StrategyExtractIn,
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyExtractAccepted | JSONResponse:
+    """API-146：入队 `strategy_extract`；归档 409、在途 409、跨账号/版本不符 404。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash(
+        {"strategy_id": str(strategy_id), "version_id": str(payload.version_id)}
+    )
+    scope_key = f"{user_id}:strategy_extract:{payload.version_id}"
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EXTRACT,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        job_id, _reused = await state.queue.enqueue(
+            session,
+            kind="strategy_extract",
+            user_id=user_id,
+            scope_key=scope_key,
+            params={
+                "strategy_id": str(strategy_id),
+                "version_id": str(payload.version_id),
+            },
+        )
+        await app_rules.mark_extraction_pending(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            version_id=payload.version_id,
+            job_id=job_id,
+        )
+        accepted = StrategyExtractAccepted(
+            job_id=job_id,
+            version_id=payload.version_id,
+            links=JobLinks(
+                self=f"{_JOBS_PREFIX}/{job_id}",
+                events=f"{_JOBS_PREFIX}/{job_id}/events",
+            ),
+        )
+        body = accepted.model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EXTRACT,
+            key=key,
+            status_code=202,
+            body=body,
+            job_id=job_id,
+        )
+    response.headers["Location"] = f"{_JOBS_PREFIX}/{job_id}"
+    response.headers["Retry-After"] = "1"
+    return StrategyExtractAccepted(**body)
+
+
+# ── API-147 规则列表 ─────────────────────────────────────
+@router.get(
+    "/strategies/{strategy_id}/rules",
+    response_model=StrategyRulePageOut,
+    operation_id="listStrategyRules",
+)
+async def list_strategy_rules_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    status: Annotated[str | None, Query()] = None,
+    version_id: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> StrategyRulePageOut:
+    """API-147：规则列表（`status/version_id` 过滤；含 `rule_params`）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        items, next_cursor = await app_rules.list_rules(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            status=status,
+            version_id=version_id,
+            limit=limit,
+            cursor=_rule_cursor(cursor),
+        )
+    return StrategyRulePageOut(
+        items=[_rule_out(item) for item in items],
+        next_cursor=_rule_cursor_out(next_cursor),
+    )
+
+
+# ── API-148 编辑规则（If-Match = rule_version）────────────
+@router.patch(
+    "/strategies/{strategy_id}/rules/{rule_id}",
+    response_model=StrategyRuleOut,
+    operation_id="updateStrategyRule",
+)
+async def update_strategy_rule_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    rule_id: Annotated[uuid.UUID, Path()],
+    payload: StrategyRulePatchIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+) -> StrategyRuleOut:
+    """API-148：编辑阈值/上下限/样本/解释/`rule_params`，返回新 draft 版本。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    expected = _require_version(if_match)
+    fields = payload.model_fields_set
+    state = get_state(request)
+    threshold = payload.threshold.model_dump() if payload.threshold is not None else None
+    threshold_max: Any = app_rules.UNSET
+    if "threshold_max" in fields:
+        threshold_max = (
+            payload.threshold_max.model_dump()
+            if payload.threshold_max is not None
+            else None
+        )
+    explanation: Any = (
+        payload.explanation if "explanation" in fields else app_rules.UNSET
+    )
+    rule_params: Any = (
+        payload.rule_params if "rule_params" in fields else app_rules.UNSET
+    )
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        rule = await app_rules.update_rule(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            rule_id=rule_id,
+            expected_version=expected,
+            threshold=threshold,
+            threshold_max=threshold_max,
+            sample_min=payload.sample_min,
+            explanation=explanation,
+            rule_params=rule_params,
+            now=state.clock.now(),
+            request_id=ctx.request_id,
+        )
+    return _rule_out(rule)
+
+
+# ── API-149 确认规则 ─────────────────────────────────────
+@router.post(
+    "/strategies/{strategy_id}/rules/{rule_id}/confirm",
+    response_model=StrategyRuleOut,
+    operation_id="confirmStrategyRule",
+)
+async def confirm_strategy_rule_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    rule_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyRuleOut | JSONResponse:
+    """API-149：确认前再跑校验；已 confirmed 重放 200。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    expected = _require_version(if_match)
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash(
+        {"strategy_id": str(strategy_id), "rule_id": str(rule_id), "confirm": True}
+    )
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_CONFIRM,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        rule = await app_rules.confirm_rule(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            rule_id=rule_id,
+            expected_version=expected,
+            now=state.clock.now(),
+            request_id=ctx.request_id,
+        )
+        body = _rule_out(rule).model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_CONFIRM,
+            key=key,
+            status_code=200,
+            body=body,
+        )
+    return StrategyRuleOut(**body)
+
+
+# ── API-150 拒绝规则 ─────────────────────────────────────
+@router.post(
+    "/strategies/{strategy_id}/rules/{rule_id}/reject",
+    response_model=StrategyRuleOut,
+    operation_id="rejectStrategyRule",
+)
+async def reject_strategy_rule_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    rule_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyRuleOut | JSONResponse:
+    """API-150：拒绝保留 span 供审计；已 rejected 重放 200。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    expected = _require_version(if_match)
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash(
+        {"strategy_id": str(strategy_id), "rule_id": str(rule_id), "reject": True}
+    )
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_REJECT,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        rule = await app_rules.reject_rule(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            rule_id=rule_id,
+            expected_version=expected,
+            now=state.clock.now(),
+            request_id=ctx.request_id,
+        )
+        body = _rule_out(rule).model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_REJECT,
+            key=key,
+            status_code=200,
+            body=body,
+        )
+    return StrategyRuleOut(**body)
+
+
+# ── API-162 手工创建规则 ─────────────────────────────────
+@router.post(
+    "/strategies/{strategy_id}/rules",
+    status_code=201,
+    response_model=StrategyRuleOut,
+    operation_id="createStrategyRule",
+)
+async def create_strategy_rule_endpoint(
+    strategy_id: Annotated[uuid.UUID, Path()],
+    payload: StrategyRuleCreateIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyRuleOut | JSONResponse:
+    """API-162：手工规则（`manual-*`，当前版本同类型唯一，重复 409）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash(
+        {"strategy_id": str(strategy_id), **payload.model_dump(mode="json")}
+    )
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_CREATE,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        rule = await app_rules.create_manual_rule(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            rule_type=payload.rule_type,
+            threshold=payload.threshold.model_dump(),
+            threshold_max=(
+                payload.threshold_max.model_dump()
+                if payload.threshold_max is not None
+                else None
+            ),
+            sample_min=payload.sample_min,
+            explanation=payload.explanation,
+            rule_params=payload.rule_params,
+            request_id=ctx.request_id,
+        )
+        body = _rule_out(rule).model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_RULE_CREATE,
+            key=key,
+            status_code=201,
+            body=body,
+        )
+    return StrategyRuleOut(**body)
 
 
 __all__ = ["router"]

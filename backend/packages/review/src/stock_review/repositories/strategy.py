@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from stock_review.models import StrategyDocument, StrategyDocumentVersion, StrategyRule
@@ -65,6 +65,12 @@ def _rule_dict(row: StrategyRule) -> dict[str, Any]:
         "threshold_max_scale": row.threshold_max_scale,
         "unit": row.unit,
         "sample_min": row.sample_min,
+        "confidence_ppm": row.confidence_ppm,
+        "source_version_id": row.source_version_id,
+        "source_span": row.source_span,
+        "source_quote": row.source_quote,
+        "explanation_md": row.explanation_md,
+        "rule_params_hash": row.rule_params_hash,
         "rule_params": row.rule_params,
         "manual_edited": row.manual_edited,
         "reconfirm_required": row.reconfirm_required,
@@ -285,6 +291,58 @@ class StrategyRepository:
         )
         return _version_dict(row, include_content=True) if row is not None else None
 
+    async def version_by_id(
+        self,
+        user_id: uuid.UUID,
+        strategy_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        include_content: bool = True,
+    ) -> dict[str, Any] | None:
+        """按 `version_id` 取版本（抽取入口；必须同时属于该文档与本人）。"""
+        row = await self.session.scalar(
+            select(StrategyDocumentVersion).where(
+                StrategyDocumentVersion.id == version_id,
+                StrategyDocumentVersion.user_id == user_id,
+                StrategyDocumentVersion.strategy_id == strategy_id,
+            )
+        )
+        return _version_dict(row, include_content=include_content) if row is not None else None
+
+    async def update_version_extraction(
+        self,
+        *,
+        user_id: uuid.UUID,
+        strategy_id: uuid.UUID,
+        version_id: uuid.UUID,
+        status: str,
+        job_id: str | None = None,
+        summary: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
+        error_code: str | None = None,
+    ) -> bool:
+        """更新版本抽取状态（pending/succeeded/failed）；0 行 = 版本已被删除/越权。"""
+        values: dict[str, Any] = {
+            "extraction_status": status,
+            "extraction_error_code": error_code,
+        }
+        if job_id is not None:
+            values["extraction_job_id"] = job_id
+        if summary is not None:
+            values["extraction_summary"] = summary
+        if meta is not None:
+            values["extraction_meta"] = meta
+        result = await self.session.execute(
+            update(StrategyDocumentVersion)
+            .where(
+                StrategyDocumentVersion.id == version_id,
+                StrategyDocumentVersion.user_id == user_id,
+                StrategyDocumentVersion.strategy_id == strategy_id,
+            )
+            .values(**values)
+        )
+        return bool(getattr(result, "rowcount", 0))
+
     # ── 规则（16b 写入；16a 只读计数/列表）────────────────
     async def rule_counts(
         self, user_id: uuid.UUID, strategy_id: uuid.UUID
@@ -327,6 +385,103 @@ class StrategyRepository:
             )
             or 0
         )
+
+    # ── 规则写入（16b：抽取/编辑/确认/拒绝/手工创建）────────
+    async def rules_for_version(
+        self, user_id: uuid.UUID, strategy_id: uuid.UUID, version_id: uuid.UUID
+    ) -> list[dict[str, Any]]:
+        rows = (
+            await self.session.scalars(
+                select(StrategyRule)
+                .where(
+                    StrategyRule.user_id == user_id,
+                    StrategyRule.strategy_id == strategy_id,
+                    StrategyRule.source_version_id == version_id,
+                )
+                .order_by(StrategyRule.clause_key, StrategyRule.rule_version)
+            )
+        ).all()
+        return [_rule_dict(row) for row in rows]
+
+    async def list_rules(
+        self,
+        user_id: uuid.UUID,
+        strategy_id: uuid.UUID,
+        *,
+        status: str | None,
+        version_id: uuid.UUID | None,
+        limit: int,
+        cursor: tuple[datetime, uuid.UUID] | None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(StrategyRule).where(
+            StrategyRule.user_id == user_id, StrategyRule.strategy_id == strategy_id
+        )
+        if status is not None:
+            stmt = stmt.where(StrategyRule.status == status)
+        if version_id is not None:
+            stmt = stmt.where(StrategyRule.source_version_id == version_id)
+        if cursor is not None:
+            created_at, rule_id = cursor
+            stmt = stmt.where(
+                or_(
+                    StrategyRule.created_at < created_at,
+                    and_(StrategyRule.created_at == created_at, StrategyRule.id < rule_id),
+                )
+            )
+        stmt = stmt.order_by(
+            StrategyRule.created_at.desc(), StrategyRule.id.desc()
+        ).limit(limit + 1)
+        rows = (await self.session.scalars(stmt)).all()
+        return [_rule_dict(row) for row in rows]
+
+    async def rule_by_id(
+        self, user_id: uuid.UUID, strategy_id: uuid.UUID, rule_id: uuid.UUID
+    ) -> dict[str, Any] | None:
+        row = await self.session.scalar(
+            select(StrategyRule).where(
+                StrategyRule.id == rule_id,
+                StrategyRule.user_id == user_id,
+                StrategyRule.strategy_id == strategy_id,
+            )
+        )
+        return _rule_dict(row) if row is not None else None
+
+    async def insert_rule(self, **fields: Any) -> dict[str, Any]:
+        row = StrategyRule(id=uuid.uuid4(), **fields)
+        self.session.add(row)
+        await self.session.flush()
+        return _rule_dict(row)
+
+    async def update_rule(
+        self,
+        *,
+        user_id: uuid.UUID,
+        strategy_id: uuid.UUID,
+        rule_id: uuid.UUID,
+        values: dict[str, Any],
+    ) -> bool:
+        result = await self.session.execute(
+            update(StrategyRule)
+            .where(
+                StrategyRule.id == rule_id,
+                StrategyRule.user_id == user_id,
+                StrategyRule.strategy_id == strategy_id,
+            )
+            .values(**values)
+        )
+        return bool(getattr(result, "rowcount", 0))
+
+    async def delete_rule(
+        self, user_id: uuid.UUID, strategy_id: uuid.UUID, rule_id: uuid.UUID
+    ) -> bool:
+        result = await self.session.execute(
+            delete(StrategyRule).where(
+                StrategyRule.id == rule_id,
+                StrategyRule.user_id == user_id,
+                StrategyRule.strategy_id == strategy_id,
+            )
+        )
+        return bool(getattr(result, "rowcount", 0))
 
 
 __all__ = ["StrategyRepository"]
