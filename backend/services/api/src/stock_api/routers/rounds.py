@@ -27,6 +27,7 @@ from stock_core.trade_flags import LOOKAHEAD_LABEL_ZH, STATUS_LABELS, TRADE_FLAG
 from stock_core.values import Money, Ratio, format_quantity
 from stock_platform.audit import record as audit_record
 from stock_platform.idempotency import IdempotencyStore
+from stock_platform.obs import current_request_id
 from stock_platform.tenant import TenantContext
 
 from stock_api.deps import get_state, get_tenant
@@ -632,7 +633,7 @@ async def refresh_round_insights_endpoint(
                 "skipped": result.skipped,
                 "period": resolved.label,
             },
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
     return RoundInsightsRefreshOut(
         computed=result.computed,

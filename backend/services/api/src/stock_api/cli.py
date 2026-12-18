@@ -5,7 +5,8 @@
 
 子命令一览：seed-tenants / seed-demo / seed-full / seed-reset / seed-rebuild /
 sync-market / sync-sectors / sync-sector-bars / api-check / api-snapshot / sdk /
-api-coverage / verify-p1 / demo-p1 / db-truncate / chat-events-cleanup / purge-email-codes。
+api-coverage / verify-p1 / demo-p1 / db-truncate / chat-events-cleanup / purge-email-codes /
+purge-audit。
 """
 
 from __future__ import annotations
@@ -22,12 +23,13 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Coroutine
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 from stock_contracts.clock import SHANGHAI, FrozenClock, SystemClock
 from stock_contracts.enums import ImportBatchStatus, Role
@@ -2036,6 +2038,127 @@ async def _cleanup_chat_events(*, days: int, dry_run: bool) -> int:
     return 0
 
 
+_AUDIT_PURGE_BATCH_SQL = text(
+    """
+    DELETE FROM platform.audit_log
+    WHERE id IN (
+        SELECT id FROM platform.audit_log
+        WHERE at < :cutoff
+          AND action <> 'account.delete'
+        ORDER BY at, id
+        LIMIT :batch_size
+        FOR UPDATE SKIP LOCKED
+    )
+    RETURNING id
+    """
+)
+
+_AUDIT_PURGE_RETRY_ATTEMPTS = 3
+
+
+async def _delete_audit_batch(
+    db: Database, *, cutoff: datetime, batch_size: int
+) -> int:
+    """删除一批可清理审计行；连接类错误重试，事务失败由外层回滚。"""
+    for attempt in range(1, _AUDIT_PURGE_RETRY_ATTEMPTS + 1):
+        try:
+            async with db.session(begin=True) as session:
+                result = await session.execute(
+                    _AUDIT_PURGE_BATCH_SQL,
+                    {"cutoff": cutoff, "batch_size": batch_size},
+                )
+                return len(result.fetchall())
+        except OperationalError:
+            if attempt == _AUDIT_PURGE_RETRY_ATTEMPTS:
+                raise
+            await asyncio.sleep(float(attempt))
+    return 0
+
+
+async def _audit_purge_counts(db: Database, *, cutoff: datetime) -> tuple[int, int]:
+    """返回 (可清理行数, 永久保留的 account.delete 行数)。"""
+    async with db.session(begin=False) as session:
+        purgeable = (
+            await session.execute(
+                text(
+                    "select count(*) from platform.audit_log "
+                    "where at < :cutoff and action <> 'account.delete'"
+                ),
+                {"cutoff": cutoff},
+            )
+        ).scalar_one()
+        skipped = (
+            await session.execute(
+                text(
+                    "select count(*) from platform.audit_log "
+                    "where at < :cutoff and action = 'account.delete'"
+                ),
+                {"cutoff": cutoff},
+            )
+        ).scalar_one()
+    return int(purgeable), int(skipped)
+
+
+async def _purge_audit(
+    *,
+    days: int = 90,
+    batch_size: int = 5000,
+    sleep_ms: int = 200,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> int:
+    """按保留期硬删审计事件；`account.delete` 永久保留（幂等）。"""
+    if days < 1:
+        return fail("--days 必须 >= 1")
+    if batch_size < 1:
+        return fail("--batch-size 必须 >= 1")
+    if sleep_ms < 0:
+        return fail("--sleep-ms 必须 >= 0")
+
+    cutoff = (now or SystemClock().now()) - timedelta(days=days)
+    db = Database(get_settings(), role="owner")
+    remaining, skipped = await _audit_purge_counts(db, cutoff=cutoff)
+
+    if dry_run:
+        emit(
+            f"== purge-audit（dry-run）== cutoff={cutoff.isoformat()} days={days} "
+            f"batch_size={batch_size}"
+        )
+        emit(
+            f"scan={remaining + skipped} would_delete={remaining} "
+            f"skipped_account_delete={skipped} remaining={remaining}"
+        )
+        return 0
+
+    emit(
+        f"== purge-audit == cutoff={cutoff.isoformat()} days={days} "
+        f"batch_size={batch_size} sleep_ms={sleep_ms}"
+    )
+    deleted = 0
+    batches = 0
+    while True:
+        count = await _delete_audit_batch(db, cutoff=cutoff, batch_size=batch_size)
+        if count == 0:
+            break
+        batches += 1
+        deleted += count
+        remaining, skipped = await _audit_purge_counts(db, cutoff=cutoff)
+        emit(
+            f"batch={batches} deleted={count} total_deleted={deleted} "
+            f"remaining={remaining} skipped_account_delete={skipped}"
+        )
+        if sleep_ms:
+            await asyncio.sleep(sleep_ms / 1000)
+
+    remaining, skipped = await _audit_purge_counts(db, cutoff=cutoff)
+    emit(
+        f"✅ purge-audit 完成：scan={deleted + remaining + skipped} deleted={deleted} "
+        f"skipped_account_delete={skipped} remaining={remaining} batches={batches} "
+        f"cutoff={cutoff.isoformat()}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stock_api.cli",
@@ -2112,6 +2235,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--older-than-hours", type=int, default=24, help="早于多少小时（默认 24）"
     )
     purge_codes.add_argument("--dry-run", action="store_true")
+    purge_audit = subparsers.add_parser(
+        "purge-audit", help="按保留期硬删审计事件（account.delete 永久保留）"
+    )
+    purge_audit.add_argument("--days", type=int, default=90, help="保留天数（默认 90）")
+    purge_audit.add_argument("--batch-size", type=int, default=5000, help="每批行数（默认 5000）")
+    purge_audit.add_argument("--sleep-ms", type=int, default=200, help="批间休眠毫秒（默认 200）")
+    purge_audit.add_argument("--dry-run", action="store_true", help="只统计不删除")
     subparsers.add_parser("api-check", help="契约完整性检查（路径/operationId/错误码/错误响应）")
     snapshot = subparsers.add_parser("api-snapshot", help="规范化写出 contracts/openapi.json")
     snapshot.add_argument("--check", action="store_true", help="只比对不写，漂移则退出码 1")
@@ -2186,6 +2316,13 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _purge_email_codes(
             older_than_hours=args.older_than_hours, dry_run=args.dry_run
         )
+    if command == "purge-audit":
+        return await _purge_audit(
+            days=args.days,
+            batch_size=args.batch_size,
+            sleep_ms=args.sleep_ms,
+            dry_run=args.dry_run,
+        )
     if command == "api-check":
         return _api_check()
     if command == "api-snapshot":
@@ -2216,6 +2353,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Coroutine[Any, Any, int]]] = 
         "build-trade-flags",
         "chat-events-cleanup",
         "purge-email-codes",
+        "purge-audit",
         "db-truncate",
         "api-check",
         "api-snapshot",

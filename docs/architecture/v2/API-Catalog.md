@@ -522,11 +522,19 @@
 - 错误码：NOT_FOUND(404)、INVALID_CURSOR(400，`Last-Event-ID` 非整数/负数，建立流之前拒绝)、TOKEN_REVOKED(401)、RATE_LIMITED(429)。
 - 验收断言：① Content-Type 以 text/event-stream 开头；② progress 单调不减且 ∈[0,100]，stage 属固定枚举；③ 终态收到 done，result_ref 直接 GET → 200；④ 带 Last-Event-ID 重连不重复已收事件；⑤ 订阅他人 job → 404 且**不建立事件流**。
 #### API-065 GET /audit-logs
-- 用途：本人审计（登录、Token、导入/撤销、修改/删除、导出、注销）；FR-A4；认证：read；同步；游标分页。
-- 请求：query `action?` / `target_type?` / `from`/`to` / `limit` / `cursor`。
-- 响应 200：`items[]{event_id,actor{id},action,target{type,id},at,request_id,ip_hash,source(web|pat|admin),metadata}` / `next_cursor`。
-- 错误码：INVALID_CURSOR(400)、VALIDATION_ERROR(422)、FORBIDDEN(403)。
-- 验收断言：① 200 含刚才的 login 与 token.revoke 事件，字段 actor/action/target/at/request_id 齐全；② 用户 A 查不到 B 的事件；③ admin 的 /admin/audit-logs 响应 schema 不含 amount/security_code；④ action 非法 → 422。
+- 用途：本人审计（登录、登录失败、Token、导入/撤销、修改/删除、导出、注销）；FR-A4；认证：read；同步；游标分页；**读取不留痕**。
+- 请求：query `action?`（注册表精确匹配）/ `target_type?` / `from`/`to`（RFC3339 带时区，UTC，半开）/ `limit`（默认 50，1~200）/ `cursor?`。
+- 响应 200：`items[]{event_id,actor{id},action,target{type,id}|null,at,request_id|null,ip_hash|null,source(api|null),metadata}` / `next_cursor` / `has_more`；时间统一 UTC（`Z`）。
+- 错误码：INVALID_CURSOR(400)、UNKNOWN_QUERY_PARAM(400)、VALIDATION_ERROR(422)、TOKEN_EXPIRED/TOKEN_REVOKED(401)、RATE_LIMITED(429)。
+- 验收断言：① 200 含刚才的 login 与 token.revoke 事件，字段 actor/action/target/at/request_id 齐全且 `at` 为 UTC；② 用户 A 查不到 B 的事件；③ action 非法 → 422；④ `source=null` 字段存在且为 null；⑤ 游标翻页无重复/无遗漏，末页 `has_more=false`。
+#### API-066 GET /admin/audit-logs
+- 用途：管理员系统级审计聚合（无明细）；FR-A4；认证：admin；同步；游标分页。
+- 请求：query `from?`（默认 now-24h）/ `to?`（默认 now）/ `bucket?`(hour|day，默认 day；hour 区间 ≤7 天) / `action?` / `source?`(api；不提供 NULL 过滤) / `limit`（默认 50，1~200）/ `cursor?`。
+- 响应 200：`items[]{bucket_start,action,source|null,events,actors,failures,first_at,last_at}` / `summary{total_events,distinct_actors,top_actions[]{action,events}}` / `next_cursor` / `has_more`。`bucket_start` 为 UTC 瞬时，日/时桶按 `Asia/Shanghai` 切分（上海日桶 = 前一日 16:00Z）。
+- 响应**不得**出现 `target/target_type/target_id/metadata/meta/ip_hash/request_id/actor_id/amount/security_code`。
+- 错误码：NOT_FOUND(404，非 admin/跨租户)、INVALID_CURSOR(400)、UNKNOWN_QUERY_PARAM(400)、VALIDATION_ERROR(422)、TOKEN_EXPIRED/TOKEN_REVOKED(401)、RATE_LIMITED(429)。
+- 副作用：读取成功写 `audit.admin_read`（同事务，写失败则请求失败）；`failures` 仅统计 `auth.login_failed`；不支持按 actor 过滤。
+- 验收断言：① admin 200 且响应无交易/明细字段；② user → 404（不泄露端点存在性），匿名 → 401；③ 上海日桶边界正确；④ 登录失败计入 `failures`；⑤ 读取后存在 `audit.admin_read` 且不含返回内容；⑥ 聚合游标翻页无重复/无遗漏。
 #### API-072 GET /readyz
 - 用途：就绪探针（DB 可连、迁移版本匹配、非 drain）；FR-L1；认证：公开；同步。
 - 请求：无；超时 2s。
@@ -1051,8 +1059,8 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-062 | jobs_detail_progress | progress∈[0,100]；终态含 result_ref | fx_base | P0 |
 | API-063 | jobs_sse_stream | 200 text/event-stream；progress 单调；done 后 result_ref 可 GET | fx_base | P0 |
 | API-064 | jobs_cancel | 202；终态 cancelled；已终态 409 | fx_base | P1 |
-| API-065 | audit_logs_own_events | 200 含 login/token.revoke；跨用户不可见 | fx_audit | P0 |
-| API-066 | admin_audit_no_trades | admin 200；user 403；响应无交易字段 | fx_audit | P1 |
+| API-065 | audit_logs_own_events | 200 含 login/token.revoke；跨用户不可见；UTC；source null | account_factory/owner_engine | P0 |
+| API-066 | admin_audit_no_trades | admin 200；user 404；响应无交易字段；上海日桶 | account_factory/owner_engine | P1 |
 | API-067 | admin_status_backlog | admin 200 含队列积压；user 403 | fx_base | P1 |
 | API-068 | admin_backup_trigger | 202；GET backups 含 checksum/verified | fx_base | P1 |
 | API-069 | admin_backups_list | 200；user 403 | fx_base | P1 |

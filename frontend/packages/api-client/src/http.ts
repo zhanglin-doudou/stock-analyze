@@ -9,6 +9,7 @@ import type {
   AssetBuildIn,
   AssetChart,
   AssetPage,
+  AuditLogPage,
   AuthTokens,
   Attribution,
   BatchList,
@@ -320,6 +321,16 @@ export interface GetMetricDrilldownQuery {
 
 export interface CursorQuery {
   [key: string]: QueryValue;
+  limit?: number;
+  cursor?: string;
+}
+
+/** API-065 本人审计查询：`from`/`to` 为 RFC3339 UTC（半开区间），游标分页。 */
+export interface AuditLogQuery {
+  action?: string;
+  target_type?: string;
+  from?: string;
+  to?: string;
   limit?: number;
   cursor?: string;
 }
@@ -1389,6 +1400,23 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-065：本人审计事件（只读；`source`/`request_id`/`ip_hash` 可为 null）。 */
+  const audit = {
+    list(query: AuditLogQuery = {}) {
+      return send<AuditLogPage>({
+        path: "/audit-logs",
+        query: {
+          action: query.action,
+          target_type: query.target_type,
+          from: query.from,
+          to: query.to,
+          limit: query.limit,
+          cursor: query.cursor,
+        },
+      }).then((r) => r.data);
+    },
+  };
+
   return {
     auth,
     session,
@@ -1402,6 +1430,7 @@ export function createClient(options: ClientOptions) {
     assets,
     dashboard,
     sectors,
+    audit,
     attribution,
     chat,
     reports,

@@ -74,6 +74,7 @@ const client = createClient({
 
 - 零口径与 SVG + Nivo 图表边界；
 - 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程复用 `assistant/timeline.tsx` 的 `TraceDetailTimeline` + trace API（events / tool_calls / llm_calls 与问答历史同源），不整页复用 `ChatHistory`；
+- 本人审计页 `/audit` 是独立顶层语义路由（API-065）：只读本人事件列表 + `action`/`target_type`/`from`/`to` 过滤 + 服务端游标分页；`source=null` 显示「未记录」；不做导出、图表与 admin 聚合（API-066 仍为 API-only），不引入新状态库；
 - TanStack Query 迁移期规则与登录守卫；
 - tokens、主题、导航与板块页约定；
 - Tailwind、Radix 包装层与测试边界。

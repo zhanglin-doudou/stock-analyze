@@ -45,7 +45,7 @@ from stock_ledger.repositories.quarantine import QuarantineRepository
 from stock_ledger.repositories.trades import TradeRepository
 from stock_ledger.template_presets import SYSTEM_TEMPLATES, system_template_payload
 from stock_platform.idempotency import IdempotencyStore
-from stock_platform.obs import get_logger
+from stock_platform.obs import current_request_id, get_logger
 from stock_platform.tenant import TenantContext
 
 from stock_api.deps import get_state, get_tenant
@@ -742,7 +742,7 @@ async def revoke_import(
             clock=state.clock,
             reason=reason,
             actor_id=user_id,
-            request_id=request.headers.get("x-request-id"),
+            request_id=current_request_id(),
         )
         # 撤销改变了资产（软删本批次明细）→ 同一事务内触发一次全量回合重建。
         # 入队失败（并发上限/已有同类任务）不得影响撤销本身的 200：吞掉并留日志。

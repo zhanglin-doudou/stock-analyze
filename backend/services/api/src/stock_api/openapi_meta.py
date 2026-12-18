@@ -1859,6 +1859,37 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "ADMIN_CANNOT_READ_TRADES",
         ],
     },
+    "listAuditLogs": {
+        "api_id": "API-065",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "INVALID_CURSOR",
+            "UNKNOWN_QUERY_PARAM",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "RATE_LIMITED",
+        ],
+    },
+    "adminListAuditLogs": {
+        "api_id": "API-066",
+        "scope": "admin",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "INVALID_CURSOR",
+            "UNKNOWN_QUERY_PARAM",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "RATE_LIMITED",
+        ],
+    },
 }
 
 # 非 JSON 的 2xx 手工示例：SSE（API-063）与 Prometheus 文本（API-074）。

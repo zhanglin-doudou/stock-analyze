@@ -287,6 +287,16 @@ class AuditLog(Base):
     __table_args__ = (
         Index("ix_audit_actor_at", "actor_id", "at"),
         Index("ix_audit_action", "action"),
+        # 0031：审计读取/聚合/purge；与迁移逐字一致，供 alembic check 识别。
+        Index("ix_audit_actor_at_id", "actor_id", text("at DESC"), text("id DESC")),
+        Index("ix_audit_action_at_id", "action", text("at DESC"), text("id DESC")),
+        Index("ix_audit_at_id", text("at DESC"), text("id DESC")),
+        Index(
+            "ix_audit_purgeable",
+            "at",
+            "id",
+            postgresql_where=text("action <> 'account.delete'"),
+        ),
         {"schema": SCHEMA},
     )
 

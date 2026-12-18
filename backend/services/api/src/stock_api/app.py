@@ -41,6 +41,7 @@ from stock_api.routers import (
     admin_import_rules,
     assets,
     attribution,
+    audit,
     auth,
     chat,
     dashboard,
@@ -201,6 +202,7 @@ def create_app(
     for module in (
         ops,
         auth,
+        audit,
         tokens,
         jobs,
         trades,

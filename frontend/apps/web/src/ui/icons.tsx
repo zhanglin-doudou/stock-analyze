@@ -30,6 +30,7 @@ export type IconName =
   | "history"
   | "report"
   | "export"
+  | "audit"
   // 外壳
   | "settings"
   | "search"
@@ -163,6 +164,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M13 4h7v7" />
       <path d="M20 4l-8.5 8.5" />
       <path d="M17 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5.5" />
+    </>
+  ),
+  // 本人审计：盾牌 + 对勾（安全留痕语义；区别于「报告」文档与「设置」滑杆）
+  audit: (
+    <>
+      <path d="M12 3l7 2.6v5.6c0 4.2-2.9 7.4-7 8.8-4.1-1.4-7-4.6-7-8.8V5.6z" />
+      <path d="M8.7 12.1l2.2 2.2 4.4-4.4" />
     </>
   ),
 
