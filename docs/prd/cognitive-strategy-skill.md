@@ -1,11 +1,11 @@
 # 认知策略：自我评价体系（P1 策略层）PRD v2
 
-> 状态：**v2 冻结候选**（2026-12-18），待技术负责人 / 后端复核后冻结。
+> 状态：**v2 对齐版（冻结候选）**（2026-12-18），已完成与 P1 设计 v1.2 的口径对齐，待产品/技术负责人签字后冻结。
 >
 > **重建说明**：原 `docs/prd/cognitive-strategy-skill.md` 在当前工作区不存在，无法恢复原文；本文件依据以下材料重建，**不是原始 PRD 的逐字副本**：
 > - 上一轮 PRD v2 评审稿（P0 每日持仓/组合暴露 + 入场/退出上下文）；
 > - P0 数据设计 v1.3 的已关闭口径（A3/A6/A7/A8、§3.6/§3.7、C7）；
-> - P1 策略层设计 v1.0 的产品评审结论（2026-12-18）；
+> - P1 策略层设计 v1.1/v1.2 的产品评审结论（2026-12-18）；
 > - 现有产品 `/reports`、`/metrics`、`/rounds`、`/assets`、`/dashboard` 与「星星助手」的实际结构。
 >
 > **范围**：本文件只定义 P1 策略层的产品需求、口径、页面信息架构与验收标准；不定义代码实现、API 细节、数据库迁移。P0 数据口径以 P0 设计 v1.3 为准。
@@ -25,7 +25,7 @@
 | 总体符合度 | `N/M 条可判定规则符合 + 规则覆盖率 + 数据覆盖率`；`M≥3` 且数据覆盖 ≥50% 才出总体符合度 |
 | 样本门槛 | 按月/季/年分档；样本不足只显示 `insufficient`，不补 0、不出分 |
 | 人物画像 | 仅本人、只做确定性统计；维度 + 中性标签；不评分、不排名、不做“风格好坏” |
-| 前端入口 | 「分析」组新增「认知策略」`/strategy`；策略中心 → 文档/规则/评估/版本；画像与对比为二级页 |
+| 前端入口 | 「分析」组新增「认知策略」`/strategies`；策略中心 → 文档/规则/评估/版本；画像与对比为二级页 |
 | 明确不做 | 跨用户对比、排行榜、自动买卖建议、目标价、回测、盘前计划、量价/分钟线、策略市场/分享、文件上传/OCR |
 
 ---
@@ -91,12 +91,12 @@
 ### 2.3 P0 事实基线（不可在本 PRD 中改写）
 
 - 单票权重：`holding.weight_mv_total`，分母为总资产。
-- 行业权重：`holding.weight_industry`，**分母恒为 `E_map`（已映射权益市值）**，不是总资产；行业权重不可与单票权重直接相加。
+- 行业权重：组合规则主值用 `exposure.industry_top1`，**分母恒为 `E_map`（已映射权益市值）**，不是总资产；`holding.weight_industry` 只作证据下钻，行业权重不可与单票权重直接相加。
 - 现金比例：`exposure.cash_ratio`；仓位比例 = `1 - cash_ratio`（由后端口径输出，前端不自行计算）。
 - 入场：`entry.ret_5d_pre`、`entry.ret_20d_pre`、`entry.up_streak_pre`、`entry.dist_high_20/60`；窗口为买入日前 N 个 bar，不得使用买入后价格。
 - 退出：`exit.ret_vs_cost`、`exit.holding_trading_days`、`exit.mfe_pct/mae_pct`、`exit.days_to_stop/target`、`exit.first_hit`、`exit.post_sell_5/10/20`。
 - **MFE/MAE 为收盘价口径**（P0 C7/A7），文案必须写“区间最高/最低收盘”，不得写日内最高/最低。
-- 止损/目标：P0 默认 `reference_v1 = -5%/+10%/60` 只作参考；P1 规则必须绑定**用户确认的 `scenario_hash`**，不得拿默认场景当用户规则证据。
+- 止损/目标：P0 默认 `reference_v1 = -5%/+10%/60` 只作参考；P1 规则用 `rule_params` 保存**用户确认的 stop/target/horizon**，由评估引擎用 P0 bars 重算；不直接引用 P0 `scenario_hash`，不得拿默认场景当用户规则证据。
 - `post_sell_5/10/20` 只作结果观察，不计入符合度、不进入画像评价。
 - 缺失/blocked/stale 一律 null + `missing[]`，禁止补 0。
 
@@ -117,7 +117,7 @@
 1. 行业权重分母 `E_map`；行业权重不得用总资产或等权近似。
 2. MFE/MAE 使用收盘价口径。
 3. `post_sell` 只观察，不计入符合度、不进入画像评价。
-4. 止损/目标规则必须绑定用户 `scenario_hash`。
+4. 止损/目标规则必须保存用户 `rule_params`（stop/target/horizon），不直接引用 P0 `scenario_hash`。
 5. 不做买卖建议、目标价、仓位指令、收益预测。
 6. 不做跨用户对比、排名、能力分、风格好坏评分。
 7. 缺失/样本不足返回 null + `insufficient/not_applicable`，不补 0。
@@ -129,7 +129,7 @@
 
 - 每条规则的阈值、算子、适用范围、样本门槛。
 - 单票/行业/现金/仓位规则是否启用；行业权重按 `E_map` 展示是否理解。
-- 止损/目标数值与 `scenario_hash`；是否接受默认观察窗口。
+- 止损/目标数值、观察窗口与 `rule_params`；是否接受默认观察窗口。
 - 低于默认样本门槛时，是否仍要出判定（必须打“低样本”标记）。
 - 是否采用模板；模板中的每条规则仍需确认。
 - 对比期间、对比版本、画像期间。
@@ -154,10 +154,10 @@
 |---|---|---|
 | 总资产 | `exposure.total_assets` | 金额 + 日期 |
 | 现金比例 | `exposure.cash_ratio` | `%`，后端 `*_pct` |
-| 仓位比例 | `1 - cash_ratio`，后端输出 `position_ratio` | `%`，前端不自行算 |
+| 仓位比例 | 由评估层派生 `1 - cash_ratio` 输出 `position_ratio`；P0 不改表 | `%`，前端不自行算 |
 | 单票权重 | `holding.weight_mv_total`，分母总资产 | `%`，标“占总资产” |
-| 行业权重 | `holding.weight_industry`，**分母 `E_map`** | `%`，标“占已映射权益市值”；不得与单票权重相加 |
-| 集中度 | `exposure.top1/top3/hhi_total` | 数值 + 标签；不叫“盈利集中度” |
+| 行业权重 | `exposure.industry_top1`，**分母 `E_map`**；`holding.weight_industry` 仅证据下钻 | `%`，标“占已映射权益市值”；不得与单票权重相加 |
+| 集中度 | `exposure.top1/top3`；展示可用 `hhi_total`，风格/画像判断只用 `hhi_equity` | 数值 + 标签；不叫“盈利集中度” |
 
 - 逐日判定 + 期末值：每条暴露规则同时输出“期间最大值/期末值/违反天数/首次违反日/末次违反日”。
 - blocked 日：`exposure.status=blocked`，数值 null；`holding_daily` 无行；规则样本不计入，`missing[]` 标 `BLOCKED`。
@@ -222,7 +222,7 @@
 | ID | 规则类型 | 中文名 | 特征/对象 | scope / 模式 | 默认值（示例/可调） | 允许范围（示例/可调） | 默认样本（示例/可调） |
 |---|---|---|---|---|---|---|---|
 | R01 | `max_single_position_weight` | 单票权重上限 | `holding.weight_mv_total`（总资产） | daily + period_end | ≤15% | 1%~50% | 月度 ≥10 个持仓日或覆盖 ≥50% |
-| R02 | `max_industry_weight` | 行业权重上限 | `holding.weight_industry`（**E_map**） | daily + period_end | ≤35% | 5%~100% | 月度 ≥10 个持仓日；行业覆盖需 ok/degraded |
+| R02 | `max_industry_weight` | 行业权重上限 | `exposure.industry_top1`（**E_map**；`holding.weight_industry` 仅证据） | daily + period_end | ≤35% | 5%~100% | 月度 ≥10 个持仓日；行业覆盖需 ok/degraded |
 | R03 | `min_cash_ratio` | 最低现金比例 | `exposure.cash_ratio` | daily + period_end | ≥10% | 0%~100% | 月度 ≥10 个交易日 |
 | R04 | `position_ratio_range` | 仓位比例区间 | `exposure.position_ratio` | daily + period_end | 50%~90% | 0%~100% | 月度 ≥10 个交易日 |
 | R05 | `max_pre_entry_return_20d` | 买入前 20 日涨幅上限 | `entry.ret_20d_pre` | per_trade | ≤10% | -50%~100% | 月度 ≥3 笔买入 |
@@ -231,26 +231,26 @@
 | R08 | `stop_loss_execution` | 止损触达后执行延迟 | `exit.first_hit/days_to_stop/holding_trading_days` | per_closed_trade | 触达后 ≤1 个交易日退出；止损 -8%、目标 +20%、观察 60 日 | 延迟 0~5 日；止损 -50%~0；目标 0%~200% | 月度 ≥3 笔止损触达回合 |
 | R09 | `max_mae` | 最大不利偏移上限 | `exit.mae_pct`（收盘口径） | per_closed_trade | ≥-10% | -100%~0% | 月度 ≥3 笔清仓 |
 | R10 | `min_holding_period` | 最短持有期 | `exit.holding_trading_days` | per_closed_trade | ≥5 个交易日 | 0~250 日 | 月度 ≥3 笔清仓 |
-| R11 | `max_trades_per_month` | 每月交易笔数上限 | 买入笔数 / 自然月 | period | ≤10 笔/月 | 1~100 笔/月 | 完整月；不足一月按一月 |
-| R12 | `buy_reason_completeness` | 买入理由完整度 | `trade.reason_present` / `flag_no_reason` | per_trade + period | ≥80% | 0%~100% | 月度 ≥3 笔买入 |
+| R11 | `max_trades_per_month` | 每月交易笔数上限 | `period.month_max_buy_count`（按月分桶取最大月） | period | ≤10 笔/月 | 1~100 笔/月 | 完整月；不足一月按一月 |
+| R12 | `buy_reason_completeness` | 买入理由完整度 | `trade.reason_present`（`ledger.trade.note` 非空） | per_trade + period | ≥80% | 0%~100% | 月度 ≥3 笔买入 |
 
 ### 5.1 规则判定补充
 
 - **R01/R02/R03/R04**：逐日判定；输出 `measured`（最差值）、`period_end`、`breach_days`、`first_breach_date`、`last_breach_date`；不能只给一个期末值。
 - **R02**：`weight_basis=emap`；行业分类版本/时点随结果透出；行业缺失或 `not_covered` 的日期不计入样本，并进 `missing[]`。
-- **R04**：仓位比例由后端 `position_ratio` 输出；若 P0 表未直接提供该列，由后端在评估层从 `cash_ratio` 派生并输出 `position_ratio_pct`，前端不得用 `100 - cash` 自行算；`between` 由规则引擎支持（若实现层暂不支持，用两条 min/max 规则表达，但产品语义仍是区间）。
+- **R04**：`position_ratio` 由评估层从 `cash_ratio` 派生（`1 - cash_ratio`），P0 不改表；前端不得用 `100 - cash` 自行算；`between` 由规则引擎支持。
 - **R05/R06/R07**：`per_trade`；买入前窗口；公司行动/异常跳跃 → `insufficient`；不得使用买入后数据。
-- **R08**：仅 `first_hit=stop` 可判定；`delay = holding_trading_days - days_to_stop`；`both_same_day` → `not_applicable`；`days_to_stop` 缺失 → `insufficient`；规则必须绑定用户 `scenario_hash`。
+- **R08**：`rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars 重算 `first_hit/days_to_stop`；`delay = holding_trading_days - days_to_stop`；仅 `first_hit=stop` 可判定；`both_same_day` → `not_applicable`；`days_to_stop` 缺失 → `insufficient`。
 - **R09**：`mae_pct` 为收盘口径；文案写“区间最低收盘”；不是日内最低。
 - **R10**：持有期为真实交易日；无日历 → `insufficient`。
-- **R11**：按自然月折算；不足一月按一月；只统计买入，不含卖出、红利、送转。
-- **R12**：买入理由为空/缺失 → 不计完整；若账单没有理由字段且用户未补录，整条规则 `insufficient`，不得按 0% 处理。数据前提是现有流水已有 `reason` / `flag_no_reason`；**P1 不新增账单解析字段**，只支持现有字段或用户手工补录。
+- **R11**：按自然月分桶取最大月买入笔数（`period.month_max_buy_count`）；不足一月按一月；只统计买入，不含卖出、红利、送转；季度/年度仍逐月判定但只出一条规则结果。
+- **R12**：`trade.reason_present` 定义为 `ledger.trade.note is not null and strip(note) <> ''`；为空/缺失 → 不计完整。若账单普遍无 `note` 且用户未补录，整条规则 `insufficient`，不得按 0% 处理；**P1 不新增账单解析字段**，只支持现有 `ledger.trade.note` 或用户手工补录。
 
 ### 5.2 不允许的规则组合
 
 - 连续比例/权重/收益不允许 `==`；只能 `<=/>=/between`。
 - R02 不允许 `weight_basis=total_asset`；首版只支持 `E_map`。
-- R08 不允许脱离用户 `scenario_hash`；不允许用 `reference_v1` 默认场景替代。
+- R08 不允许脱离用户 `rule_params`；不允许用 `reference_v1` 默认场景替代。
 - 任何规则不允许使用 `lookahead=true` 特征。
 - 任何规则不允许把 `post_sell` 作为判定条件。
 
@@ -364,7 +364,7 @@
 
 - 只回答“我实际怎么交易、和我的策略声明差在哪”。
 - 只做确定性统计；标签是描述，不是评价、不是能力分、不是收益预测。
-- 仅本人；不做跨用户、排名、百分位、风格好坏。
+- 仅本人；不做跨用户、排名、对他人百分位、风格好坏。本人历史百分位可选，**P1 默认不展示**。
 
 ### 9.2 画像维度与中性标签
 
@@ -449,7 +449,7 @@
 
 ## 3. 退出
 
-- 止损 -8%、目标 +20%、观察窗口 60 个交易日（示例/可调；确认后绑定 scenario_hash）
+- 止损 -8%、目标 +20%、观察窗口 60 个交易日（示例/可调；确认后写入 `rule_params`）
 - 止损触达后 ≤ 1 个交易日退出（示例/可调）
 - 最大 MAE ≥ -10%（收盘口径，示例/可调）
 - 最短持有 5 个交易日（示例/可调）
@@ -492,7 +492,7 @@
 
 ## 3. 退出
 
-- 止损 -8%、目标 +20%、观察窗口 60 个交易日（示例/可调；确认后绑定 scenario_hash）
+- 止损 -8%、目标 +20%、观察窗口 60 个交易日（示例/可调；确认后写入 `rule_params`）
 - 止损触达后 ≤ 1 个交易日退出（示例/可调）
 - 最大 MAE ≥ -12%（收盘口径，示例/可调）
 - 最短持有 5 个交易日（示例/可调）
@@ -534,7 +534,7 @@
 
 ## 3. 退出
 
-- 止损 -10%、目标 +30%、观察窗口 120 个交易日（示例/可调；确认后绑定 scenario_hash）
+- 止损 -10%、目标 +30%、观察窗口 120 个交易日（示例/可调；确认后写入 `rule_params`）
 - 止损触达后 ≤ 2 个交易日退出（示例/可调）
 - 最大 MAE ≥ -15%（收盘口径，示例/可调）
 - 最短持有 20 个交易日（示例/可调）
@@ -557,7 +557,7 @@
 
 ### 11.1 导航
 
-- 在现有「分析」组新增一级入口「认知策略」`/strategy`；不新增独立全局「规则与评估」入口。
+- 在现有「分析」组新增一级入口「认知策略」`/strategies`；不新增独立全局「规则与评估」入口。
 - 面包屑：`分析 / 认知策略 / 策略名 / 评估`。
 - 入口不放在「数据」组；策略是分析行为，不是数据导入。
 
@@ -565,16 +565,16 @@
 
 | 路由 | 页面 | 关键模块 / 交互 |
 |---|---|---|
-| `/strategy` | 策略中心 | 当前策略卡、最新评估摘要（N/M + 覆盖）、待确认规则、画像入口、新建/模板入口 |
-| `/strategy/templates` | 模板库 | 3 个模板卡；查看正文；复制；复制后逐条确认 |
-| `/strategy/:id` | 策略详情 | Tab：概览 / 文档 / 规则 / 评估 / 版本；概览显示当前版本、规则状态、最近评估 |
-| `/strategy/:id/edit` | 文档编辑 | Markdown 编辑 + 安全预览；保存（If-Match）；版本冲突提示；保存后可抽取 |
-| `/strategy/:id/rules` | 规则审核 | draft/confirmed/rejected；span 高亮；置信度；编辑阈值；逐条确认/拒绝 |
-| `/strategy/:id/versions` | 版本列表 | 版本号、时间、抽取状态；只读历史；版本 diff |
-| `/strategy/:id/evaluations` | 评估列表 | 期间、状态、N/M、覆盖、样本不足；新建评估 |
-| `/strategy/:id/evaluations/:runId` | 评估报告 | 结论条、组合暴露、入场、退出、规则明细、偏差解释、证据抽屉 |
-| `/strategy/profile` | 人物画像 | 维度卡、中性标签、样本、证据；默认季度；切换期间 |
-| `/strategy/compare` | 对比 | 声明 vs 实际；期间 A/B；版本 A/B；口径差异提示 |
+| `/strategies` | 策略中心 | 当前策略卡、最新评估摘要（N/M + 覆盖）、待确认规则、画像入口、新建/模板入口 |
+| `/strategies/templates` | 模板库 | 3 个模板卡；查看正文；复制；复制后逐条确认 |
+| `/strategies/:id` | 策略详情 | Tab：概览 / 文档 / 规则 / 评估 / 版本；概览显示当前版本、规则状态、最近评估 |
+| `/strategies/:id/edit` | 文档编辑 | Markdown 编辑 + 安全预览；保存（If-Match）；版本冲突提示；保存后可抽取 |
+| `/strategies/:id/rules` | 规则审核 | draft/confirmed/rejected；span 高亮；置信度；编辑阈值；逐条确认/拒绝 |
+| `/strategies/:id/versions` | 版本列表 | 版本号、时间、抽取状态；只读历史；版本 diff |
+| `/strategies/:id/evaluations` | 评估列表 | 期间、状态、N/M、覆盖、样本不足；新建评估 |
+| `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条、组合暴露、入场、退出、规则明细、偏差解释、证据抽屉 |
+| `/strategies/profile` | 人物画像 | 维度卡、中性标签、样本、证据；默认季度；切换期间 |
+| `/strategies/compare` | 对比 | 声明 vs 实际；期间 A/B；版本 A/B；口径差异提示 |
 
 ### 11.3 关键交互
 
@@ -616,15 +616,15 @@
 
 | 编号 | 验收场景 | 可观察结果 | 失败判定 |
 |---|---|---|---|
-| AC-01 | 文档版本与并发 | 创建 v1；保存生成 v2；v1 只读；`If-Match` 旧值返回 409；缺失返回 428；B 用户读 A 文档 404 | 旧版本被覆盖、无冲突码、跨用户可见 |
+| AC-01 | 文档版本与并发 | 创建 v1；保存生成 v2；v1 只读；`If-Match` 旧值返回 409；缺失返回 422；B 用户读 A 文档 404 | 旧版本被覆盖、无冲突码、跨用户可见 |
 | AC-02 | 模板复制隔离 | 3 个模板可列出；复制后编辑只改副本；模板不变；复制后规则为 draft，不自动确认 | 模板被改、规则自动 confirmed |
 | AC-03 | 抽取与人工确认 | 抽取结果全为 draft；未确认规则不进入评估；span 不一致/未注册特征被拒绝；注入文档不产生可执行规则 | 未确认规则被执行、非法规则入库 |
-| AC-04 | 12 类规则 | 12 类均可创建/确认；有效样本出 pass/violation；越界阈值 422；连续比例 `==` 被拒绝 | 缺规则类型、越界通过、`==` 生效 |
+| AC-04 | 12 类规则 | 12 类均可创建/确认；有效样本出 pass/violation；越界阈值 422；连续比例 `==` 被拒绝；无 `note` 账单夹具下 R12 为 insufficient | 缺规则类型、越界通过、`==` 生效 |
 | AC-05 | 组合暴露口径 | 单票权重按总资产；行业权重按 E_map；现金+仓位一致；blocked 日 null；不出现 0 冒充 | 行业用总资产/等权、blocked 出 0 |
 | AC-06 | 入场上下文 | `ret_5d_pre/ret_20d_pre/up_streak/dist_high_20` 可见；不使用买入后数据；公司行动 null+码 | 使用未来数据、缺失补 0 |
 | AC-07 | 退出上下文 | MFE/MAE 为收盘口径；`days_to_stop/target` 独立；`first_hit` 正确；`post_sell` 只观察且不计分 | MFE/MAE 用日内高低点、post_sell 进入 N/M |
-| AC-08 | 止损/目标场景 | 规则结果带用户 `scenario_hash`；改止损/目标后证据/结果变化；`reference_v1` 不作为用户规则证据 | 规则 -8% 但证据按 -5%、无 scenario_hash |
-| AC-09 | 样本与总体符合度 | 月度 10 日/3 笔门槛生效；不足显示 insufficient；`M<3` 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0 |
+| AC-08 | 止损/目标场景 | `rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars 重算 first_hit/days_to_stop；改参数后证据/结果变化；P0 `exit.*` 的 reference_v1 不作为用户规则证据 | 规则 -8% 但证据按 -5%、无 rule_params_hash |
+| AC-09 | 样本与总体符合度 | 月度 10 日/3 笔门槛生效；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；`M<3` 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0、单日 blocked 判 insufficient |
 | AC-10 | 画像中性标签 | 维度卡带样本/证据；标签来自字典；无评分/排名/污名化词；季度默认；不足显示空态 | 出现“优秀/差/韭菜/赌徒”、跨用户排名 |
 | AC-11 | 评估呈现与无建议 | 暴露/入场/退出/规则/偏差/建议模块齐全；证据可跳转；缺失有原因；无买卖建议措辞；LLM 解释引用证据或降级 | 出现“建议买入/卖出/目标价”、无证据结论 |
 | AC-12 | 对比 / IA / 权限 | 声明 vs 实际、期间 A/B、版本 A/B 可用；口径不同有提示；跨用户 404；路由可达；归档只读；admin 403 | 跨用户可见、对比不标口径、归档可编辑 |
@@ -669,9 +669,9 @@
 
 ### 14.1 依赖
 
-- P0 每日持仓/组合暴露/入场/退出上下文已交付并可读。
-- P0 `scenario_source=user` 的用户场景可用于规则绑定。
-- 账单中的买入理由字段可读；无理由字段时 R12 只能 `insufficient`。
+- P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；合并进测试基线后 T-CS-16a 启动。
+- R08 不直接引用 ambient `scenario_hash`；`rule_params` 保存用户 stop/target/horizon，评估引擎用 P0 bars 纯函数重算 first_hit/days_to_stop；P0 的 `exit.*` 仍为 reference_v1（-5%/+10%/60）。
+- 买入理由以 `ledger.trade.note` 为准；普遍无 `note` 时 R12 只能 `insufficient`。
 - 行业 `E_map` 与 `coverage_status` 可用；行业缺失时 fail-closed。
 - 前端安全 Markdown 渲染器、证据深链、现有 `/rounds`、`/metrics`、`/assets` 路由可用。
 
@@ -689,13 +689,15 @@
 
 ### 14.3 复核清单
 
+复核对象：PRD v2 对齐版 / 设计 v1.2 / 任务 v1.6。
+
 - [ ] 技术负责人确认：12 类规则、样本门槛、N/M + 覆盖率、M≥3。
-- [ ] 后端确认：E_map、MFE/MAE 收盘口径、`scenario_hash`、`post_sell` 只观察、R08 的 delay 口径可实现。
+- [ ] 后端确认：E_map、MFE/MAE 收盘口径、`rule_params` 重算、`post_sell` 只观察、R08 的 delay 口径可实现。
 - [ ] 后端确认：R12 的买入理由字段可获得；否则明确降级。
 - [ ] 前端确认：IA 路由、空态、证据深链、零口径。
 - [ ] 测试确认：AC-01~AC-12 可执行、可失败、有真实环境取证。
 - [ ] 产品确认：3 个模板正文、默认值均标“示例/可调”、无买卖建议。
-- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.0 的引用一致。
+- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.2 的引用一致。
 
 ---
 
@@ -704,4 +706,4 @@
 | 版本 | 日期 | 说明 |
 |---|---|---|
 | v1 | 2026-12-18 | 初版 PRD（工作区缺失，无法恢复原文） |
-| v2 | 2026-12-18 | 重建并冻结候选：12 类规则、月/季/年样本、N/M + 覆盖率 + M≥3、画像中性标签、3 个模板、对比范围、IA、AC-01~AC-12、非目标与禁止建议 |
+| v2 | 2026-12-18 | 对齐设计 v1.2：If-Match 422、/strategies、R02 exposure.industry_top1、R08 rule_params、R11 month_max_buy_count、R12 ledger.trade.note；并保留初版冻结候选：12 类规则、月/季/年样本、N/M + 覆盖率 + M≥3、画像中性标签、3 个模板、对比范围、IA、AC-01~AC-12、非目标与禁止建议 |

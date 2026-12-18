@@ -1,8 +1,8 @@
-# 认知策略 P0/P1 实施任务拆分（v1.5）
+# 认知策略 P0/P1 实施任务拆分（v1.6）
 
-> 状态：v1.5（2026-12-18）。P0 设计冻结、代码已在 `feat/cognitive-strategy-p0` 交付；P1 产品基线为 [PRD v2](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.1](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
+> 状态：v1.6（2026-12-18）。P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动；P1 产品基线为 [PRD v2 对齐版](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.2](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
 >
-> 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.1](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
+> 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.2](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
 >
 > 阶段：P0 本期必须；P1 同批可后置；P2 后续。执行：串行=等前置；并行=可同时。
 > 本文只做拆分；不改代码、不 commit。T-CS-00 复审通过前，01/03 暂停，02 保持未启动（仅条件放行）。
@@ -28,11 +28,11 @@
 | T-CS-13 | 集成/RLS/金标/性能测试 | 12b；设计 §7/§8 | 集成、RLS、金标 G1~G6、性能、来源回归 | A1~A12 有对应用例；G1~G6 过；无未说明 SKIP；单测已由 02/08/09/10 提供 | 测试 | P0 | 串行（依赖 12b） |
 | T-CS-14 | 功能验收与文档同步 | 13；设计 §10 | 真环境取证、SKIP 清单、文档清单 | A1~A12 逐条通过；文档一致；A12 门禁全绿 | 测试 + 后端 | P0 | 串行（依赖 13） |
 | T-CS-15 | 前端暴露页 | 05、12b；设计 §5.6 | 日序列、单票权重、行业覆盖、空态/降级 | 零口径；不 `Number()` 百分比；移动端可用 | 前端 | P1 | P0 API 稳定后 |
-| T-CS-16a | 策略文档契约/迁移/CRUD/激活 | 14；P1 设计 §4.1/§5/§10 | API-137~145、151，迁移 0035、默认模板、激活/归档/If-Match | AC-01/02/12；RLS；缺头 422/冲突 409；模板复制 | 后端 + 产品 | P1 | P0 验收后 |
-| T-CS-16b | 规则抽取/身份/人工确认 | 16a；P1 设计 §3/§6/§7 | 抽取端口+adapter、`strategy_extract.v1`、重抽取、API-146~150 | AC-03/04；注入/未注册/span；confirmed 重抽取保留 | 后端 + 产品 | P1 | 16a 后 |
-| T-CS-16c | 评估任务、结果与证据 | 16b；P1 设计 §4.2/§8/§10 | 迁移 0036、`strategy_eval` job、API-152~157 | AC-05~09/11；hash/幂等/force/取消/≤60s | 后端 | P1 | 16b 后 |
+| T-CS-16a | 策略文档契约/迁移/CRUD/激活 | 14；P1 设计 §4.1/§5/§10 | API-137~145、151，迁移 0035、默认模板、激活/归档/If-Match | AC-12（权限/归档/路由）；RLS；缺头 422/冲突 409；模板复制 | 后端 + 产品 | P1 | P0 合并测试基线后 |
+| T-CS-16b | 规则抽取/身份/人工确认/手工规则 | 16a；P1 设计 §3/§6/§7 | 抽取端口+adapter、`strategy_extract.v1`、重抽取、API-146~150、162 | AC-03/04；注入/未注册/span；confirmed 重抽取保留；手工 draft 路径 | 后端 + 产品 | P1 | 16a 后 |
+| T-CS-16c | 评估任务、结果与证据 | 16b；P1 设计 §4.2/§8/§10 | 迁移 0036、`strategy_eval` job、API-152~157 | AC-05/06/07/08/09/11；hash/幂等/force/取消/≤60s | 后端 | P1 | 16b 后 |
 | T-CS-17a | 人物画像快照与 API | 16c；P1 设计 §4.3/§9 | 迁移 0037、`persona_build`、API-158~160 | AC-10；partial/insufficient；不评分/不排名 | 后端 + 产品 | P1 | 16c 后 |
-| T-CS-17b | 对比与解释文案 | 17a；P1 设计 §9/§10 | API-161、声明/期间/版本对比、LLM 只解释 | AC-11/12；口径提示；不改 verdict | 后端 | P1 | 17a 后 |
+| T-CS-17b | 对比与解释文案 | 17a；P1 设计 §9/§10 | API-161、声明/期间/版本对比、LLM 只解释 | AC-11；口径提示；不改 verdict | 后端 | P1 | 17a 后 |
 | T-CS-18 | 跨用户对比/龙头/量价/盘前计划 | 17b；新数据源评审 | 数据源接入与合规方案 | 单独评审；不进 P1 主路径 | 产品 + 后端 | P2 | 后续 |
 | T-CS-19 | 前端策略/规则/评估/画像/对比页 | 16c、17a、17b；P1 设计 §11 | `/strategies` 中心、详情 Tab、审核、报告、画像、对比 | IA/零口径/安全 Markdown/移动端 | 前端 | P1 | API 稳定后 |
 
@@ -189,20 +189,20 @@ P0 主干：
 
 ## 4. P1/P2 边界
 
-**P1**：策略文档/版本/模板/激活、规则抽取与人工确认、12 类规则、异步评估与证据、人物画像、本人三种对比、前端策略中心。契约与表设计见 [P1 开发设计 v1.1](../architecture/2026-12-18-cognitive-strategy-p1-design.md) §4/§7/§10。
+**P1**：策略文档/版本/模板/激活、规则抽取与人工确认、12 类规则、异步评估与证据、人物画像、本人三种对比、前端策略中心。契约与表设计见 [P1 开发设计 v1.2](../architecture/2026-12-18-cognitive-strategy-p1-design.md) §4/§7/§10。
 
 **P2**：跨用户匿名对比、龙头/量价/分钟线、盘前计划、概念加总、自动买卖建议（永久禁止）。
 
 ## 5. 交付与复审
 
 - P0 设计：[2026-12-18-cognitive-strategy-data-design.md](../architecture/2026-12-18-cognitive-strategy-data-design.md)（v1.3，已冻结）
-- P1 设计：[2026-12-18-cognitive-strategy-p1-design.md](../architecture/2026-12-18-cognitive-strategy-p1-design.md)（v1.1）
-- P1 PRD：[cognitive-strategy-skill.md](../prd/cognitive-strategy-skill.md)（v2，sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`）
-- 任务：本文（v1.5）
-- 代码：P0 设计冻结，代码已在 `feat/cognitive-strategy-p0` 交付；P1 本文只做拆分，未写实现。
-- 复审：技术负责人确认 P0 已交付口径；P1 的 PRD 冻结签字 + §6.4 仍开放项关闭后，T-CS-16a 才可启动。
+- P1 设计：[2026-12-18-cognitive-strategy-p1-design.md](../architecture/2026-12-18-cognitive-strategy-p1-design.md)（v1.2）
+- P1 PRD：[cognitive-strategy-skill.md](../prd/cognitive-strategy-skill.md)（v2 对齐版，基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；以补丁内文件为准）
+- 任务：本文（v1.6）
+- 代码：P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；合并进测试基线后 T-CS-16a 启动。P1 本文只做拆分，未写实现。
+- 复审：技术负责人确认 P0 合并测试基线；P1 的 PRD 冻结签字 + §6.4 仍开放项关闭后，T-CS-16a 才可启动。
 
-## 6. P1 策略层任务详情（v1.5）
+## 6. P1 策略层任务详情（v1.6）
 
 > 依赖顺序：16a → 16b → 16c → 17a → 17b；19 在 16c/17a/17b 后。16a 启动前必须完成 §6.4 开放项。
 
@@ -210,19 +210,19 @@ P0 主干：
 
 | 任务 | 范围 | 产出 | 验收 | 执行 |
 |---|---|---|---|---|
-| T-CS-16a | API-137~145、151；迁移 0035；文档 CRUD/版本/模板/激活/归档/`If-Match`/RLS | `strategy_document*`/`strategy_rule` 表、仓储、路由、schema、Catalog/OpenAPI | AC-01/02/12；缺头 422/冲突 409；模板复制；跨账号 404；admin 403；RLS | 串行 |
-| T-CS-16b | 抽取端口/adapter、`strategy_extract.v1`、NFC span、规则身份/重抽取、API-146~150 | worker handler、校验器、规则审核接口 | AC-03/04；注入/未注册类型拒绝；confirmed 重抽取保留；失败不伪造 | 16a 后串行 |
-| T-CS-16c | 迁移 0036、`strategy_eval` job、API-152~157、结果/证据/取消/force/失效 | 评估引擎、证据写入、run/result/evidence 仓储 | AC-05~09/11；hash 含 period/engine/features；复用 200/force 202；≤60s | 16b 后串行 |
+| T-CS-16a | API-137~145、151；迁移 0035；文档 CRUD/版本/模板/激活/归档/`If-Match`/RLS | `strategy_document*`/`strategy_rule` 表、仓储、路由、schema、Catalog/OpenAPI | AC-12（权限/归档/路由）；缺头 422/冲突 409；模板复制；跨账号 404；admin 403；RLS | 串行 |
+| T-CS-16b | 抽取端口/adapter、`strategy_extract.v1`、NFC span、规则身份/重抽取、API-146~150、162 | worker handler、校验器、规则审核/手工规则接口 | AC-03/04；注入/未注册类型拒绝；confirmed 重抽取保留；手工规则 | 16a 后串行 |
+| T-CS-16c | 迁移 0036、`strategy_eval` job、API-152~157、结果/证据/取消/force/失效 | 评估引擎、证据写入、run/result/evidence 仓储 | AC-05/06/07/08/09/11；hash 含 period/engine/features/rule_catalog；复用 200/force 202；≤60s | 16b 后串行 |
 | T-CS-17a | 迁移 0037、`persona_build`、API-158~160、样本/标签/跨期 | 画像计算、快照、读取接口 | AC-10；partial/insufficient；不评分/不排名；仅本人 | 16c 后 |
-| T-CS-17b | API-161 三种对比 + 解释文案（LLM 只解释） | 对比计算、解释生成、证据引用、失败降级 | AC-11/12；口径提示；不改 verdict | 17a 后 |
+| T-CS-17b | API-161 三种对比 + 解释文案（LLM 只解释） | 对比计算、解释生成、证据引用、失败降级 | AC-11；口径提示；不改 verdict | 17a 后 |
 | T-CS-19 | 前端 `/strategies` 中心/详情 Tab/审核/报告/画像/对比 | IA、路由、编辑器、span 高亮、空态/降级 | 零口径；安全 Markdown；移动端；无 HTML 注入 | 16c/17a/17b 后 |
 
 ### 6.2 契约与迁移编号
 
-- API：137（features）、138~145（文档/版本/模板入口）、146~150（抽取/规则）、151（模板）、152~157（评估/证据）、158~160（画像）、161（对比）。
+- API：137（features + `rule_types[]` 元数据）、138~145（文档/版本/激活/归档）、146~150（抽取/规则）、151（模板）、152~157（评估/证据/取消）、158~160（画像）、161（对比）、162（手工规则）。
 - 迁移：0035（文档/规则）、0036（评估/结果/证据）、0037（画像）；7 张 RLS 表。
 - 新错误码仅 4 个：`STRATEGY_DOC_ARCHIVED`、`STRATEGY_EVAL_NOT_READY`、`STRATEGY_EVAL_IN_PROGRESS`、`STRATEGY_DOC_TOO_LARGE`；其余复用 `VERSION_CONFLICT`/`JOB_ALREADY_RUNNING`/`IDEMPOTENCY_KEY_REUSED` 等。
-- 部分唯一索引/幂等：同 `inputs_hash` 成功 run 复用；`force=true` 新建；不建唯一索引。
+- 幂等：同 `inputs_hash` 成功 run 200 + `reused=true`；`force=true` 202 新建；不建唯一索引。
 
 ### 6.3 契约关闭项（评审已定）
 
@@ -231,18 +231,21 @@ P0 主干：
 | `If-Match` 缺头/冲突 | 422 `VALIDATION_ERROR` / 409 `VERSION_CONFLICT` |
 | 抽取失败 | job `failed` + 版本 `extraction_status=failed`；HTTP 不用 422 |
 | 同输入复用/force | 200 + `reused=true` / 202 新 run |
-| R02 行业权重 | `exposure.industry_top1`，E_map |
-| R08 止损 | `exit.stop_delay_days` + 用户 `scenario_hash` |
+| R02 行业权重 | `exposure.industry_top1`，E_map；holding 只作证据 |
+| R08 止损 | `rule_params` 保存 stop/target/horizon，P0 bars 重算；不直接用 ambient scenario_hash |
 | HHI | `hhi_equity` |
-| 规则身份 | `(source_version_id, clause_key)`；confirmed 重抽取保留 |
-| 画像样本/N/M | 月季年自适应；M≥3 且覆盖≥50% |
+| R11/R12 | `period.month_max_buy_count`；`ledger.trade.note` 非空 |
+| 规则身份/手工规则 | `(source_version_id, clause_key)`；API-162 手工 draft→确认 |
+| hash | `rule_catalog_version` 入 rules_hash 并落 run |
+| 画像样本/N/M | 月季年自适应；M≥3 且覆盖≥50%；单日 blocked 不强制 insufficient |
 | 对比 | 声明/期间/版本；不做跨用户/排名/评分 |
 
-### 6.4 仍开放项（未关闭不得编码）
+### 6.4 仍开放项（按 §15 推荐结论，待签字）
 
-1. PRD v2 冻结签字（当前为冻结候选）。
-2. R12 买入理由字段在真实账单的覆盖率与缺省文案。
-3. LLM 解释开关默认值（默认开启/关闭）。
-4. 画像本人百分位是否在页面展示（≥6 期后）。
-5. 评估/证据/画像保留期与重置数据联动。
+1. PRD v2 已完成 B-1/B-3 对齐，**待产品/技术负责人签字**后冻结。
+2. R12 以 `ledger.trade.note` 为准；覆盖率低默认 `insufficient`，缺省文案待产品确认。
+3. LLM 解释 P1 **默认关闭**，全部走确定性模板；开启需产品确认。
+4. 画像本人历史百分位 P1 **默认不展示**；是否开放待产品确认。
+5. 评估/证据/画像随用户数据重置（扩展 API-110），P1 **不自动清理**；保留期待运维确认。
+6. 3 个模板正文以 PRD §10 冻结，保留“示例/可调、不是投资建议”；最终措辞待产品确认。
 6. 3 个模板正文最终版权/措辞。
