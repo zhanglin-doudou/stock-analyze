@@ -347,6 +347,47 @@ async def test_api_142_activate_then_archive_readonly(
     assert reactivate.json()["code"] == "STRATEGY_DOC_ARCHIVED"
 
 
+async def test_api_142_143_idempotent_replay_200(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """AC-01：激活/归档同键同体重放返回 200（幂等）。"""
+    body = await _create(client, user)
+    strategy_id = body["strategy_id"]
+    await _insert_confirmed_rule(
+        owner_engine,
+        user_id=user.user_id,
+        strategy_id=strategy_id,
+        version_id=body["current_version"]["version_id"],
+    )
+    activate_key = "idem-strategy-replay-act"
+    first = await client.post(
+        f"{_API}/strategies/{strategy_id}/activate",
+        headers={**_headers(user, activate_key), "If-Match": '"1"'},
+    )
+    assert first.status_code == 200, first.text
+    replay = await client.post(
+        f"{_API}/strategies/{strategy_id}/activate",
+        headers={**_headers(user, activate_key), "If-Match": '"1"'},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.headers.get("Idempotency-Replayed") == "true"
+    assert replay.json()["status"] == "active"
+
+    archive_key = "idem-strategy-replay-arc"
+    archived = await client.post(
+        f"{_API}/strategies/{strategy_id}/archive",
+        headers={**_headers(user, archive_key), "If-Match": '"2"'},
+    )
+    assert archived.status_code == 200, archived.text
+    archive_replay = await client.post(
+        f"{_API}/strategies/{strategy_id}/archive",
+        headers={**_headers(user, archive_key), "If-Match": '"2"'},
+    )
+    assert archive_replay.status_code == 200, archive_replay.text
+    assert archive_replay.headers.get("Idempotency-Replayed") == "true"
+    assert archive_replay.json()["status"] == "archived"
+
+
 async def test_api_145_version_not_found(client: httpx.AsyncClient, user: Any) -> None:
     body = await _create(client, user)
     response = await client.get(
@@ -354,3 +395,52 @@ async def test_api_145_version_not_found(client: httpx.AsyncClient, user: Any) -
     )
     assert response.status_code == 404
     assert response.json()["code"] == "NOT_FOUND"
+
+
+# ── AC-01：激活/归档的 If-Match 与跨账号 404 ──────────────
+async def test_api_142_143_if_match_missing_and_stale(
+    client: httpx.AsyncClient, user: Any
+) -> None:
+    """AC-01：激活/归档缺 If-Match → 422；旧版本 If-Match → 409。"""
+    body = await _create(client, user)
+    strategy_id = body["strategy_id"]
+
+    for action, key in (("activate", "idem-strategy-im-act"), ("archive", "idem-strategy-im-arc")):
+        missing = await client.post(
+            f"{_API}/strategies/{strategy_id}/{action}", headers=_headers(user, key)
+        )
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["code"] == "VALIDATION_ERROR"
+
+        stale = await client.post(
+            f"{_API}/strategies/{strategy_id}/{action}",
+            headers={**_headers(user, f"{key}-stale"), "If-Match": '"9"'},
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["code"] == "VERSION_CONFLICT"
+
+
+async def test_api_142_143_cross_account_404(
+    client: httpx.AsyncClient, user: Any, account_factory: Any
+) -> None:
+    """AC-12：他人文档的详情/版本/激活/归档一律 404（不泄露存在性）。"""
+    body = await _create(client, user)
+    strategy_id = body["strategy_id"]
+    other = await account_factory()
+
+    requests = (
+        ("get", f"/strategies/{strategy_id}", None),
+        ("get", f"/strategies/{strategy_id}/versions", None),
+        ("get", f"/strategies/{strategy_id}/versions/1", None),
+        ("post", f"/strategies/{strategy_id}/activate", "idem-strategy-cross-act"),
+        ("post", f"/strategies/{strategy_id}/archive", "idem-strategy-cross-arc"),
+    )
+    for method, path, key in requests:
+        headers = other.headers if key is None else _headers(other, key)
+        if method == "post":
+            headers = {**headers, "If-Match": '"1"'}
+            response = await client.post(f"{_API}{path}", headers=headers)
+        else:
+            response = await client.get(f"{_API}{path}", headers=headers)
+        assert response.status_code == 404, (path, response.text)
+        assert response.json()["code"] == "NOT_FOUND"
