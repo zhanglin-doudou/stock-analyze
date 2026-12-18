@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import uuid
 from datetime import date, datetime
 from typing import Any, Literal
@@ -1105,7 +1106,8 @@ class HoldingDayOut(StrictModel):
 class HoldingItemOut(StrictModel):
     """API-131 `items[]`：真实持仓行（数量/成本/市值/权重/行业）。"""
 
-    date: date
+    # 字段名 `date` 会遮蔽 `datetime.date`，同类的日期注解统一用模块别名。
+    date: _dt.date
     security_code: str
     security_name: str
     asset_class: Literal["stock", "fund", "bond", "other"]
@@ -1128,9 +1130,9 @@ class HoldingItemOut(StrictModel):
     industry_code: str | None = None
     industry_name: str | None = None
     industry_status: Literal["pit", "not_covered", "missing", "not_applicable"]
-    industry_effective_from: date | None = None
+    industry_effective_from: _dt.date | None = None
     classification_version: str | None = None
-    sector_as_of: date | None = None
+    sector_as_of: _dt.date | None = None
     valuation_basis: Literal["market", "cost", "new_stock_cost"]
     status: Literal["ok", "degraded"]
     status_reason: str | None = None
@@ -1150,7 +1152,8 @@ class HoldingDailyPageOut(StrictModel):
 class ExposurePointOut(StrictModel):
     """API-132：组合暴露日行（金额为 asset_daily 同事务副本）。"""
 
-    date: date
+    # 字段名 `date` 会遮蔽 `datetime.date`，同类的日期注解统一用模块别名。
+    date: _dt.date
     status: Literal["ok", "degraded", "blocked"]
     status_reason: str | None = None
     cash: str | None = None
@@ -1184,8 +1187,8 @@ class ExposurePointOut(StrictModel):
     industry_top1: str | None = None
     industry_top1_pct: str | None = None
     industry_hhi: str | None = None
-    data_as_of: date | None = None
-    sector_as_of: date | None = None
+    data_as_of: _dt.date | None = None
+    sector_as_of: _dt.date | None = None
     missing: list[HoldingsMissingOut] = Field(default_factory=list)
 
 
