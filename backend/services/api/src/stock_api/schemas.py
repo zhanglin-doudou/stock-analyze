@@ -2784,6 +2784,39 @@ class ReportDetailOut(BaseModel):
     error: str | None = None
 
 
+class ReportShareOut(BaseModel):
+    """API-043/130：当前分享链接（含完整 url，刷新可回显）。"""
+
+    share_id: str
+    url: str
+    token_prefix: str
+    created_at: datetime
+    expires_at: datetime | None = None
+
+
+class ReportShareMetaOut(BaseModel):
+    """API-130：报告当前分享链接；无活跃链接时 `share=null`。"""
+
+    share: ReportShareOut | None = None
+
+
+class SharedReportMetaOut(BaseModel):
+    """匿名分享可见的报告元数据（不含 report_id/turn_id/账号信息）。"""
+
+    type: Literal["monthly", "annual"]
+    period: str
+    data_as_of: date | None = None
+    generated_at: datetime
+
+
+class SharedReportOut(BaseModel):
+    """API-044：匿名只读的分享快照（Markdown 正文，含附录）。"""
+
+    report: SharedReportMetaOut
+    content: str
+    expires_at: datetime | None = None
+
+
 class ReportAutoTriggerOut(BaseModel):
     type: Literal["monthly", "annual"]
     period: str

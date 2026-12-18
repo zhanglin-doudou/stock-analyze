@@ -47,6 +47,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("platform", "backup_run"): "备份运维记录（admin/系统级，无 user_id 列）",
     ("platform", "audit_log"): "审计含登录等 actor 未知事件；跨租户不可见由 API 层过滤保证",
     ("platform", "job_event"): "无 user_id 列：从属于 job，按 job_id 访问；写入在 job 租户事务内",
+    ("review", "report_share"): (
+        "报告分享是 bearer 能力表：匿名读无 app.user_id，只能按 token_hash 精确查；"
+        "归属过滤由仓储显式 user_id 保证（docs/architecture/2026-12-18-report-share.md）"
+    ),
 }
 
 _TENANT_EXPR = re.compile(r"app\.user_id")

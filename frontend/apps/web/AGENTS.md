@@ -37,6 +37,7 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - `src/router.tsx` 的 `RequireAuth` 只负责登录态：未登录访问根路径跳 `/guide`，访问深层受保护页跳 `/login?next=...`；当前没有角色 403 路由守卫。
 - `/rounds/insights` 必须先于 `/rounds/:roundId` 注册，激活匹配也不能被 `/rounds` 前缀吞掉。
 - 未完成的导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载；`/reports` 已真实化（2026-12-13），不得回退占位。
+- `/s/:token` 是公开只读报告分享路由（API-044，2026-12-18）：必须注册在通配 `*` 之前、`RequireAuth`/AppShell 之外；页面不读会话、不跳登录，只展示后端快照并设置 `noindex`。
 - `/audit` 是独立顶层语义路由（本人审计），只在全局导航「数据」组有一个入口；不得在 Settings/Dashboard 等页面内嵌子路由或标签。
 
 ### 本人审计页 `/audit`（API-065）
@@ -44,6 +45,13 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - 只读本人事件列表：`action`/`target_type`/`from`/`to` 筛选 + 服务端游标（`limit`/`cursor`/`has_more`），复用 `DataTable`/`FilterBar`/`Cursor`/`ProblemView`，不引入新状态库。
 - 只渲染后端字段：`source=null` 显示「未记录」，`request_id`/`ip_hash` 为空显示占位符且不隐藏列；`at` 是后端 UTC 字符串，页面按浏览器本地时区展示，不做时区推断或切桶。
 - 不做导出、图表、admin 聚合与前端聚合/脱敏；`INVALID_CURSOR` 等 RFC 7807 错误原样展示。
+
+### 报告分享（2026-12-18）
+
+- `/reports` 右侧 `.reports-period` 日历上方是分享卡（`pages/reports/ShareCard.tsx`）：打开报告时用 API-130 回显活跃链接；创建 API-043 直接使用后端 `share.url`；撤销 API-045 走 `AlertDialog` 二次确认，失败留在弹层内可重试。
+- 仅 `status=succeeded` 且有正文的报告可分享；`expires_at=null` 文案为「永久有效，撤销后失效」，前端不自行拼有效期。
+- 公开页 `/s/:token` 只渲染 API-044 快照；正文抽到 `src/ui/ReportBody.tsx` 共用，不展示 trace/工具/用户信息，也不做任何金额/比例计算。
+- 复制逻辑统一走 `src/lib/useCopy.ts`；新增复制入口不要重复写 clipboard 状态机。
 
 ### Vite 开发代理
 

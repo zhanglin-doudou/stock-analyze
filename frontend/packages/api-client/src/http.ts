@@ -78,8 +78,11 @@ import type {
   ReportCreateIn,
   ReportDetailOut,
   ReportListOut,
+  ReportShareMetaOut,
+  ReportShareOut,
   ReportTemplateOut,
   ReportTemplatePutIn,
+  SharedReportOut,
   SectorCatalogPage,
   VerificationPolicy,
   SectorsOverview,
@@ -1400,6 +1403,38 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-043/044/045/130：报告分享（owner 管理 + 匿名只读）。 */
+  const shares = {
+    /** API-130：当前活跃分享链接（刷新回显；无活跃链接 `share=null`）。 */
+    getForReport(reportId: string) {
+      return send<ReportShareMetaOut>({
+        path: `/reports/${encodeURIComponent(reportId)}/share`,
+      }).then((r) => r.data);
+    },
+    /** API-043：创建分享链接；已有活跃链接时后端返回 200 现有链接。 */
+    create(reportId: string, idempotencyKey: string) {
+      return send<ReportShareOut>({
+        path: `/reports/${encodeURIComponent(reportId)}/shares`,
+        method: "POST",
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    /** API-045：撤销分享（幂等 204，立即生效）。 */
+    revoke(shareId: string) {
+      return send<void>({
+        path: `/shares/${encodeURIComponent(shareId)}`,
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    /** API-044：匿名只读分享快照（不带 Bearer；404 不存在 / 410 SHARE_EXPIRED）。 */
+    getAnonymous(token: string) {
+      return send<SharedReportOut>({
+        path: `/shares/${encodeURIComponent(token)}`,
+        omitAuth: true,
+      }).then((r) => r.data);
+    },
+  };
+
   /** API-065：本人审计事件（只读；`source`/`request_id`/`ip_hash` 可为 null）。 */
   const audit = {
     list(query: AuditLogQuery = {}) {
@@ -1435,6 +1470,7 @@ export function createClient(options: ClientOptions) {
     chat,
     reports,
     reportTemplates,
+    shares,
     metrics: metricsApi,
     ops,
     request: send,

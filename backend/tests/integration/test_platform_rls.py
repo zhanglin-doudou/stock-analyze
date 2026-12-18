@@ -45,6 +45,9 @@ EXEMPT_TABLES: frozenset[tuple[str, str]] = frozenset(
         ("platform", "backup_run"),
         ("platform", "audit_log"),
         ("platform", "job_event"),
+        # 能力表（bearer 凭证）：匿名读无 app.user_id，按 api_token 先例豁免 RLS；
+        # 归属过滤由仓储显式 user_id 保证（docs/architecture/2026-12-18-report-share.md）。
+        ("review", "report_share"),
     }
 )
 

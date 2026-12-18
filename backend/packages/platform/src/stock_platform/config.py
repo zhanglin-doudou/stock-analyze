@@ -103,6 +103,15 @@ class Settings(BaseSettings):
             return self.auth_cookie_secure
         return self.env == "prod"
 
+    # ── 报告分享（2026-12-18）──────────────────────────────
+    # 分享链接的前端基址：后端返回 f"{public_web_base_url}/s/{token}"。
+    # 本地默认 Vite dev server；生产由部署环境注入。
+    public_web_base_url: str = Field("http://localhost:5173", alias="PUBLIC_WEB_BASE_URL")
+    # 匿名分享读限流（每 token / 每 IP 各一个窗口桶）；0 表示关闭（仅离线排障）。
+    report_share_rate_limit: int = Field(60, alias="REPORT_SHARE_RATE_LIMIT")
+    report_share_ip_rate_limit: int = Field(120, alias="REPORT_SHARE_IP_RATE_LIMIT")
+    report_share_rate_window_seconds: int = Field(60, alias="REPORT_SHARE_RATE_WINDOW_SECONDS")
+
     # ── 外部依赖 ──────────────────────────────────────────
     market_mode: Literal["replay", "live"] = Field("replay", alias="MARKET_MODE")
     # 行情 live 模式（设计见 docs/architecture/2026-10-22-live-market-data-source.md §7）

@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useRef,
   useState,
   type ReactElement,
 } from "react";
@@ -18,6 +17,7 @@ import type {
 } from "@sa/api-client";
 import { api } from "../client";
 import { signedClass } from "../lib/signed";
+import { useCopy } from "../lib/useCopy";
 import { ProblemView } from "../ui/Problem";
 import { DataTable, type DataTableColumn, type DataTableExpansion } from "../ui/DataTable";
 import { OversellRevisionDialog, REVISION_STATUS_LABELS } from "../ui/OversellRevisionDialog";
@@ -245,26 +245,7 @@ function uniqueTrades(
 
 /** 复制完整流水 id（展示的是省略后的，复制的是完整值）；成功/失败都给可见反馈。 */
 function CopyTradeId({ tradeId }: { tradeId: string }): ReactElement {
-  const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  async function copy(): Promise<void> {
-    if (timer.current) clearTimeout(timer.current);
-    try {
-      await navigator.clipboard.writeText(tradeId);
-      setFeedback("copied");
-    } catch {
-      setFeedback("failed");
-    }
-    timer.current = setTimeout(() => setFeedback("idle"), 2000);
-  }
+  const { status: feedback, copy } = useCopy(2000);
 
   return (
     <span className="trade-id-copy">
@@ -273,7 +254,7 @@ function CopyTradeId({ tradeId }: { tradeId: string }): ReactElement {
         className="trade-id-copy-btn"
         aria-label={`复制流水 ${tradeId} 的完整 ID`}
         title="复制完整 ID"
-        onClick={() => void copy()}
+        onClick={() => void copy(tradeId)}
       >
         <CopyIcon width={14} height={14} aria-hidden="true" />
       </button>

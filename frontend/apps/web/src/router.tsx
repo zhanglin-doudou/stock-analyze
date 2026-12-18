@@ -1,4 +1,4 @@
-import { lazy, useEffect, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, type ReactElement } from "react";
 import { Navigate, createBrowserRouter, useLocation, type RouteObject } from "react-router-dom";
 import { AppShell } from "./layout/AppShell";
 import { OnboardingGate } from "./layout/OnboardingGate";
@@ -64,12 +64,24 @@ const ChatHistory = lazy(() =>
   import("./pages/ChatHistory").then((m) => ({ default: m.ChatHistory })),
 );
 const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
+const SharedReport = lazy(() =>
+  import("./pages/SharedReport").then((m) => ({ default: m.SharedReport })),
+);
 
 /** 路由表（导出供测试用 memory router 复放；顺序即匹配优先级）。 */
 export const appRoutes: RouteObject[] = [
   { path: "/login", element: <Login /> },
   { path: "/register", element: <Register /> },
   { path: "/forgot-password", element: <ForgotPassword /> },
+  // 公开只读分享页：必须在通配 `*` 之前，且不能包在 RequireAuth/AppShell 内。
+  {
+    path: "/s/:token",
+    element: (
+      <Suspense fallback={<p className="shell-loading">加载中…</p>}>
+        <SharedReport />
+      </Suspense>
+    ),
+  },
   {
     path: "/",
     element: (

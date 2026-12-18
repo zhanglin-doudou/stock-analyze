@@ -8,6 +8,7 @@ import type {
   ReportDetailOut,
   ReportEvent,
   ReportListItemOut,
+  ReportShareOut,
   ReportTemplateOut,
 } from "@sa/api-client";
 import { Reports } from "./Reports";
@@ -23,6 +24,12 @@ vi.mock("../client", () => ({
       create: vi.fn(),
       autoStatus: vi.fn(),
       events: vi.fn(),
+    },
+    shares: {
+      getForReport: vi.fn(),
+      create: vi.fn(),
+      revoke: vi.fn(),
+      getAnonymous: vi.fn(),
     },
     reportTemplates: {
       get: vi.fn(),
@@ -43,6 +50,9 @@ const getReport = vi.mocked(api.reports.get);
 const createReport = vi.mocked(api.reports.create);
 const autoStatus = vi.mocked(api.reports.autoStatus);
 const reportEvents = vi.mocked(api.reports.events);
+const getReportShare = vi.mocked(api.shares.getForReport);
+const createReportShare = vi.mocked(api.shares.create);
+const revokeReportShare = vi.mocked(api.shares.revoke);
 const getTemplate = vi.mocked(api.reportTemplates.get);
 const putTemplate = vi.mocked(api.reportTemplates.put);
 const revertTemplate = vi.mocked(api.reportTemplates.revert);
@@ -147,6 +157,14 @@ const STATUS_OFF: ReportAutoStatusOut = {
   last_missed: null,
 };
 
+const SHARE: ReportShareOut = {
+  share_id: "shr_1",
+  url: "https://example.test/s/shr_token_123",
+  token_prefix: "shr_token",
+  created_at: "2026-06-01T08:10:00Z",
+  expires_at: null,
+};
+
 /** 默认 SSE：保持连接但不推送事件（避免测试里产生重连定时器）。 */
 function idleStream(_reportId: string, opts: { signal?: AbortSignal } = {}): AsyncGenerator<
   ReportEvent,
@@ -181,6 +199,9 @@ beforeEach(() => {
   getTrace.mockResolvedValue(TRACE);
   listTrades.mockResolvedValue({ items: [], next_cursor: null, has_more: false } as never);
   reportEvents.mockImplementation(idleStream);
+  getReportShare.mockResolvedValue({ share: null });
+  createReportShare.mockResolvedValue(SHARE);
+  revokeReportShare.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -667,5 +688,127 @@ describe("Reports", () => {
     await waitFor(() => expect(urlState().reportId).toBe("rpt_1"));
     expect(listReports).toHaveBeenCalledWith({ type: "monthly", period: CURRENT });
     expect(screen.queryByText("报告不存在。")).toBeNull();
+  });
+});
+
+/** 分享卡：创建 / 回显 / 撤销确认 / 撤销后重生成 / 失败重试。 */
+describe("Reports 分享卡", () => {
+  function stubClipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    return writeText;
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  async function openShareCard() {
+    const region = await screen.findByRole("region", { name: "报告分享" });
+    fireEvent.click(within(region).getByRole("button", { name: /分享/ }));
+    return region;
+  }
+
+  it("无活跃链接：生成后展示完整 URL 并自动复制", async () => {
+    const writeText = stubClipboard();
+    renderReports("/reports", { toaster: true });
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+
+    fireEvent.click(await screen.findByRole("button", { name: "生成链接" }));
+
+    await waitFor(() => expect(createReportShare).toHaveBeenCalledTimes(1));
+    expect(createReportShare).toHaveBeenCalledWith("rpt_1", expect.any(String));
+    expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(SHARE.url);
+    expect(screen.getByText("永久有效，撤销后失效")).toBeTruthy();
+    expect(await screen.findByText("分享链接已生成，已复制。")).toBeTruthy();
+  });
+
+  it("已有活跃链接：打开时回显创建时间、URL 与撤销按钮", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+
+    expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
+    expect(screen.getByText(/创建于 2026-06-01/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
+    expect(getReportShare).toHaveBeenCalledWith("rpt_1");
+  });
+
+  it("撤销需二次确认；取消后链接保留", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤销分享" }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("撤销这个分享链接？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByDisplayValue(SHARE.url)).toBeTruthy();
+    expect(revokeReportShare).not.toHaveBeenCalled();
+  });
+
+  it("确认撤销后提示失效并可再次生成", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    renderReports("/reports", { toaster: true });
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤销分享" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认撤销" }));
+
+    await waitFor(() => expect(revokeReportShare).toHaveBeenCalledWith("shr_1"));
+    expect(await screen.findByText("上一版链接已失效，可重新生成。")).toBeTruthy();
+    expect(screen.getByText("分享链接已撤销，可随时重新生成。")).toBeTruthy();
+    expect(screen.queryByDisplayValue(SHARE.url)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "生成链接" }));
+    await waitFor(() => expect(createReportShare).toHaveBeenCalledTimes(1));
+    expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
+  });
+
+  it("撤销失败留在确认弹层内报错，重试成功后生效", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    revokeReportShare.mockRejectedValueOnce({
+      type: "about:blank",
+      title: "Network error",
+      status: 0,
+      detail: "网络失败",
+      code: "NETWORK_ERROR",
+      user_message: "网络连接失败。",
+      what_to_do: "请重试。",
+      retryable: true,
+      request_id: "",
+    });
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤销分享" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认撤销" }));
+
+    expect(await screen.findByText("网络连接失败。")).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+    await waitFor(() => expect(revokeReportShare).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("上一版链接已失效，可重新生成。")).toBeTruthy();
+  });
+
+  it("没有已生成报告时禁用分享并说明原因", async () => {
+    listReports.mockResolvedValue({ items: [], next_cursor: null });
+    renderReports();
+    const region = await screen.findByRole("region", { name: "报告分享" });
+    const trigger = within(region).getByRole("button", { name: /分享/ }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+    expect(screen.getByText("打开一份已生成的报告后可分享。")).toBeTruthy();
   });
 });

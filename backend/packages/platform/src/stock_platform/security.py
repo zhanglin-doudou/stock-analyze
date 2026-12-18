@@ -106,6 +106,21 @@ def generate_pat() -> tuple[str, str, str]:
     return raw, raw[:8], sha256_hex(raw)
 
 
+SHARE_TOKEN_PREFIX: Final[str] = "shr_"
+
+
+def generate_share_token() -> tuple[str, str, str]:
+    """报告分享 token：返回 (明文, prefix, sha256)。
+
+    与 PAT 同规格高熵随机串（43 位 base62 ≈ 256 bit），明文形如
+    `shr_<43 位>`；DB 存 sha256 供查找，另存明文列以支持刷新回显完整 URL
+    （见 `docs/architecture/2026-12-18-report-share.md` §4）。
+    """
+    secret = "".join(secrets.choice(PAT_ALPHABET) for _ in range(PAT_SECRET_LENGTH))
+    raw = f"{SHARE_TOKEN_PREFIX}{secret}"
+    return raw, raw[:8], sha256_hex(raw)
+
+
 class TokenService:
     """access JWT 签发/校验（HS256，sub/role/tenant/jti）。"""
 
