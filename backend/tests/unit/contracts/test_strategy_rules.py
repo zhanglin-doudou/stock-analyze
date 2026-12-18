@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import pytest
-from stock_contracts.features import FEATURES
+from stock_contracts.features import FEATURE_VERSION, FEATURES, PARAMETERIZED_BINDINGS
 from stock_contracts.strategy_rules import (
     RULE_BY_ID,
     RULE_BY_TYPE,
@@ -30,10 +30,21 @@ _EXPECTED_IDS = tuple(f"R{index:02d}" for index in range(1, 13))
 
 def test_rule_catalog_version_and_ids() -> None:
     assert RULE_CATALOG_VERSION == "rules@1.0"
+    # 特征注册表版本与规则目录同源在 contracts（设计 §7.1/§7.2）。
+    assert FEATURE_VERSION == "features@1.1"
     assert tuple(spec.rule_id for spec in RULE_TYPES) == _EXPECTED_IDS
     assert len({spec.rule_type for spec in RULE_TYPES}) == len(RULE_TYPES)
     assert set(RULE_BY_ID) == set(_EXPECTED_IDS)
     assert set(RULE_BY_TYPE) == {spec.rule_type for spec in RULE_TYPES}
+
+
+def test_stop_loss_feature_is_parameterized() -> None:
+    """R08 的 `exit.stop_delay_days` 必须绑定 rule_params（不得用 ambient 场景）。"""
+    spec = get_rule_type(STOP_LOSS_RULE_TYPE)
+    assert PARAMETERIZED_BINDINGS.get(spec.feature_key) == "rule_params"
+    assert len(PARAMETERIZED_BINDINGS) == 1
+    registered = {feature.feature_key: feature for feature in FEATURES}
+    assert registered[spec.feature_key].parameterized_by == "rule_params"
 
 
 def test_rule_operator_scope_unit_domain() -> None:
