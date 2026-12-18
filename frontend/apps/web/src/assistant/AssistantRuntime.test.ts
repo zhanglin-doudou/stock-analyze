@@ -53,7 +53,7 @@ const message = {
 };
 
 describe("createChatAdapter SSE", () => {
-  it("逐块 yield，done 后补充引用并替换为最终回答", async () => {
+  it("逐块 yield，done 后替换为最终回答并删除引用标记与数据来源", async () => {
     mocks.streamMessage.mockResolvedValue(
       sseResponse([
         'event: meta\ndata: {"turn_id":"trn_1"}\n\n',
@@ -76,8 +76,11 @@ describe("createChatAdapter SSE", () => {
     }
     expect(chunks[0]).toBe("最终");
     expect(chunks[1]).toBe("最终回答");
-    expect(chunks.at(-1)).toContain("最终回答[1]");
-    expect(chunks.at(-1)).toContain("数据来源");
+    // chat.answer.v4：聊天界面不显示 [[n]] 标记，也不拼「数据来源」列表。
+    expect(chunks.at(-1)).toBe("最终回答");
+    expect(chunks.at(-1)).not.toContain("[1]");
+    expect(chunks.at(-1)).not.toContain("[[");
+    expect(chunks.at(-1)).not.toContain("数据来源");
     expect(mocks.streamMessage).toHaveBeenCalledWith("cnv_1", { message: "本月赚多少？" }, { signal: undefined });
   });
 

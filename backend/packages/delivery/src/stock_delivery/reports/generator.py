@@ -754,7 +754,7 @@ class ReportGenerator:
                 {"role": "system", "content": PLAN_SYSTEM},
                 {"role": "user", "content": user},
             ],
-            max_tokens=self.settings.chat_planner_llm_max_tokens,
+            max_tokens=self.settings.llm_understanding_max_tokens,
             prompt_version="report.plan.v1",
             json_mode=True,
         )

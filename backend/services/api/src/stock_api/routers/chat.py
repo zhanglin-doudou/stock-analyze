@@ -804,14 +804,11 @@ async def _make_runtime(
         sector_data=state.sector_data,
         settings=state.settings,
     )
-    registry: ToolRegistry | None = None
-    executor: ToolExecutor | None = None
-    if state.settings.tool_platform_enabled:
-        builtin = BuiltinToolProvider(facade)
-        registry = ToolRegistry()
-        for spec in builtin.specs():
-            registry.register(spec, builtin)
-        executor = ToolExecutor(max_calls_per_turn=state.settings.chat_max_tool_calls)
+    registry: ToolRegistry = ToolRegistry()
+    builtin = BuiltinToolProvider(facade)
+    for spec in builtin.specs():
+        registry.register(spec, builtin)
+    executor = ToolExecutor(max_calls_per_turn=state.settings.chat_max_tool_calls)
     llm, llm_enabled = await _resolve_llm(state, session, user_id)
     return ChatRuntime(
         repo=ChatRepository(session),

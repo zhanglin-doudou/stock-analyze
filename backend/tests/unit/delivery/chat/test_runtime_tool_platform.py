@@ -8,9 +8,10 @@ from typing import Any
 
 import pytest
 from stock_contracts.chat.dto import Citation, ToolResult
-from stock_contracts.chat.enums import ChatStatus, ToolName
+from stock_contracts.chat.enums import ChatStatus, DegradeReason, ToolName
 from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.graph import build_graph
+from stock_delivery.chat.interpret import LLM_MODE_DEGRADE_TEXT
 from stock_delivery.chat.provider import FakeProvider
 from stock_delivery.chat.runtime import ChatRuntime
 from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
@@ -87,43 +88,92 @@ class _Data:
         )
 
 
-async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
-    settings.llm_provider = "auto"
-    settings.tool_platform_enabled = True
-    provider = FakeProvider(
-        [
-            json.dumps(
-                {
-                    "intents": ["portfolio"],
-                    "confidence": 0.9,
-                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
-                    "entities": [],
-                    "resolved_query": "本月赚了多少",
-                    "needs_clarification": False,
-                }
-            ),
-            json.dumps(
-                {
-                    "answer_markdown": "本月收益 1,234.56 元 [[1]]",
-                    "claims": [
-                        {
-                            "claim_id": "k1",
-                            "text": "本月收益 1,234.56 元",
-                            "citation_ids": ["c1_1"],
-                        }
-                    ],
-                    "used_citations": ["c1_1"],
-                    "confidence": "high",
-                    "followups": [],
-                }
-            ),
-        ]
-    )
-    data = _Data()
+# ── 2026-12-18 合并调用（chat.interpret.v2）装配与 canned 响应 ──────
+# `TOOL_PLATFORM_ENABLED` 已删除，工具平台是唯一路径；LLM 一次合并输出
+# 「理解字段平铺 + plan 子对象」（purpose=understand_plan），作答调用
+# （purpose=answer）仍单独消耗下一条 answer JSON。
+
+
+def _platform(data: _Data) -> tuple[ToolRegistry, ToolExecutor]:
     builtin = BuiltinToolProvider(data)
     registry = ToolRegistry()
     for spec in BUILTIN_SPECS:
         registry.register(spec, builtin)
+    return registry, ToolExecutor(max_calls_per_turn=6)
+
+
+def _merged_json(
+    *,
+    intents: list[str],
+    resolved_query: str,
+    plan: dict[str, Any],
+    period: dict[str, Any] | None = None,
+    confidence: float = 0.9,
+) -> str:
+    return json.dumps(
+        {
+            "intents": intents,
+            "confidence": confidence,
+            "period": period
+            if period is not None
+            else {"kind": "month", "value": "2026-11", "label": "本月"},
+            "entities": [],
+            "constraints": {},
+            "resolved_query": resolved_query,
+            "needs_citations": True,
+            "needs_clarification": False,
+            "clarification": None,
+            "ambiguities": [],
+            "plan": plan,
+        }
+    )
+
+
+def _plan_call(*calls: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "action": "call",
+        "tool_calls": list(calls),
+        "answer": None,
+        "needs_clarification": False,
+        "clarification": None,
+        "reason": "取数",
+    }
+
+
+_ANSWER_RESPONSE = json.dumps(
+    {
+        "answer_markdown": "本月收益 1,234.56 元 [[1]]",
+        "claims": [
+            {
+                "claim_id": "k1",
+                "text": "本月收益 1,234.56 元",
+                "citation_ids": ["c1_1"],
+            }
+        ],
+        "used_citations": ["c1_1"],
+        "confidence": "high",
+        "followups": [],
+    }
+)
+
+
+async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            _merged_json(
+                intents=["portfolio"],
+                resolved_query="本月赚了多少",
+                plan=_plan_call(
+                    {"tool_id": "builtin.assets_query", "args": {"period": "2026-11"}},
+                    {"tool_id": "builtin.portfolio_snapshot", "args": {}},
+                ),
+            ),
+            _ANSWER_RESPONSE,
+        ]
+    )
+    data = _Data()
+    registry, executor = _platform(data)
     repo = _Repo()
     live_events: list[dict[str, Any]] = []
     runtime = ChatRuntime(
@@ -143,7 +193,7 @@ async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
         turn_id="trn_1",
         question="本月赚了多少",
         tool_registry=registry,
-        tool_executor=ToolExecutor(max_calls_per_turn=6),
+        tool_executor=executor,
         on_event=live_events.append,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
@@ -162,58 +212,37 @@ async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
     assert "tool.call.succeeded" in kinds
     assert "answer.started" in kinds
     assert kinds[-1] == "turn.completed"
+    # 2026-12-18 合并调用：plan.started/created 由 understand 节点发出，
+    # understanding.completed 之后紧跟 plan.created。
+    assert kinds.index("understanding.completed") < kinds.index("plan.created")
     assert len(repo.events) == len(runtime.events())
     assert [event["kind"] for event in live_events] == [event["kind"] for event in runtime.events()]
 
 
 async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> None:
-    """CHAT_PLANNER_MODE=llm：LLM 规划命中 → 执行规划工具 → plan/planner 落库。"""
+    """CHAT_PLANNER_MODE=llm：合并调用的 plan 段命中 → 执行规划工具 → plan/planner 落库。
+
+    2026-12-18 合并调用：理解与规划在同一次 `understand_plan` 输出里（不再有独立
+    planning 调用），本用例验证模型 tool_calls 原样执行、不回落规则工具集。
+    """
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     try:
         provider = FakeProvider(
             [
-                json.dumps(
-                    {
-                        "intents": ["portfolio"],
-                        "confidence": 0.9,
-                        "period": {"kind": "month", "value": "2026-11", "label": "本月"},
-                        "entities": [],
-                        "resolved_query": "本月赚了多少",
-                        "needs_clarification": False,
-                    }
+                _merged_json(
+                    intents=["portfolio"],
+                    resolved_query="本月赚了多少",
+                    plan=_plan_call(
+                        {"tool_id": "builtin.period_summary", "args": {"period": "2026-11"}}
+                    ),
                 ),
-                json.dumps(
-                    {
-                        "tool_calls": [
-                            {"tool_id": "builtin.period_summary", "args": {"period": "2026-11"}}
-                        ]
-                    }
-                ),
-                json.dumps(
-                    {
-                        "answer_markdown": "本月收益 1,234.56 元 [[1]]",
-                        "claims": [
-                            {
-                                "claim_id": "k1",
-                                "text": "本月收益 1,234.56 元",
-                                "citation_ids": ["c1_1"],
-                            }
-                        ],
-                        "used_citations": ["c1_1"],
-                        "confidence": "high",
-                        "followups": [],
-                    }
-                ),
+                _ANSWER_RESPONSE,
             ]
         )
         data = _Data()
-        builtin = BuiltinToolProvider(data)
-        registry = ToolRegistry()
-        for spec in BUILTIN_SPECS:
-            registry.register(spec, builtin)
+        registry, executor = _platform(data)
         repo = _Repo()
         live_events: list[dict[str, Any]] = []
         runtime = ChatRuntime(
@@ -233,7 +262,7 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
             turn_id="trn_1",
             question="本月赚了多少",
             tool_registry=registry,
-            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            tool_executor=executor,
             on_event=live_events.append,
         )
         final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
@@ -248,7 +277,7 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
     assert plan_created["payload"]["action"] == "call"
     assert plan_created["payload"]["repairs"] == 0
 
-    # 只执行 LLM 规划的工具，不回落到 legacy 工具集
+    # 只执行 LLM 规划的工具，不回落到规则工具集
     assert {item["tool_name"] for item in repo.tool_calls} == {"period_summary"}
 
     # plan / planner 落库到 chat_turn
@@ -260,32 +289,36 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
     assert persisted["plan"]["calls"][0]["tool_id"] == "builtin.period_summary"
 
 
-async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> None:
-    """设计 §5.6：CHAT_PLANNER_MODE=llm 规划失败 → clarify/降级，不回落 RulePlanner/legacy。"""
+async def test_runtime_llm_mode_failure_degrades_without_rules(settings: Any) -> None:
+    """设计 §5.6/AC-5：CHAT_PLANNER_MODE=llm 规划失败 → 降级直答，不回落 RulePlanner。
+
+    2026-12-18 合并调用：失败形态由旧口径的 `action=clarify` 改为
+    `plan.action="answer"` + `answer=LLM_MODE_DEGRADE_TEXT`（compose 直答，
+    跳过 answer/validate）；planner 仍记 `llm`，工具零调用。
+    """
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
+    bad_plan = _plan_call({"tool_id": "builtin.nonexistent", "args": {}})
     try:
         provider = FakeProvider(
             [
-                json.dumps(
-                    {
-                        "intents": ["portfolio"],
-                        "confidence": 0.9,
-                        "period": {"kind": "none"},
-                        "entities": [],
-                        "resolved_query": "本月赚了多少",
-                        "needs_clarification": False,
-                    }
-                )
+                _merged_json(
+                    intents=["portfolio"],
+                    resolved_query="本月赚了多少",
+                    plan=bad_plan,
+                    period={"kind": "none"},
+                ),
+                _merged_json(
+                    intents=["portfolio"],
+                    resolved_query="本月赚了多少",
+                    plan=bad_plan,
+                    period={"kind": "none"},
+                ),
             ]
         )
         data = _Data()
-        builtin = BuiltinToolProvider(data)
-        registry = ToolRegistry()
-        for spec in BUILTIN_SPECS:
-            registry.register(spec, builtin)
+        registry, executor = _platform(data)
         repo = _Repo()
         live_events: list[dict[str, Any]] = []
         runtime = ChatRuntime(
@@ -305,62 +338,68 @@ async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> 
             turn_id="trn_1",
             question="本月赚了多少",
             tool_registry=registry,
-            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            tool_executor=executor,
             on_event=live_events.append,
         )
         final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     finally:
         settings.chat_planner_mode = original_mode
 
-    # 回合完成：clarify 决策直接用原因作答，不再走 answer LLM（2026-12-17 修复）
-    assert final["status"] == "ok"
-    assert final["answer"]["answer_markdown"]
-    assert "answer" not in [call["purpose"] for call in provider.calls]
-
-    # 不回落规则/legacy：没有任何工具被调用
+    # 降级文案直答：不走 answer LLM、不取数、不回落规则工具集；
+    # 2026-12-18 收口：LLM 故障的降级文案记 degraded + degrade_reason（不是 ok）。
+    assert final["status"] == "degraded"
+    assert final["degrade_reason"] == DegradeReason.LLM_BAD_RESPONSE.value
+    assert final["answer"]["answer_markdown"] == LLM_MODE_DEGRADE_TEXT
+    assert [call["purpose"] for call in provider.calls] == ["understand_plan", "understand_plan"]
     assert repo.tool_calls == []
 
     plan_created = next(event for event in live_events if event["kind"] == "plan.created")
     assert plan_created["payload"]["planner"] == "llm"
     assert plan_created["payload"]["fallback"] is True
-    assert plan_created["payload"]["action"] == "clarify"
+    assert plan_created["payload"]["action"] == "answer"
 
     # plan / planner 落库到 chat_turn
     assert repo.turn_updates, "update_turn 未被调用"
     persisted = repo.turn_updates[-1]
     assert persisted["planner"] == "llm"
     assert persisted["plan"] is not None
-    assert persisted["plan"]["action"] == "clarify"
+    assert persisted["plan"]["action"] == "answer"
+    assert persisted["plan"]["answer"] == LLM_MODE_DEGRADE_TEXT
 
 
 async def test_planner_clarify_answers_directly_without_answer_llm(settings: Any) -> None:
-    """超出交易复盘范围（天气）：planner 的 clarify reason 直接作为回答，跳过 answer/validate。"""
+    """超出交易复盘范围（天气）：planner 的澄清文案直接产出回答，跳过 answer LLM。
+
+    2026-12-18 合并调用：澄清文案来自合并输出 `plan.action=clarify`（取
+    `plan.clarification`），整轮只有一次 `understand_plan` 调用；且规划级澄清按
+    澄清语义产 `needs_clarification` 草稿（不再是 ok 直答），走 validate → persist
+    （跳过 answer，AGENTS.md chat §1/§3a）。
+    """
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     clarify_reason = "这个问题超出交易复盘范围；请改问资产概览、期间收益或绩效指标。"
     try:
         provider = FakeProvider(
             [
-                json.dumps(
-                    {
-                        "intents": ["unknown"],
-                        "confidence": 0.95,
-                        "period": {"kind": "none"},
-                        "entities": [],
-                        "resolved_query": "明天天气怎么样",
-                        "needs_clarification": False,
-                    }
+                _merged_json(
+                    intents=["unknown"],
+                    resolved_query="明天天气怎么样",
+                    plan={
+                        "action": "clarify",
+                        "tool_calls": [],
+                        "answer": None,
+                        "needs_clarification": True,
+                        "clarification": clarify_reason,
+                        "reason": clarify_reason,
+                    },
+                    period={"kind": "none"},
+                    confidence=0.95,
                 ),
-                json.dumps({"action": "clarify", "reason": clarify_reason}),
             ]
         )
         data = _Data()
-        builtin = BuiltinToolProvider(data)
-        registry = ToolRegistry()
-        for spec in BUILTIN_SPECS:
-            registry.register(spec, builtin)
+        registry, executor = _platform(data)
         repo = _Repo()
         runtime = ChatRuntime(
             repo=repo,  # type: ignore[arg-type]
@@ -379,50 +418,58 @@ async def test_planner_clarify_answers_directly_without_answer_llm(settings: Any
             turn_id="trn_1",
             question="明天天气怎么样",
             tool_registry=registry,
-            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            tool_executor=executor,
         )
         final = await build_graph(runtime).ainvoke({"question": "明天天气怎么样"})
     finally:
         settings.chat_planner_mode = original_mode
 
-    assert final["status"] == "ok"
+    # 澄清草稿（needs_clarification），文案取 plan.clarification；不走 answer LLM
+    assert final["status"] == "needs_clarification"
+    assert final["answer"]["status"] == "needs_clarification"
     assert final["answer"]["answer_markdown"] == clarify_reason
     assert final["answer"]["fallback"] is False
-    assert [call["purpose"] for call in provider.calls] == ["understanding", "planning"]
+    assert [call["purpose"] for call in provider.calls] == ["understand_plan"]
     assert repo.tool_calls == []
     kinds = [event["kind"] for event in runtime.events()]
-    assert "validation.started" not in kinds
+    # 2026-12-18 合并调用：clarify 草稿走 validate → persist（跳过 answer）
+    assert "validation.started" in kinds
+    assert "validation.passed" in kinds
     assert "answer.started" not in kinds
 
 
 async def test_planner_answer_without_tools_returns_plan_text(settings: Any) -> None:
-    """planner 判定无需取数（action=answer）：直接返回规划输出，不调工具也不再调 answer LLM。"""
+    """planner 判定无需取数（action=answer）：直接返回规划输出，不调工具也不再调 answer LLM。
+
+    2026-12-18 合并调用：直接回答来自合并输出 `plan.answer`，整轮只有一次
+    `understand_plan` 调用。
+    """
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
-    plan_text = "我是个人交易复盘助手，只根据你自己的账单与资产数据回答；不需要查询数据库就能说明这一点。"
+    plan_text = (
+        "我是个人交易复盘助手，只根据你自己的账单与资产数据回答；不需要查询数据库就能说明这一点。"
+    )
     try:
         provider = FakeProvider(
             [
-                json.dumps(
-                    {
-                        "intents": ["unknown"],
-                        "confidence": 0.9,
-                        "period": {"kind": "none"},
-                        "entities": [],
-                        "resolved_query": "你是谁",
+                _merged_json(
+                    intents=["unknown"],
+                    resolved_query="你是谁",
+                    plan={
+                        "action": "answer",
+                        "tool_calls": [],
+                        "answer": plan_text,
                         "needs_clarification": False,
-                    }
+                        "clarification": None,
+                        "reason": "无需取数即可回答",
+                    },
+                    period={"kind": "none"},
                 ),
-                json.dumps({"action": "answer", "reason": plan_text}),
             ]
         )
         data = _Data()
-        builtin = BuiltinToolProvider(data)
-        registry = ToolRegistry()
-        for spec in BUILTIN_SPECS:
-            registry.register(spec, builtin)
+        registry, executor = _platform(data)
         repo = _Repo()
         runtime = ChatRuntime(
             repo=repo,  # type: ignore[arg-type]
@@ -441,7 +488,7 @@ async def test_planner_answer_without_tools_returns_plan_text(settings: Any) -> 
             turn_id="trn_1",
             question="你是谁",
             tool_registry=registry,
-            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            tool_executor=executor,
         )
         final = await build_graph(runtime).ainvoke({"question": "你是谁"})
     finally:
@@ -449,7 +496,7 @@ async def test_planner_answer_without_tools_returns_plan_text(settings: Any) -> 
 
     assert final["status"] == "ok"
     assert final["answer"]["answer_markdown"] == plan_text
-    assert [call["purpose"] for call in provider.calls] == ["understanding", "planning"]
+    assert [call["purpose"] for call in provider.calls] == ["understand_plan"]
     assert repo.tool_calls == []
 
 
@@ -457,31 +504,32 @@ async def test_rules_planner_clarify_uses_readable_text(settings: Any) -> None:
     """规则 planner 的「无匹配能力」是内部码，不能直接透给用户。
 
     attribution 能力已下线且无规则路由，正好命中规则 planner 的 clarify 分支。
+    2026-12-18 合并调用：rules 模式仍发合并调用（理解质量需要 LLM），但忽略
+    `plan` 段、强制 RulePlanner。
     """
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "rules"
-    settings.tool_platform_enabled = True
     try:
         provider = FakeProvider(
             [
-                json.dumps(
-                    {
-                        "intents": ["attribution"],
-                        "confidence": 0.9,
-                        "period": {"kind": "none"},
-                        "entities": [],
-                        "resolved_query": "为什么亏",
+                _merged_json(
+                    intents=["attribution"],
+                    resolved_query="为什么亏",
+                    plan={
+                        "action": "answer",
+                        "tool_calls": [],
+                        "answer": "模型自答会被 rules 模式忽略",
                         "needs_clarification": False,
-                    }
-                )
+                        "clarification": None,
+                        "reason": "rules 模式忽略 plan 段",
+                    },
+                    period={"kind": "none"},
+                ),
             ]
         )
         data = _Data()
-        builtin = BuiltinToolProvider(data)
-        registry = ToolRegistry()
-        for spec in BUILTIN_SPECS:
-            registry.register(spec, builtin)
+        registry, executor = _platform(data)
         repo = _Repo()
         runtime = ChatRuntime(
             repo=repo,  # type: ignore[arg-type]
@@ -500,7 +548,7 @@ async def test_rules_planner_clarify_uses_readable_text(settings: Any) -> None:
             turn_id="trn_1",
             question="为什么亏",
             tool_registry=registry,
-            tool_executor=ToolExecutor(max_calls_per_turn=6),
+            tool_executor=executor,
         )
         final = await build_graph(runtime).ainvoke({"question": "为什么亏"})
     finally:
