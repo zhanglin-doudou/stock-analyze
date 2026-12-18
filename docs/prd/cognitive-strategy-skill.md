@@ -1,6 +1,6 @@
-# 认知策略：自我评价体系（P1 策略层）PRD v2.2
+# 认知策略：自我评价体系（P1 策略层）PRD v2.3
 
-> 状态：**v2.2 对齐版（冻结候选）**（2026-12-18），已完成与 P1 设计 v1.4 的口径对齐，待产品/技术负责人签字后冻结。
+> 状态：**v2.3 对齐版（冻结候选）**（2026-12-18），已完成与 P1 设计 v1.5 的口径对齐，待产品/技术负责人签字后冻结。
 >
 > **重建说明**：原 `docs/prd/cognitive-strategy-skill.md` 在当前工作区不存在，无法恢复原文；本文件依据以下材料重建，**不是原始 PRD 的逐字副本**：
 > - 上一轮 PRD v2 评审稿（P0 每日持仓/组合暴露 + 入场/退出上下文）；
@@ -276,7 +276,7 @@
 
 规则：
 
-1. `measured=null` 时判 `insufficient`：R01~R04 仅当 `sample_n < sample_min` **且** `data_coverage < 50%` 才 insufficient（保留“或覆盖率≥50%”分支）；逐笔规则（R05~R10）`sample_n < sample_min` 即 insufficient；`sample_n=0` 且 `applicable_n>0` 也判 insufficient。不输出 0。
+1. `measured=null` 时判 `insufficient`：R01~R04 仅当 `sample_n < sample_min` **且** `data_coverage < 50%` 才 insufficient（保留“或覆盖率≥50%”分支）；逐笔及期间规则（R05~R12）`sample_n < sample_min` 即 insufficient（R11~R12 的月/季/年门槛同样生效，R11 需完整月）；`sample_n=0` 且 `applicable_n>0` 也判 insufficient。不输出 0。
 2. `applicable_n=0`（如无清仓、无止损触达）→ `not_applicable`，不是“违背”；`sample_n=0` 但 `applicable_n>0` → `insufficient`。
 3. 用户可把样本门槛调低，但必须逐条确认，并在结果页标“低样本”；低于系统下限（暴露 5 日、交易 3 笔）不允许。
 4. `data_coverage = sample_n / applicable_n`；blocked/stale/未映射行业计入 `applicable_n`、不进 `sample_n`，并单独计入 `missing[]`。
@@ -631,7 +631,7 @@
 | AC-06 | 入场上下文 | `ret_5d_pre/ret_20d_pre/up_streak/dist_high_20` 可见；不使用买入后数据；公司行动 null+码 | 使用未来数据、缺失补 0 |
 | AC-07 | 退出上下文 | MFE/MAE 为收盘口径；`days_to_stop/target` 独立；`first_hit` 正确；`post_sell` 只观察且不计分 | MFE/MAE 用日内高低点、post_sell 进入 N/M |
 | AC-08 | 止损/目标场景 | `rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars + snapshot 重算 first_hit/days_to_stop；修改 `rule_params` 后 first_hit/days_to_stop/证据变化；公司行动/异常跳跃 fail-closed；P0 `exit.*` 的 reference_v1 不作为用户规则证据 | 规则 -8% 但证据按 -5%、无 rule_params 重算记录 |
-| AC-09 | 样本与总体符合度 | `sample_n=valid_n`、`applicable_n` 分离；R01~R04 仅 `sample_n<min` 且 `coverage<50%` 才 insufficient；逐笔 `sample_n<min`；`sample_n=0且applicable_n>0` insufficient；M<3 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0、单日 blocked 判 insufficient |
+| AC-09 | 样本与总体符合度 | `sample_n=valid_n`、`applicable_n` 分离；R01~R04 仅 `sample_n<min` 且 `coverage<50%` 才 insufficient；逐笔及期间（R05~R12）`sample_n<min`；R11~R12 逐月/逐季/逐年样本门槛同样生效；`sample_n=0且applicable_n>0` insufficient；M<3 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0、单日 blocked 判 insufficient |
 | AC-10 | 画像中性标签 | 维度卡带样本/证据；标签来自字典；无评分/排名/污名化词；季度默认；不足显示空态 | 出现“优秀/差/韭菜/赌徒”、跨用户排名 |
 | AC-11 | 评估呈现与无建议 | 暴露/入场/退出/规则/偏差/建议模块齐全；证据可跳转；缺失有原因；无买卖建议措辞；LLM 解释引用证据或降级 | 出现“建议买入/卖出/目标价”、无证据结论 |
 | AC-12 | 对比 / IA / 权限 | 声明 vs 实际、期间 A/B、版本 A/B 可用；口径不同有提示；跨用户 404；路由可达；归档只读；admin 403 | 跨用户可见、对比不标口径、归档可编辑 |
@@ -696,7 +696,7 @@
 
 ### 14.3 复核清单
 
-复核对象：PRD v2.2 对齐版 / 设计 v1.4 / 任务 v1.8。
+复核对象：PRD v2.3 对齐版 / 设计 v1.5 / 任务 v1.9。
 
 - [ ] 技术负责人确认：12 类规则、样本门槛、N/M + 覆盖率、M≥3。
 - [ ] 后端确认：E_map、MFE/MAE 收盘口径、`rule_params` 重算、`post_sell` 只观察、R08 的 delay 口径可实现。
@@ -704,13 +704,13 @@
 - [ ] 前端确认：IA 路由、空态、证据深链、零口径。
 - [ ] 测试确认：AC-01~AC-12 可执行、可失败、有真实环境取证。
 - [ ] 产品确认：3 个模板正文、默认值均标“示例/可调”、无买卖建议。
-- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.4 的引用一致。
+- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.5 的引用一致。
 
 ---
 
 ## 15. 待签 / 开放项
 
-1. **PRD 冻结签字**：本文件为 v2.2 对齐版，待产品/技术负责人签字；签字前不进入编码。
+1. **PRD 冻结签字**：本文件为 v2.3 对齐版，待产品/技术负责人签字；签字前不进入编码。
 2. **R12 数据前提**：以 `ledger.trade.note` 为准；真实账单覆盖率低时默认 `insufficient`，缺省文案待产品确认。
 3. **LLM 解释开关**：P1 默认关闭，全部走确定性模板；开启需产品确认并保留证据引用。
 4. **画像本人百分位**：P1 不展示本人历史百分位；后续是否开放待产品确认，不做对他人百分位。
@@ -725,3 +725,4 @@
 | v2 | 2026-12-18 | 对齐设计 v1.2：If-Match 422、/strategies、R02 exposure.industry_top1、R08 rule_params、R11 month_max_buy_count、R12 ledger.trade.note；并保留初版冻结候选：12 类规则、月/季/年样本、N/M + 覆盖率 + M≥3、画像中性标签、3 个模板、对比范围、IA、AC-01~AC-12、非目标与禁止建议 |
 | v2.1 | 2026-12-18 | 对齐设计 v1.3：sample_n=valid_n/applicable_n、R08 rule_params 重算输入与 fail-closed、AC-05 点名 exposure.industry_top1、版本并发补 If-Match 422/409、P1 不展示本人历史百分位、hhi_total 不用于对比结论、补 §15 开放项 |
 | v2.2 | 2026-12-18 | 对齐设计 v1.4：R01~R04 改为 `sample_n<min` 且 `coverage<50%` 才 insufficient；逐笔仍 `sample_n<min`；AC-08 失败列改为“无 rule_params 重算记录” |
+| v2.3 | 2026-12-18 | 对齐设计 v1.5：R05~R12 统一样本门槛（补 R11~R12 期间规则）；AC-09 增“R11~R12 逐月/逐季/逐年样本门槛同样生效”；R08 样例 `threshold` 改 1 |

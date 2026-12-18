@@ -1,8 +1,8 @@
-# 认知策略 P0/P1 实施任务拆分（v1.8）
+# 认知策略 P0/P1 实施任务拆分（v1.9）
 
-> 状态：v1.8（2026-12-18）。P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；**P0 分支合并测试基线后启动 16a；合并前只做契约/迁移草稿、不联调**。P1 产品基线为 [PRD v2.2 对齐版](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.4](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
+> 状态：v1.9（2026-12-18）。P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；**P0 分支合并测试基线后启动 16a；合并前只做契约/迁移草稿、不联调**。P1 产品基线为 [PRD v2.3 对齐版](../prd/cognitive-strategy-skill.md)，设计基线为 [P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。
 >
-> 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.4](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
+> 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
 >
 > 阶段：P0 本期必须；P1 同批可后置；P2 后续。执行：串行=等前置；并行=可同时。
 > 本文只做拆分；不改代码、不 commit。T-CS-00 复审通过前，01/03 暂停，02 保持未启动（仅条件放行）。
@@ -189,20 +189,20 @@ P0 主干：
 
 ## 4. P1/P2 边界
 
-**P1**：策略文档/版本/模板/激活、规则抽取与人工确认、12 类规则、异步评估与证据、人物画像、本人三种对比、前端策略中心。契约与表设计见 [P1 开发设计 v1.4](../architecture/2026-12-18-cognitive-strategy-p1-design.md) §4/§7/§10。
+**P1**：策略文档/版本/模板/激活、规则抽取与人工确认、12 类规则、异步评估与证据、人物画像、本人三种对比、前端策略中心。契约与表设计见 [P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md) §4/§7/§10。
 
 **P2**：跨用户匿名对比、龙头/量价/分钟线、盘前计划、概念加总、自动买卖建议（永久禁止）。
 
 ## 5. 交付与复审
 
 - P0 设计：[2026-12-18-cognitive-strategy-data-design.md](../architecture/2026-12-18-cognitive-strategy-data-design.md)（v1.3，已冻结）
-- P1 设计：[2026-12-18-cognitive-strategy-p1-design.md](../architecture/2026-12-18-cognitive-strategy-p1-design.md)（v1.4）
-- P1 PRD：[cognitive-strategy-skill.md](../prd/cognitive-strategy-skill.md)（v2 对齐版，基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；以补丁内文件为准）
-- 任务：本文（v1.8）
+- P1 设计：[2026-12-18-cognitive-strategy-p1-design.md](../architecture/2026-12-18-cognitive-strategy-p1-design.md)（v1.5）
+- P1 PRD：[cognitive-strategy-skill.md](../prd/cognitive-strategy-skill.md)（v2.3 对齐版，基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；以补丁内文件为准）
+- 任务：本文（v1.9）
 - 代码：P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push）；合并进测试基线后 T-CS-16a 启动。P1 本文只做拆分，未写实现。
 - 复审：技术负责人确认 P0 合并测试基线；P1 的 PRD 冻结签字 + §6.4 仍开放项关闭后，T-CS-16a 才可启动。
 
-## 6. P1 策略层任务详情（v1.8）
+## 6. P1 策略层任务详情（v1.9）
 
 > 依赖顺序：16a → 16b → 16c → 17a → 17b；19 在 16c/17a/17b 后。16a 启动前必须完成 §6.4 开放项。
 
@@ -243,7 +243,7 @@ P0 主干：
 
 ### 6.4 仍开放项（按 §15 推荐结论，待签字）
 
-1. PRD v2.2 已完成与设计 v1.4 对齐，**待产品/技术负责人签字**后冻结。
+1. PRD v2.3 已完成与设计 v1.5 对齐，**待产品/技术负责人签字**后冻结。
 2. R12 以 `ledger.trade.note` 为准；覆盖率低默认 `insufficient`，缺省文案待产品确认。
 3. LLM 解释 P1 **默认关闭**，全部走确定性模板；开启需产品确认。
 4. 画像本人历史百分位 P1 **默认不展示**；是否开放待产品确认。
