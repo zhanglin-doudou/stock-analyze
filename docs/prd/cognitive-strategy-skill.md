@@ -1,6 +1,6 @@
-# 认知策略：自我评价体系（P1 策略层）PRD v2
+# 认知策略：自我评价体系（P1 策略层）PRD v2.1
 
-> 状态：**v2 对齐版（冻结候选）**（2026-12-18），已完成与 P1 设计 v1.2 的口径对齐，待产品/技术负责人签字后冻结。
+> 状态：**v2.1 对齐版（冻结候选）**（2026-12-18），已完成与 P1 设计 v1.3 的口径对齐，待产品/技术负责人签字后冻结。
 >
 > **重建说明**：原 `docs/prd/cognitive-strategy-skill.md` 在当前工作区不存在，无法恢复原文；本文件依据以下材料重建，**不是原始 PRD 的逐字副本**：
 > - 上一轮 PRD v2 评审稿（P0 每日持仓/组合暴露 + 入场/退出上下文）；
@@ -157,7 +157,7 @@
 | 仓位比例 | 由评估层派生 `1 - cash_ratio` 输出 `position_ratio`；P0 不改表 | `%`，前端不自行算 |
 | 单票权重 | `holding.weight_mv_total`，分母总资产 | `%`，标“占总资产” |
 | 行业权重 | `exposure.industry_top1`，**分母 `E_map`**；`holding.weight_industry` 仅证据下钻 | `%`，标“占已映射权益市值”；不得与单票权重相加 |
-| 集中度 | `exposure.top1/top3`；展示可用 `hhi_total`，风格/画像判断只用 `hhi_equity` | 数值 + 标签；不叫“盈利集中度” |
+| 集中度 | `exposure.top1/top3`；展示可用 `hhi_total`，风格/画像判断与对比结论只用 `hhi_equity` | 数值 + 标签；不叫“盈利集中度”；`hhi_total` 只展示，不进入对比结论 |
 
 - 逐日判定 + 期末值：每条暴露规则同时输出“期间最大值/期末值/违反天数/首次违反日/末次违反日”。
 - blocked 日：`exposure.status=blocked`，数值 null；`holding_daily` 无行；规则样本不计入，`missing[]` 标 `BLOCKED`。
@@ -201,10 +201,11 @@
 
 统一状态：`ok / missing / stale / blocked / pending_window / corporate_action / not_triggered / not_applicable`。
 
-- 缺失/非 ok 不计入 `sample_n`，单独进 `missing[]`。
+- `sample_n = valid_n`：缺失/blocked 不计入；`applicable_n` 为适用对象总数（含缺失/blocked）；缺失/非 ok 进 `missing[]`。
+- `data_coverage = sample_n / applicable_n`；blocked 只降低覆盖率。
 - 不可用数值显式 null；禁止 0 冒充。
 - `insufficient`：样本不足，`measured=null`。
-- `not_applicable`：期间无适用对象（如无清仓、无止损触达），`sample_n=0`。
+- `not_applicable`：`applicable_n=0`（如无清仓、无止损触达），`sample_n=0`。
 - `violation` 必须能定位到具体日期/交易/回合/指标证据。
 
 ### 4.5 期间
@@ -212,6 +213,12 @@
 - 闭区间；最长 5 年；未来日期 422。
 - 默认按月；可选季度、年度、自定义。
 - 评估必须固定 `strategy_version_id`、`rules_hash`、`inputs_hash`、`engine_version`；旧结果不可变。
+
+### 4.6 版本与并发
+
+- 文档保存、激活、归档必须带 `If-Match: "<version>"`；缺头返回 **422 `VALIDATION_ERROR`**，版本不匹配返回 **409 `VERSION_CONFLICT`**。
+- 内容未变不建新版本；仅内容产生新版本或状态变更时 `version+1`。
+- `active` 文档内容变更后回到 `draft`；归档后只读，不可编辑/抽取/评估。
 
 ---
 
@@ -237,10 +244,10 @@
 ### 5.1 规则判定补充
 
 - **R01/R02/R03/R04**：逐日判定；输出 `measured`（最差值）、`period_end`、`breach_days`、`first_breach_date`、`last_breach_date`；不能只给一个期末值。
-- **R02**：`weight_basis=emap`；行业分类版本/时点随结果透出；行业缺失或 `not_covered` 的日期不计入样本，并进 `missing[]`。
+- **R02**：`weight_basis=emap`；行业分类版本/时点随结果透出；行业缺失或 `not_covered` 的日期不计入 `sample_n`，但计入 `applicable_n`，并进 `missing[]`。
 - **R04**：`position_ratio` 由评估层从 `cash_ratio` 派生（`1 - cash_ratio`），P0 不改表；前端不得用 `100 - cash` 自行算；`between` 由规则引擎支持。
 - **R05/R06/R07**：`per_trade`；买入前窗口；公司行动/异常跳跃 → `insufficient`；不得使用买入后数据。
-- **R08**：`rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars 重算 `first_hit/days_to_stop`；`delay = holding_trading_days - days_to_stop`；仅 `first_hit=stop` 可判定；`both_same_day` → `not_applicable`；`days_to_stop` 缺失 → `insufficient`。
+- **R08**：`rule_params` 保存用户 stop/target/horizon；评估引擎用 `market.daily_bar.close` + `trade_position_snapshot.streak_start_date/entry_net` + `holding_trading_days` 重算 `first_hit/days_to_stop`；公司行动/异常跳跃 `CORPORATE_ACTION`/`PRICE_JUMP_REVIEW` → `insufficient`；`delay = holding_trading_days - days_to_stop`；仅 `first_hit=stop` 可判定；`both_same_day` → `not_applicable`；`days_to_stop` 缺失 → `insufficient`。
 - **R09**：`mae_pct` 为收盘口径；文案写“区间最低收盘”；不是日内最低。
 - **R10**：持有期为真实交易日；无日历 → `insufficient`。
 - **R11**：按自然月分桶取最大月买入笔数（`period.month_max_buy_count`）；不足一月按一月；只统计买入，不含卖出、红利、送转；季度/年度仍逐月判定但只出一条规则结果。
@@ -262,17 +269,17 @@
 
 | 期间 | 暴露日规则（R01~R04） | 入场规则（R05~R07） | 退出规则（R08~R10） | 过程规则（R11~R12） |
 |---|---|---|---|---|
-| 1 个月 | ≥10 个交易日，或期间覆盖率 ≥50% | ≥3 笔买入 | ≥3 笔清仓；R08 ≥3 笔止损触达 | ≥3 笔买入；R11 按完整月 |
-| 1 个季度 | ≥20 个交易日 | ≥10 笔买入 | ≥10 笔清仓；R08 ≥10 笔止损触达 | ≥10 笔买入 |
-| 1 年 | ≥60 个交易日 | ≥20 笔买入 | ≥20 笔清仓；R08 ≥20 笔止损触达 | ≥20 笔买入 |
-| 自定义 | 按交易日比例折算，最低 5 日 | 最低 3 笔 | 最低 3 笔 | 最低 3 笔 |
+| 1 个月 | `sample_n≥10` 或 `data_coverage≥50%` | `sample_n≥3` 买入 | `sample_n≥3` 清仓；R08 ≥3 笔止损触达 | `sample_n≥3` 买入；R11 按完整月 |
+| 1 个季度 | `sample_n≥20` 或 `data_coverage≥50%` | `sample_n≥10` 买入 | `sample_n≥10` 清仓；R08 ≥10 笔止损触达 | `sample_n≥10` 买入 |
+| 1 年 | `sample_n≥60` 或 `data_coverage≥50%` | `sample_n≥20` 买入 | `sample_n≥20` 清仓；R08 ≥20 笔止损触达 | `sample_n≥20` 买入 |
+| 自定义 | 按比例折算，最低 `sample_n≥5` | 最低 `sample_n≥3` | 最低 `sample_n≥3` | 最低 `sample_n≥3` |
 
 规则：
 
-1. 样本不足 → `insufficient`，`measured=null`，不输出 0。
-2. 期间无适用对象（如无清仓、无止损触达）→ `not_applicable`，不是“违背”。
+1. `sample_n < sample_min` → `insufficient`，`measured=null`，不输出 0；R01~R04 允许 `sample_n ≥ sample_min` 或 `data_coverage ≥ 50%` 二者之一满足；逐笔规则仍要求 `sample_n ≥ sample_min`。
+2. `applicable_n=0`（如无清仓、无止损触达）→ `not_applicable`，不是“违背”；`sample_n=0` 但 `applicable_n>0` → `insufficient`。
 3. 用户可把样本门槛调低，但必须逐条确认，并在结果页标“低样本”；低于系统下限（暴露 5 日、交易 3 笔）不允许。
-4. 数据覆盖率 = 有效证据日/交易数 ÷ 应有日/交易数；blocked/stale/未映射行业单独计入 `missing[]`。
+4. `data_coverage = sample_n / applicable_n`；blocked/stale/未映射行业计入 `applicable_n`、不进 `sample_n`，并单独计入 `missing[]`。
 5. 画像默认按季度；月度画像只在样本满足时生成，否则只显示“样本不足”。
 
 ---
@@ -285,7 +292,7 @@
 - `M`：`verdict in (pass, violation)` 的规则数，即“可判定规则数”。
 - `insufficient`、`not_applicable` 不计入 `M`，但单独展示数量。
 - `rule_coverage = M / confirmed_rules`：已确认规则中实际可判定的比例。
-- `data_coverage = 有效证据数 / 应有证据数`：组合暴露按交易日，交易规则按买入/清仓/止损触达笔数。
+- `data_coverage = sample_n / applicable_n`：组合暴露按交易日，交易规则按买入/清仓/止损触达笔数。
 - 总体符合度只在 `M≥3` 且 `data_coverage≥50%` 时展示；否则显示“暂不出总体符合度”。
 
 ### 7.2 展示格式
@@ -364,14 +371,14 @@
 
 - 只回答“我实际怎么交易、和我的策略声明差在哪”。
 - 只做确定性统计；标签是描述，不是评价、不是能力分、不是收益预测。
-- 仅本人；不做跨用户、排名、对他人百分位、风格好坏。本人历史百分位可选，**P1 默认不展示**。
+- 仅本人；不做跨用户、排名、对他人百分位、风格好坏。**P1 不展示本人历史百分位**；后续是否开放另行确认。
 
 ### 9.2 画像维度与中性标签
 
 | 维度 | 数据来源 | 中性标签（示例） | 默认样本（示例/可调） |
 |---|---|---|---|
 | `position_level` 仓位水平 | `exposure.position_ratio` | 仓位偏高 / 仓位适中 / 仓位偏低 | 月度 ≥10 日；季度 ≥20 日 |
-| `concentration` 持仓集中度 | `top1/top3/hhi` | 持仓较集中 / 相对均衡 / 较分散 | 季度 ≥20 日 |
+| `concentration` 持仓集中度 | `top1/top3/hhi_equity` | 持仓较集中 / 相对均衡 / 较分散 | 季度 ≥20 日 |
 | `industry_structure` 行业结构 | `weight_industry`（E_map）、行业覆盖 | 行业集中 / 行业分散 / 行业未覆盖 | 季度 ≥20 日且覆盖 ok/degraded |
 | `cash_buffer` 现金缓冲 | `cash_ratio` | 现金缓冲充足 / 一般 / 偏低 | 季度 ≥20 日 |
 | `entry_timing` 入场时机 | `ret_20d_pre`、`up_streak_pre`、`dist_high_20` | 回调买入 / 接近阶段高点买入 / 混合 | 季度 ≥10 笔买入 |
@@ -620,11 +627,11 @@
 | AC-02 | 模板复制隔离 | 3 个模板可列出；复制后编辑只改副本；模板不变；复制后规则为 draft，不自动确认 | 模板被改、规则自动 confirmed |
 | AC-03 | 抽取与人工确认 | 抽取结果全为 draft；未确认规则不进入评估；span 不一致/未注册特征被拒绝；注入文档不产生可执行规则 | 未确认规则被执行、非法规则入库 |
 | AC-04 | 12 类规则 | 12 类均可创建/确认；有效样本出 pass/violation；越界阈值 422；连续比例 `==` 被拒绝；无 `note` 账单夹具下 R12 为 insufficient | 缺规则类型、越界通过、`==` 生效 |
-| AC-05 | 组合暴露口径 | 单票权重按总资产；行业权重按 E_map；现金+仓位一致；blocked 日 null；不出现 0 冒充 | 行业用总资产/等权、blocked 出 0 |
+| AC-05 | 组合暴露口径 | 单票权重按总资产；行业权重取 `exposure.industry_top1` 且按 E_map；现金+仓位一致；blocked 日 null；不出现 0 冒充 | 行业用总资产/等权、blocked 出 0 |
 | AC-06 | 入场上下文 | `ret_5d_pre/ret_20d_pre/up_streak/dist_high_20` 可见；不使用买入后数据；公司行动 null+码 | 使用未来数据、缺失补 0 |
 | AC-07 | 退出上下文 | MFE/MAE 为收盘口径；`days_to_stop/target` 独立；`first_hit` 正确；`post_sell` 只观察且不计分 | MFE/MAE 用日内高低点、post_sell 进入 N/M |
-| AC-08 | 止损/目标场景 | `rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars 重算 first_hit/days_to_stop；改参数后证据/结果变化；P0 `exit.*` 的 reference_v1 不作为用户规则证据 | 规则 -8% 但证据按 -5%、无 rule_params_hash |
-| AC-09 | 样本与总体符合度 | 月度 10 日/3 笔门槛生效；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；`M<3` 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0、单日 blocked 判 insufficient |
+| AC-08 | 止损/目标场景 | `rule_params` 保存用户 stop/target/horizon；评估引擎用 P0 bars + snapshot 重算 first_hit/days_to_stop；修改 `rule_params` 后 first_hit/days_to_stop/证据变化；公司行动/异常跳跃 fail-closed；P0 `exit.*` 的 reference_v1 不作为用户规则证据 | 规则 -8% 但证据按 -5%、无 rule_params_hash |
+| AC-09 | 样本与总体符合度 | `sample_n=valid_n`、`applicable_n` 分离；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；`M<3` 不出总体；N/M + 双覆盖展示 | 1 条规则算 100%、样本不足补 0、单日 blocked 判 insufficient |
 | AC-10 | 画像中性标签 | 维度卡带样本/证据；标签来自字典；无评分/排名/污名化词；季度默认；不足显示空态 | 出现“优秀/差/韭菜/赌徒”、跨用户排名 |
 | AC-11 | 评估呈现与无建议 | 暴露/入场/退出/规则/偏差/建议模块齐全；证据可跳转；缺失有原因；无买卖建议措辞；LLM 解释引用证据或降级 | 出现“建议买入/卖出/目标价”、无证据结论 |
 | AC-12 | 对比 / IA / 权限 | 声明 vs 实际、期间 A/B、版本 A/B 可用；口径不同有提示；跨用户 404；路由可达；归档只读；admin 403 | 跨用户可见、对比不标口径、归档可编辑 |
@@ -689,7 +696,7 @@
 
 ### 14.3 复核清单
 
-复核对象：PRD v2 对齐版 / 设计 v1.2 / 任务 v1.6。
+复核对象：PRD v2.1 对齐版 / 设计 v1.3 / 任务 v1.7。
 
 - [ ] 技术负责人确认：12 类规则、样本门槛、N/M + 覆盖率、M≥3。
 - [ ] 后端确认：E_map、MFE/MAE 收盘口径、`rule_params` 重算、`post_sell` 只观察、R08 的 delay 口径可实现。
@@ -697,13 +704,23 @@
 - [ ] 前端确认：IA 路由、空态、证据深链、零口径。
 - [ ] 测试确认：AC-01~AC-12 可执行、可失败、有真实环境取证。
 - [ ] 产品确认：3 个模板正文、默认值均标“示例/可调”、无买卖建议。
-- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.2 的引用一致。
+- [ ] 文档确认：本文件无空章节；与 P0 设计 v1.3、P1 设计 v1.3 的引用一致。
 
 ---
 
-## 15. 变更记录
+## 15. 待签 / 开放项
+
+1. **PRD 冻结签字**：本文件为 v2.1 对齐版，待产品/技术负责人签字；签字前不进入编码。
+2. **R12 数据前提**：以 `ledger.trade.note` 为准；真实账单覆盖率低时默认 `insufficient`，缺省文案待产品确认。
+3. **LLM 解释开关**：P1 默认关闭，全部走确定性模板；开启需产品确认并保留证据引用。
+4. **画像本人百分位**：P1 不展示本人历史百分位；后续是否开放待产品确认，不做对他人百分位。
+5. **数据保留/重置**：评估/证据/画像随用户数据重置（扩展 API-110），P1 不自动清理；保留期待运维确认。
+6. **模板正文**：以本文 §10 冻结，保留“示例/可调、不是投资建议”；最终版权/措辞待产品确认。
+
+## 16. 变更记录
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
 | v1 | 2026-12-18 | 初版 PRD（工作区缺失，无法恢复原文） |
 | v2 | 2026-12-18 | 对齐设计 v1.2：If-Match 422、/strategies、R02 exposure.industry_top1、R08 rule_params、R11 month_max_buy_count、R12 ledger.trade.note；并保留初版冻结候选：12 类规则、月/季/年样本、N/M + 覆盖率 + M≥3、画像中性标签、3 个模板、对比范围、IA、AC-01~AC-12、非目标与禁止建议 |
+| v2.1 | 2026-12-18 | 对齐设计 v1.3：sample_n=valid_n/applicable_n、R08 rule_params 重算输入与 fail-closed、AC-05 点名 exposure.industry_top1、版本并发补 If-Match 422/409、P1 不展示本人历史百分位、hhi_total 不用于对比结论、补 §15 开放项 |

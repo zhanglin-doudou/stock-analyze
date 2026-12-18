@@ -1,11 +1,11 @@
-# 认知策略 P1：策略文档 / 规则评估 / 人物画像 开发设计（v1.2）
+# 认知策略 P1：策略文档 / 规则评估 / 人物画像 开发设计（v1.3）
 
-> 状态：v1.2 复审修订稿（2026-12-18），关闭技术负责人复审 4 blocker / 8 major / 8 minor；待技术负责人复审。
+> 状态：v1.3 复审修订稿（2026-12-18），关闭技术负责人复审 2 blocker / 4 major / 2 minor；待技术负责人复审。
 > 产品基线：[PRD v2](../prd/cognitive-strategy-skill.md)（基线原稿 sha256 `e9ac66ce8e53401f9d6bd41c8438b69025d4afa39bcd882b70a541ee711754cf`；本轮 B-1/B-3 对齐修订已纳入补丁，以补丁内文件为准）。
-> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.6](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动。
+> 数据基线：[P0 数据设计 v1.3](2026-12-18-cognitive-strategy-data-design.md)、[任务文档 v1.7](../tasks/2026-12-18-cognitive-strategy-tasks.md)、P0 设计冻结，代码在后端工作区 `feat/cognitive-strategy-p0` 分支（`d975448`、`62cc56f`，未 push），合并进测试基线后 T-CS-16a 启动。
 > 本文只定义 P1 设计与契约，不写实现、不改前端。§15 只保留真正未决项；评审已给推荐结论的条目直接写为已关闭口径并注明来源。
 
-## 0. v1.2 关闭摘要
+## 0. v1.3 关闭摘要
 
 | 编号 | 评审问题 | v1.1 结论 | 关闭位置 |
 |---|---|---|---|
@@ -27,9 +27,21 @@
 | P-07 | 迁移缺列/唯一键/FK/schema_version | `change_note`、`extraction_summary/meta`、`missing`、`features_version/force`、persona 唯一键含 `inputs_hash`、current_version_id deferrable FK；0035~0037 升降级；7 张 RLS | §4 |
 | P-08 | 验收不足 | AC-01~AC-12 映射、7 表 RLS、hash 跨期/跨引擎、重抽取、激活、blocked 只降覆盖、性能目标 | §12 |
 
-> v1.0 的 API 编号已重排；v1.2 新增 API-162 手工规则端点，完整范围为 API-137~162，以 §10 与任务文档 v1.6 为准。
+> v1.0 的 API 编号已重排；v1.2 新增 API-162 手工规则端点，完整范围为 API-137~162，以 §10 与任务文档 v1.7 为准。
 
-### 0.1 v1.2 评审关闭清单
+### 0.1 v1.3 评审关闭清单
+
+| 编号 | 关闭结论 | 位置 |
+|---|---|---|
+| B-2 | 抽取/规则 API 增 `rule_params`；R08 重算输入固定为 bars + snapshot + holding_trading_days；复用 P0 fail-closed | §6.2/§7.3/§10.2/AC-08 |
+| M-2 | `sample_n=valid_n`，新增 `applicable_n`；覆盖率=valid_n/applicable_n；门槛按 valid_n 判定 | §7.5~§7.7/§4.2 |
+| B-3 | 枚举补 `FeatureScope.TRADE`、`FeatureSource.DERIVED/LEDGER`；stop_delay 标 parameterized_by | §7.1 |
+| M-1 | 规则目录常量入 `stock_contracts.strategy_rules`（rules@1.0），16a 建、16b 复用 | §7.2/§14 |
+| M-7 | AC 归属：16a=01/02/12、16b=03/04、16c=05~09、17a=10、17b=11 | §14 |
+| B-4 | 任务卡改为 P0 分支合并测试基线后启动，合并前只做契约/迁移草稿 | 任务 v1.7 |
+| minor 1~2 | 幂等示例改 API-149/155；任务 §6.4 去重 | §10.4 |
+
+### 0.2 v1.2 评审关闭清单
 
 | 编号 | 关闭结论 | 位置 |
 |---|---|---|
@@ -263,7 +275,7 @@ create table review.strategy_eval_result (
   threshold_max_units bigint null,
   threshold_max_scale smallint null check (threshold_max_scale between 0 and 8),
   sample_n integer not null default 0,
-  valid_n integer not null default 0,
+  applicable_n integer not null default 0,
   sample_min integer not null,
   evidence_summary jsonb not null default '{}'::jsonb,
   missing jsonb not null default '[]'::jsonb,
@@ -423,6 +435,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
       "threshold": {"value": "15", "scale": 2},
       "threshold_max": null,
       "sample_min": 10,
+      "rule_params": {"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60},
       "explanation": "按总资产口径限制单票市值权重"
     }
   ],
@@ -435,6 +448,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 约束：
 
 - LLM **不输出** `feature_key/operator/scope`；服务端按 `rule_type` 固定映射。
+- `rule_params` 仅 R08 使用，固定三字段 `stop_pct/target_pct/horizon_bars`（标度字符串/整数）；其他规则必须为 null。
 - `span` 基于 NFC 规范化文本的 Unicode code point 偏移；`quote` 精确匹配。
 - `confidence_ppm < 850000` 只进人工复核，不自动确认。
 - 提取 `provider/model/prompt_version/tokens/latency` 写入 `extraction_meta`。
@@ -445,14 +459,14 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 1. schema 校验（strict，额外字段拒绝）。
 2. span/quote 校验；失败丢弃并记 `SPAN_MISMATCH`。
 3. `rule_type` 在 12 类目录；映射得到 feature/operator/scope。
-4. 阈值/样本范围校验；`between` 必须有上下限。
+4. 阈值/样本范围校验；`between` 必须有上下限；`rule_params` 仅 R08 允许且三字段齐全，其他规则必须 null。
 5. 同 `clause_key` 去重；冲突取置信度高者，其余进 `ambiguities`。
 6. 写 draft；`source_span` 存 `{start,end}`，`source_quote` 截断≤120 code points，`source_quote_sha256` 存完整 quote 哈希。
 7. `extraction_summary` 记 `clauses_total/accepted/rejected/needs_review`。
 
 ### 6.4 人工确认/编辑
 
-- 手工创建：`POST /strategies/{id}/rules`（API-162）按 `rule_type` 固定映射生成 draft，`source_version_id=current_version_id`，`clause_key=manual-*`，`manual_edited=true`，`confidence_ppm=null`；不要求 span。
+- 手工创建：`POST /strategies/{id}/rules`（API-162）按 `rule_type` 固定映射生成 draft，`source_version_id=current_version_id`，`clause_key=manual-<uuid>`，`manual_edited=true`，`confidence_ppm=null`；不要求 span；同版本 `(source_version_id, clause_key)` 唯一，重复返回 409。
 - `PATCH` 可改阈值/上下限/样本/解释；改后 `manual_edited=true`、状态 draft、需重新确认。
 - `confirm` 再跑校验；通过置 confirmed，否则 422 `VALIDATION_ERROR`。
 - `reject` 置 rejected，保留 span 供审计。
@@ -484,7 +498,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 
 ### 7.1 特征注册表扩展（必须先于规则实现）
 
-在 `stock_contracts.features` 增加（`FeatureScope` 扩展 `HOLDING/EXPOSURE/PERIOD`，`FeatureSource` 扩展 `HOLDING/EXPOSURE`）：
+在 `stock_contracts.features` 增加（`FeatureScope` 扩展 `HOLDING/EXPOSURE/PERIOD/TRADE`，`FeatureSource` 扩展 `HOLDING/EXPOSURE/DERIVED/LEDGER`；`ledger.trade.note` 归 `LEDGER`）：
 
 | feature_key | scope | unit/scale | source | available_at | 列/公式 |
 |---|---|---|---|---|---|
@@ -499,10 +513,11 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 | `trade.reason_present` | trade | bool/0 | ledger.trade.note | trade_date | `ledger.trade.note is not null and strip(note) <> ''` |
 | `period.month_max_buy_count` | period | count/0 | trades | measure_end | 自然月分桶后的最大月买入笔数 |
 | `period.buy_reason_completeness` | period | ratio/8 | trades | measure_end | 有理由买入笔数/买入笔数 |
-| `exit.stop_delay_days` | exit | days/0 | derived | measure_end | 按 `rule_params` 的 stop/target/horizon 用 P0 bars 重算 first_hit/days_to_stop 后派生 |
+| `exit.stop_delay_days` | exit | days/0 | derived | measure_end | 按 `rule_params` 的 stop/target/horizon 用 P0 bars 重算 first_hit/days_to_stop 后派生；`parameterized_by=rule_params` |
 
 - `features_version` 固定 `features@1.1`，写入 run/persona 与 `extraction_meta`。
-- `FeatureUnit` 新增 `BOOL`（scale=0，0/1）；`FeatureScope/Source` 同步扩展，未知 key 一律拒绝。
+- `FeatureUnit` 新增 `BOOL`（scale=0，0/1）；`FeatureScope` 新增 `TRADE`，`FeatureSource` 新增 `DERIVED/LEDGER`；未知 key 一律拒绝。
+- `exit.stop_delay_days.parameterized_by=rule_params`，注册表校验必须校验该绑定。
 - holding 类缺失码：`HOLDINGS_NOT_BUILT/HOLDINGS_STALE/HOLDING_VALUATION_BLOCKED`；exposure 行业类另加 `SECTOR_SYMBOL_NOT_MAPPED/SECTOR_HISTORY_NOT_COVERED/SECTOR_DATA_MISSING`。
 - `entry.ret_5d` 统一为 `entry.ret_5d_pre`；旧名不保留别名。
 - 评估使用 `include_lookahead=true` 仅限退出/事后规则；入场规则禁止 lookahead。
@@ -526,6 +541,8 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 | R11 | `max_trades_per_month` | `period.month_max_buy_count` | `<=` | period | threshold |
 | R12 | `buy_reason_completeness` | `period.buy_reason_completeness` | `>=` | period | threshold |
 
+- 目录常量：`stock_contracts.strategy_rules`（`RULE_CATALOG_VERSION="rules@1.0"`）由 T-CS-16a 落地，包含 12 类 rule_type→feature/operator/scope/参数域；T-CS-16b 抽取与 API-162 复用，不另建副本。
+- API-137 的 `rule_types[]` 直接读该常量；16b 不重复维护目录。
 - 映射由服务端冻结；LLM/用户均不能改 `feature_key/operator/scope`。
 - R04 `between` 的上下限都必须有；上下限倒置 422。
 - R08 的 `rule_params` 必须包含用户 stop/target/horizon；评估引擎按参数重算，默认 `reference_v1` 不可作为用户规则证据。
@@ -534,7 +551,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 ### 7.3 三条口径修正
 
 1. **行业权重（R02）**：测量值取 `exposure.industry_top1`，分母 `E_map`；逐日 `missing` 记录未映射/未覆盖；证据下钻到 `holding.weight_industry` 行。不得用总资产分母，不得等权。
-2. **止损执行（R08）**：`rule_params` 保存用户 `stop_pct/target_pct/horizon_bars`，评估引擎用 P0 bars 纯函数按该参数重算 `first_hit/days_to_stop`；`delay = holding_trading_days - days_to_stop`，仅重算后的 `first_hit=stop` 可判定；`both_same_day → not_applicable`；`days_to_stop` 缺失 → `insufficient`。结果记录 `rule_params_hash`；**不直接引用** P0 `trade_context.scenario_hash`（其口径恒为 reference_v1）。R08/R09 只消费 `exit.first_hit/days_to_stop/holding_trading_days/mae_pct`，不得改用 entry 侧特征。
+2. **止损执行（R08）**：`rule_params` 保存用户 `stop_pct/target_pct/horizon_bars`。重算输入固定为：`market.daily_bar.close`（按交易日升序）、`trade_position_snapshot.streak_start_date`、`trade_position_snapshot.entry_net`、`exit.holding_trading_days`；评估引擎用 P0 bars 纯函数按 `stop/target/horizon` 重算 `first_hit/days_to_stop`。`delay = holding_trading_days - days_to_stop`，仅重算后的 `first_hit=stop` 可判定；`both_same_day → not_applicable`；`days_to_stop` 缺失 → `insufficient`。公司行动/异常跳跃沿用 P0 fail-closed：`CORPORATE_ACTION`/`PRICE_JUMP_REVIEW` → `insufficient` 并进 `missing[]`，不得插值或跳过。结果记录 `rule_params_hash`；**不直接引用** P0 `trade_context.scenario_hash`（其口径恒为 reference_v1）。R08/R09 只消费 `exit.first_hit/days_to_stop/holding_trading_days/mae_pct`，不得改用 entry 侧特征。
 3. **HHI**：画像/对比只用 `exposure.hhi_equity`；`hhi_total` 含现金，不得用于交易风格判断。
 
 ### 7.4 12 类规则语义
@@ -557,13 +574,13 @@ R11 在季度/年度评估中仍按自然月逐月判定，但只产出一条规
 
 | 期间 | R01~R04 | R05~R07 | R08~R10 | R11~R12 |
 |---|---|---|---|---|
-| 月 | ≥10 交易日或覆盖≥50% | ≥3 买入 | ≥3 清仓；R08 ≥3 止损触达 | ≥3 买入；R11 完整月 |
-| 季 | ≥20 交易日 | ≥10 买入 | ≥10 清仓；R08 ≥10 | ≥10 买入 |
-| 年 | ≥60 交易日 | ≥20 买入 | ≥20 清仓；R08 ≥20 | ≥20 买入 |
-| 自定义 | 按日比例折算，最低 5 日 | 最低 3 笔 | 最低 3 笔 | 最低 3 笔 |
+| 月 | `sample_n≥10` 或 `data_coverage≥50%` | `sample_n≥3` | `sample_n≥3`；R08 ≥3 止损触达 | `sample_n≥3`；R11 完整月 |
+| 季 | `sample_n≥20` 或 `data_coverage≥50%` | `sample_n≥10` | `sample_n≥10`；R08 ≥10 | `sample_n≥10` |
+| 年 | `sample_n≥60` 或 `data_coverage≥50%` | `sample_n≥20` | `sample_n≥20`；R08 ≥20 | `sample_n≥20` |
+| 自定义 | 按日比例折算，最低 `sample_n≥5` | 最低 `sample_n≥3` | 最低 `sample_n≥3` | 最低 `sample_n≥3` |
 
 - 用户可调低，但不得低于系统下限；结果标“低样本”。
-- blocked/stale/未映射行业不计入 `valid_n`，但仍计入 `sample_n`；进 `missing[]`，只降低 `data_coverage`。
+- `sample_n = valid_n`（缺失/blocked 不计入）；`applicable_n` 为适用对象总数（含 blocked/缺失）；blocked 只进 `missing[]` 并降低 `data_coverage`。
 - 期间无适用对象 → `not_applicable`。
 
 ### 7.6 判定优先级（写死）
@@ -572,11 +589,11 @@ R11 在季度/年度评估中仍按自然月逐月判定，但只产出一条规
 not_applicable → insufficient → violation → pass
 ```
 
-1. 无适用对象 → `not_applicable`，`sample_n=0`。
-2. `sample_n < sample_min` → `insufficient`，`measured=null`；单日 blocked 只计入 `missing[]` 并降低 `data_coverage`，不单独强制 insufficient。
+1. `applicable_n=0` → `not_applicable`，`sample_n=0`。
+2. `sample_n < sample_min` → `insufficient`，`measured=null`；单日 blocked 只降低 `data_coverage`，不单独强制 insufficient。
 3. 任一有效样本违反 → `violation`。
 4. 全部有效样本满足 → `pass`。
-5. `valid_n=0`（含全部 blocked）→ `insufficient`；领域为空才是 `not_applicable`。
+5. `sample_n=0`（含全部 blocked）→ `insufficient`；`applicable_n=0` 才是 `not_applicable`。
 6. `data_coverage < 50%` 只影响总体符合度展示，不改变单条规则四态。
 7. `violation` 必须能定位到具体日期/交易/回合/指标。
 
@@ -584,7 +601,7 @@ not_applicable → insufficient → violation → pass
 
 - `N = pass` 规则数；`M = pass + violation` 可判定规则数。
 - `rule_coverage = M / confirmed_rules`。
-- `data_coverage = valid_n / sample_n`（暴露按交易日，交易规则按买入/清仓/止损触达笔数）。
+- `data_coverage = sample_n / applicable_n`（暴露按交易日，交易规则按买入/清仓/止损触达笔数）。
 - 仅 `M≥3` 且 `data_coverage≥50%` 展示总体符合度；否则明确“暂不出总体符合度”。
 - 输出必须带分母与双覆盖；禁止 0~100 总分/星级/排名。
 
@@ -620,7 +637,7 @@ queued/running → cancelled（API-155）
 ### 8.4 结果与证据
 
 - 写入顺序：run(running) → result[] → evidence[] → run(succeeded)，同事务；失败整体回滚并另写 failed 状态。
-- `run.summary` 固定键：`rules_total/pass/violation/insufficient/not_applicable/M/N/rule_coverage/data_coverage/sample_n/valid_n/engine_version/features_version`。
+- `run.summary` 固定键：`rules_total/pass/violation/insufficient/not_applicable/M/N/rule_coverage/data_coverage/sample_n/applicable_n/engine_version/features_version`。
 - 每条结果最多 20 条证据；全量走 API-157；证据顺序日期倒序、id 升序。
 - 证据字段：`type,id,date,label,value_units,unit,value_display,status,api_path,definition_version,data_as_of`。
 
@@ -693,15 +710,15 @@ queued/running → cancelled（API-155）
 | API-137 | GET | `/features` | `listFeatures` | `scope/source/include_lookahead` | 200 特征目录 + `rule_types[]` 元数据 | 422 |
 | API-138 | GET | `/strategies` | `listStrategies` | `status/limit/cursor` | 200 文档列表 | 400/403 |
 | API-139 | POST | `/strategies` | `createStrategy` | `title/template_code?/content_md?`；Idempotency-Key | 201 文档 | 409/413/422 |
-| API-140 | GET | `/strategies/{strategy_id}` | `getStrategy` | — | 200 文档+当前版本+规则计数 | 404 |
+| API-140 | GET | `/strategies/{strategy_id}` | `getStrategy` | — | 200 文档+当前版本+规则计数+规则 `rule_params` | 404 |
 | API-141 | PUT | `/strategies/{strategy_id}` | `updateStrategy` | `content_md/change_note?`；If-Match | 200 新版本 | 404/409/413/422 |
 | API-142 | POST | `/strategies/{strategy_id}/activate` | `activateStrategy` | If-Match；Idempotency-Key | 200 active | 404/409/422 |
 | API-143 | POST | `/strategies/{strategy_id}/archive` | `archiveStrategy` | If-Match；Idempotency-Key | 200 archived | 404/409 |
 | API-144 | GET | `/strategies/{strategy_id}/versions` | `listStrategyVersions` | `limit/cursor` | 200 版本列表（不含正文） | 400/404 |
 | API-145 | GET | `/strategies/{strategy_id}/versions/{version_no}` | `getStrategyVersion` | — | 200 版本正文 | 404 |
 | API-146 | POST | `/strategies/{strategy_id}/extract` | `extractStrategyRules` | `version_id`；Idempotency-Key | 202 + Location | 404/409/413/422 |
-| API-147 | GET | `/strategies/{strategy_id}/rules` | `listStrategyRules` | `status/version_id/limit/cursor` | 200 规则列表 | 400/404 |
-| API-148 | PATCH | `/strategies/{strategy_id}/rules/{rule_id}` | `updateStrategyRule` | 阈值/样本/解释；If-Match | 200 新 draft 版本 | 404/409/422 |
+| API-147 | GET | `/strategies/{strategy_id}/rules` | `listStrategyRules` | `status/version_id/limit/cursor` | 200 规则列表（含 `rule_params`） | 400/404 |
+| API-148 | PATCH | `/strategies/{strategy_id}/rules/{rule_id}` | `updateStrategyRule` | 阈值/样本/解释/`rule_params`；If-Match | 200 新 draft 版本（含 `rule_params`） | 404/409/422 |
 | API-149 | POST | `/strategies/{strategy_id}/rules/{rule_id}/confirm` | `confirmStrategyRule` | If-Match；Idempotency-Key | 200 confirmed | 404/409/422 |
 | API-150 | POST | `/strategies/{strategy_id}/rules/{rule_id}/reject` | `rejectStrategyRule` | If-Match；Idempotency-Key | 200 rejected | 404/409 |
 | API-151 | GET | `/strategy-templates` | `listStrategyTemplates` | — | 200 3 个模板元数据 | — |
@@ -715,7 +732,7 @@ queued/running → cancelled（API-155）
 | API-159 | GET | `/persona/history` | `listPersonaHistory` | `limit/cursor` | 200 快照列表 | 400 |
 | API-160 | POST | `/persona/rebuild` | `rebuildPersona` | `period_start/end`；Idempotency-Key | 202 + Location | 409/422 |
 | API-161 | GET | `/strategy-comparisons` | `getStrategyComparison` | `mode=declared|period|version` + 参数 | 200 对比结果 | 400/404/422 |
-| API-162 | POST | `/strategies/{strategy_id}/rules` | `createStrategyRule` | `rule_type/threshold/...`；Idempotency-Key | 201 draft 规则 | 404/409/422 |
+| API-162 | POST | `/strategies/{strategy_id}/rules` | `createStrategyRule` | `rule_type/threshold/rule_params/...`；Idempotency-Key | 201 draft 规则（含 `rule_params`） | 404/409/422 |
 
 ### 10.3 关键请求/响应
 
@@ -728,6 +745,15 @@ If-Match: "3"
 
 - 校验 `current_version_id` 存在、≥1 confirmed、非 archived。
 - 成功 200：`strategy_id/status=active/version`；失败 409 `VERSION_CONFLICT`/`STRATEGY_DOC_ARCHIVED`，无 confirmed → 422 `VALIDATION_ERROR`。
+
+**API-148 / API-162 规则参数**
+
+```json
+{"threshold":{"value":"8","scale":2},"sample_min":3,"rule_params":{"stop_pct":"-8","target_pct":"20","horizon_bars":60}}
+```
+
+- `rule_params` 仅 R08 必填；落 `review.strategy_rule.rule_params`；API-140/147 原样返回。
+- 其他 rule_type 传非 null → 422 `VALIDATION_ERROR`；`stop_pct` 必须为负、`target_pct` 为正、`horizon_bars>0`。
 
 **API-152 评估**
 
@@ -752,7 +778,7 @@ If-Match: "3"
 - 版本不匹配 → 409 `VERSION_CONFLICT`。
 - `Idempotency-Key` 同 key 同 body 返回同资源；不同 body → 409 `IDEMPOTENCY_KEY_REUSED`。
 - 在途同 key → 409 `IDEMPOTENCY_IN_PROGRESS`。
-- 已 active 的 API-142、已 confirmed 的 API-150、已终态的 API-156 重放返回 **200**（幂等），不重复变更。
+- 已 active 的 API-142、已 confirmed 的 API-149、已终态的 API-155 重放返回 **200**（幂等）；reject（API-150）同样幂等，不重复变更。
 
 ### 10.5 权限/RLS
 
@@ -822,8 +848,8 @@ If-Match: "3"
 | AC-05 | 暴露口径 | 单票总资产；行业 `exposure.industry_top1`/E_map；blocked null |
 | AC-06 | 入场 | `ret_5d_pre/ret_20d_pre/up_streak/dist_high_20`；无未来数据 |
 | AC-07 | 退出 | MFE/MAE 收盘口径；days_to_stop/target 独立；post_sell 不计分 |
-| AC-08 | 止损/场景 | `rule_params` 重算 first_hit/days_to_stop；改参数证据变化；不直接引用 P0 reference_v1 scenario_hash |
-| AC-09 | 样本/N/M | 月/季/年门槛；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；M<3 不出总体；双覆盖 |
+| AC-08 | 止损/场景 | `rule_params` 重算 first_hit/days_to_stop；修改 stop/target/horizon 后 first_hit/days_to_stop/证据变化；公司行动/异常跳跃 fail-closed；不直接引用 P0 reference_v1 scenario_hash |
+| AC-09 | 样本/N/M | `sample_n=valid_n`、`applicable_n` 分离；`sample_n < sample_min` 才 insufficient；单日 blocked 只降覆盖；M<3 不出总体；双覆盖 |
 | AC-10 | 画像 | 中性标签/样本/证据；无评分/排名/污名词；季度默认 |
 | AC-11 | 呈现/无建议 | 模块齐全；证据深链；缺失有原因；无买卖建议；LLM 失败降级 |
 | AC-12 | 对比/IA/权限 | 三种对比；口径提示；跨用户 404；归档只读；admin 403（16a 只验权限/归档/路由） |
@@ -844,25 +870,27 @@ If-Match: "3"
 - 不双写；策略层失败不影响 Dashboard/报告。
 - API-137 只读，可独立上线；模板/特征目录无用户数据。
 
-## 14. 任务拆分（同步任务文档 v1.6）
+## 14. 任务拆分（同步任务文档 v1.7）
 
 | 任务 | 范围 | 依赖 | 验收 |
 |---|---|---|---|
-| T-CS-16a | 契约 137~145、151、迁移 0035、文档 CRUD/版本/模板/激活/归档/If-Match | P0 冻结 | AC-12（权限/归档/路由）；RLS；422/409 |
+| T-CS-16a | 契约 137~145、151、迁移 0035、文档 CRUD/版本/模板/激活/归档/If-Match、`strategy_rules` 目录常量 | P0 合并测试基线 | AC-01/02/12；RLS；422/409 |
 | T-CS-16b | 抽取端口/adapter、`strategy_extract.v1`、规则身份/重抽取、API-146~150、162 | 16a | AC-03/04；注入/未注册/span/重抽取；手工规则 |
-| T-CS-16c | 迁移 0036、评估 job、API-152~157、取消/复用/force/失效 | 16b | AC-05/06/07/08/09/11；hash/幂等/性能 |
+| T-CS-16c | 迁移 0036、评估 job、API-152~157、取消/复用/force/失效 | 16b | AC-05/06/07/08/09；hash/幂等/性能 |
 | T-CS-17a | 迁移 0037、画像 job、API-158~160、样本/标签/跨期 | 16c | AC-10；partial/insufficient |
-| T-CS-17b | 对比 API-161、声明/期间/版本对比、解释文案 | 17a | AC-11；口径提示；不改 verdict |
+| T-CS-17b | 对比 API-161、声明/期间/版本对比、解释文案 | 17a | AC-11（仅归 17b）；口径提示；不改 verdict |
 | T-CS-19 | 前端策略中心/详情/审核/报告/画像/对比 | 16c、17a、17b | IA/零口径/安全 Markdown/移动端 |
+
+> P0 分支（`feat/cognitive-strategy-p0`）合并测试基线后才启动 16a；合并前只做契约/迁移草稿，不联调、不声称已合并。
 
 ## 15. HITL 与开放项
 
 ### 15.1 仍开放（按推荐结论，待签字）
 
-1. **PRD 冻结签字**：PRD v2 已完成 B-1/B-3 对齐，待产品/技术负责人签字后冻结；签字前不进入编码。
+1. **PRD 冻结签字**：PRD v2.1 已完成与设计 v1.3 对齐，待产品/技术负责人签字后冻结；签字前不进入编码。
 2. **R12 数据前提**：以 `ledger.trade.note` 为准；真实账单覆盖率低时默认 `insufficient`，缺省文案待产品确认。
 3. **LLM 解释开关**：P1 **默认关闭**，全部走确定性模板；开启需产品确认并保留证据引用。
-4. **画像本人百分位**：P1 **默认不展示**；后续是否开放待产品确认，不做对他人百分位。
+4. **画像本人百分位**：P1 **不展示本人历史百分位**；后续是否开放待产品确认，不做对他人百分位。
 5. **数据保留/重置**：评估/证据/画像随用户数据重置（扩展 API-110），P1 **不自动清理**；保留期待运维确认。
 6. **模板正文**：以 PRD §10 冻结，保留“示例/可调、不是投资建议”；最终版权/措辞待产品确认。
 
@@ -892,8 +920,8 @@ If-Match: "3"
 | 文档 | 变更 |
 |---|---|
 | `docs/prd/cognitive-strategy-skill.md` | 纳入 PRD v2 对齐版（本轮补丁） |
-| `docs/architecture/2026-12-18-cognitive-strategy-p1-design.md` | 本文 v1.2 |
-| `docs/tasks/2026-12-18-cognitive-strategy-tasks.md` | v1.6；16a~16c/17a~17b/19 |
+| `docs/architecture/2026-12-18-cognitive-strategy-p1-design.md` | 本文 v1.3 |
+| `docs/tasks/2026-12-18-cognitive-strategy-tasks.md` | v1.7；16a~16c/17a~17b/19 |
 | `docs/architecture/v2/API-Catalog.md` | 落地时新增 137~162、错误码、AC 矩阵 |
 | `contracts/openapi.json` | 契约落地后快照 |
 | `docs/architecture/2026-12-18-cognitive-strategy-data-design.md` | 引用本文；P1 边界更新（评审后） |
