@@ -90,6 +90,10 @@ _REVIEW_TABLES = (
     "strategy_document",
     "strategy_document_version",
     "strategy_rule",
+    # 2026-12-19：认知策略 P1 评估（迁移 0036）
+    "strategy_eval_run",
+    "strategy_eval_result",
+    "strategy_eval_evidence",
 )
 # market schema（迁移 0005）是公共行情缓存：跨用例共享、跨全量测试保留，
 # 避免重复拉取。测试缓存本身的用例（unit/platform/test_market_cache.py）自清理。

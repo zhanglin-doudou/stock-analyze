@@ -1140,9 +1140,7 @@ class StrategyDocument(Base):
             "status",
             text("updated_at DESC"),
         ),
-        CheckConstraint(
-            "char_length(title) between 1 and 120", name="ck_strategy_document_title"
-        ),
+        CheckConstraint("char_length(title) between 1 and 120", name="ck_strategy_document_title"),
         CheckConstraint(
             "status in ('draft','active','archived')", name="ck_strategy_document_status"
         ),
@@ -1187,9 +1185,7 @@ class StrategyDocumentVersion(Base):
 
     __tablename__ = "strategy_document_version"
     __table_args__ = (
-        UniqueConstraint(
-            "strategy_id", "version_no", name="uq_strategy_version_strategy_no"
-        ),
+        UniqueConstraint("strategy_id", "version_no", name="uq_strategy_version_strategy_no"),
         Index("ix_strategy_version_strategy", "strategy_id", text("version_no DESC")),
         CheckConstraint(
             "extraction_status in ('none','pending','succeeded','failed')",
@@ -1219,9 +1215,7 @@ class StrategyDocumentVersion(Base):
     extraction_summary: Mapped[dict[str, object]] = mapped_column(
         JSONB, nullable=False, default=dict
     )
-    extraction_meta: Mapped[dict[str, object]] = mapped_column(
-        JSONB, nullable=False, default=dict
-    )
+    extraction_meta: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
     extraction_error_code: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -1245,6 +1239,15 @@ class StrategyRule(Base):
             "source_version_id",
             "clause_key",
             text("rule_version DESC"),
+        ),
+        # 迁移 0036：API-162 手工规则并发兜底（仅 draft/confirmed 占用唯一位）。
+        Index(
+            "uq_strategy_rule_manual_type_active",
+            "strategy_id",
+            "source_version_id",
+            "rule_type",
+            unique=True,
+            postgresql_where=text("clause_key LIKE 'manual-%' AND status IN ('draft','confirmed')"),
         ),
         CheckConstraint("threshold_scale between 0 and 8", name="ck_strategy_rule_scale"),
         CheckConstraint(
@@ -1307,6 +1310,171 @@ class StrategyRule(Base):
     )
 
 
+class StrategyEvalRun(Base):
+    """策略评估运行（P1，迁移 0036）：一次不可变评估的输入指纹与终态摘要。"""
+
+    __tablename__ = "strategy_eval_run"
+    __table_args__ = (
+        Index("ix_strategy_eval_run_inputs", "user_id", "inputs_hash"),
+        Index("ix_strategy_eval_run_user_created", "user_id", text("created_at DESC")),
+        Index("ix_strategy_eval_run_status", "user_id", "status"),
+        CheckConstraint(
+            "status in ('queued','running','succeeded','failed','cancelled')",
+            name="ck_strategy_eval_run_status",
+        ),
+        CheckConstraint("period_start <= period_end", name="ck_strategy_eval_run_period"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    strategy_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_document.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    strategy_version_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_document_version.id"),
+        nullable=False,
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    features_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    rule_catalog_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    rules_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    inputs_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    force: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+    holdings_built_through: Mapped[date | None] = mapped_column(Date)
+    sector_as_of: Mapped[date | None] = mapped_column(Date)
+    summary: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    job_id: Mapped[str | None] = mapped_column(String(40))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class StrategyEvalResult(Base):
+    """单条规则评估结果（P1，迁移 0036）：四态 + 样本/覆盖 + 证据摘要。"""
+
+    __tablename__ = "strategy_eval_result"
+    __table_args__ = (
+        UniqueConstraint("run_id", "rule_id", name="uq_strategy_eval_result_run_rule"),
+        Index("ix_strategy_eval_result_run", "run_id", "verdict"),
+        CheckConstraint(
+            "verdict in ('pass','violation','insufficient','not_applicable')",
+            name="ck_strategy_eval_result_verdict",
+        ),
+        CheckConstraint(
+            "measured_scale is null or measured_scale between 0 and 8",
+            name="ck_strategy_eval_result_measured_scale",
+        ),
+        CheckConstraint(
+            "threshold_scale between 0 and 8", name="ck_strategy_eval_result_threshold_scale"
+        ),
+        CheckConstraint(
+            "threshold_max_scale is null or threshold_max_scale between 0 and 8",
+            name="ck_strategy_eval_result_threshold_max_scale",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_eval_run.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_rule.id"),
+        nullable=False,
+    )
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)
+    measured_units: Mapped[int | None] = mapped_column(BigInteger)
+    measured_scale: Mapped[int | None] = mapped_column(SmallInteger)
+    threshold_units: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    threshold_scale: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    threshold_max_units: Mapped[int | None] = mapped_column(BigInteger)
+    threshold_max_scale: Mapped[int | None] = mapped_column(SmallInteger)
+    sample_n: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    applicable_n: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sample_min: Mapped[int] = mapped_column(Integer, nullable=False)
+    evidence_summary: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    missing: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    explanation_md: Mapped[str | None] = mapped_column(Text)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class StrategyEvalEvidence(Base):
+    """规则证据（P1，迁移 0036）：每条结果最多 20 条，日期倒序 + id 升序。"""
+
+    __tablename__ = "strategy_eval_evidence"
+    __table_args__ = (
+        UniqueConstraint("result_id", "rank", name="uq_strategy_eval_evidence_result_rank"),
+        Index("ix_strategy_eval_evidence_result", "result_id", "rank"),
+        CheckConstraint(
+            "evidence_type in "
+            "('holding','exposure','trade_context','trade_position_snapshot',"
+            "'trade','round','metric')",
+            name="ck_strategy_eval_evidence_type",
+        ),
+        CheckConstraint(
+            "value_scale is null or value_scale between 0 and 8",
+            name="ck_strategy_eval_evidence_value_scale",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_eval_run.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    result_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.strategy_eval_result.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rank: Mapped[int] = mapped_column(Integer, nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    evidence_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_date: Mapped[date | None] = mapped_column(Date)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    value_units: Mapped[int | None] = mapped_column(BigInteger)
+    value_scale: Mapped[int | None] = mapped_column(SmallInteger)
+    unit: Mapped[str | None] = mapped_column(String(16))
+    value_display: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    api_path: Mapped[str] = mapped_column(Text, nullable=False)
+    definition_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_as_of: Mapped[date | None] = mapped_column(Date)
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
 # 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
@@ -1332,6 +1500,10 @@ REVIEW_TABLES: tuple[str, ...] = (
     StrategyDocument.__tablename__,
     StrategyDocumentVersion.__tablename__,
     StrategyRule.__tablename__,
+    # 2026-12-19 认知策略 P1（迁移 0036）
+    StrategyEvalRun.__tablename__,
+    StrategyEvalResult.__tablename__,
+    StrategyEvalEvidence.__tablename__,
 )
 
 __all__ = [
@@ -1371,6 +1543,9 @@ __all__ = [
     "RoundFill",
     "StrategyDocument",
     "StrategyDocumentVersion",
+    "StrategyEvalEvidence",
+    "StrategyEvalResult",
+    "StrategyEvalRun",
     "StrategyRule",
     "TradeContext",
     "TradeFlag",

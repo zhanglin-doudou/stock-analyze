@@ -287,9 +287,7 @@ async def _strategy_extract(
 
     user_id = uuid.UUID(str(job["user_id"]))
     llm = await _resolve_report_llm(services, session, user_id)
-    adapter: StrategyExtractionPort = StrategyExtractionAdapter(
-        llm=llm, settings=services.settings
-    )
+    adapter: StrategyExtractionPort = StrategyExtractionAdapter(llm=llm, settings=services.settings)
     return await run_extraction_job(queue, session, job, clock, extraction=adapter)
 
 
@@ -330,6 +328,19 @@ async def _report_fail(
         error={"code": error_code.value, "detail": error[:500]},
     )
     return {"job_id": job_id, "report_id": report_id, "status": "failed", "error": error[:500]}
+
+
+async def _strategy_eval(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    _services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-16c：读 P0/P1 本地表 → 判定 → 结果/证据同事务落库。"""
+    from stock_review.application.strategy_eval import run_evaluation_job
+
+    return await run_evaluation_job(queue, session, job, clock)
 
 
 class _ReportJobReporter:
@@ -566,4 +577,5 @@ HANDLERS: dict[str, JobHandler] = {
     "refresh_round_insights": _refresh_round_insights,
     "report_generate": _report_generate,
     "strategy_extract": _strategy_extract,
+    "strategy_eval": _strategy_eval,
 }

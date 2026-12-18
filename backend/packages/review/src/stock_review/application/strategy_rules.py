@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
@@ -228,9 +229,7 @@ async def mark_extraction_pending(
     """校验版本归属并把版本置 pending；已在途 → 409 `JOB_ALREADY_RUNNING`。"""
     repo = StrategyRepository(session)
     await _document_guard(repo, user_id=user_id, strategy_id=strategy_id)
-    version = await repo.version_by_id(
-        user_id, strategy_id, version_id, include_content=False
-    )
+    version = await repo.version_by_id(user_id, strategy_id, version_id, include_content=False)
     if version is None:
         raise ApiError(
             ErrorCode.NOT_FOUND,
@@ -395,9 +394,7 @@ async def _fail_extraction(
         error_code=error_code,
     )
     job_code = (
-        ErrorCode.LLM_UNAVAILABLE
-        if error_code.startswith("LLM_")
-        else ErrorCode.VALIDATION_ERROR
+        ErrorCode.LLM_UNAVAILABLE if error_code.startswith("LLM_") else ErrorCode.VALIDATION_ERROR
     )
     await queue.finish(
         session,
@@ -558,9 +555,7 @@ async def list_rules(
 ) -> tuple[list[dict[str, Any]], tuple[datetime, uuid.UUID] | None]:
     """API-147：本人规则列表（created_at 倒序）；归档文档仍可读。"""
     repo = StrategyRepository(session)
-    await _document_guard(
-        repo, user_id=user_id, strategy_id=strategy_id, allow_archived=True
-    )
+    await _document_guard(repo, user_id=user_id, strategy_id=strategy_id, allow_archived=True)
     if status is not None and status not in RULE_STATUSES:
         raise _invalid("status", "status 只能是 draft/confirmed/rejected/superseded")
     rows = await repo.list_rules(
@@ -604,9 +599,7 @@ async def update_rule(
     if rule["status"] == "superseded":
         raise _conflict("该规则已被新版本取代，不能编辑")
     if int(rule["rule_version"]) != expected_version:
-        raise _conflict(
-            f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}"
-        )
+        raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
 
     units, scale = int(rule["threshold_units"]), int(rule["threshold_scale"])
     if threshold is not None:
@@ -709,9 +702,7 @@ async def confirm_rule(
     if rule["status"] == "rejected":
         raise _conflict("已拒绝的规则不能直接确认，请先编辑")
     if int(rule["rule_version"]) != expected_version:
-        raise _conflict(
-            f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}"
-        )
+        raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
     _validate_rule_values(
         str(rule["rule_type"]),
         threshold_units=int(rule["threshold_units"]),
@@ -768,9 +759,7 @@ async def reject_rule(
     if rule["status"] == "superseded":
         raise _conflict("该规则已被新版本取代，不能拒绝")
     if int(rule["rule_version"]) != expected_version:
-        raise _conflict(
-            f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}"
-        )
+        raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
     await repo.update_rule(
         user_id=user_id,
         strategy_id=strategy_id,
@@ -836,34 +825,40 @@ async def create_manual_rule(
     version_id = uuid.UUID(str(document["current_version_id"]))
     existing = await repo.rules_for_version(user_id, strategy_id, version_id)
     if any(
-        row["clause_key"].startswith("manual-") and row["rule_type"] == rule_type
+        row["clause_key"].startswith("manual-")
+        and row["rule_type"] == rule_type
+        and row["status"] in {"draft", "confirmed"}
         for row in existing
     ):
         raise _conflict(f"当前版本已存在 {rule_type} 的手工规则")
 
-    created = await repo.insert_rule(
-        **_rule_insert_fields(
-            user_id=user_id,
-            strategy_id=strategy_id,
-            version_id=version_id,
-            clause_key=f"manual-{uuid.uuid4().hex}",
-            rule_version=1,
-            rule_type=rule_type,
-            threshold_units=units,
-            threshold_scale=scale,
-            threshold_max_units=max_units,
-            threshold_max_scale=max_scale,
-            sample_min=sample_min,
-            rule_params=validated,
-            explanation=validate_explanation(explanation),
-            status="draft",
-            confidence_ppm=None,
-            source_span=None,
-            source_quote=None,
-            manual_edited=True,
-            reconfirm_required=False,
+    try:
+        created = await repo.insert_rule(
+            **_rule_insert_fields(
+                user_id=user_id,
+                strategy_id=strategy_id,
+                version_id=version_id,
+                clause_key=f"manual-{uuid.uuid4().hex}",
+                rule_version=1,
+                rule_type=rule_type,
+                threshold_units=units,
+                threshold_scale=scale,
+                threshold_max_units=max_units,
+                threshold_max_scale=max_scale,
+                sample_min=sample_min,
+                rule_params=validated,
+                explanation=validate_explanation(explanation),
+                status="draft",
+                confidence_ppm=None,
+                source_span=None,
+                source_quote=None,
+                manual_edited=True,
+                reconfirm_required=False,
+            )
         )
-    )
+    except IntegrityError as exc:
+        # 迁移 0036 的部分唯一索引兜住并发创建：同版本同 rule_type（draft/confirmed）。
+        raise _conflict(f"当前版本已存在 {rule_type} 的手工规则") from exc
     await record(
         session,
         action="strategy.rule.create",

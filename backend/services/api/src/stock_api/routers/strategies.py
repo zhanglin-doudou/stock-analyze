@@ -34,6 +34,7 @@ from stock_platform.cursor import decode_cursor, encode_cursor
 from stock_platform.idempotency import IdempotencyStore
 from stock_platform.tenant import TenantContext
 from stock_review.application import strategy_docs as app_strategy
+from stock_review.application import strategy_eval as app_eval
 from stock_review.application import strategy_rules as app_rules
 
 from stock_api.deps import get_state, get_tenant
@@ -46,6 +47,14 @@ from stock_api.schemas import (
     ScaledOut,
     StrategyCreateIn,
     StrategyDetailOut,
+    StrategyEvalAcceptedOut,
+    StrategyEvalCreateIn,
+    StrategyEvalEvidenceOut,
+    StrategyEvalEvidencePageOut,
+    StrategyEvalPageOut,
+    StrategyEvalResultOut,
+    StrategyEvalResultPageOut,
+    StrategyEvalRunOut,
     StrategyExtractAccepted,
     StrategyExtractIn,
     StrategyPageOut,
@@ -73,6 +82,8 @@ _IDEMPOTENCY_ENDPOINT_EXTRACT = "strategy.extract"
 _IDEMPOTENCY_ENDPOINT_RULE_CREATE = "strategy.rule.create"
 _IDEMPOTENCY_ENDPOINT_RULE_CONFIRM = "strategy.rule.confirm"
 _IDEMPOTENCY_ENDPOINT_RULE_REJECT = "strategy.rule.reject"
+_IDEMPOTENCY_ENDPOINT_EVAL_CREATE = "strategy.eval.create"
+_IDEMPOTENCY_ENDPOINT_EVAL_CANCEL = "strategy.eval.cancel"
 _JOBS_PREFIX = "/api/v1/jobs"
 
 
@@ -162,6 +173,57 @@ def _rule_cursor_out(cursor: tuple[datetime, uuid.UUID] | None) -> str | None:
     return encode_cursor({"c": created_at.isoformat(), "i": str(rule_id)})
 
 
+def _run_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
+    if cursor is None:
+        return None
+    payload = decode_cursor(cursor)
+    try:
+        return datetime.fromisoformat(payload["u"]), uuid.UUID(payload["i"])
+    except (KeyError, ValueError) as exc:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail="游标内容非法") from exc
+
+
+def _run_cursor_out(cursor: tuple[datetime, uuid.UUID] | None) -> str | None:
+    if cursor is None:
+        return None
+    created_at, run_id = cursor
+    return encode_cursor({"u": created_at.isoformat(), "i": str(run_id)})
+
+
+def _result_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
+    if cursor is None:
+        return None
+    payload = decode_cursor(cursor)
+    try:
+        return datetime.fromisoformat(payload["c"]), uuid.UUID(payload["i"])
+    except (KeyError, ValueError) as exc:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail="游标内容非法") from exc
+
+
+def _result_cursor_out(cursor: tuple[datetime, uuid.UUID] | None) -> str | None:
+    if cursor is None:
+        return None
+    computed_at, result_id = cursor
+    return encode_cursor({"c": computed_at.isoformat(), "i": str(result_id)})
+
+
+def _evidence_cursor(cursor: str | None) -> tuple[str, int, uuid.UUID] | None:
+    if cursor is None:
+        return None
+    payload = decode_cursor(cursor)
+    try:
+        return str(payload["r"]), int(payload["k"]), uuid.UUID(payload["i"])
+    except (KeyError, ValueError) as exc:
+        raise ApiError(ErrorCode.INVALID_CURSOR, detail="游标内容非法") from exc
+
+
+def _evidence_cursor_out(cursor: tuple[str, int, uuid.UUID] | None) -> str | None:
+    if cursor is None:
+        return None
+    result_id, rank, evidence_id = cursor
+    return encode_cursor({"r": result_id, "k": str(rank), "i": str(evidence_id)})
+
+
 def _summary_out(row: dict[str, Any]) -> StrategySummaryOut:
     return StrategySummaryOut(
         strategy_id=row["strategy_id"],
@@ -201,9 +263,7 @@ def _rule_out(row: dict[str, Any]) -> StrategyRuleOut:
         rule_type=row["rule_type"],
         clause_key=row["clause_key"],
         status=row["status"],
-        threshold=ScaledOut(
-            value=str(row["threshold_units"]), scale=int(row["threshold_scale"])
-        ),
+        threshold=ScaledOut(value=str(row["threshold_units"]), scale=int(row["threshold_scale"])),
         threshold_max=threshold_max,
         unit=row["unit"],
         sample_min=int(row["sample_min"]),
@@ -237,6 +297,99 @@ def _template_out(template: Any) -> StrategyTemplateOut:
         rule_count_max=template.rule_count_max,
         content_sha256=sha,
         is_default=template.is_default,
+    )
+
+
+# ── 评估出参（API-152~157）────────────────────────────────
+def _run_out(row: dict[str, Any]) -> StrategyEvalRunOut:
+    return StrategyEvalRunOut(
+        run_id=row["run_id"],
+        strategy_id=row["strategy_id"],
+        strategy_version_id=row["strategy_version_id"],
+        period_start=row["period_start"],
+        period_end=row["period_end"],
+        status=row["status"],
+        engine_version=row["engine_version"],
+        features_version=row["features_version"],
+        rule_catalog_version=row["rule_catalog_version"],
+        rules_hash=row["rules_hash"],
+        inputs_hash=row["inputs_hash"],
+        force=bool(row["force"]),
+        data_as_of=row["data_as_of"],
+        holdings_built_through=row["holdings_built_through"],
+        sector_as_of=row["sector_as_of"],
+        summary=row["summary"] or {},
+        error_code=row["error_code"],
+        error_detail=row["error_detail"],
+        job_id=row["job_id"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        created_at=row["created_at"],
+    )
+
+
+def _accepted_out(row: dict[str, Any], *, reused: bool) -> StrategyEvalAcceptedOut:
+    job_id = str(row["job_id"])
+    return StrategyEvalAcceptedOut(
+        run_id=row["run_id"],
+        status=row["status"],
+        reused=reused,
+        force=bool(row["force"]),
+        inputs_hash=row["inputs_hash"],
+        links=JobLinks(
+            self=f"{_JOBS_PREFIX}/{job_id}",
+            events=f"{_JOBS_PREFIX}/{job_id}/events",
+        ),
+    )
+
+
+def _result_out(row: dict[str, Any]) -> StrategyEvalResultOut:
+    measured = None
+    if row["measured_units"] is not None and row["measured_scale"] is not None:
+        measured = ScaledOut(value=str(row["measured_units"]), scale=int(row["measured_scale"]))
+    threshold_max = None
+    if row["threshold_max_units"] is not None and row["threshold_max_scale"] is not None:
+        threshold_max = ScaledOut(
+            value=str(row["threshold_max_units"]), scale=int(row["threshold_max_scale"])
+        )
+    return StrategyEvalResultOut(
+        result_id=row["result_id"],
+        run_id=row["run_id"],
+        rule_id=row["rule_id"],
+        verdict=row["verdict"],
+        measured=measured,
+        threshold=ScaledOut(value=str(row["threshold_units"]), scale=int(row["threshold_scale"])),
+        threshold_max=threshold_max,
+        sample_n=int(row["sample_n"]),
+        applicable_n=int(row["applicable_n"]),
+        sample_min=int(row["sample_min"]),
+        evidence_summary=row["evidence_summary"] or {},
+        missing=list(row["missing"] or []),
+        explanation_md=row["explanation_md"],
+        computed_at=row["computed_at"],
+    )
+
+
+def _evidence_out(row: dict[str, Any]) -> StrategyEvalEvidenceOut:
+    value = None
+    if row["value_units"] is not None and row["value_scale"] is not None:
+        value = ScaledOut(value=str(row["value_units"]), scale=int(row["value_scale"]))
+    return StrategyEvalEvidenceOut(
+        evidence_id=row["evidence_id"],
+        run_id=row["run_id"],
+        result_id=row["result_id"],
+        rank=int(row["rank"]),
+        evidence_type=row["evidence_type"],
+        source_id=row["source_id"],
+        evidence_date=row["evidence_date"],
+        label=row["label"],
+        value=value,
+        unit=row["unit"],
+        value_display=row["value_display"],
+        status=row["status"],
+        api_path=row["api_path"],
+        definition_version=row["definition_version"],
+        data_as_of=row["data_as_of"],
     )
 
 
@@ -415,9 +568,7 @@ async def get_strategy_endpoint(
     user_id = ctx.require_user()
     state = get_state(request)
     async with state.db.session(user_id=user_id, begin=True) as session:
-        detail = await app_strategy.get_strategy(
-            session, user_id=user_id, strategy_id=strategy_id
-        )
+        detail = await app_strategy.get_strategy(session, user_id=user_id, strategy_id=strategy_id)
     return _detail_out(detail)
 
 
@@ -779,16 +930,10 @@ async def update_strategy_rule_endpoint(
     threshold_max: Any = app_rules.UNSET
     if "threshold_max" in fields:
         threshold_max = (
-            payload.threshold_max.model_dump()
-            if payload.threshold_max is not None
-            else None
+            payload.threshold_max.model_dump() if payload.threshold_max is not None else None
         )
-    explanation: Any = (
-        payload.explanation if "explanation" in fields else app_rules.UNSET
-    )
-    rule_params: Any = (
-        payload.rule_params if "rule_params" in fields else app_rules.UNSET
-    )
+    explanation: Any = payload.explanation if "explanation" in fields else app_rules.UNSET
+    rule_params: Any = payload.rule_params if "rule_params" in fields else app_rules.UNSET
     async with state.db.session(user_id=user_id, begin=True) as session:
         rule = await app_rules.update_rule(
             session,
@@ -972,9 +1117,7 @@ async def create_strategy_rule_endpoint(
             rule_type=payload.rule_type,
             threshold=payload.threshold.model_dump(),
             threshold_max=(
-                payload.threshold_max.model_dump()
-                if payload.threshold_max is not None
-                else None
+                payload.threshold_max.model_dump() if payload.threshold_max is not None else None
             ),
             sample_min=payload.sample_min,
             explanation=payload.explanation,
@@ -994,3 +1137,269 @@ async def create_strategy_rule_endpoint(
 
 
 __all__ = ["router"]
+
+
+# ── API-152 创建评估（202 新 run / 200 复用）────────────────
+@router.post(
+    "/strategy-evaluations",
+    status_code=202,
+    response_model=StrategyEvalAcceptedOut,
+    responses={
+        200: {
+            "model": StrategyEvalAcceptedOut,
+            "description": "同 inputs_hash 已成功且 force=false，复用旧 run",
+        }
+    },
+    operation_id="createStrategyEvaluation",
+)
+async def create_strategy_evaluation_endpoint(
+    payload: StrategyEvalCreateIn,
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyEvalAcceptedOut | JSONResponse:
+    """API-152：创建评估；同 hash 命中复用 200，force=true 新建 202。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash(payload.model_dump(mode="json"))
+    scope_key = f"{user_id}:strategy_eval"
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EVAL_CREATE,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        run, reused = await app_eval.create_evaluation(
+            session,
+            user_id=user_id,
+            strategy_id=payload.strategy_id,
+            period_start=payload.period_start,
+            period_end=payload.period_end,
+            force=payload.force,
+            now=state.clock.now(),
+            request_id=ctx.request_id,
+        )
+        status_code = 200 if reused else 202
+        if not reused:
+            job_id, _ = await state.queue.enqueue(
+                session,
+                kind="strategy_eval",
+                user_id=user_id,
+                scope_key=scope_key,
+                params={"run_id": str(run["run_id"])},
+            )
+            await app_eval.attach_job(session, user_id=user_id, run_id=run["run_id"], job_id=job_id)
+            run = await app_eval.get_evaluation(session, user_id=user_id, run_id=run["run_id"])
+        body = _accepted_out(run, reused=reused).model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EVAL_CREATE,
+            key=key,
+            status_code=status_code,
+            body=body,
+            job_id=None if reused else str(run["job_id"]),
+        )
+    response.status_code = status_code
+    if not reused:
+        response.headers["Location"] = f"{_JOBS_PREFIX}/{run['job_id']}"
+        response.headers["Retry-After"] = "1"
+    return StrategyEvalAcceptedOut(**body)
+
+
+# ── API-153 评估列表 ─────────────────────────────────────
+@router.get(
+    "/strategy-evaluations",
+    response_model=StrategyEvalPageOut,
+    operation_id="listStrategyEvaluations",
+)
+async def list_strategy_evaluations_endpoint(
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    strategy_id: Annotated[uuid.UUID | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> StrategyEvalPageOut:
+    """API-153：本人评估列表（created_at 倒序；可按策略/状态过滤）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        items, next_cursor = await app_eval.list_evaluations(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            status=status,
+            limit=limit,
+            cursor=_run_cursor(cursor),
+        )
+    return StrategyEvalPageOut(
+        items=[_run_out(item) for item in items],
+        next_cursor=_run_cursor_out(next_cursor),
+    )
+
+
+# ── API-154 评估详情 ─────────────────────────────────────
+@router.get(
+    "/strategy-evaluations/{run_id}",
+    response_model=StrategyEvalRunOut,
+    operation_id="getStrategyEvaluation",
+)
+async def get_strategy_evaluation_endpoint(
+    run_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> StrategyEvalRunOut:
+    """API-154：run + summary（跨账号 404）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        run = await app_eval.get_evaluation(session, user_id=user_id, run_id=run_id)
+    return _run_out(run)
+
+
+# ── API-155 取消评估（202 已取消 / 200 已终态）──────────────
+@router.post(
+    "/strategy-evaluations/{run_id}/cancel",
+    status_code=202,
+    response_model=StrategyEvalRunOut,
+    responses={
+        200: {
+            "model": StrategyEvalRunOut,
+            "description": "已终态（幂等重放，不重复变更）",
+        }
+    },
+    operation_id="cancelStrategyEvaluation",
+)
+async def cancel_strategy_evaluation_endpoint(
+    run_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> StrategyEvalRunOut | JSONResponse:
+    """API-155：queued/running → cancelled；running 由 worker 提交前收口。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    key = _require_idempotency_key(idempotency_key)
+    state = get_state(request)
+    request_hash = _request_hash({"run_id": str(run_id), "action": "cancel"})
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EVAL_CANCEL,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={"Idempotency-Replayed": "true"},
+                )
+        run, changed = await app_eval.cancel_evaluation(
+            session,
+            user_id=user_id,
+            run_id=run_id,
+            queue=state.queue,
+            now=state.clock.now(),
+            request_id=ctx.request_id,
+        )
+        status_code = 202 if changed else 200
+        body = _run_out(run).model_dump(mode="json")
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_EVAL_CANCEL,
+            key=key,
+            status_code=status_code,
+            body=body,
+        )
+    response.status_code = status_code
+    return StrategyEvalRunOut(**body)
+
+
+# ── API-156 结果列表 ─────────────────────────────────────
+@router.get(
+    "/strategy-evaluations/{run_id}/results",
+    response_model=StrategyEvalResultPageOut,
+    operation_id="listStrategyEvalResults",
+)
+async def list_strategy_eval_results_endpoint(
+    run_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    verdict: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> StrategyEvalResultPageOut:
+    """API-156：单 run 的规则结果（verdict 过滤 + 游标）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        items, next_cursor = await app_eval.list_results(
+            session,
+            user_id=user_id,
+            run_id=run_id,
+            verdict=verdict,
+            limit=limit,
+            cursor=_result_cursor(cursor),
+        )
+    return StrategyEvalResultPageOut(
+        items=[_result_out(item) for item in items],
+        next_cursor=_result_cursor_out(next_cursor),
+    )
+
+
+# ── API-157 证据列表 ─────────────────────────────────────
+@router.get(
+    "/strategy-evaluations/{run_id}/evidence",
+    response_model=StrategyEvalEvidencePageOut,
+    operation_id="listStrategyEvalEvidence",
+)
+async def list_strategy_eval_evidence_endpoint(
+    run_id: Annotated[uuid.UUID, Path()],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    result_id: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> StrategyEvalEvidencePageOut:
+    """API-157：证据全量（按期结果 + rank 升序；日期倒序由 rank 固化）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        items, next_cursor = await app_eval.list_evidence(
+            session,
+            user_id=user_id,
+            run_id=run_id,
+            result_id=result_id,
+            limit=limit,
+            cursor=_evidence_cursor(cursor),
+        )
+    return StrategyEvalEvidencePageOut(
+        items=[_evidence_out(item) for item in items],
+        next_cursor=_evidence_cursor_out(next_cursor),
+    )

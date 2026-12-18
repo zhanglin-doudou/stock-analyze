@@ -3326,3 +3326,101 @@ class StrategyRuleCreateIn(StrictModel):
 class StrategyRulePageOut(StrictModel):
     items: list[StrategyRuleOut] = Field(default_factory=list)
     next_cursor: str | None = None
+
+
+# ── 认知策略 P1 评估（API-152~157，T-CS-16c）────────────────────
+
+
+class StrategyEvalCreateIn(StrictModel):
+    """API-152：同一 `inputs_hash` 已成功且 `force=false` 时复用旧 run。"""
+
+    strategy_id: uuid.UUID
+    period_start: date
+    period_end: date
+    force: bool = False
+
+
+class StrategyEvalRunOut(StrictModel):
+    run_id: uuid.UUID
+    strategy_id: uuid.UUID
+    strategy_version_id: uuid.UUID
+    period_start: date
+    period_end: date
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    engine_version: str
+    features_version: str
+    rule_catalog_version: str
+    rules_hash: str
+    inputs_hash: str
+    force: bool
+    data_as_of: date | None
+    holdings_built_through: date | None
+    sector_as_of: date | None
+    summary: dict[str, Any]
+    error_code: str | None
+    error_detail: str | None
+    job_id: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class StrategyEvalAcceptedOut(StrictModel):
+    """API-152：202 新 run / 200 复用（`reused=true`），带任务链接。"""
+
+    run_id: uuid.UUID
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    reused: bool
+    force: bool
+    inputs_hash: str
+    links: JobLinks
+
+
+class StrategyEvalPageOut(StrictModel):
+    items: list[StrategyEvalRunOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyEvalResultOut(StrictModel):
+    result_id: uuid.UUID
+    run_id: uuid.UUID
+    rule_id: uuid.UUID
+    verdict: Literal["pass", "violation", "insufficient", "not_applicable"]
+    measured: ScaledOut | None
+    threshold: ScaledOut
+    threshold_max: ScaledOut | None
+    sample_n: int
+    applicable_n: int
+    sample_min: int
+    evidence_summary: dict[str, Any]
+    missing: list[dict[str, Any]]
+    explanation_md: str | None
+    computed_at: datetime
+
+
+class StrategyEvalResultPageOut(StrictModel):
+    items: list[StrategyEvalResultOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyEvalEvidenceOut(StrictModel):
+    evidence_id: uuid.UUID
+    run_id: uuid.UUID
+    result_id: uuid.UUID
+    rank: int
+    evidence_type: str
+    source_id: str
+    evidence_date: date | None
+    label: str
+    value: ScaledOut | None
+    unit: str | None
+    value_display: str | None
+    status: str
+    api_path: str
+    definition_version: str
+    data_as_of: date | None
+
+
+class StrategyEvalEvidencePageOut(StrictModel):
+    items: list[StrategyEvalEvidenceOut] = Field(default_factory=list)
+    next_cursor: str | None = None
