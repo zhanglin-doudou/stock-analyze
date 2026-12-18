@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from stock_contracts.features import FEATURE_BY_KEY
+
 RULE_CATALOG_VERSION: Final[str] = "rules@1.0"
 
 #: 规则评估作用域（与设计 §7.2 表一致）。
@@ -213,6 +215,22 @@ def validate_rule_params(rule_type: str, rule_params: Mapping[str, object] | Non
     extra = sorted(set(rule_params) - set(RULE_PARAM_FIELDS))
     if extra:
         raise ValueError(f"{rule_type} rule_params 含未定义字段: {extra}")
+
+
+def _validate_feature_bindings() -> None:
+    """12 类规则 → 特征必须先登记（BUG-16a-01；不一致在 import 期即失败）。"""
+    for rule in RULE_TYPES:
+        try:
+            feature = FEATURE_BY_KEY[rule.feature_key]
+        except KeyError as exc:
+            raise ValueError(f"{rule.rule_type} 引用了未登记特征: {rule.feature_key}") from exc
+        if feature.unit.value != rule.unit or feature.scale != rule.scale:
+            raise ValueError(
+                f"{rule.rule_type} 与特征 {rule.feature_key} 的 unit/scale 不一致"
+            )
+
+
+_validate_feature_bindings()
 
 
 __all__ = [

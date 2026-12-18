@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Request
 from fastapi.responses import JSONResponse
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.features import (
+    FEATURE_VERSION,
     FeatureScope,
     FeatureSource,
     list_features,
@@ -55,9 +56,6 @@ from stock_api.schemas import (
 )
 
 router = APIRouter(tags=["strategies"], route_class=StrictQueryRoute)
-
-#: P1 特征注册表版本（设计 §7.1）；与规则目录版本一起写入抽取/评估元数据。
-FEATURE_VERSION = "features@1.1"
 
 _STRATEGY_TEMPLATE_PREFIX = "/strategy-templates"
 _STRATEGIES_PREFIX = "/strategies"
@@ -610,4 +608,4 @@ async def list_strategy_templates_endpoint(
     return StrategyTemplatePageOut(items=[_template_out(item) for item in TEMPLATES])
 
 
-__all__ = ["FEATURE_VERSION", "router"]
+__all__ = ["router"]

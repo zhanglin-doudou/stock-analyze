@@ -61,7 +61,13 @@ from stock_review.insights.service import (
     _has_action_between,
     _load_market,
 )
-from stock_review.models import TradeContext, TradeForwardReturn, TradePositionSnapshot
+from stock_review.models import (
+    HoldingDaily,
+    PortfolioExposureDaily,
+    TradeContext,
+    TradeForwardReturn,
+    TradePositionSnapshot,
+)
 from stock_review.repositories.assets import AssetRepository
 from stock_review.repositories.holdings import TradePositionSnapshotRepository
 from stock_review.repositories.trade_context import TradeContextRepository
@@ -69,9 +75,17 @@ from stock_review.repositories.trade_context import TradeContextRepository
 log = get_logger("stock_review.trade_context")
 
 # 注册表（API-137 数据源）与本模块实际列名 fail-fast 对拍；模型列改名/漏注册即启动失败。
+# P1 新增 holding/exposure/ledger 特征，按表分别对拍（设计 §7.1）。
 validate_feature_catalog(
     context_columns=(column.name for column in TradeContext.__table__.columns),
     snapshot_columns=(column.name for column in TradePositionSnapshot.__table__.columns),
+    table_columns={
+        "review.holding_daily": (column.name for column in HoldingDaily.__table__.columns),
+        "review.portfolio_exposure_daily": (
+            column.name for column in PortfolioExposureDaily.__table__.columns
+        ),
+        "ledger.trade": (column.name for column in Trade.__table__.columns),
+    },
 )
 
 CONTEXT_DEFINITION_VERSION = "1.0"

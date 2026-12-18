@@ -25,6 +25,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     SmallInteger,
@@ -1144,6 +1145,16 @@ class StrategyDocument(Base):
         ),
         CheckConstraint(
             "status in ('draft','active','archived')", name="ck_strategy_document_status"
+        ),
+        # 与迁移 0035 的 fk_strategy_current_version 对齐：循环依赖 + 同事务回填，
+        # 必须 deferrable initially deferred；use_alter 让建表顺序不互相卡死。
+        ForeignKeyConstraint(
+            ["current_version_id"],
+            [f"{SCHEMA}.strategy_document_version.id"],
+            name="fk_strategy_current_version",
+            deferrable=True,
+            initially="DEFERRED",
+            use_alter=True,
         ),
         {"schema": SCHEMA},
     )

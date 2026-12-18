@@ -6,6 +6,7 @@ import pytest
 from stock_contracts.features import (
     FEATURE_BY_KEY,
     FEATURE_COLUMNS,
+    FEATURE_VERSION,
     FEATURES,
     SCALE_BY_UNIT,
     SNAPSHOT_FEATURE_COLUMNS,
@@ -18,7 +19,40 @@ from stock_contracts.features import (
     list_features,
     validate_feature_catalog,
 )
-from stock_review.models import TradeContext, TradePositionSnapshot
+from stock_contracts.strategy_rules import RULE_TYPES
+from stock_ledger.models import Trade
+from stock_review.models import (
+    HoldingDaily,
+    PortfolioExposureDaily,
+    TradeContext,
+    TradePositionSnapshot,
+)
+
+#: P1 新增特征（features@1.1，设计 §7.1）。
+P1_FEATURE_KEYS: set[str] = {
+    "holding.weight_mv_total",
+    "holding.weight_industry",
+    "exposure.cash_ratio",
+    "exposure.position_ratio",
+    "exposure.industry_top1",
+    "exposure.hhi_equity",
+    "exposure.top1_mv_total",
+    "exposure.top3_mv_total",
+    "trade.reason_present",
+    "period.month_max_buy_count",
+    "period.buy_reason_completeness",
+    "exit.stop_delay_days",
+}
+
+
+def _table_columns() -> dict[str, list[str]]:
+    return {
+        "review.holding_daily": [c.name for c in HoldingDaily.__table__.columns],
+        "review.portfolio_exposure_daily": [
+            c.name for c in PortfolioExposureDaily.__table__.columns
+        ],
+        "ledger.trade": [c.name for c in Trade.__table__.columns],
+    }
 
 EXPECTED_KEYS: set[str] = {
     "entry.ret_5d_pre",
@@ -65,7 +99,7 @@ EXPECTED_KEYS: set[str] = {
     "exit.post_sell_10",
     "exit.post_sell_20",
     "exit.max_close_20",
-}
+} | P1_FEATURE_KEYS
 
 EXPECTED_COLUMNS: set[str] = {
     "ret_5d_pre_units",
@@ -108,7 +142,7 @@ EXPECTED_COLUMNS: set[str] = {
 
 
 def test_catalog_complete_and_unique() -> None:
-    assert len(FEATURES) == 44
+    assert len(FEATURES) == 56
     assert {spec.feature_key for spec in FEATURES} == EXPECTED_KEYS
     assert set(FEATURE_BY_KEY) == EXPECTED_KEYS
     assert set(FEATURE_COLUMNS) == EXPECTED_COLUMNS
@@ -118,9 +152,10 @@ def test_catalog_complete_and_unique() -> None:
 def test_scales_units_and_missing_codes() -> None:
     for spec in FEATURES:
         assert spec.scale == SCALE_BY_UNIT[spec.unit]
-        assert spec.missing_codes, spec.feature_key
+        if spec.unit is not FeatureUnit.BOOL:
+            assert spec.missing_codes, spec.feature_key
         assert set(spec.missing_codes) <= set(MissingCode)
-        assert spec.version == "1.0"
+        assert spec.version in {"1.0", "1.1"}
         assert spec.deterministic is True
         if spec.source is FeatureSource.SNAPSHOT:
             assert spec.snapshot_column is not None
@@ -189,6 +224,7 @@ def test_catalog_matches_orm_columns() -> None:
     validate_feature_catalog(
         context_columns=(column.name for column in TradeContext.__table__.columns),
         snapshot_columns=(column.name for column in TradePositionSnapshot.__table__.columns),
+        table_columns=_table_columns(),
     )
     assert set(SNAPSHOT_FEATURE_COLUMNS) <= {
         column.name for column in TradePositionSnapshot.__table__.columns
@@ -198,18 +234,81 @@ def test_catalog_matches_orm_columns() -> None:
 def test_validate_fails_fast_on_column_drift() -> None:
     context_columns = [column.name for column in TradeContext.__table__.columns]
     snapshot_columns = [column.name for column in TradePositionSnapshot.__table__.columns]
+    table_columns = _table_columns()
     with pytest.raises(ValueError, match="映射列不存在"):
         validate_feature_catalog(
             context_columns=[c for c in context_columns if c != "ret_5d_pre_units"],
             snapshot_columns=snapshot_columns,
+            table_columns=table_columns,
         )
     with pytest.raises(ValueError, match="snapshot 列不存在"):
         validate_feature_catalog(
             context_columns=context_columns,
             snapshot_columns=[c for c in snapshot_columns if c != "quantity_after_units"],
+            table_columns=table_columns,
+        )
+    holding_columns = [
+        c for c in table_columns["review.holding_daily"] if c != "weight_industry_units"
+    ]
+    with pytest.raises(ValueError, match="映射列不存在"):
+        validate_feature_catalog(
+            context_columns=context_columns,
+            snapshot_columns=snapshot_columns,
+            table_columns={**table_columns, "review.holding_daily": holding_columns},
+        )
+    with pytest.raises(ValueError, match="缺少表列映射"):
+        validate_feature_catalog(
+            context_columns=context_columns,
+            snapshot_columns=snapshot_columns,
+            table_columns=None,
         )
 
 
 def test_get_feature_unknown_key_fails() -> None:
     with pytest.raises(KeyError, match="未知特征"):
         get_feature("entry.not_exists")
+
+
+# ── 认知策略 P1：features@1.1 扩展与规则目录一致性 ──────────
+def test_p1_scopes_sources_and_bool_unit() -> None:
+    assert {scope.value for scope in FeatureScope} == {
+        "entry",
+        "exit",
+        "holding",
+        "exposure",
+        "period",
+        "trade",
+    }
+    assert {source.value for source in FeatureSource} >= {
+        "holding",
+        "exposure",
+        "derived",
+        "ledger",
+    }
+    assert SCALE_BY_UNIT[FeatureUnit.BOOL] == 0
+    assert FEATURE_VERSION == "features@1.1"
+
+
+def test_p1_features_are_registered_with_right_table() -> None:
+    for key in P1_FEATURE_KEYS:
+        spec = get_feature(key)
+        assert spec.version == "1.1", key
+        if spec.column is None:
+            assert spec.table is None, key
+            assert spec.formula.strip(), key
+        else:
+            assert spec.table is not None, key
+    assert get_feature("trade.reason_present").unit is FeatureUnit.BOOL
+    assert get_feature("exit.stop_delay_days").parameterized_by == "rule_params"
+    assert get_feature("exit.stop_delay_days").source is FeatureSource.DERIVED
+    assert get_feature("period.month_max_buy_count").available_at is FeatureAvailableAt.MEASURE_END
+
+
+def test_rule_catalog_feature_keys_are_all_registered() -> None:
+    """BUG-16a-01 回归：12 类 rule_types 的 feature_key 必须全量在注册表内。"""
+    assert len(RULE_TYPES) == 12
+    for rule in RULE_TYPES:
+        spec = get_feature(rule.feature_key)
+        assert spec.unit.value == rule.unit, rule.rule_type
+        assert spec.scale == rule.scale, rule.rule_type
+    assert {rule.feature_key for rule in RULE_TYPES} <= set(FEATURE_BY_KEY)

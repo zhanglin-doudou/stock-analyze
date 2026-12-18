@@ -159,7 +159,23 @@ async def test_api_137_features_catalog(client: httpx.AsyncClient, user: Any) ->
     assert {item["rule_id"] for item in body["rule_types"]} == {
         f"R{index:02d}" for index in range(1, 13)
     }
-    assert body["features"]
+    feature_keys = {item["feature_key"] for item in body["features"]}
+    rule_feature_keys = {item["feature_key"] for item in body["rule_types"]}
+    # 默认过滤 lookahead（如 R09 exit.mae_pct）；显式 include_lookahead 后全量可校验。
+    assert "exit.mae_pct" not in feature_keys
+    full = await client.get(
+        f"{_API}/features?include_lookahead=true", headers=user.headers
+    )
+    assert full.status_code == 200
+    full_keys = {item["feature_key"] for item in full.json()["features"]}
+    assert rule_feature_keys <= full_keys
+    assert {
+        "holding.weight_mv_total",
+        "exposure.industry_top1",
+        "period.month_max_buy_count",
+        "exit.stop_delay_days",
+    } <= feature_keys
+    assert body["feature_version"] == "features@1.1"
 
 
 async def test_api_137_unknown_scope_and_admin(

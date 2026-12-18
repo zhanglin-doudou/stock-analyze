@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -22,6 +22,10 @@ from typing import Final
 class FeatureScope(StrEnum):
     ENTRY = "entry"
     EXIT = "exit"
+    HOLDING = "holding"
+    EXPOSURE = "exposure"
+    PERIOD = "period"
+    TRADE = "trade"
 
 
 class FeatureUnit(StrEnum):
@@ -31,6 +35,7 @@ class FeatureUnit(StrEnum):
     PRICE = "price"
     QTY = "qty"
     TEXT = "text"
+    BOOL = "bool"
 
 
 class FeatureSource(StrEnum):
@@ -39,6 +44,10 @@ class FeatureSource(StrEnum):
     TRADES = "trades"
     FORWARD = "forward"
     CALENDAR = "calendar"
+    HOLDING = "holding"
+    EXPOSURE = "exposure"
+    DERIVED = "derived"
+    LEDGER = "ledger"
 
 
 class FeatureAvailableAt(StrEnum):
@@ -77,12 +86,27 @@ SCALE_BY_UNIT: Final[dict[FeatureUnit, int]] = {
     FeatureUnit.PRICE: 6,
     FeatureUnit.QTY: 4,
     FeatureUnit.TEXT: 0,
+    FeatureUnit.BOOL: 0,
 }
+
+#: P1 特征注册表版本（设计 §7.1）；写入 run/persona 与 `extraction_meta`。
+FEATURE_VERSION: Final[str] = "features@1.1"
+
+#: 现有 `entry.*`/`exit.*` 特征列所在的 ORM 表；新增特征用 `table` 区分。
+TRADE_CONTEXT_TABLE: Final[str] = "review.trade_context"
+
+#: `parameterized_by=rule_params` 的固定绑定（R08 `exit.stop_delay_days`）。
+PARAMETERIZED_BINDINGS: Final[dict[str, str]] = {"exit.stop_delay_days": "rule_params"}
 
 
 @dataclass(frozen=True, slots=True)
 class FeatureSpec:
-    """单个特征契约；`column` 必须与 `review.trade_context` 列一一对应。"""
+    """单个特征契约；`table` + `column` 必须与对应 ORM 表列一一对应。
+
+    公式型特征（period 聚合、R08 重算参数化）没有物理列：`table`/`column` 均为
+    `None`，但仍要求 `formula` 非空；`parameterized_by=rule_params` 只能用于
+    `exit.stop_delay_days`（见 `PARAMETERIZED_BINDINGS`）。
+    """
 
     feature_key: str
     label: str
@@ -91,21 +115,29 @@ class FeatureSpec:
     scale: int
     source: FeatureSource
     available_at: FeatureAvailableAt
-    column: str
+    column: str | None
     formula: str
     missing_codes: tuple[MissingCode, ...]
     lookahead: bool = False
     snapshot_column: str | None = None
     version: str = "1.0"
     deterministic: bool = True
+    table: str | None = TRADE_CONTEXT_TABLE
+    parameterized_by: str | None = None
 
     def __post_init__(self) -> None:
         if not self.feature_key.startswith(f"{self.scope.value}."):
             raise ValueError(f"feature_key 前缀与 scope 不一致: {self.feature_key}")
         if self.scale != SCALE_BY_UNIT[self.unit]:
             raise ValueError(f"{self.feature_key} scale 与 unit 不一致")
-        if not self.missing_codes:
+        if not self.missing_codes and self.unit is not FeatureUnit.BOOL:
             raise ValueError(f"{self.feature_key} 缺少缺失码")
+        if (self.table is None) != (self.column is None):
+            raise ValueError(f"{self.feature_key} table/column 必须同时存在或同时为空")
+        if self.column is None and not self.formula.strip():
+            raise ValueError(f"{self.feature_key} 公式型特征缺少 formula")
+        if self.parameterized_by != PARAMETERIZED_BINDINGS.get(self.feature_key):
+            raise ValueError(f"{self.feature_key} parameterized_by 绑定非法")
         if self.source is FeatureSource.SNAPSHOT and self.snapshot_column is None:
             raise ValueError(f"{self.feature_key} snapshot 来源缺少 snapshot_column")
         if self.lookahead and self.available_at not in {
@@ -174,12 +206,15 @@ def _spec(
     unit: FeatureUnit,
     source: FeatureSource,
     available_at: FeatureAvailableAt,
-    column: str,
+    column: str | None,
     formula: str,
     missing_codes: tuple[MissingCode, ...],
     *,
     lookahead: bool = False,
     snapshot_column: str | None = None,
+    version: str = "1.0",
+    table: str | None = TRADE_CONTEXT_TABLE,
+    parameterized_by: str | None = None,
 ) -> FeatureSpec:
     return FeatureSpec(
         feature_key=feature_key,
@@ -194,22 +229,34 @@ def _spec(
         missing_codes=missing_codes,
         lookahead=lookahead,
         snapshot_column=snapshot_column,
+        version=version,
+        table=table,
+        parameterized_by=parameterized_by,
     )
 
 
 _ENTRY = FeatureScope.ENTRY
 _EXIT = FeatureScope.EXIT
+_HOLDING = FeatureScope.HOLDING
+_EXPOSURE = FeatureScope.EXPOSURE
+_PERIOD = FeatureScope.PERIOD
+_TRADE = FeatureScope.TRADE
 _RATIO = FeatureUnit.RATIO
 _COUNT = FeatureUnit.COUNT
 _DAYS = FeatureUnit.DAYS
 _PRICE = FeatureUnit.PRICE
 _QTY = FeatureUnit.QTY
 _TEXT = FeatureUnit.TEXT
+_BOOL = FeatureUnit.BOOL
 _BARS = FeatureSource.BARS
 _SNAPSHOT = FeatureSource.SNAPSHOT
 _TRADES = FeatureSource.TRADES
 _FORWARD = FeatureSource.FORWARD
 _CALENDAR = FeatureSource.CALENDAR
+_HOLDING_SRC = FeatureSource.HOLDING
+_EXPOSURE_SRC = FeatureSource.EXPOSURE
+_DERIVED = FeatureSource.DERIVED
+_LEDGER = FeatureSource.LEDGER
 _TRADE_DATE = FeatureAvailableAt.TRADE_DATE
 _TRADE_CLOSE = FeatureAvailableAt.TRADE_DATE_CLOSE
 _MEASURE_END = FeatureAvailableAt.MEASURE_END
@@ -744,10 +791,174 @@ FEATURES: tuple[FeatureSpec, ...] = (
         _FORWARD_MISSING,
         lookahead=True,
     ),
+    # ── 2026-12-18 认知策略 P1（features@1.1，设计 §7.1）────────────
+    _spec(
+        "holding.weight_mv_total",
+        "单票权重（占总资产）",
+        _HOLDING,
+        _RATIO,
+        _HOLDING_SRC,
+        _TRADE_CLOSE,
+        "weight_mv_total_units",
+        "market_value_units / total_assets_units",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.holding_daily",
+    ),
+    _spec(
+        "holding.weight_industry",
+        "单票行业权重（占 E_map，证据用）",
+        _HOLDING,
+        _RATIO,
+        _HOLDING_SRC,
+        _TRADE_CLOSE,
+        "weight_industry_units",
+        "market_value_units / mapped_market_value_units",
+        _INDUSTRY_MISSING,
+        version="1.1",
+        table="review.holding_daily",
+    ),
+    _spec(
+        "exposure.cash_ratio",
+        "现金比例",
+        _EXPOSURE,
+        _RATIO,
+        _EXPOSURE_SRC,
+        _TRADE_CLOSE,
+        "cash_ratio_units",
+        "cash_units / total_assets_units",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "exposure.position_ratio",
+        "仓位比例",
+        _EXPOSURE,
+        _RATIO,
+        _DERIVED,
+        _TRADE_CLOSE,
+        "position_ratio_units",
+        "1 - cash_ratio",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "exposure.industry_top1",
+        "行业集中度（Top1 占 E_map）",
+        _EXPOSURE,
+        _RATIO,
+        _EXPOSURE_SRC,
+        _TRADE_CLOSE,
+        "industry_top1_units",
+        "max(industry_market_value_units) / mapped_market_value_units",
+        _INDUSTRY_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "exposure.hhi_equity",
+        "权益 HHI",
+        _EXPOSURE,
+        _RATIO,
+        _EXPOSURE_SRC,
+        _TRADE_CLOSE,
+        "hhi_equity_units",
+        "sum(weight_mv_equity^2)",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "exposure.top1_mv_total",
+        "单票权重 Top1（占总资产）",
+        _EXPOSURE,
+        _RATIO,
+        _EXPOSURE_SRC,
+        _TRADE_CLOSE,
+        "top1_mv_total_units",
+        "max(weight_mv_total_units)",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "exposure.top3_mv_total",
+        "前三大权重合计（占总资产）",
+        _EXPOSURE,
+        _RATIO,
+        _EXPOSURE_SRC,
+        _TRADE_CLOSE,
+        "top3_mv_total_units",
+        "sum(top3 weight_mv_total_units)",
+        _SNAPSHOT_MISSING,
+        version="1.1",
+        table="review.portfolio_exposure_daily",
+    ),
+    _spec(
+        "trade.reason_present",
+        "买入理由已填写",
+        _TRADE,
+        _BOOL,
+        _LEDGER,
+        _TRADE_DATE,
+        "note",
+        "note is not null and strip(note) <> ''",
+        (),
+        version="1.1",
+        table="ledger.trade",
+    ),
+    _spec(
+        "period.month_max_buy_count",
+        "单月最大买入笔数",
+        _PERIOD,
+        _COUNT,
+        _TRADES,
+        _MEASURE_END,
+        None,
+        "自然月分桶后的最大月买入笔数",
+        (MissingCode.NO_CALENDAR,),
+        version="1.1",
+        table=None,
+    ),
+    _spec(
+        "period.buy_reason_completeness",
+        "买入理由完整度",
+        _PERIOD,
+        _RATIO,
+        _TRADES,
+        _MEASURE_END,
+        None,
+        "有理由买入笔数 / 买入笔数",
+        (MissingCode.NO_CALENDAR,),
+        version="1.1",
+        table=None,
+    ),
+    _spec(
+        "exit.stop_delay_days",
+        "止损触达后延迟退出天数",
+        _EXIT,
+        _DAYS,
+        _DERIVED,
+        _MEASURE_END,
+        None,
+        "按 rule_params(stop/target/horizon) 用 daily_bar.close 重算 first_hit/days_to_stop 后派生",
+        _BAR_MISSING,
+        version="1.1",
+        table=None,
+        parameterized_by="rule_params",
+    ),
 )
 
 FEATURE_BY_KEY: Final[dict[str, FeatureSpec]] = {spec.feature_key: spec for spec in FEATURES}
-FEATURE_COLUMNS: Final[tuple[str, ...]] = tuple(dict.fromkeys(spec.column for spec in FEATURES))
+FEATURE_COLUMNS: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        spec.column
+        for spec in FEATURES
+        if spec.table == TRADE_CONTEXT_TABLE and spec.column is not None
+    )
+)
 SNAPSHOT_FEATURE_COLUMNS: Final[tuple[str, ...]] = tuple(
     dict.fromkeys(spec.snapshot_column for spec in FEATURES if spec.snapshot_column is not None)
 )
@@ -793,23 +1004,48 @@ def validate_feature_catalog(
     *,
     context_columns: Iterable[str],
     snapshot_columns: Iterable[str],
+    table_columns: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
-    """与 ORM 列对拍；注册表引用不存在的列立即 ValueError（fail-fast）。"""
+    """与 ORM 列对拍；注册表引用不存在的表/列立即 ValueError（fail-fast）。
+
+    `table_columns` 覆盖 `trade_context` 之外的新表（holding/exposure/ledger）。
+    公式型特征（`table is None`）不参与列对拍，但仍校验 `formula` 与参数化绑定。
+    """
     context_set = set(context_columns)
     snapshot_set = set(snapshot_columns)
+    tables = {
+        name: set(columns) for name, columns in (table_columns or {}).items()
+    }
     for spec in FEATURES:
-        if spec.column not in context_set:
-            raise ValueError(f"{spec.feature_key} 映射列不存在: {spec.column}")
+        if spec.table is None:
+            if not spec.formula.strip():
+                raise ValueError(f"{spec.feature_key} 公式型特征缺少 formula")
+        else:
+            if spec.table == TRADE_CONTEXT_TABLE:
+                columns = context_set
+            else:
+                if spec.table not in tables:
+                    raise ValueError(f"{spec.feature_key} 缺少表列映射: {spec.table}")
+                columns = tables[spec.table]
+            if spec.column is None or spec.column not in columns:
+                raise ValueError(
+                    f"{spec.feature_key} 映射列不存在: {spec.table}.{spec.column}"
+                )
         if spec.snapshot_column is not None and spec.snapshot_column not in snapshot_set:
             raise ValueError(f"{spec.feature_key} snapshot 列不存在: {spec.snapshot_column}")
+        if spec.parameterized_by != PARAMETERIZED_BINDINGS.get(spec.feature_key):
+            raise ValueError(f"{spec.feature_key} parameterized_by 绑定非法")
 
 
 __all__ = [
     "FEATURES",
     "FEATURE_BY_KEY",
     "FEATURE_COLUMNS",
+    "FEATURE_VERSION",
+    "PARAMETERIZED_BINDINGS",
     "SCALE_BY_UNIT",
     "SNAPSHOT_FEATURE_COLUMNS",
+    "TRADE_CONTEXT_TABLE",
     "FeatureAvailableAt",
     "FeatureScope",
     "FeatureSource",
