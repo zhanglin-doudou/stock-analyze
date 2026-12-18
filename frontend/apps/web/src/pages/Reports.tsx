@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import type {
   ChatTraceOut,
   ReportAutoStatusOut,
@@ -15,8 +13,10 @@ import { formatChatDateTime } from "../lib/datetime";
 import { LoadingState, Spinner } from "../components/ui/spinner";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
+import { ReportBody } from "../ui/ReportBody";
 import { TraceDetailTimeline } from "../assistant/timeline";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
+import { ShareCard } from "./reports/ShareCard";
 import {
   ReportGenerationProvider,
   generationLabel,
@@ -613,6 +613,7 @@ function ReportsContent() {
 
       <div className="reports-body">
         <section className="reports-period" aria-label="报告期间选择">
+          <ShareCard report={detail} />
           <ReportPeriodPicker
             type={type}
             period={period}
@@ -701,13 +702,7 @@ function ReportsContent() {
                 {detail.data_as_of ? ` · 数据截至 ${detail.data_as_of}` : ""}
               </p>
               {detail.error ? <p className="reports-error">{detail.error}</p> : null}
-              {detail.content ? (
-                <article className="reports-markdown">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{detail.content}</ReactMarkdown>
-                </article>
-              ) : (
-                <p className="muted">正文尚未生成。</p>
-              )}
+              <ReportBody content={detail.content} />
               <details className="reports-trace">
                 <summary>生成过程（工具与模型调用）</summary>
                 {trace ? (

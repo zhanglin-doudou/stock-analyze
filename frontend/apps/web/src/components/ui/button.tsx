@@ -54,9 +54,15 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         aria-busy={loading ? true : undefined}
         {...props}
       >
-        {/* Slot 要求单子节点，asChild 模式下不注入 spinner */}
-        {loading && !asChild ? <Spinner className="tw-text-current" /> : null}
-        {children}
+        {/* Slot 要求单子节点：asChild 时原样透传 children，不注入 spinner/null。 */}
+        {asChild ? (
+          children
+        ) : (
+          <>
+            {loading ? <Spinner className="tw-text-current" /> : null}
+            {children}
+          </>
+        )}
       </Comp>
     );
   },

@@ -1,0 +1,152 @@
+.shared-page {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.shared-container {
+  width: min(920px, calc(100% - 32px));
+  margin: 0 auto;
+}
+
+.shared-topbar {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.shared-topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+}
+
+.shared-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.shared-brand-mark {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 62%, var(--text)) 100%
+  );
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.shared-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shared-brand-text strong {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.shared-brand-text small {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.shared-guide {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.shared-guide:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.shared-main {
+  padding: 28px 0 56px;
+}
+
+.shared-report,
+.shared-unavailable {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-1);
+  padding: 20px 22px;
+}
+
+.shared-report-head h1 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  letter-spacing: -0.01em;
+}
+
+.shared-report-head .muted {
+  margin: 0 0 16px;
+  font-size: 12px;
+}
+
+.shared-report .reports-markdown {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.shared-footnote {
+  margin: 24px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.shared-unavailable {
+  text-align: center;
+}
+
+.shared-unavailable h1 {
+  margin: 8px 0 10px;
+  font-size: 22px;
+}
+
+.shared-unavailable .muted {
+  margin: 0 auto 18px;
+  max-width: 480px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.shared-unavailable-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .shared-main {
+    padding-top: 18px;
+  }
+  .shared-report,
+  .shared-unavailable {
+    padding: 16px;
+  }
+  .shared-report-head h1 {
+    font-size: 20px;
+  }
+}

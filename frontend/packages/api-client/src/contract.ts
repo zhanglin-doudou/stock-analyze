@@ -79,6 +79,11 @@ export type ReportTemplateOut = ApiSchemas["ReportTemplateOut"];
 export type ReportTemplatePutIn = ApiSchemas["ReportTemplatePutIn"];
 export type ReportAutoStatusOut = ApiSchemas["ReportAutoStatusOut"];
 export type ReportAutoPrefsOut = ApiSchemas["ReportAutoPrefsOut"];
+// 2026-12-18：报告分享（API-043/044/045/130）
+export type ReportShareOut = ApiSchemas["ReportShareOut"];
+export type ReportShareMetaOut = ApiSchemas["ReportShareMetaOut"];
+export type SharedReportOut = ApiSchemas["SharedReportOut"];
+export type SharedReportMetaOut = ApiSchemas["SharedReportMetaOut"];
 
 /** API-129 报告生成进度 SSE：端点/操作必须仍存在于契约（后端移除 → tsc 失败）。
  * SSE 帧体是 `text/event-stream`，payload 形状由 http.ts 的事件类型手工维护。
@@ -88,6 +93,27 @@ export type AssertReportEventsOperation = Assert<
 >;
 export type AssertReportEventsPath = Assert<
   "/api/v1/reports/{report_id}/events" extends keyof ApiPaths ? true : false
+>;
+
+/** API-043/130/044：分享卡与公开页读取的字段必须仍存在于契约。 */
+export type AssertReportShareFields = Assert<
+  FieldsPresent<ReportShareOut, "share_id" | "url" | "token_prefix" | "created_at" | "expires_at">
+>;
+/** API-043/130：创建与查询统一返回 `{share}` 包装（`null` 表示无活跃链接）。 */
+export type AssertReportShareMetaFields = Assert<FieldsPresent<ReportShareMetaOut, "share">>;
+export type AssertSharedReportFields = Assert<
+  FieldsPresent<SharedReportOut, "report" | "content" | "expires_at">
+>;
+export type AssertShareOperations = Assert<
+  "getReportShare" extends keyof ApiOperations
+    ? "createReportShare" extends keyof ApiOperations
+      ? "revokeReportShare" extends keyof ApiOperations
+        ? "getSharedReport" extends keyof ApiOperations
+          ? true
+          : false
+        : false
+      : false
+    : false
 >;
 
 export type ErrorDocument = ApiSchemas["Error"];

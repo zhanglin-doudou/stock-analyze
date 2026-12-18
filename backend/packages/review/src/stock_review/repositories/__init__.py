@@ -7,12 +7,14 @@ from stock_review.repositories.report import (
     ReportScheduleEventRepository,
     ReportTemplateRepository,
 )
+from stock_review.repositories.report_share import ReportShareRepository
 from stock_review.repositories.rounds import FillInput, RoundInput, RoundRepository
 
 __all__ = [
     "FillInput",
     "ReportRepository",
     "ReportScheduleEventRepository",
+    "ReportShareRepository",
     "ReportTemplateRepository",
     "RoundInput",
     "RoundRepository",

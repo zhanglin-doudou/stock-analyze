@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { type ReactElement } from "react";
 import { cn } from "@/lib/utils";
+import { useCopy } from "@/lib/useCopy";
 import { CheckIcon, CopyIcon } from "./radix-icons";
 import { focusRing } from "./styles";
 
@@ -28,25 +29,10 @@ export function JsonPre({
   copyAriaLabel = "复制 JSON 内容",
 }: JsonPreProps): ReactElement {
   const text = toText(value);
-  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+  const { status, copy: copyText } = useCopy();
 
   async function copy(): Promise<void> {
-    if (timer.current) clearTimeout(timer.current);
-    try {
-      await navigator.clipboard.writeText(text);
-      setStatus("copied");
-    } catch {
-      setStatus("failed");
-    }
-    timer.current = setTimeout(() => setStatus("idle"), 1600);
+    await copyText(text);
   }
 
   return (

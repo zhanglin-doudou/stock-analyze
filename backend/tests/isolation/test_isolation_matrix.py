@@ -574,6 +574,10 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/report-templates/{type}"),
     ("put", "/report-templates/{type}"),
     ("post", "/report-templates/{type}/revert"),
+    # 2026-12-18（API-043/045/130 报告分享）
+    ("post", "/reports/{report_id}/shares"),
+    ("get", "/reports/{report_id}/share"),
+    ("delete", "/shares/{share_id}"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -590,6 +594,7 @@ _PLACEHOLDERS = {
     "session_id": "cnv_01J9Z6PLACEHOLDER",
     "turn_id": "trn_01J9Z6PLACEHOLDER",
     "report_id": "rpt_01J9Z6PLACEHOLDER",
+    "share_id": "shr_01J9Z6PLACEHOLDER",
     "type": "monthly",
 }
 

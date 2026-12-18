@@ -1,4 +1,4 @@
-"""审计动作注册表（T-AUD-03）：27 个精确值、422 校验、历史未知值可读。"""
+"""审计动作注册表（T-AUD-03）：29 个精确值、422 校验、历史未知值可读。"""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ EXPECTED = {
     "import.mapping_revoked",
     "import.revoke",
     "round_insights.refresh",
+    "report.share.create",
+    "report.share.revoke",
     "settings.patch",
     "settings.reset_bill_data",
     "token.create",
@@ -43,20 +45,22 @@ EXPECTED = {
 }
 
 
-def test_registry_has_exactly_27_actions() -> None:
-    assert len(AUDIT_ACTIONS) == 27
+def test_registry_has_exactly_29_actions() -> None:
+    assert len(AUDIT_ACTIONS) == 29
     assert AUDIT_ACTIONS == EXPECTED
 
 
-def test_business_actions_are_22() -> None:
+def test_business_actions_are_24() -> None:
     business = {
         action
         for action in AUDIT_ACTIONS
         if not action.startswith("import_rule.")
         and action not in {"auth.login_failed", "audit.admin_read"}
     }
-    assert len(business) == 22
+    assert len(business) == 24
     assert "auth.email_code.send" in business
+    assert "report.share.create" in business
+    assert "report.share.revoke" in business
     assert "trade.revision.upsert" in business
     assert "trade.revision.delete" in business
 

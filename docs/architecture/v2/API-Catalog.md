@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（127 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（128 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -97,9 +97,10 @@
 | API-040 | GET | `/reports` | 报告列表（type 必填；默认每 period 最新 2 份） | D2 | read | — | 同步 | P1 | 200 |
 | API-041 | GET | `/reports/{report_id}` | 报告详情（元数据 + Markdown 正文 + turn_id） | D2 | read | — | 同步 | P0 | 200 |
 | API-129 | GET | `/reports/{report_id}/events` | 报告生成进度 SSE（meta/step/progress/done/error） | D2 | read | — | 异步(SSE) | P1 | 200 |
-| API-043 | POST | `/reports/{report_id}/shares` | 创建分享链接 | D8 | write | 支持 | 同步 | P1 | 201 |
-| API-044 | GET | `/shares/{share_token}` | 匿名读取分享（签名） | D8 | 公开(签名) | — | 同步 | P1 | 200 |
+| API-043 | POST | `/reports/{report_id}/shares` | 创建分享链接（一报告一活跃；已存在返回 200） | D8 | write | 支持 | 同步 | P1 | 201 |
+| API-044 | GET | `/shares/{share_token}` | 匿名读取分享快照（Markdown；无 trace/账号信息） | D8 | 公开(能力 token) | — | 同步 | P1 | 200 |
 | API-045 | DELETE | `/shares/{share_id}` | 撤销分享 | D8 | write | 幂等 | 同步 | P1 | 204 |
+| API-130 | GET | `/reports/{report_id}/share` | 当前活跃分享链接（含完整 url，刷新回显） | D8 | read | — | 同步 | P1 | 200 |
 | API-046 | POST | `/journal` | 新建交易日志 | D4 | write | 支持 | 同步 | P0 | 201 |
 | API-047 | GET | `/journal` | 日志列表（可按回合） | D4 | read | — | 同步 | P0 | 200 |
 | API-048 | PATCH | `/journal/{entry_id}` | 编辑日志 | D4 | write | 支持 | 同步 | P1 | 200 |
@@ -497,11 +498,31 @@
 - 错误码：NOT_FOUND(404，报告不存在/跨租户/无生成任务；**不建立事件流**)、INVALID_CURSOR(400，`Last-Event-ID` 非整数/负数；**建立流之前**拒绝，不挂起)、ADMIN_CANNOT_READ_TRADES(403)。
 - 验收断言：① 未知 report_id 或跨租户 → 404 且不返回 event-stream；② 生成中订阅收到 `meta` + `step`（含 `report.started`）→ 终态 `done`；③ 失败任务推送 `error` 且含 code/detail；④ 断开后带 `Last-Event-ID` 重连只补发 `seq > Last-Event-ID` 的事件；⑤ 既有 `GET /jobs/{job_id}` 与 `GET /reports/{report_id}` 行为不变。
 #### API-043 POST /reports/{report_id}/shares
-- 用途：创建报告分享链接（签名、有效期、可撤销）；FR-D8；认证：write；幂等：支持；同步。
-- 请求：body `expires_in`(秒,默认 604800,≤2592000) / `include_pdf`(默认 true)；头 `Idempotency-Key` 可选。
-- 响应 201：`share{share_id,url,expires_at,created_at,report_id}` / `token_prefix`。
-- 错误码：REPORT_NOT_READY(409)、NOT_FOUND(404)、VALIDATION_ERROR(422)、INSUFFICIENT_SCOPE(403)。
-- 验收断言：① 201 且 url 含高熵签名 token、expires_at 匹配；② 无认证 GET 该 url → 200 且仅含该报告内容（无 user/email/account）；③ 撤销（DELETE /shares/{id}）后匿名 GET → 410 SHARE_EXPIRED；④ 该链接无法访问其他报告。
+- 用途：创建报告分享链接（永久到撤销、可撤销；一报告一活跃）；FR-D8；认证：write；幂等：支持；同步。
+- 请求：无 body（不设有效期、不导出 PDF）；头 `Idempotency-Key` 可选（当前实现天然幂等）。
+- 响应 201：`{"share":{share_id,url,token_prefix,created_at,expires_at}}`；已有活跃链接 → **200** 返回同一形状（不新建）。
+- 响应字段：`url = PUBLIC_WEB_BASE_URL + "/s/" + token`；`token_prefix` 为 `shr_` + 前 4 位；`expires_at` 恒 `null`（永久到撤销）。
+- 错误码：REPORT_NOT_READY(409，未 succeeded 或无正文)、NOT_FOUND(404，不存在/跨租户)、VALIDATION_ERROR(422)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)。
+- 验收断言：① 201 且 url 含高熵 token；② 重复创建 → 200 且 `share_id` 不变、DB 仍一行活跃；③ 匿名 GET 该 url → 200 且仅含快照内容（无 user/email/account/turn_id）；④ 撤销后匿名 GET → 410 SHARE_EXPIRED；⑤ 该 token 无法访问其他报告。
+#### API-044 GET /shares/{share_token}
+- 用途：匿名读取分享快照（创建时完整 Markdown，含附录）；FR-D8；认证：公开（bearer 能力 token）；同步。
+- 请求：path `share_token`（`shr_` + 43 位 base62，47 字符）。
+- 响应 200：`report{type,period,data_as_of,generated_at}` / `content` / `expires_at`；响应头 `Cache-Control: private, no-store`、`X-Robots-Tag: noindex, nofollow, noarchive`。
+- 错误码：NOT_FOUND(404，未知/畸形 token)、SHARE_EXPIRED(410，已撤销/已过期)、RATE_LIMITED(429，超限附 `Retry-After`)、VALIDATION_ERROR(422，path 长度非法)。
+- 安全：只按 `token_hash` 精确查询；不返回 trace/工具调用/LLM 原文/用户或账户信息；访问计数 + 最近访问时间（1 小时节流），不写审计；日志与指标对路径 token 脱敏。
+- 验收断言：① 200 正文 = 创建时快照（报告重生成后不变）；② 撤销/过期 → 410；③ 未知 token → 404；④ 响应头含 `no-store` 与 `noindex`；⑤ 超限 → 429。
+#### API-045 DELETE /shares/{share_id}
+- 用途：撤销分享（立即生效，软撤销保留行）；FR-D8；认证：write；幂等：是；同步。
+- 请求：path `share_id`。
+- 响应 204：无 body；重复撤销仍 204。
+- 错误码：NOT_FOUND(404，不存在/跨租户)、VALIDATION_ERROR(422)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)。
+- 验收断言：① 204 后匿名 GET 立即 410；② 重复 DELETE → 204；③ 跨租户 404；④ 撤销后可再 POST 生成新链接（新 token，旧 token 仍 410）。
+#### API-130 GET /reports/{report_id}/share
+- 用途：当前活跃分享链接（刷新回显完整 url）；FR-D8；认证：read；同步。
+- 请求：path `report_id`。
+- 响应 200：`{"share":{share_id,url,token_prefix,created_at,expires_at}}`；未分享 → `{"share":null}`。
+- 错误码：NOT_FOUND(404，报告不存在/跨租户)、VALIDATION_ERROR(422)、ADMIN_CANNOT_READ_TRADES(403)。
+- 验收断言：① 未分享 200 且 `share=null`；② 创建后 200 且 `url` 可直接点击；③ 撤销后回到 `share=null`。
 ### 2.4 日志、导出、任务、运维与对话
 #### API-050 GET /journal/prompts
 - 用途：卖出后"理由还成立吗"待对照项；FR-D4；认证：read；同步。
@@ -1033,9 +1054,10 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-127 | report_template_revert | 200 恢复默认 is_default=true；重复 200 | fx_base | P1 |
 | API-128 | reports_auto_status | 200 上次 tick/下次预计/最近 missed；未开启 enabled=false | fx_base | P2 |
 | API-129 | reports_events_sse | 生成中收到 meta+step(report.started/tool/plan/model)→done；失败→error 含 code/detail；跨租户/无任务 404 不建流；Last-Event-ID 头优先，重连只补发更大 seq；非法值 400 INVALID_CURSOR 不挂起 | fx_base | P1 |
-| API-043 | shares_create_and_anonymous | 201 url；匿名 GET 200 仅该报告；撤销后 410 | fx_share | P1 |
-| API-044 | shares_anonymous_scope | 200 且无 user/email/account 字段 | fx_share | P1 |
-| API-045 | shares_revoke | 撤销后匿名访问 410 SHARE_EXPIRED | fx_share | P1 |
+| API-043 | shares_create_and_anonymous | 201 url；重复创建 200 同 share_id；匿名 GET 200 仅快照；撤销后 410 | fx_share | P1 |
+| API-044 | shares_anonymous_scope | 200 且无 user/email/account/turn_id；no-store/noindex；未知 404；超限 429 | fx_share | P1 |
+| API-045 | shares_revoke | 204；重复 204；撤销后匿名访问 410 SHARE_EXPIRED；可再生成 | fx_share | P1 |
+| API-130 | report_share_echo | 未分享 share=null；创建后 200 含完整 url；撤销后 null | fx_share | P1 |
 | API-046 | journal_create_link | 201、round_id 关联；跨用户 404 | fx_base | P0 |
 | API-047 | journal_list_filter | 200 按 round_id 过滤，仅本人 | fx_base | P0 |
 | API-048 | journal_update_version | version+1；旧 If-Match 409 | fx_base | P1 |
@@ -1179,4 +1201,4 @@ curl -sS "$BASE/reports/$RID" -H "Authorization: Bearer $PAT" | jq -r .content |
 | D5 趋势 | API-037 | points 含 definition_version；断点 breaks 且 segment 区分 |
 | D6 行为规则与提醒 | API-052、API-053、API-057、API-058 | PUT 200；alerts 含 rule_code/payload；ack 200；无买卖建议 |
 | D7 对话 | API-077、API-078、API-112~116、API-120、API-122/124/125 | 201/200；citations 可追溯；LLM 关闭仍答金额；单会话/回放/降级可验证；能力目录与空态建议同源；停止=暂停可 resume 续跑；澄清挂起 awaiting_input 并可 clarify 续跑；新 turn 开启即作废旧 pending turn（CHAT_MAX_INFLIGHT 在途闸门，429 CHAT_TURN_IN_PROGRESS） |
-| D8 通知与分享 | API-043~045、API-054 | 分享 201 含 url/expires_at；匿名 200 仅该报告；撤销 410；通知仅本人 |
+| D8 通知与分享 | API-043~045、API-130、API-054 | 分享 201 含 url；重复创建 200 同链接；匿名 200 仅快照（no-store/noindex）；撤销 410；通知仅本人 |
