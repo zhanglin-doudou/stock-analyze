@@ -3424,3 +3424,110 @@ class StrategyEvalEvidenceOut(StrictModel):
 class StrategyEvalEvidencePageOut(StrictModel):
     items: list[StrategyEvalEvidenceOut] = Field(default_factory=list)
     next_cursor: str | None = None
+
+
+# ── 认知策略 P1 画像与对比（API-158~161，T-CS-17a/17b）────────────
+
+
+class PersonaTagOut(StrictModel):
+    code: str
+    dimension: str
+    label: str
+    definition: str
+
+
+class PersonaDimensionOut(StrictModel):
+    dimension: str
+    label: str
+    status: Literal["ok", "insufficient"]
+    sample: dict[str, Any]
+    main_tag: PersonaTagOut | None
+    aux_tags: list[PersonaTagOut] = Field(default_factory=list)
+    evidence: dict[str, Any]
+
+
+class PersonaMissingOut(StrictModel):
+    code: str
+    dimension: str | None = None
+
+
+class PersonaSampleOut(StrictModel):
+    period_kind: str
+    days: int
+    entries: int
+    exits: int
+    rounds: int
+    flags: int
+    rule_measurable: int
+    rule_data_coverage: int
+
+
+class PersonaSummaryOut(StrictModel):
+    persona_id: uuid.UUID
+    period_start: date
+    period_end: date
+    status: Literal["ok", "partial", "insufficient"]
+    engine_version: str
+    features_version: str
+    inputs_hash: str
+    sample: PersonaSampleOut
+    dimensions: list[PersonaDimensionOut]
+    tags: list[PersonaTagOut]
+    missing: list[PersonaMissingOut]
+    computed_at: datetime
+
+
+class PersonaOut(StrictModel):
+    snapshot: PersonaSummaryOut | None
+    missing: list[PersonaMissingOut] = Field(default_factory=list)
+
+
+class PersonaPageOut(StrictModel):
+    items: list[PersonaSummaryOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class PersonaRebuildIn(StrictModel):
+    period_start: date
+    period_end: date
+
+
+class PersonaRebuildAccepted(StrictModel):
+    job_id: str
+    type: Literal["persona_build"] = "persona_build"
+    status: Literal["pending"] = "pending"
+    period_start: date
+    period_end: date
+    links: JobLinks
+
+
+class ComparisonSideOut(StrictModel):
+    verdict: str | None
+    measured: ScaledOut | None
+    threshold: ScaledOut | None
+    threshold_max: ScaledOut | None
+    sample_n: int | None
+    applicable_n: int | None
+    data_coverage: int | None
+    rule_params: dict[str, Any] | None
+    status: Literal["ok", "insufficient"]
+
+
+class ComparisonItemOut(StrictModel):
+    key: str
+    label: str
+    unit: str
+    a: ComparisonSideOut
+    b: ComparisonSideOut
+    delta: ScaledOut | None
+    status: Literal["ok", "insufficient"]
+    note: str | None
+
+
+class StrategyComparisonOut(StrictModel):
+    mode: Literal["declared", "period", "version"]
+    strategy_id: uuid.UUID
+    caliber_diff: list[str] = Field(default_factory=list)
+    items: list[ComparisonItemOut] = Field(default_factory=list)
+    conclusion: str | None
+    summary: dict[str, Any]

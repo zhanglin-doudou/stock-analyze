@@ -1475,6 +1475,51 @@ class StrategyEvalEvidence(Base):
     data_as_of: Mapped[date | None] = mapped_column(Date)
 
 
+class PersonaSnapshot(Base):
+    """人物画像快照（P1，迁移 0037）：一行 = 用户 × 期间 × 引擎 × 输入指纹。
+
+    `dimensions`/`tags` 为中性标签与证据；`sample` 内的下划线键（历史标量与百分位）
+    仅内部使用，API 响应按白名单裁剪不展示。风格/集中度只用 `hhi_equity`。
+    """
+
+    __tablename__ = "persona_snapshot"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "period_start",
+            "period_end",
+            "engine_version",
+            "inputs_hash",
+            name="uq_persona_user_period_engine_inputs",
+        ),
+        Index("ix_persona_user_period", "user_id", text("period_end DESC")),
+        CheckConstraint("status in ('ok','partial','insufficient')", name="ck_persona_status"),
+        CheckConstraint("period_start <= period_end", name="ck_persona_period"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    features_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    inputs_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    sample: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    dimensions: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    tags: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    comparison: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    missing: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False, default=list)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
 # 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
@@ -1504,6 +1549,8 @@ REVIEW_TABLES: tuple[str, ...] = (
     StrategyEvalRun.__tablename__,
     StrategyEvalResult.__tablename__,
     StrategyEvalEvidence.__tablename__,
+    # 2026-12-19 认知策略 P1（迁移 0037）
+    PersonaSnapshot.__tablename__,
 )
 
 __all__ = [
@@ -1533,6 +1580,7 @@ __all__ = [
     "MetricDependency",
     "MetricResult",
     "NavDaily",
+    "PersonaSnapshot",
     "PortfolioExposureDaily",
     "Report",
     "ReportScheduleEvent",

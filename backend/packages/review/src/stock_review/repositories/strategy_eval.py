@@ -21,6 +21,7 @@ from stock_review.models import (
     StrategyEvalEvidence,
     StrategyEvalResult,
     StrategyEvalRun,
+    StrategyRule,
     TradeContext,
 )
 
@@ -143,6 +144,85 @@ class StrategyEvalRepository:
             .limit(1)
         )
         return _run_dict(row) if row is not None else None
+
+    async def latest_succeeded_run_covering(
+        self,
+        user_id: uuid.UUID,
+        *,
+        strategy_id: uuid.UUID | None,
+        period_start: date,
+        period_end: date,
+    ) -> dict[str, Any] | None:
+        """覆盖给定期间的最新 succeeded run（画像/对比取数，不拼接多个 run）。"""
+        stmt = select(StrategyEvalRun).where(
+            StrategyEvalRun.user_id == user_id,
+            StrategyEvalRun.status == "succeeded",
+            StrategyEvalRun.period_start <= period_start,
+            StrategyEvalRun.period_end >= period_end,
+        )
+        if strategy_id is not None:
+            stmt = stmt.where(StrategyEvalRun.strategy_id == strategy_id)
+        stmt = stmt.order_by(
+            StrategyEvalRun.created_at.desc(),
+            StrategyEvalRun.period_end.desc(),
+        ).limit(1)
+        row = await self.session.scalar(stmt)
+        return _run_dict(row) if row is not None else None
+
+    async def latest_succeeded_run_for_version(
+        self,
+        user_id: uuid.UUID,
+        *,
+        strategy_id: uuid.UUID,
+        strategy_version_id: uuid.UUID,
+        period_start: date,
+        period_end: date,
+    ) -> dict[str, Any] | None:
+        """指定策略版本覆盖期间的最新 succeeded run（版本 A/B 对比）。"""
+        row = await self.session.scalar(
+            select(StrategyEvalRun)
+            .where(
+                StrategyEvalRun.user_id == user_id,
+                StrategyEvalRun.strategy_id == strategy_id,
+                StrategyEvalRun.strategy_version_id == strategy_version_id,
+                StrategyEvalRun.status == "succeeded",
+                StrategyEvalRun.period_start <= period_start,
+                StrategyEvalRun.period_end >= period_end,
+            )
+            .order_by(StrategyEvalRun.created_at.desc())
+            .limit(1)
+        )
+        return _run_dict(row) if row is not None else None
+
+    async def results_with_rules(
+        self, user_id: uuid.UUID, run_id: uuid.UUID
+    ) -> list[dict[str, Any]]:
+        """结果 + 规则元数据（声明 vs 实际、期间/版本对比共用）。"""
+        rows = (
+            await self.session.execute(
+                select(StrategyEvalResult, StrategyRule)
+                .join(StrategyRule, StrategyRule.id == StrategyEvalResult.rule_id)
+                .where(
+                    StrategyEvalResult.user_id == user_id,
+                    StrategyEvalResult.run_id == run_id,
+                )
+                .order_by(StrategyRule.rule_type.asc(), StrategyRule.clause_key.asc())
+            )
+        ).all()
+        payload: list[dict[str, Any]] = []
+        for result, rule in rows:
+            item = _result_dict(result)
+            item.update(
+                {
+                    "rule_type": rule.rule_type,
+                    "clause_key": rule.clause_key,
+                    "rule_params": rule.rule_params or {},
+                    "unit": rule.unit,
+                    "rule_sample_min": rule.sample_min,
+                }
+            )
+            payload.append(item)
+        return payload
 
     async def update_run(
         self, user_id: uuid.UUID, run_id: uuid.UUID, values: dict[str, Any]

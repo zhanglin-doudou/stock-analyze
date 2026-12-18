@@ -3674,6 +3674,182 @@
         "title": "ChatTraceOut",
         "type": "object"
       },
+      "ComparisonItemOut": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/ComparisonSideOut"
+          },
+          "b": {
+            "$ref": "#/components/schemas/ComparisonSideOut"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScaledOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "a",
+          "b",
+          "delta",
+          "status",
+          "note"
+        ],
+        "title": "ComparisonItemOut",
+        "type": "object"
+      },
+      "ComparisonSideOut": {
+        "additionalProperties": false,
+        "properties": {
+          "applicable_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applicable N"
+          },
+          "data_coverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Coverage"
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScaledOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule_params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Params"
+          },
+          "sample_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample N"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScaledOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threshold_max": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScaledOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "verdict",
+          "measured",
+          "threshold",
+          "threshold_max",
+          "sample_n",
+          "applicable_n",
+          "data_coverage",
+          "rule_params",
+          "status"
+        ],
+        "title": "ComparisonSideOut",
+        "type": "object"
+      },
       "ConceptExcludedOut": {
         "properties": {
           "code": {
@@ -9799,6 +9975,368 @@
         "title": "PatMetaWithSecret",
         "type": "object"
       },
+      "PersonaDimensionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "aux_tags": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaTagOut"
+            },
+            "title": "Aux Tags",
+            "type": "array"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "main_tag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonaTagOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample": {
+            "additionalProperties": true,
+            "title": "Sample",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "insufficient"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dimension",
+          "label",
+          "status",
+          "sample",
+          "main_tag",
+          "evidence"
+        ],
+        "title": "PersonaDimensionOut",
+        "type": "object"
+      },
+      "PersonaMissingOut": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "PersonaMissingOut",
+        "type": "object"
+      },
+      "PersonaOut": {
+        "additionalProperties": false,
+        "properties": {
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonaSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "snapshot"
+        ],
+        "title": "PersonaOut",
+        "type": "object"
+      },
+      "PersonaPageOut": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "title": "PersonaPageOut",
+        "type": "object"
+      },
+      "PersonaRebuildAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "links": {
+            "$ref": "#/components/schemas/JobLinks"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "status": {
+            "const": "pending",
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "type": {
+            "const": "persona_build",
+            "default": "persona_build",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "period_start",
+          "period_end",
+          "links"
+        ],
+        "title": "PersonaRebuildAccepted",
+        "type": "object"
+      },
+      "PersonaRebuildIn": {
+        "additionalProperties": false,
+        "properties": {
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end"
+        ],
+        "title": "PersonaRebuildIn",
+        "type": "object"
+      },
+      "PersonaSampleOut": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          },
+          "exits": {
+            "title": "Exits",
+            "type": "integer"
+          },
+          "flags": {
+            "title": "Flags",
+            "type": "integer"
+          },
+          "period_kind": {
+            "title": "Period Kind",
+            "type": "string"
+          },
+          "rounds": {
+            "title": "Rounds",
+            "type": "integer"
+          },
+          "rule_data_coverage": {
+            "title": "Rule Data Coverage",
+            "type": "integer"
+          },
+          "rule_measurable": {
+            "title": "Rule Measurable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period_kind",
+          "days",
+          "entries",
+          "exits",
+          "rounds",
+          "flags",
+          "rule_measurable",
+          "rule_data_coverage"
+        ],
+        "title": "PersonaSampleOut",
+        "type": "object"
+      },
+      "PersonaSummaryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaDimensionOut"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "features_version": {
+            "title": "Features Version",
+            "type": "string"
+          },
+          "inputs_hash": {
+            "title": "Inputs Hash",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaMissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "persona_id": {
+            "format": "uuid",
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/PersonaSampleOut"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "partial",
+              "insufficient"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/PersonaTagOut"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "persona_id",
+          "period_start",
+          "period_end",
+          "status",
+          "engine_version",
+          "features_version",
+          "inputs_hash",
+          "sample",
+          "dimensions",
+          "tags",
+          "missing",
+          "computed_at"
+        ],
+        "title": "PersonaSummaryOut",
+        "type": "object"
+      },
+      "PersonaTagOut": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "dimension",
+          "label",
+          "definition"
+        ],
+        "title": "PersonaTagOut",
+        "type": "object"
+      },
       "PreviewBlocking": {
         "properties": {
           "code": {
@@ -14312,6 +14850,63 @@
           "content"
         ],
         "title": "SharedReportOut",
+        "type": "object"
+      },
+      "StrategyComparisonOut": {
+        "additionalProperties": false,
+        "properties": {
+          "caliber_diff": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caliber Diff",
+            "type": "array"
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conclusion"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "declared",
+              "period",
+              "version"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "strategy_id": {
+            "format": "uuid",
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "mode",
+          "strategy_id",
+          "conclusion",
+          "summary"
+        ],
+        "title": "StrategyComparisonOut",
         "type": "object"
       },
       "StrategyCreateIn": {
@@ -31861,6 +32456,726 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/persona": {
+      "get": {
+        "description": "API-158：本人画像快照（未构建 200 空态；百分位不展示）。",
+        "operationId": "getPersona",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period End"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "missing": [
+                    {
+                      "code": "MISSING_CASH_BALANCE",
+                      "dimension": "示例"
+                    }
+                  ],
+                  "snapshot": {
+                    "computed_at": "2026-09-30T09:30:00Z",
+                    "dimensions": [
+                      {
+                        "aux_tags": [
+                          {
+                            "code": "MISSING_CASH_BALANCE",
+                            "definition": "示例",
+                            "dimension": "示例",
+                            "label": "示例"
+                          }
+                        ],
+                        "dimension": "示例",
+                        "evidence": {},
+                        "label": "示例",
+                        "main_tag": {
+                          "code": "MISSING_CASH_BALANCE",
+                          "definition": "示例",
+                          "dimension": "示例",
+                          "label": "示例"
+                        },
+                        "sample": {},
+                        "status": "ok"
+                      }
+                    ],
+                    "engine_version": "示例",
+                    "features_version": "示例",
+                    "inputs_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "missing": [
+                      {
+                        "code": "MISSING_CASH_BALANCE",
+                        "dimension": "示例"
+                      }
+                    ],
+                    "period_end": "2026-09-30",
+                    "period_start": "2026-09-30",
+                    "persona_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+                    "sample": {
+                      "days": 1,
+                      "entries": 1,
+                      "exits": 1,
+                      "flags": 1,
+                      "period_kind": "示例",
+                      "rounds": 1,
+                      "rule_data_coverage": 1,
+                      "rule_measurable": 1
+                    },
+                    "status": "ok",
+                    "tags": [
+                      {
+                        "code": "MISSING_CASH_BALANCE",
+                        "definition": "示例",
+                        "dimension": "示例",
+                        "label": "示例"
+                      }
+                    ]
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Persona Endpoint",
+        "tags": [
+          "strategies"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/persona/history": {
+      "get": {
+        "description": "API-159：本人画像快照列表（computed_at 倒序 + 游标）。",
+        "operationId": "listPersonaHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "computed_at": "2026-09-30T09:30:00Z",
+                      "dimensions": [
+                        {
+                          "aux_tags": [
+                            {
+                              "code": "MISSING_CASH_BALANCE",
+                              "definition": "示例",
+                              "dimension": "示例",
+                              "label": "示例"
+                            }
+                          ],
+                          "dimension": "示例",
+                          "evidence": {},
+                          "label": "示例",
+                          "main_tag": {
+                            "code": "MISSING_CASH_BALANCE",
+                            "definition": "示例",
+                            "dimension": "示例",
+                            "label": "示例"
+                          },
+                          "sample": {},
+                          "status": "ok"
+                        }
+                      ],
+                      "engine_version": "示例",
+                      "features_version": "示例",
+                      "inputs_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "missing": [
+                        {
+                          "code": "MISSING_CASH_BALANCE",
+                          "dimension": "示例"
+                        }
+                      ],
+                      "period_end": "2026-09-30",
+                      "period_start": "2026-09-30",
+                      "persona_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+                      "sample": {
+                        "days": 1,
+                        "entries": 1,
+                        "exits": 1,
+                        "flags": 1,
+                        "period_kind": "示例",
+                        "rounds": 1,
+                        "rule_data_coverage": 1,
+                        "rule_measurable": 1
+                      },
+                      "status": "ok",
+                      "tags": [
+                        {
+                          "code": "MISSING_CASH_BALANCE",
+                          "definition": "示例",
+                          "dimension": "示例",
+                          "label": "示例"
+                        }
+                      ]
+                    }
+                  ],
+                  "next_cursor": "cursor_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INVALID_CURSOR",
+                  "detail": "分页游标无效。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "INVALID_CURSOR",
+                  "type": "https://stock-analyze.local/errors/INVALID_CURSOR",
+                  "user_message": "分页游标无效。",
+                  "what_to_do": "从第一页重新翻页。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求参数错误"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Persona History Endpoint",
+        "tags": [
+          "strategies"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_CURSOR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/persona/rebuild": {
+      "post": {
+        "description": "API-160：期间合法即入队；同期间同输入幂等，冲突 409。",
+        "operationId": "rebuildPersona",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonaRebuildIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "job_id": "job_01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "links": {
+                    "events": "/api/v1/jobs/job_01J9Z6ABCDEFGHJKMNPQRSTVWX/events",
+                    "self": "/api/v1/jobs/job_01J9Z6ABCDEFGHJKMNPQRSTVWX"
+                  },
+                  "period_end": "2026-09-30",
+                  "period_start": "2026-09-30",
+                  "status": "pending",
+                  "type": "persona_build"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaRebuildAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "JOB_ALREADY_RUNNING",
+                  "detail": "已有一个相同任务在跑。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "JOB_ALREADY_RUNNING",
+                  "type": "https://stock-analyze.local/errors/JOB_ALREADY_RUNNING",
+                  "user_message": "已有一个相同任务在跑。",
+                  "what_to_do": "复用返回的 job_id 或等待结束。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源状态冲突"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "IDEMPOTENCY_KEY_REUSED",
+                  "detail": "幂等键被用于了不同请求。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "IDEMPOTENCY_KEY_REUSED",
+                  "type": "https://stock-analyze.local/errors/IDEMPOTENCY_KEY_REUSED",
+                  "user_message": "幂等键被用于了不同请求。",
+                  "what_to_do": "换一个新的 Idempotency-Key。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "QUOTA_EXCEEDED",
+                  "detail": "同时运行的任务已达上限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "QUOTA_EXCEEDED",
+                  "type": "https://stock-analyze.local/errors/QUOTA_EXCEEDED",
+                  "user_message": "同时运行的任务已达上限。",
+                  "what_to_do": "等运行中的任务结束。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求过于频繁"
+          }
+        },
+        "summary": "Rebuild Persona Endpoint",
+        "tags": [
+          "strategies"
+        ],
+        "x-async": true,
+        "x-error-codes": [
+          "JOB_ALREADY_RUNNING",
+          "QUOTA_EXCEEDED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "IDEMPOTENCY_IN_PROGRESS",
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": true,
+        "x-required-scope": "write"
+      }
+    },
     "/api/v1/portfolio/exposure": {
       "get": {
         "description": "API-132：组合暴露日序列（默认近 1 年，上限 5 年）。",
@@ -41966,6 +43281,409 @@
           }
         },
         "summary": "Get Strategy Version Endpoint",
+        "tags": [
+          "strategies"
+        ],
+        "x-async": false,
+        "x-error-codes": [
+          "NOT_FOUND",
+          "VALIDATION_ERROR",
+          "TOKEN_EXPIRED",
+          "TOKEN_REVOKED",
+          "MULTIPLE_CREDENTIALS",
+          "INSUFFICIENT_SCOPE",
+          "ADMIN_CANNOT_READ_TRADES"
+        ],
+        "x-idempotent": false,
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/strategy-comparisons": {
+      "get": {
+        "description": "API-161：三种对比；结论只用 hhi_equity，hhi_total 仅展示。",
+        "operationId": "getStrategyComparison",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "declared",
+                "period",
+                "version"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_a_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period A Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_a_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period A End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_b_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period B Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_b_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period B End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version_a",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version A"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version_b",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version B"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "caliber_diff": [
+                    "示例"
+                  ],
+                  "conclusion": "示例",
+                  "items": [
+                    {
+                      "a": {
+                        "applicable_n": 1,
+                        "data_coverage": 1,
+                        "measured": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "rule_params": {},
+                        "sample_n": 1,
+                        "status": "ok",
+                        "threshold": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "threshold_max": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "verdict": "示例"
+                      },
+                      "b": {
+                        "applicable_n": 1,
+                        "data_coverage": 1,
+                        "measured": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "rule_params": {},
+                        "sample_n": 1,
+                        "status": "ok",
+                        "threshold": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "threshold_max": {
+                          "scale": 1,
+                          "value": "示例"
+                        },
+                        "verdict": "示例"
+                      },
+                      "delta": {
+                        "scale": 1,
+                        "value": "示例"
+                      },
+                      "key": "示例",
+                      "label": "示例",
+                      "note": "示例备注",
+                      "status": "ok",
+                      "unit": "示例"
+                    }
+                  ],
+                  "mode": "declared",
+                  "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+                  "summary": {}
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyComparisonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "TOKEN_EXPIRED",
+                  "detail": "访问凭证已过期。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "TOKEN_EXPIRED",
+                  "type": "https://stock-analyze.local/errors/TOKEN_EXPIRED",
+                  "user_message": "访问凭证已过期。",
+                  "what_to_do": "用 refresh_token 换新 access，或重建 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "未认证或凭证无效"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "INSUFFICIENT_SCOPE",
+                  "detail": "当前令牌只有只读权限。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "INSUFFICIENT_SCOPE",
+                  "type": "https://stock-analyze.local/errors/INSUFFICIENT_SCOPE",
+                  "user_message": "当前令牌只有只读权限。",
+                  "what_to_do": "创建带 write scope 的 PAT。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "权限不足"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "detail": "找不到该资源。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "NOT_FOUND",
+                  "type": "https://stock-analyze.local/errors/NOT_FOUND",
+                  "user_message": "找不到该资源。",
+                  "what_to_do": "确认 ID；跨账号资源按不存在处理。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "资源不存在"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "detail": "请求参数有问题。",
+                  "errors": [
+                    {
+                      "code": "invalid",
+                      "field": "body.email",
+                      "message": "邮箱格式不正确。"
+                    }
+                  ],
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "VALIDATION_ERROR",
+                  "type": "https://stock-analyze.local/errors/VALIDATION_ERROR",
+                  "user_message": "请求参数有问题。",
+                  "what_to_do": "按 errors[] 修正字段后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Strategy Comparison Endpoint",
         "tags": [
           "strategies"
         ],

@@ -343,6 +343,19 @@ async def _strategy_eval(
     return await run_evaluation_job(queue, session, job, clock)
 
 
+async def _persona_build(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    _services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-17a：画像取数 → 中性标签 → 快照幂等落库。"""
+    from stock_review.application.persona import run_persona_job
+
+    return await run_persona_job(queue, session, job, clock)
+
+
 class _ReportJobReporter:
     """把生成器进度事件转成 `report` 类型的 job_event（独立短事务，SSE 立即可见）。
 
@@ -578,4 +591,5 @@ HANDLERS: dict[str, JobHandler] = {
     "report_generate": _report_generate,
     "strategy_extract": _strategy_extract,
     "strategy_eval": _strategy_eval,
+    "persona_build": _persona_build,
 }

@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（155 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（159 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；API-158~161 为 2026-12-19 认知策略 P1 画像与对比；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -205,6 +205,10 @@
 | API-155 | POST | `/strategy-evaluations/{run_id}/cancel` | 取消评估（queued/running → cancelled） | R1 | write | 必需 | 同步 | P1 | 202 |
 | API-156 | GET | `/strategy-evaluations/{run_id}/results` | 规则结果列表（`verdict/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-157 | GET | `/strategy-evaluations/{run_id}/evidence` | 证据列表（`result_id/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
+| API-158 | GET | `/persona` | 人物画像快照（`period_start/period_end?`，空态 200） | R1 | read | — | 同步 | P1 | 200 |
+| API-159 | GET | `/persona/history` | 画像历史（`limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
+| API-160 | POST | `/persona/rebuild` | 重建画像（`period_start/period_end`） | R1 | write | 必需 | 异步 | P1 | 202 |
+| API-161 | GET | `/strategy-comparisons` | 策略对比（`mode=declared/period/version`） | R1 | read | — | 同步 | P1 | 200 |
 | API-162 | POST | `/strategies/{strategy_id}/rules` | 手工创建规则（`manual-*`，同版本同类型唯一） | R1 | write | 必需 | 同步 | P1 | 201 |
 
 
@@ -1116,6 +1120,10 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 cancel_requested 由 worker 收口；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |
 | API-156 | strategy_eval_results | 200 verdict 过滤 + 游标；跨账号 404；admin 403 | fx_strategy | P1 |
 | API-157 | strategy_eval_evidence | 200 result_id 过滤 + 游标；证据 rank 日期倒序；跨账号 404、admin 403 | fx_strategy | P1 |
+| API-158 | persona_get | 200 快照/空态；覆盖期间取最新 succeeded run；无 run/规则 → insufficient；部分维度样本不足 → partial；本人百分位不展示 | fx_strategy | P1 |
+| API-159 | persona_history | 200 按 computed_at 倒序 + 游标；游标损坏 400；admin 403 | fx_strategy | P1 |
+| API-160 | persona_rebuild | 202 + Location；同期间同输入幂等；缺幂等键 422；期间倒置 422；同 scope 参数不同 409 | fx_strategy | P1 |
+| API-161 | strategy_comparison | 三种 mode；样本不足只返回 insufficient；结论只用 hhi_equity，hhi_total 仅展示；跨账号 404；参数缺失 422 | fx_strategy | P1 |
 | API-162 | strategy_rule_create | 201 draft（`manual-*`、`manual_edited=true`）；同版本同 rule_type 重复 409（DB 部分唯一索引兜并发）；其他规则带 rule_params 422 | fx_strategy | P1 |
 | API-046 | journal_create_link | 201、round_id 关联；跨用户 404 | fx_base | P0 |
 | API-047 | journal_list_filter | 200 按 round_id 过滤，仅本人 | fx_base | P0 |

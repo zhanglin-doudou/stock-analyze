@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
@@ -28,11 +28,14 @@ from stock_contracts.features import (
     FeatureSource,
     list_features,
 )
+from stock_contracts.strategy_persona import MISSING_NO_EVAL_RUN
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
 from stock_platform.cursor import decode_cursor, encode_cursor
 from stock_platform.idempotency import IdempotencyStore
 from stock_platform.tenant import TenantContext
+from stock_review.application import persona as app_persona
+from stock_review.application import strategy_comparison as app_compare
 from stock_review.application import strategy_docs as app_strategy
 from stock_review.application import strategy_eval as app_eval
 from stock_review.application import strategy_rules as app_rules
@@ -40,11 +43,23 @@ from stock_review.application import strategy_rules as app_rules
 from stock_api.deps import get_state, get_tenant
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
+    ComparisonItemOut,
+    ComparisonSideOut,
     FeatureCatalogOut,
     FeatureOut,
     JobLinks,
+    PersonaDimensionOut,
+    PersonaMissingOut,
+    PersonaOut,
+    PersonaPageOut,
+    PersonaRebuildAccepted,
+    PersonaRebuildIn,
+    PersonaSampleOut,
+    PersonaSummaryOut,
+    PersonaTagOut,
     RuleTypeOut,
     ScaledOut,
+    StrategyComparisonOut,
     StrategyCreateIn,
     StrategyDetailOut,
     StrategyEvalAcceptedOut,
@@ -84,6 +99,7 @@ _IDEMPOTENCY_ENDPOINT_RULE_CONFIRM = "strategy.rule.confirm"
 _IDEMPOTENCY_ENDPOINT_RULE_REJECT = "strategy.rule.reject"
 _IDEMPOTENCY_ENDPOINT_EVAL_CREATE = "strategy.eval.create"
 _IDEMPOTENCY_ENDPOINT_EVAL_CANCEL = "strategy.eval.cancel"
+_IDEMPOTENCY_ENDPOINT_PERSONA_REBUILD = "persona.rebuild"
 _JOBS_PREFIX = "/api/v1/jobs"
 
 
@@ -390,6 +406,87 @@ def _evidence_out(row: dict[str, Any]) -> StrategyEvalEvidenceOut:
         api_path=row["api_path"],
         definition_version=row["definition_version"],
         data_as_of=row["data_as_of"],
+    )
+
+
+# ── 画像与对比出参（API-158~161）─────────────────────────────
+def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
+    sample = row["sample"] or {}
+    dimensions = [
+        PersonaDimensionOut(
+            dimension=item["dimension"],
+            label=item["label"],
+            status=item["status"],
+            sample=item.get("sample") or {},
+            main_tag=PersonaTagOut(**item["main_tag"]) if item.get("main_tag") else None,
+            aux_tags=[PersonaTagOut(**tag) for tag in item.get("aux_tags") or []],
+            evidence=item.get("evidence") or {},
+        )
+        for item in (row["dimensions"] or {}).values()
+    ]
+    return PersonaSummaryOut(
+        persona_id=row["persona_id"],
+        period_start=row["period_start"],
+        period_end=row["period_end"],
+        status=row["status"],
+        engine_version=row["engine_version"],
+        features_version=row["features_version"],
+        inputs_hash=row["inputs_hash"],
+        sample=PersonaSampleOut(
+            period_kind=str(sample.get("period_kind") or "custom"),
+            days=int(sample.get("days") or 0),
+            entries=int(sample.get("entries") or 0),
+            exits=int(sample.get("exits") or 0),
+            rounds=int(sample.get("rounds") or 0),
+            flags=int(sample.get("flags") or 0),
+            rule_measurable=int(sample.get("rule_M") or 0),
+            rule_data_coverage=int(sample.get("rule_data_coverage") or 0),
+        ),
+        dimensions=dimensions,
+        tags=[PersonaTagOut(**tag) for tag in row["tags"] or []],
+        missing=[
+            PersonaMissingOut(
+                code=item["code"], dimension=item.get("dimension")
+            )
+            for item in row["missing"] or []
+        ],
+        computed_at=row["computed_at"],
+    )
+
+
+def _scaled(units: Any, scale: Any) -> ScaledOut | None:
+    if units is None or scale is None:
+        return None
+    return ScaledOut(value=str(units), scale=int(scale))
+
+
+def _comparison_side_out(side: dict[str, Any] | None) -> ComparisonSideOut:
+    payload = side or {}
+    return ComparisonSideOut(
+        verdict=payload.get("verdict"),
+        measured=_scaled(payload.get("measured_units"), payload.get("measured_scale")),
+        threshold=_scaled(payload.get("threshold_units"), payload.get("threshold_scale")),
+        threshold_max=_scaled(
+            payload.get("threshold_max_units"), payload.get("threshold_max_scale")
+        ),
+        sample_n=payload.get("sample_n"),
+        applicable_n=payload.get("applicable_n"),
+        data_coverage=payload.get("data_coverage"),
+        rule_params=payload.get("rule_params"),
+        status=payload.get("status") or "insufficient",
+    )
+
+
+def _comparison_item_out(row: dict[str, Any]) -> ComparisonItemOut:
+    return ComparisonItemOut(
+        key=row["key"],
+        label=row["label"],
+        unit=row["unit"],
+        a=_comparison_side_out(row["a"]),
+        b=_comparison_side_out(row["b"]),
+        delta=_scaled(row["delta_units"], row["delta_scale"]),
+        status=row["status"],
+        note=row["note"],
     )
 
 
@@ -1402,4 +1499,180 @@ async def list_strategy_eval_evidence_endpoint(
     return StrategyEvalEvidencePageOut(
         items=[_evidence_out(item) for item in items],
         next_cursor=_evidence_cursor_out(next_cursor),
+    )
+
+
+# ── API-158 人物画像 ─────────────────────────────────────
+@router.get("/persona", response_model=PersonaOut, operation_id="getPersona")
+async def get_persona_endpoint(
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    period_start: Annotated[date | None, Query()] = None,
+    period_end: Annotated[date | None, Query()] = None,
+) -> PersonaOut:
+    """API-158：本人画像快照（未构建 200 空态；百分位不展示）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        snapshot = await app_persona.get_persona(
+            session,
+            user_id=user_id,
+            period_start=period_start,
+            period_end=period_end,
+        )
+    if snapshot is None:
+        return PersonaOut(
+            snapshot=None, missing=[PersonaMissingOut(code=MISSING_NO_EVAL_RUN)]
+        )
+    return PersonaOut(snapshot=_persona_summary_out(snapshot))
+
+
+# ── API-159 画像历史 ─────────────────────────────────────
+@router.get("/persona/history", response_model=PersonaPageOut, operation_id="listPersonaHistory")
+async def list_persona_history_endpoint(
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> PersonaPageOut:
+    """API-159：本人画像快照列表（computed_at 倒序 + 游标）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        items, next_cursor = await app_persona.list_persona_history(
+            session, user_id=user_id, limit=limit, cursor=_run_cursor(cursor)
+        )
+    return PersonaPageOut(
+        items=[_persona_summary_out(item) for item in items],
+        next_cursor=_run_cursor_out(next_cursor),
+    )
+
+
+# ── API-160 重建画像（202 + Location）─────────────────────
+@router.post(
+    "/persona/rebuild",
+    status_code=202,
+    response_model=PersonaRebuildAccepted,
+    operation_id="rebuildPersona",
+)
+async def rebuild_persona_endpoint(
+    payload: PersonaRebuildIn,
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> PersonaRebuildAccepted | JSONResponse:
+    """API-160：期间合法即入队；同期间同输入幂等，冲突 409。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    key = _require_idempotency_key(idempotency_key)
+    if payload.period_start > payload.period_end:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, detail="period_start 不能晚于 period_end")
+    state = get_state(request)
+    request_hash = _request_hash(payload.model_dump(mode="json"))
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        record = await state.idempotency.begin(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_PERSONA_REBUILD,
+            key=key,
+            request_hash=request_hash,
+        )
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={
+                        "Idempotency-Replayed": "true",
+                        "Location": f"{_JOBS_PREFIX}/{replayed.get('job_id')}",
+                    },
+                )
+        job_id, reused = await state.queue.enqueue(
+            session,
+            kind="persona_build",
+            user_id=user_id,
+            scope_key=f"{user_id}:persona",
+            params={
+                "period_start": payload.period_start.isoformat(),
+                "period_end": payload.period_end.isoformat(),
+            },
+        )
+        accepted = PersonaRebuildAccepted(
+            job_id=job_id,
+            period_start=payload.period_start,
+            period_end=payload.period_end,
+            links=JobLinks(
+                self=f"{_JOBS_PREFIX}/{job_id}",
+                events=f"{_JOBS_PREFIX}/{job_id}/events",
+            ),
+        )
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_IDEMPOTENCY_ENDPOINT_PERSONA_REBUILD,
+            key=key,
+            status_code=202,
+            body=accepted.model_dump(mode="json"),
+            job_id=job_id,
+        )
+    response.headers["Location"] = f"{_JOBS_PREFIX}/{job_id}"
+    response.headers["Retry-After"] = "1"
+    if reused:
+        response.headers["X-Job-Reused"] = "true"
+    return accepted
+
+
+# ── API-161 策略对比（声明/期间/版本）───────────────────────
+@router.get(
+    "/strategy-comparisons",
+    response_model=StrategyComparisonOut,
+    operation_id="getStrategyComparison",
+)
+async def get_strategy_comparison_endpoint(
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    strategy_id: Annotated[uuid.UUID, Query()],
+    mode: Annotated[Literal["declared", "period", "version"], Query()],
+    run_id: Annotated[uuid.UUID | None, Query()] = None,
+    period_a_start: Annotated[date | None, Query()] = None,
+    period_a_end: Annotated[date | None, Query()] = None,
+    period_b_start: Annotated[date | None, Query()] = None,
+    period_b_end: Annotated[date | None, Query()] = None,
+    period_start: Annotated[date | None, Query()] = None,
+    period_end: Annotated[date | None, Query()] = None,
+    version_a: Annotated[int | None, Query(ge=1)] = None,
+    version_b: Annotated[int | None, Query(ge=1)] = None,
+) -> StrategyComparisonOut:
+    """API-161：三种对比；结论只用 hhi_equity，hhi_total 仅展示。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        result = await app_compare.compare_strategy(
+            session,
+            user_id=user_id,
+            mode=mode,
+            strategy_id=strategy_id,
+            run_id=run_id,
+            period_a_start=period_a_start,
+            period_a_end=period_a_end,
+            period_b_start=period_b_start,
+            period_b_end=period_b_end,
+            period_start=period_start,
+            period_end=period_end,
+            version_a=version_a,
+            version_b=version_b,
+        )
+    return StrategyComparisonOut(
+        mode=result["mode"],
+        strategy_id=result["strategy_id"],
+        caliber_diff=result["caliber_diff"],
+        items=[_comparison_item_out(item) for item in result["items"]],
+        conclusion=result["conclusion"],
+        summary=result["summary"],
     )

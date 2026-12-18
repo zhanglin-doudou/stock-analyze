@@ -269,7 +269,7 @@ create table review.strategy_eval_run (
   summary jsonb not null default '{}'::jsonb,
   error_code text null,
   error_detail text null,
-  job_id uuid null,
+  job_id varchar(40) null,
   started_at timestamptz null,
   finished_at timestamptz null,
   created_at timestamptz not null default now(),

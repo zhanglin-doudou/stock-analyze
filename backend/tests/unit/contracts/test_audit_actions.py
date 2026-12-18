@@ -1,4 +1,4 @@
-"""审计动作注册表（T-AUD-03）：29 个精确值、422 校验、历史未知值可读。"""
+"""审计动作注册表（T-AUD-03）：39 个精确值、422 校验、历史未知值可读。"""
 
 from __future__ import annotations
 
@@ -51,11 +51,12 @@ EXPECTED = {
     "strategy.rule.update",
     "strategy.rule.confirm",
     "strategy.rule.reject",
+    "persona.build",
 }
 
 
-def test_registry_has_exactly_38_actions() -> None:
-    assert len(AUDIT_ACTIONS) == 38
+def test_registry_has_exactly_39_actions() -> None:
+    assert len(AUDIT_ACTIONS) == 39
     assert AUDIT_ACTIONS == EXPECTED
 
 
@@ -66,7 +67,7 @@ def test_business_actions_count() -> None:
         if not action.startswith("import_rule.")
         and action not in {"auth.login_failed", "audit.admin_read"}
     }
-    assert len(business) == 33
+    assert len(business) == 34
     assert "auth.email_code.send" in business
     assert "report.share.create" in business
     assert "report.share.revoke" in business

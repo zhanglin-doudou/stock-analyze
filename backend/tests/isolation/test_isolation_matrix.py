@@ -359,6 +359,29 @@ async def _seed_strategy_eval_run(
     return str(run_id)
 
 
+async def _seed_persona(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
+    """直插一条 owner 的画像快照；用于画像历史列表隔离用例。"""
+    persona_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into review.persona_snapshot "
+                "(id, user_id, period_start, period_end, status, engine_version, "
+                " features_version, inputs_hash, sample, dimensions, tags, comparison, missing) "
+                "values (:id, :uid, :ps, :pe, 'insufficient', 'persona_engine@1.1.0', "
+                " 'features@1.1', repeat('a', 64), '{}'::jsonb, '{}'::jsonb, "
+                " '[]'::jsonb, '{}'::jsonb, '[]'::jsonb)"
+            ),
+            {
+                "id": persona_id,
+                "uid": user_id,
+                "ps": date(2026, 1, 1),
+                "pe": date(2026, 3, 31),
+            },
+        )
+    return str(persona_id)
+
+
 async def _seed_round(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     """直插一条 owner 的回合（owner 绕过 RLS；走 raw SQL 以避免测试耦合 review 包内部）。"""
     round_id = f"rnd_{uuid.uuid4().hex[:12]}"
@@ -576,6 +599,11 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/strategy-evaluations/{run_id}/cancel"),
     ("get", "/strategy-evaluations/{run_id}/results"),
     ("get", "/strategy-evaluations/{run_id}/evidence"),
+    # 2026-12-19（API-158~161）：画像与对比（身份越权 → 403）
+    ("get", "/persona"),
+    ("get", "/persona/history"),
+    ("post", "/persona/rebuild"),
+    ("get", "/strategy-comparisons"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -603,6 +631,8 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/strategies"),
     # 2026-12-19（API-153）：评估列表（owner 有 run，B 的列表为空）
     ("get", "/strategy-evaluations"),
+    # 2026-12-19（API-159）：画像历史列表（owner 有快照，B 的列表为空）
+    ("get", "/persona/history"),
     # 2026-12-17（API-065）：本人审计列表
     ("get", "/audit-logs"),
 ]
@@ -756,6 +786,11 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/strategy-evaluations/{run_id}/cancel"),
     ("get", "/strategy-evaluations/{run_id}/results"),
     ("get", "/strategy-evaluations/{run_id}/evidence"),
+    # 2026-12-19（API-158~161 认知策略 P1 画像与对比）
+    ("get", "/persona"),
+    ("get", "/persona/history"),
+    ("post", "/persona/rebuild"),
+    ("get", "/strategy-comparisons"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -800,6 +835,11 @@ _REQUIRED_QUERY: dict[tuple[str, str], str] = {
     ("get", "/rounds/insights"): "?period=2026-06",
     # 2026-12-13（API-040）：报告列表 type 必填
     ("get", "/reports"): "?type=monthly",
+    # 2026-12-19（API-161）：对比必须带策略与模式（否则 422 而非 401/403）
+    ("get", "/strategy-comparisons"): (
+        "?strategy_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f&mode=declared"
+        "&run_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e62"
+    ),
 }
 
 
@@ -929,6 +969,9 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
         }
     elif template == "/strategy-evaluations/{run_id}/cancel":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+    elif template == "/persona/rebuild":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
     return kwargs
 
 
@@ -1080,6 +1123,7 @@ async def test_cross_account_list_isolated(
     run_id = await _seed_strategy_eval_run(
         owner_engine, user_id=owner.user_id, strategy_id=strategy_id
     )
+    persona_id = await _seed_persona(owner_engine, user_id=owner.user_id)
     await _seed_audit(owner_engine, user_id=owner.user_id)
 
     url = api_prefix + template + _required_query(method, template)
@@ -1163,6 +1207,7 @@ async def test_cross_account_list_isolated(
         "/reports": "report_id",
         "/strategies": "strategy_id",
         "/strategy-evaluations": "run_id",
+        "/persona/history": "persona_id",
     }[template]
     expected = {
         "trade_id": trade_id,
@@ -1174,6 +1219,7 @@ async def test_cross_account_list_isolated(
         "report_id": report_id,
         "strategy_id": strategy_id,
         "run_id": run_id,
+        "persona_id": persona_id,
     }[id_field]
     assert body["items"] == [], f"B 的 {template} 泄露了 A 的数据"
     owner_resp = await _call(client, method, url, owner.headers)
@@ -1253,6 +1299,9 @@ async def test_admin_forbidden_on_business_data(
         }
     elif template == "/strategy-evaluations/{run_id}/cancel":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+    elif template == "/persona/rebuild":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
     elif template == "/report-templates/{type}" and method == "put":
         headers["If-Match"] = "sha256:" + "a" * 64
         json_body = {"content": "admin probe"}
