@@ -40,7 +40,10 @@ _DOTTED_IDENTIFIER_RE = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+\b")
 _SNAKE_IDENTIFIER_RE = re.compile(r"\b[a-z]+_[a-z0-9_]+\b")
 
 #: 首屏四段（固定顺序）；正文标题不必带序号。
-_FIRST_SCREEN_HEADINGS = ("## 一句话结论", "## 核心指标", "## 做得好与要改进", "## 下月动作")
+_FIRST_SCREEN_HEADINGS = ("## 一句话结论", "## 核心指标", "## 做得好与要改进")
+#: 首屏第四段的措辞随报告类型（月报「下月动作」、年报写全年所以是「未来动作」）；
+#: 段数固定四段、顺序不变，只有动作段的名字不同。
+_ACTION_HEADING = {"monthly": "## 下月动作", "annual": "## 未来动作"}
 _APPENDIX_HEADING = "## 附录：数据来源与口径"
 
 
@@ -118,7 +121,8 @@ def test_first_screen_has_four_sections_in_order() -> None:
     for report_type, template in load_default_templates(_default_dir()).items():
         _, write = _split_sections(template.content)
         body, _ = _split_body_and_appendix(write)
-        positions = [body.find(heading) for heading in _FIRST_SCREEN_HEADINGS]
+        headings = (*_FIRST_SCREEN_HEADINGS, _ACTION_HEADING[report_type])
+        positions = [body.find(heading) for heading in headings]
         assert all(index >= 0 for index in positions), f"{report_type} 首屏缺段：{positions}"
         assert positions == sorted(positions), f"{report_type} 首屏顺序不对：{positions}"
         assert body.find("## 收益表现") > positions[-1], f"{report_type} 正文早于首屏"
