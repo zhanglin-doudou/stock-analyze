@@ -199,7 +199,9 @@ class Settings(BaseSettings):
     auto_report_trigger_time: str = Field("16:30", alias="AUTO_REPORT_TRIGGER_TIME")
     llm_timeout_seconds: float = Field(90.0, alias="LLM_TIMEOUT_SECONDS")
     llm_max_output_tokens: int = Field(16384, alias="LLM_MAX_OUTPUT_TOKENS")
-    llm_understanding_max_tokens: int = Field(2048, alias="LLM_UNDERSTANDING_MAX_TOKENS")
+    # 2026-12-18 理解/规划合并（chat.interpret.v2）：合并调用的输出预算（理解段 + plan 段）；
+    # 报告编排的 plan 调用（report.plan.v1）同用此预算。
+    llm_understanding_max_tokens: int = Field(3072, alias="LLM_UNDERSTANDING_MAX_TOKENS")
     llm_temperature: float = Field(0.2, alias="LLM_TEMPERATURE")
     llm_thinking: Literal["disabled", "enabled"] = Field("disabled", alias="LLM_THINKING")
     llm_context_window_tokens: int = Field(1_000_000, alias="LLM_CONTEXT_WINDOW_TOKENS")
@@ -219,9 +221,9 @@ class Settings(BaseSettings):
     # 2026-11-21 工具平台 P0：聊天默认永久（0）；时间线单独 180 天。
     chat_retention_days: int = Field(0, alias="CHAT_RETENTION_DAYS")
     chat_timeline_retention_days: int = Field(180, alias="CHAT_TIMELINE_RETENTION_DAYS")
-    tool_platform_enabled: bool = Field(False, alias="TOOL_PLATFORM_ENABLED")
+    # 2026-12-18：TOOL_PLATFORM_ENABLED 已下线（工具平台是唯一路径）；CHAT_PLANNER_LLM_MAX_TOKENS
+    # 随 LlmPlanner 删除（合并调用用 LLM_UNDERSTANDING_MAX_TOKENS）。
     chat_planner_mode: Literal["auto", "rules", "llm"] = Field("auto", alias="CHAT_PLANNER_MODE")
-    chat_planner_llm_max_tokens: int = Field(1024, alias="CHAT_PLANNER_LLM_MAX_TOKENS")
     chat_planner_max_repair: int = Field(1, alias="CHAT_PLANNER_MAX_REPAIR")
     chat_max_steps: int = Field(3, alias="CHAT_MAX_STEPS")
     chat_max_tool_calls: int = Field(6, alias="CHAT_MAX_TOOL_CALLS")

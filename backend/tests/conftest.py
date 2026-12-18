@@ -125,8 +125,8 @@ def _assert_docker_test_db(settings: Settings) -> None:
 def settings() -> Settings:
     """读取根 .env 的真实配置（库名/角色/密码），并强制 `MARKET_MODE=replay`。
 
-    每个用例返回独立副本：单元用例会就地改写 `llm_provider/tool_platform_enabled`
-    等字段，会话级共享会把状态泄漏到后续 API 用例（已知测试隔离坑）。
+    每个用例返回独立副本：单元用例会就地改写 `llm_provider` 等字段，会话级共享
+    会把状态泄漏到后续 API 用例（已知测试隔离坑）。
 
     `.env` 被手工改成 live（端到端验证）时，测试套件必须仍然走确定性回放，否则
     全量 API 测试会触发外网取数。联网用例（`@pytest.mark.live`）自己构造 live Settings。

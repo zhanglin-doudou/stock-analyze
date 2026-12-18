@@ -177,7 +177,7 @@ LLM/规则 → ToolExecutor.invoke(load_report)
   → {found:true, period, generated_at, skill_hash, content} | {found:false, reason:"not_found"}
 ```
 
-聊天可见：`BUILTIN_SPECS` + `TOOL_CONTRACTS['load_report']` + `INTENT_ROUTES[Intent.REPORT]` 三处同时登记，保证 `TOOL_PLATFORM_ENABLED` true/false 与 LLM 不可用兜底都能选中。
+聊天可见：`BUILTIN_SPECS` + `TOOL_CONTRACTS['load_report']` + `INTENT_ROUTES[Intent.REPORT]` 三处同时登记，保证合并调用（`chat.interpret.v2`）与 LLM 不可用兜底（规则链）都能选中。（2026-12-18：`TOOL_PLATFORM_ENABLED` 双路径已下线，登记点收敛为 `BUILTIN_SPECS` + `INTENT_ROUTES` 两处，见 [合并调用设计](2026-12-18-tool-platform-retirement-unified-interpret.md)。）
 
 ---
 
@@ -386,7 +386,7 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 ### 9.2 兼容
 
 - `chat_conversation.kind` 有默认 `'chat'`，存量行为不变；聊天查询加 `kind='chat'` 对存量等价。
-- `load_report` 双路径：`TOOL_PLATFORM_ENABLED` true（工具平台）/false（legacy `ToolName`）同步登记，避免开关导致功能缺失。
+- `load_report` 登记：`BUILTIN_SPECS` + `INTENT_ROUTES[Intent.REPORT]`（2026-12-18 起 `TOOL_PLATFORM_ENABLED` 双路径已下线，不再需要 legacy `ToolName` 同步登记）。
 - API-042 从未实现，无外部消费者，直接移除不构成破坏（按 review 判定“公共契约可保持且测试充分→直接演进”）。
 
 ### 9.3 回滚

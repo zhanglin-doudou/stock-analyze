@@ -13,7 +13,7 @@ from stock_contracts.chat.tokens import estimate_tokens
 from stock_platform.config import Settings
 from stock_platform.repositories.chat import ChatRepository
 
-from .prompts import UNDERSTANDING_SYSTEM_V2, question_mentions_metric
+from .prompts import question_mentions_metric
 
 
 @dataclass(slots=True)
@@ -47,6 +47,7 @@ class ContextManager:
         conversation: Mapping[str, Any],
         question: str,
         *,
+        system: str = "",
         window_turns: int | None = None,
         compressor: Callable[[str, Sequence[dict[str, str]]], Awaitable[str]] | None = None,
         exclude_message_id: str | None = None,
@@ -68,7 +69,7 @@ class ContextManager:
             {"role": str(item["role"]), "content": str(item["content"] or "")} for item in messages
         ]
         summary = str(conversation.get("summary") or "")
-        usage = self._usage(conversation, history, question, summary)
+        usage = self._usage(conversation, history, question, summary, system)
         compressed = False
         steps: list[str] = []
 
@@ -78,11 +79,11 @@ class ContextManager:
             steps.append("drop_oldest_messages")
             keep = max(4, len(history) // 2)
             history = history[-keep:]
-            usage = self._usage(conversation, history, question, summary)
+            usage = self._usage(conversation, history, question, summary, system)
             if usage.estimated_input_tokens > self.input_budget():
                 steps.append("truncate_message_text")
                 history = [{**item, "content": item["content"][:8000]} for item in history]
-                usage = self._usage(conversation, history, question, summary)
+                usage = self._usage(conversation, history, question, summary, system)
 
         # 2) 仍超预算且有压缩器：把最旧的一半压成摘要（由 runtime 注入 LLM 调用）。
         if (
@@ -100,7 +101,7 @@ class ContextManager:
                 new_summary = _deterministic_summary(summary, old)
             summary = new_summary
             compressed = True
-            usage = self._usage(conversation, history, question, summary)
+            usage = self._usage(conversation, history, question, summary, system)
             await self.repo.update_summary(
                 user_id=user_id,
                 summary=summary,
@@ -117,7 +118,7 @@ class ContextManager:
                 80, (self.input_budget() - estimate_tokens(summary) - 100) // max(1, len(history))
             )
             history = [{**item, "content": item["content"][:per_message]} for item in history]
-            usage = self._usage(conversation, history, question, summary)
+            usage = self._usage(conversation, history, question, summary, system)
             compressed = True
 
         usage = ContextUsage(
@@ -142,8 +143,11 @@ class ContextManager:
             usage=usage,
         )
 
-    def understanding_messages(self, bundle: ContextBundle, question: str) -> list[dict[str, str]]:
-        messages = [{"role": "system", "content": UNDERSTANDING_SYSTEM_V2}]
+    def understanding_messages(
+        self, bundle: ContextBundle, question: str, *, system: str
+    ) -> list[dict[str, str]]:
+        """组装理解+规划合并调用（chat.interpret.v2）的消息；`system` 由调用方渲染。"""
+        messages = [{"role": "system", "content": system}]
         # 仅问题涉指标时注入 metric catalog（设计 §4.4，省 token）
         if self.metric_catalog and question_mentions_metric(question):
             metric_block = render_metric_catalog(self.metric_catalog)
@@ -169,6 +173,7 @@ class ContextManager:
         history: Sequence[dict[str, str]],
         question: str,
         summary: str,
+        system: str = "",
     ) -> ContextUsage:
         metric_block = (
             render_metric_catalog(self.metric_catalog)
@@ -176,8 +181,7 @@ class ContextManager:
             else ""
         )
         text = "\n".join(
-            [UNDERSTANDING_SYSTEM_V2, metric_block, summary, question]
-            + [item["content"] for item in history]
+            [system, metric_block, summary, question] + [item["content"] for item in history]
         )
         return ContextUsage(
             window_turns=int(conversation.get("window_turns") or self.settings.llm_history_turns),

@@ -375,18 +375,7 @@ async def _report_generate(
     data_cutoff = await market_data_cutoff(session, user_id=user_id, clock=clock)
 
     # ② 部署前提：报告依赖只读工具与 LLM；未启用时直接失败，不生成空正文。
-    if not services.settings.tool_platform_enabled:
-        return await _report_fail(
-            queue,
-            session,
-            report_repo,
-            job_id=job_id,
-            user_id=user_id,
-            report_id=report_id,
-            clock=clock,
-            error="工具平台未启用（TOOL_PLATFORM_ENABLED=false），无法生成报告",
-            error_code=ErrorCode.INTERNAL_ERROR,
-        )
+    # （2026-12-18：TOOL_PLATFORM_ENABLED 已下线，工具平台是唯一路径，只看 LLM。）
     if not services.settings.llm_enabled:
         return await _report_fail(
             queue,

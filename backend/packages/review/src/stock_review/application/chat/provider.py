@@ -45,13 +45,16 @@ _VIEW = {
     "enum": ["default", "report"],
     "description": "仅报告编排使用；对话回答不要设置。",
 }
-#: 流水返回模式：summary（默认，仅汇总 + 类别计数，不含逐笔明细/citations）；
-#: full 保留逐笔 items + citations，供明确需要明细的问题或报告编排使用。
+#: 流水返回模式：summary（默认，仅汇总 + 类别计数 + 旗标汇总，**已覆盖绝大多数分析**）；
+#: full 保留逐笔 items + citations，**仅当用户明确要求逐笔明细/单笔核对/逐笔解释时才用**。
 _TRADES_MODE = {
     "type": "string",
     "enum": ["summary", "full"],
     "default": "summary",
-    "description": "summary=汇总（默认）；full=逐笔明细 + citations。",
+    "description": (
+        "summary=汇总（默认，绝大多数分析够用）；full=逐笔明细 + citations，"
+        "仅当用户明确要求逐笔分析时使用。"
+    ),
 }
 
 
@@ -109,8 +112,9 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     _spec(
         "trades_query",
         "流水查询",
-        "查询指定期间/证券的交易流水；默认返回汇总与类别计数，mode=full 返回逐笔明细、旗标与解释。",
-        "用户问交易、操作、买卖、成交、流水、旗标时使用。",
+        "查询指定期间/证券的交易流水。默认 mode=summary 返回汇总/类别计数/旗标汇总，"
+        "已覆盖绝大多数分析；仅当用户明确要求逐笔明细、单笔核对或逐笔解释时才用 mode=full。",
+        "用户问交易、操作、买卖、成交、流水、旗标、交易次数/金额汇总时使用（默认汇总口径）。",
         ("trades.read",),
         _schema(
             {
@@ -153,7 +157,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问「这个回合/那笔交易」的详情时使用，需要 round_id。",
         ("rounds.detail",),
         _schema({"round_id": {"type": "string", "minLength": 1}}, required=("round_id",)),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "portfolio_snapshot",
@@ -162,7 +166,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问现在总资产、仓位、累计盈亏概览时使用。",
         ("portfolio.read",),
         _schema({"view": _VIEW}),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "period_summary",
@@ -171,7 +175,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "报告或对比某期资产、期初/期末桥接、期间银证净转入时使用；period 为 YYYY 或 YYYY-MM（缺省=当月）。",
         ("portfolio.read",),
         _schema({"period": _PERIOD}),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "performance_metrics",
@@ -194,7 +198,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问为什么赚/为什么亏、归因、拖累/贡献时使用。",
         ("attribution.read",),
         _schema({"period": _PERIOD, "benchmark": {"type": "string"}}),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
         enabled=False,
     ),
     _spec(
@@ -204,7 +208,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问净值、年化、TWR、XIRR、某期净赚多少时使用；回撤按日收益计算，已剔除银证转入转出。",
         ("nav.read",),
         _schema({"period": _PERIOD, "view": _VIEW}),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "sector_exposure",
@@ -228,7 +232,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问数据可不可信、是否断链、是否缺失时使用。",
         ("data.quality.read",),
         _schema({"period": _PERIOD}),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "metric_explain",
@@ -242,7 +246,7 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
                 "period": _PERIOD,
             }
         ),
-        max_calls_per_turn=2,
+        max_calls_per_turn=3,
     ),
     _spec(
         "load_report",

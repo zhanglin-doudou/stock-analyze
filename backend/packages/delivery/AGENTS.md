@@ -71,12 +71,12 @@ AsyncConnectionPool(...); await saver.setup()   # 错：checkpointer 生命周�
 - 拓扑固定；新增/删除节点必须同步 `graph.py`、`state.py`、`runtime.py`、`chat/AGENTS.md` §1 与 `test_runtime.py`。
 - `answer` 只允许重试一次（`retry_count == 1`，另有 `answer_attempts >= 2` 硬上限）；禁止无限自循环。
 - 单轮 LLM 预算由 `_check_budget()` 统一兜底（`CHAT_MAX_LLM_CALLS_PER_TURN` / `CHAT_LLM_BUDGET_SECONDS`，默认 300s），超限降级 `LLM_CALL_BUDGET_EXCEEDED`。
-- `validate` 通过必须回写 `validation_errors: []`；planner 零工具调用（`action != call` 或 `calls` 为空）时 `compose` 直接作答并走 `persist`：LLM planner 返回其 `reason`，规则 planner 返回固定可读提示，跳过 `answer/validate`。
+- `validate` 通过必须回写 `validation_errors: []`；planner 零工具调用（`action != call` 或 `calls` 为空）时 `compose` 直接作答并走 `persist`：LLM planner 返回 `plan.answer`（缺省回落 `reason`），规则 planner 返回固定可读提示，跳过 `answer/validate`；模型规划级 `action=clarify` 产 `needs_clarification` 草稿（不是直答文本）。
 - **checkpoint 边界（2026-12-07）**：`build_graph(runtime, checkpointer=None)`；`CHAT_CHECKPOINTER_ENABLED=true`（默认开）时 API 注入 `AsyncPostgresSaver` 单例（`stock_platform.chat_checkpointer`，懒启动 `setup()` 建表），调用时必须带 `config={"configurable": {"thread_id": turn_id}}`。未启用时保持旧行为（无断点、澄清一次性回答）。
 - **停止 = 暂停**：`pause_persist()` 只把 turn 置 `paused`，**不落 assistant 消息/留痕/事件**；恢复由 API 的 `resume`/`clarify` 从 checkpoint 续跑，最终 `persist()` 以 `assistant_message_id` 幂等，避免重复写。
 - **澄清等待**：启用 checkpointer 时 `understand → await_clarification`，节点内 `interrupt(prompt)` 挂起；恢复用 `Command(resume={"text": ...})`；追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，超限结束为 `abort`。未启用时保持 `clarify → compose`。
 - **恢复正确性**：所有跨节点产物必须落在 `ChatState`（禁止只放 `self._xxx`）；节点出口统一写回 `events/event_seq/graph_version`；新 runtime 必须先 `restore_from_state(snapshot.values)` 回灌再 `ainvoke(None, config)`；`graph_version` 不匹配拒绝恢复。checkpoint 只存执行态，业务数据仍从 `ChatRepository` 读。
-- **双路径**：`TOOL_PLATFORM_ENABLED=false` 走 `runtime._tools_for()` legacy；`true` 走 `ToolRegistry → Planner → ToolExecutor`。两条路径都要保持可用，改工具时不能只改一条。
+- **工具链单路径（2026-12-18）**：`TOOL_PLATFORM_ENABLED` 已下线，`ToolRegistry → Planner → ToolExecutor` 是唯一工具链（legacy `runtime._tools_for()` 分支已删除）；`ToolName`/`ChatQueryFacade` 是数据端口，保留。新增工具只改 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler（一处登记）。理解与规划为**合并单次调用**（`chat.interpret.v2`），见 [设计](../../../docs/architecture/2026-12-18-tool-platform-retirement-unified-interpret.md)。
 
 ### 4. LLM：供应商目录化 + 按请求路由
 
@@ -103,7 +103,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 
 - Intent / Capability / Constraints / 工具 Data Contract 的唯一来源是 `stock_contracts.chat.catalog`；理解 prompt、Planner prompt、能力发现 API 都由它渲染，**禁止在 delivery 里另写一份 intent→工具映射**。
 - `understanding` 的 `_FIXED`/`_explicit_intents` 等规则只是**兜底修正**，不替代 catalog。
-- 改 prompt 内容必须升 `prompt_version`（当前 `chat.understand.v5` / `chat.plan.v3` / `chat.answer.v3`），并跑 golden。
+- 改 prompt 内容必须升 `prompt_version`（当前 `chat.interpret.v2` / `chat.answer.v5`），并跑 golden。
 
 ### 7. 执行过程事件
 
@@ -131,13 +131,14 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | `chat/graph.py` | 固定 LangGraph 拓扑；可选注入 checkpointer，启用时含 `await_clarification`（interrupt） |
 | `chat/state.py` | `ChatState` TypedDict（含 events/event_seq/graph_version/clarify_count/pending_prompt） |
 | `chat/runtime.py` | 节点实现、工具执行、答案/校验/降级/持久化、事件发射 |
-| `chat/context.py` | 10 轮窗口、800K 压缩、understanding messages |
-| `chat/understanding.py` | 意图/期间/实体/指代 + 规则回落 |
+| `chat/context.py` | 10 轮窗口、800K 压缩、understanding messages（合并调用的 user 段组装） |
+| `chat/understanding.py` | 意图/期间/实体/指代/歧义 + 规则回落（`parse_dict` 供合并解析复用） |
+| `chat/interpret.py` | **理解+规划合并单次调用**（`chat.interpret.v2`）：解析/修复/挽救矩阵 + 规则链兜底 |
 | `chat/provider.py` | OpenAI-compatible / Fake provider、供应商工厂、错误映射 |
 | `chat/composer.py` | 确定性模板答案 + citations/claims |
-| `chat/prompts.py` | understand/answer/compress 提示词常量（改则升版本） |
+| `chat/prompts.py` | interpret/answer/compress 提示词常量（改则升版本） |
 | `chat/validator.py` | 数字白名单 / 引用 / 禁建议词 / HTML 校验 |
-| `chat/tools/` | `ToolRegistry` / `ToolCatalog` / `ToolExecutor` / `RulePlanner` + `LlmPlanner` / schema 校验 |
+| `chat/tools/` | `ToolRegistry` / `ToolCatalog` / `ToolExecutor` / `RulePlanner` + 规划段校验（`normalize_plan`）/ schema 校验 |
 | `reports/generator.py` | 报告 plan-execute 图（plan/execute/replan/compose/validate/persist） |
 | `reports/ports.py` | `ReportStore` / `ReportChatStore` 端口（由 worker 注入实现） |
 | `reports/prompts.py` | 报告 plan/compose 提示词 |
@@ -167,7 +168,7 @@ make typecheck        # 含 import-linter L1~L5
 make api-snapshot && make api-check
 ```
 
-- 测试集中在 `backend/tests/unit/delivery/chat/`（含 `test_runtime.py`、`test_tools.py`、`test_llm_planner.py`、`test_understanding.py`、`test_provider_factory.py` 等）。
+- 测试集中在 `backend/tests/unit/delivery/chat/`（含 `test_runtime.py`、`test_tools.py`、`test_interpret.py`、`test_rule_planner_golden.py`（规则链金标 A1–A14）、`test_understanding.py`、`test_provider_factory.py` 等）。
 - 新增工具：`ToolSpec` + handler + citations + 单元/API 测试；新增/改节点：同步 `graph.py`/`state.py`/`test_runtime.py`/本文件族。
 
 ## 相关设计文档
@@ -177,5 +178,6 @@ make api-snapshot && make api-check
 - [星星助手开发者架构说明](../../../docs/guide/star-assistant/01-developer-architecture.md)
 - [工具注册 / LLM 理解 / 工具调用重构](../../../docs/architecture/2026-11-21-tool-platform-refactor.md)
 - [LLM Planner 开发设计](../../../docs/architecture/2026-11-25-llm-planner-design.md)
+- [工具平台下线 + 理解/规划合并调用（2026-12-18）](../../../docs/architecture/2026-12-18-tool-platform-retirement-unified-interpret.md)
 - [模型供应商切换](../../../docs/architecture/2026-11-22-llm-provider-switching.md)
 - [LLM 可定制报告（月报/年报）](../../../docs/architecture/2026-12-13-llm-skill-md-reports.md)

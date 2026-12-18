@@ -54,6 +54,9 @@ async def test_build_keeps_recent_and_truncates(settings) -> None:
         "user",
         {"id": "cnv", "summary": "", "focus": {}, "window_turns": 10, "summary_version": 0},
         "现在呢",
+        # 2026-12-18 合并调用：system 由调用方渲染传入（真实约 2.4K token 的理解+规划
+        # 系统提示词）；这里用等量 CJK 串模拟，压缩判定口径不变。
+        system="统" * 2400,
     )
     assert bundle.usage.compressed is True
     assert len(bundle.history) <= 4
@@ -73,7 +76,7 @@ async def test_understanding_messages_serializes_focus_as_json(settings) -> None
             summary_version=0,
         ),
     )
-    messages = manager.understanding_messages(bundle, "本月有哪些操作")
+    messages = manager.understanding_messages(bundle, "本月有哪些操作", system="测试系统提示")
     focus = next(item for item in messages if item["content"].startswith("当前焦点（JSON）："))
     payload = json.loads(focus["content"].removeprefix("当前焦点（JSON）："))
     assert payload["period"] == "2026-11"

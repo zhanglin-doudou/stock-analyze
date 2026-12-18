@@ -46,7 +46,7 @@ flowchart TB
         PROV["provider.py OpenAiCompat / Fake"]
         CMP["composer.py 模板答案"]
         VAL["validator.py 数字/引用/建议/HTML 校验"]
-        TOOLS["tools/ ToolRegistry·RulePlanner·LlmPlanner·ToolExecutor"]
+        TOOLS["tools/ ToolRegistry·RulePlanner·ToolExecutor"]
     end
 
     subgraph RV["业务取数 stock_review（实现端口）"]
@@ -325,7 +325,7 @@ erDiagram
 | `purpose` | String(24) | 用途：`understanding` / `planning` / `answer` / `compression` 等 |
 | `provider` | String(24) | 供应商 id（`zhipu` / `xiaomi`） |
 | `model` | String(80) | 模型名 |
-| `prompt_version` | String(40) | Prompt 版本号（如 `chat.plan.v2`） |
+| `prompt_version` | String(40) | Prompt 版本号（如 `chat.interpret.v2`） |
 | `request` | JSONB | 请求体（**已剔除密钥**） |
 | `response` | JSONB | 响应体 |
 | `prompt_tokens` | Integer | 输入 token |
@@ -432,42 +432,41 @@ sequenceDiagram
 | `CONSTRAINTS_SCHEMA` | 结构化槽位白名单与值域 | 理解/规划校验 |
 | `TOOL_CONTRACTS` | 11 个内置工具的输入/输出字段语义 | Planner、执行器 schema 校验 |
 
-`LlmPlanner`（[tools/planner.py L443-L504](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L443-L504)）渲染目录调 LLM 出 `chat.plan.v1`，由 `CHAT_PLANNER_MODE=auto|rules|llm`（[config.py L193](../../../backend/packages/platform/src/stock_platform/config.py#L193)）切换；`llm` 模式失败**不回落规则**（设计决议）。规划结果落 `chat_turn.plan`/`planner`，供回放。能力发现 `GET /chat/capabilities`（API-120，[router L82](../../../backend/services/api/src/stock_api/routers/chat.py#L82)）把同一份目录渲染给前端「能力介绍」弹窗（[CapabilityDialog.tsx](../../../frontend/apps/web/src/assistant/capabilities/CapabilityDialog.tsx)）。
+理解与规划是**合并单次调用**（`chat.interpret.v2`，`purpose=understand_plan`；2026-12-18 起，见 [interpret.py](../../../backend/packages/delivery/src/stock_delivery/chat/interpret.py)）：一次输出理解字段 + `plan` 子对象，由 `CHAT_PLANNER_MODE=auto|rules|llm`（[config.py L193](../../../backend/packages/platform/src/stock_platform/config.py#L193)）决定规划段取舍；`llm` 模式失败**不回落规则**（设计决议）。规划结果落 `chat_turn.plan`/`planner`，供回放。能力发现 `GET /chat/capabilities`（API-120，[router L82](../../../backend/services/api/src/stock_api/routers/chat.py#L82)）把同一份目录渲染给前端「能力介绍」弹窗（[CapabilityDialog.tsx](../../../frontend/apps/web/src/assistant/capabilities/CapabilityDialog.tsx)）。
 
-#### 5.4.1 规则引擎与 LLM Planner 的降级策略
+#### 5.4.1 规则引擎与合并调用的降级策略
 
-工具选择由两个 Planner 产出统一的 `ToolPlan`（`action ∈ call|answer|clarify` + `calls`），再交给 `ToolExecutor` 执行：
+工具选择产出统一的 `ToolPlan`（`action ∈ call|answer|clarify` + `calls`），再交给 `ToolExecutor` 执行；来源两个：
 
-- **`RulePlanner`（规则引擎，确定性兜底，不调 LLM）**：按 `INTENT_ROUTES`（意图→能力路由表，内存常量、不落库，[planner.py L50-L78](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L50-L78)）把理解出的意图映射到能力，再在工具目录里选内置工具；每条路由可配 `fallback_capability`（如 `round_detail` 缺 `round_id` 时回退 `rounds.read`），必需参数仍缺失也走回退；对 `tool_id` 去重、单轮最多 3 个；完全无匹配 → `clarify`（「当前工具目录没有匹配的能力」），否则 `reason=rule_fallback`（[planner.py L81-L130](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L81-L130)）。
-- **`LlmPlanner`（LLM 规划）**：渲染工具目录给 LLM，要求输出 JSON 计划（`prompt_version=chat.plan.v3`；v3 起要求报告类问题优先调 `load_report` 做上期对比）；解析先用 `json_repair` 容错，再做结构校验、工具必须在目录内、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py L381-L436](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L381-L436)）。
+- **`RulePlanner`（规则引擎，确定性兜底，不调 LLM）**：按 `INTENT_ROUTES`（意图→能力路由表，内存常量、不落库，[planner.py L57-L85](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L57-L85)）把理解出的意图映射到能力，再在工具目录里选内置工具；每条路由可配 `fallback_capability`（如 `round_detail` 缺 `round_id` 时回退 `rounds.read`），必需参数仍缺失也走回退；对 `tool_id` 去重、单轮最多 3 个；完全无匹配 → `clarify`（「当前工具目录没有匹配的能力」），否则 `reason=rule_fallback`。
+- **合并调用的 `plan` 段（LLM 规划）**：系统提示词 = 理解规则 + 意图/约束目录 + 工具目录 + 输出 schema（报告类问题优先 `load_report` 做上期对比）；解析先 `json_repair` 容错，再结构校验、工具必须在目录内（`resolve` 容短名）、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py `normalize_plan`](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py)）。
 
-**选择逻辑**由 `CHAT_PLANNER_MODE` 决定（`runtime._select_and_plan`，[runtime.py L357-L402](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L357-L402)）：
+**选择逻辑**（`runtime.understand` + `interpret.Interpreter.run`）：
 
-| 模式 | 何时用 LLM | LLM 规划失败后的行为 |
+| 模式 | 何时用 LLM 规划段 | LLM 失败/坏输出后的行为 |
 |---|---|---|
-| `rules` | 从不用 | 不涉及（始终规则引擎） |
-| `auto`（默认） | `llm_enabled` 为真时 | 回退 `RulePlanner`（发 `plan.fallback`，仍照常作答） |
-| `llm` | 始终用 | **不回落规则**，转 `clarify` 让用户补充（设计 §5.6） |
+| `rules` | 从不用（plan 段不校验不采用） | 不涉及（始终规则引擎） |
+| `auto`（默认） | `llm_enabled` 为真时 | 回退 `RulePlanner`（发 `plan.fallback`，理解段照用，仍照常作答） |
+| `llm` | 始终用 | **不回落规则**，降级文案直答（`interpret.LLM_MODE_DEGRADE_TEXT`，记 `degrade_reason`） |
 
-**LlmPlanner 内部降级链**（[planner.py L472-L504](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L472-L504)）：
+**合并调用降级链**（`interpret.py` 挽救矩阵）：
 
-1. 调 LLM（`purpose=planning`，`max_tokens=CHAT_PLANNER_LLM_MAX_TOKENS`，默认 1024）。
-2. 解析 + 规范化校验；失败且仍有修复次数（`CHAT_PLANNER_MAX_REPAIR`，默认 1）→ 发 `plan.repair`，把上次输出与错误原因追加进消息，请模型修正后重试。
+1. 调 LLM（`purpose=understand_plan`，`max_tokens=LLM_UNDERSTANDING_MAX_TOKENS`，默认 3072）。
+2. 解析：理解段（`understanding.parse_dict` 确定性修正）+ 规划段（`normalize_plan`）分开校验；规划段坏且仍有修复次数（`CHAT_PLANNER_MAX_REPAIR`，默认 1）→ 发 `plan.repair`，把上次输出与错误原因追加进消息，请模型修正后重试。
 3. LLM 层抛 `LlmError`（鉴权 / 超时 / 限流 / 内容过滤等）→ **立即停止修复**，直接进入降级。
-4. 修复次数耗尽 → 发 `plan.fallback`，返回 `RulePlanner().plan()`；在 `auto` 模式下这就是最终计划，在 `llm` 模式下 runtime 会把它替换成 `clarify`。
+4. 修复次数耗尽 → 规划段降级：`auto` 发 `plan.fallback` 回 `RulePlanner`（理解段照用）；`llm` 模式产降级文案直答。理解段低质量/整体坏 JSON → 整体规则兜底（`_fallback` 理解 + `RulePlanner`）。
 
 **可观测**：`plan.started` / `plan.repair` / `plan.fallback` / `plan.created` 事件写入 `chat_turn_event`；最终 `planner`（rules/llm）、`repairs`、`fallback` 落到 `chat_turn.plan`/`planner`，并计入指标 `CHAT_PLANNER_TOTAL{mode,result}`，`result ∈ success|repaired|fallback|rules`（[runtime.py L404-L414](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L404-L414)）。
 
-### 5.5 工具白名单（双路径，不允许任意工具调用）
+### 5.5 工具白名单（单一工具链，不允许任意工具调用）
 
-13 个内置只读工具（**11 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
+13 个内置只读工具（**11 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 下线**（`enabled=false`，实现与契约保留）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 都不再暴露这两个工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
 
-两条路径并存（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
+单路径（2026-12-18 起，`TOOL_PLATFORM_ENABLED` 已下线；[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md)）：
 
-- `TOOL_PLATFORM_ENABLED=false`（默认）：`runtime._tools_for()` 按意图映射 + 去重，每轮 ≤3 个不同工具。
-- `TOOL_PLATFORM_ENABLED=true`：`ToolRegistry.snapshot()` → `RulePlanner`/`LlmPlanner` → `ToolExecutor.execute()`。执行器（[executor.py L30-L70](../../../backend/packages/delivery/src/stock_delivery/chat/tools/executor.py#L30-L70)）统一做：`side_effect != "read"` 拒绝、schema 校验、去重缓存、超时、预算 `CHAT_MAX_TOOL_CALLS`（默认 6，[config.py L197](../../../backend/packages/platform/src/stock_platform/config.py#L197)）。
+- `runtime.understand`（合并调用 `chat.interpret.v2`）产出 `ToolPlan`，LLM 不可用/坏输出时由 `RulePlanner` 兜底；`execute_tools` 只执行：`ToolRegistry.snapshot()` → `ToolExecutor.execute()`。执行器（[executor.py L30-L70](../../../backend/packages/delivery/src/stock_delivery/chat/tools/executor.py#L30-L70)）统一做：`side_effect != "read"` 拒绝、schema 校验、去重缓存、超时、预算 `CHAT_MAX_TOOL_CALLS`（默认 6，[config.py L197](../../../backend/packages/platform/src/stock_platform/config.py#L197)）。
 
-内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`ChatQueryFacade` 是唯一数据入口。**两条路径都要保持可用，改工具不能只改一条。**
+内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`ChatQueryFacade` 是唯一数据入口（`ToolName` 是数据端口枚举）。**新增工具只改 `BUILTIN_SPECS` + handler 一处。**
 `builtin.trades_query` 自 2026-12-15 起默认 `mode=summary`（汇总 + `category_label_summary`，无逐笔 items/citations），仅 `mode=full` 返回逐笔明细；报告编排显式注入 `mode=full`。
 
 ### 5.6 校验与降级
@@ -516,7 +515,7 @@ sequenceDiagram
 | # | 现状（事实） | 影响 | 建议方向（未做） |
 |---|---|---|---|
 | 1 | `ChatInflightRegistry` 是**单进程内存**态（[chat_inflight.py](../../../backend/packages/platform/src/stock_platform/chat_inflight.py)），部署为单进程 uvicorn | 多副本部署时每副本各自计数，`CHAT_MAX_INFLIGHT` 退化为 best-effort；停止 `task.cancel()` 也只在命中副本生效 | 若要多副本，需把 in-flight 与取消信号外移到 Redis/PG（行锁 + `SKIP LOCKED`），或前端 sticky session |
-| 2 | 工具双路径（legacy `_tools_for` + 新 ToolRegistry 平台）长期并存 | 新增工具必须两处都改 + 两套测试，易漏；行为可能漂移 | 评估是否把 `TOOL_PLATFORM_ENABLED` 永久切 true、删除 legacy 路径（需回归全部意图） |
+| 2 | ~~工具双路径（legacy `_tools_for` + 新 ToolRegistry 平台）长期并存~~ | ~~新增工具必须两处都改 + 两套测试，易漏；行为可能漂移~~ | **已结案（2026-12-18）**：`TOOL_PLATFORM_ENABLED` 下线、legacy 删除，单一工具链 + 单一登记（[设计](../../architecture/2026-12-18-tool-platform-retirement-unified-interpret.md)） |
 | 3 | checkpoint 只存**执行断点**（`thread_id=turn_id`，TTL 7 天），不存业务事实；仍**无 RAG/向量检索**（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39) 明确禁止 RAG） | 长会话仍靠 10 轮窗口 + 滚动摘要；无法跨会话检索历史或接入外部知识库 | 当前是**有意取舍**（确定性 > 灵活性）。checkpoint 解决的是暂停/恢复与澄清挂起，不是知识检索；若要 RAG 需先过设计，且不能破坏「数字必须来自工具证据」的校验前提 |
 | 4 | 供应商目录改动需重启 API；`llm_enabled` 在进程启动时解析 | 加新模型/换 key 不能热更新；用户偏好可热切但 provider 目录不行 | 目录可做配置中心热加载（注意 key 不落库、不打日志） |
 | 5 | 压缩摘要串行写回 `chat_conversation.summary`，无并发合并保护 | 同一用户并发 turn（虽被 in-flight 限到 1）写 summary 可能后写覆盖先写 | in-flight=1 已规避；若放开并发需加乐观锁 / 版本列（已有 `summary_version`） |

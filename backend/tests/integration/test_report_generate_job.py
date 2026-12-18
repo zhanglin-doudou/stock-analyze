@@ -65,7 +65,6 @@ def clock() -> FrozenClock:
 def worker_settings(settings: Settings) -> Settings:
     return settings.model_copy(
         update={
-            "tool_platform_enabled": True,
             "llm_provider": "auto",
             "market_mode": "replay",
             "sector_mode": "replay",

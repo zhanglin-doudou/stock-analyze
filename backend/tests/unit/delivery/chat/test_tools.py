@@ -5,10 +5,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 
 import pytest
-from stock_contracts.chat.dto import Citation, PeriodSpec, ResolvedEntity, ToolResult, Understanding
-from stock_contracts.chat.enums import ChatStatus, Intent, ToolName, ToolSource
+from stock_contracts.chat.dto import Citation, ToolResult, Understanding
+from stock_contracts.chat.enums import ChatStatus, Intent, ToolSource
 from stock_contracts.chat.tools import ProviderHealth, ToolCall, ToolContext, ToolSpec
-from stock_delivery.chat.runtime import _tools_for
 from stock_delivery.chat.tools import RulePlanner, ToolExecutor, ToolRegistry
 
 pytestmark = pytest.mark.no_db
@@ -134,10 +133,14 @@ async def test_executor_validates_args_and_emits_trace() -> None:
     assert results[0].tool_id == spec.id
     assert results[0].title == spec.name
     assert results[1].error_code == "TOOL_ARGUMENT_INVALID"
-    assert len(sink.records) == 1
+    # 2026-12-18：前置校验失败也必须留痕（trace 页面要能看到报错），不再静默 continue。
+    assert len(sink.records) == 2
+    assert sink.records[1][1].error_code == "TOOL_ARGUMENT_INVALID"
     assert [event["kind"] for event in sink.events] == [
         "tool.call.started",
         "tool.call.succeeded",
+        "tool.call.started",
+        "tool.call.failed",
     ]
 
 
@@ -161,73 +164,6 @@ async def test_executor_timeout_and_dedup() -> None:
     assert results[1].error_code == "TOOL_TIMEOUT"
 
 
-async def test_rule_planner_matches_legacy_tool_sets() -> None:
-    # 只使用内置 11 个 spec，避免依赖数据库/外部 Provider。
-    from stock_review.application.chat.provider import BUILTIN_SPECS
-
-    provider = _Provider(BUILTIN_SPECS)
-    registry = _catalog(BUILTIN_SPECS, provider)
-    ctx = _ctx()
-    catalog = await registry.snapshot(ctx)
-    cases = (
-        Understanding(
-            intents=(Intent.PORTFOLIO,),
-            confidence=0.9,
-            period=PeriodSpec(kind="month", value="2026-11", label="本月"),
-            entities=(),
-            resolved_query="本月赚了多少",
-        ),
-        Understanding(
-            intents=(Intent.PERFORMANCE,),
-            confidence=0.9,
-            period=None,
-            entities=(),
-            resolved_query="胜率怎么样",
-        ),
-        Understanding(
-            intents=(Intent.ROUNDS,),
-            confidence=0.9,
-            period=None,
-            entities=(),
-            resolved_query="最亏的回合",
-        ),
-        Understanding(
-            intents=(Intent.ROUND_DETAIL,),
-            confidence=0.9,
-            period=None,
-            entities=(ResolvedEntity("它", "round", "rnd_1"),),
-            resolved_query="这个回合详情",
-        ),
-        Understanding(
-            intents=(Intent.ROUND_DETAIL,),
-            confidence=0.9,
-            period=None,
-            entities=(),
-            resolved_query="回合详情",
-        ),
-        Understanding(
-            intents=(Intent.METRIC_EXPLAIN,),
-            confidence=0.9,
-            period=None,
-            entities=(),
-            resolved_query="胜率怎么算",
-        ),
-        Understanding(
-            intents=(Intent.UNKNOWN,),
-            confidence=0.5,
-            period=None,
-            entities=(),
-            resolved_query="随便看看",
-        ),
-    )
-    for understanding in cases:
-        plan = RulePlanner().plan(understanding, catalog)
-        assert plan.action == "call"
-        planned = {call.tool_id for call in plan.calls}
-        legacy = {f"builtin.{tool.value}" for tool, _ in _tools_for(understanding)}
-        assert planned == legacy, understanding.resolved_query
-
-
 async def test_rule_planner_passes_category_to_trades() -> None:
     """语义识别的买入/卖出/利息/分红要作为 trades_query 的 category 参数下发。"""
     from stock_review.application.chat.provider import BUILTIN_SPECS
@@ -246,9 +182,6 @@ async def test_rule_planner_passes_category_to_trades() -> None:
     plan = RulePlanner().plan(understanding, catalog)
     trades = next(call for call in plan.calls if call.tool_id == "builtin.trades_query")
     assert trades.args["category"] == "dividend"
-    # legacy 路径也必须带同一个 category，避免两条路径口径漂移。
-    legacy = dict(_tools_for(understanding))
-    assert legacy[ToolName.TRADES_QUERY]["category"] == "dividend"
 
 
 async def test_rule_planner_passes_flags_to_trades() -> None:
@@ -270,8 +203,6 @@ async def test_rule_planner_passes_flags_to_trades() -> None:
     trades = next(call for call in plan.calls if call.tool_id == "builtin.trades_query")
     assert trades.args["flags"] == ["addon_dip", "instant_bottom"]
     assert trades.args["category"] == "buy"
-    legacy = dict(_tools_for(understanding))
-    assert legacy[ToolName.TRADES_QUERY]["flags"] == ["addon_dip", "instant_bottom"]
 
 
 async def test_plan_prompt_renders_enum_values() -> None:
@@ -317,7 +248,6 @@ async def test_disabled_tools_absent_from_catalog_and_rejected() -> None:
         )
         plan = RulePlanner().plan(understanding, catalog)
         assert plan.calls == ()
-        assert _tools_for(understanding) == []
 
 
 async def test_plan_prompt_prioritizes_previous_report_and_hides_disabled() -> None:
@@ -334,3 +264,51 @@ async def test_plan_prompt_prioritizes_previous_report_and_hides_disabled() -> N
     assert "上期" in text
     assert "builtin.sector_exposure" not in text
     assert "builtin.attribution_summary" not in text
+
+
+async def test_executor_enforces_per_tool_call_limit() -> None:
+    """同一工具单轮调用上限（max_calls_per_turn=3）：超出的调用留痕拒绝，不执行。"""
+    spec = _spec(
+        "trades_query",
+        "trades.read",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"period": {"type": "string"}},
+        },
+    )
+    provider = _Provider((spec,))
+    registry = _catalog((spec,), provider)
+    catalog = await registry.snapshot(_ctx())
+    sink = _Sink()
+    calls = tuple(
+        ToolCall(call_id=f"c{index}", tool_id=spec.id, args={"period": f"2026-0{index}"})
+        for index in range(1, 5)
+    )
+    results = await ToolExecutor().execute(calls, catalog, _ctx(), trace=sink)
+    assert [result.status for result in results[:3]] == [ChatStatus.OK] * 3
+    assert results[3].error_code == "TOOL_CALL_LIMIT"
+    # 超限调用也要留痕（2026-12-18 口径：报错必须出现在 trace）。
+    assert sink.records[-1][1].error_code == "TOOL_CALL_LIMIT"
+    assert sink.events[-1]["kind"] == "tool.call.failed"
+
+
+async def test_plan_prompt_guides_trades_summary_mode() -> None:
+    """trades_query 默认 summary：目录与硬约束都要引导，除非用户明确要逐笔。"""
+    from stock_delivery.chat.tools.planner import render_plan_system
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    text = render_plan_system(catalog)
+    assert "绝大多数分析" in text
+    assert "只有用户明确要求逐笔明细" in text
+    assert "mode=full" in text
+
+
+def test_builtin_specs_allow_three_calls_per_turn() -> None:
+    """2026-12-18：单个工具每轮调用上限从 2 提到 3。"""
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    assert all(spec.max_calls_per_turn >= 3 for spec in BUILTIN_SPECS)

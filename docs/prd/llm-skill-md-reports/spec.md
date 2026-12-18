@@ -28,7 +28,7 @@
 - **旧设计被取代**：[2026-10-28-monthly-report.md](file:///Users/bean/Documents/AI/stock-analyze/docs/architecture/2026-10-28-monthly-report.md) 是 v0.1 未实现稿，采用**确定性区块模板 + 明确拒绝 LLM 生成**（其 §1.4「LLM 生成结论（违反零口径/可复现/offline）」）。本需求方向相反（LLM 自由生成 + skill.md 定制），故该文档标记为 **superseded**，其 `review.report` 表结构、API-039~042 的旧语义（同 spec 复用 report_id / 单份 per period / HTML 下载）全部作废，以本 spec 为准。
 - **已就绪可复用**：
   - LLM 编排与供应商目录：`stock_delivery.chat`（固定图 + `LlmProviderFactory` + `config/llm_providers.json` + 用户 `llm` 偏好），见 [chat/AGENTS.md](file:///Users/bean/Documents/AI/stock-analyze/backend/packages/delivery/src/stock_delivery/chat/AGENTS.md)。
-  - 只读工具平台：`ToolRegistry` / `RulePlanner` / `ToolExecutor`（`TOOL_PLATFORM_ENABLED`），内置工具 `BUILTIN_SPECS` 在 `stock_review/application/chat/provider.py`；`side_effect=="read"` 强制只读（[executor.py](file:///Users/bean/Documents/AI/stock-analyze/backend/packages/delivery/src/stock_delivery/chat/tools/executor.py)）。
+  - 只读工具平台：`ToolRegistry` / `RulePlanner` / `ToolExecutor`（2026-12-18 起为唯一工具链，`TOOL_PLATFORM_ENABLED` 已下线），内置工具 `BUILTIN_SPECS` 在 `stock_review/application/chat/provider.py`；`side_effect=="read"` 强制只读（[executor.py](file:///Users/bean/Documents/AI/stock-analyze/backend/packages/delivery/src/stock_delivery/chat/tools/executor.py)）。
   - 能力发现：`GET /chat/capabilities`（API-120）渲染 `BUILTIN_SPECS`；新工具登记后前端「能力介绍」自动可见。
   - 交易日历底层：`stock_review/application/dashboard.py::_load_trading_calendar`（基于 `hs300_tr` 日线日期集合），但**无现成「某月/年最后一个交易日」函数**，需新增纯函数。
   - JobQueue / worker：`stock_platform.jobs.JobQueue`（单飞/心跳/租约）+ `stock_worker.runner` 持续消费；**无 cron 调度器**（[DEPLOYMENT.md](file:///Users/bean/Documents/AI/stock-analyze/docs/DEPLOYMENT.md) §P1 定时任务未开始），需新增调度循环。
@@ -113,7 +113,7 @@
   - **rebuild 复用方式**：抽取 `build_period(user_id, period, …)` 编排函数，`rebuild_period_job` 与报告 handler 共用，**不得**把 report job 当 rebuild job 传入。
   - 契约先行：先改 API-Catalog §1/§3/§6、`make api-snapshot`、`make api-check`、`make sdk`，再写 router/测试。
   - 新表必须 RLS + bump `SCHEMA_VERSION` + 迁移可 downgrade。
-  - `load_report` 必须 `side_effect=="read"`，过 `ToolExecutor` 只读闸门；同时兼容 `TOOL_PLATFORM_ENABLED` true/false 双路径（按 chat AGENTS.md §2）。
+  - `load_report` 必须 `side_effect=="read"`，过 `ToolExecutor` 只读闸门；2026-12-18 起 `TOOL_PLATFORM_ENABLED` 双路径已下线（单一工具链），规则兜底看 `INTENT_ROUTES[Intent.REPORT]`。
   - 调度器不得引入 wall-clock 直接判定（交易日计算用注入 Clock + 日历服务）；但调度 tick 的「现在几点」可由 worker 系统时间（这是基础设施层，非 domain）。
 - **Business**：自动报告默认关闭；不补跑历史错过月份；不输出投资建议/目标价/收益预测（沿用 chat 校验词表，报告正文过同一校验器）。
 - **Dependencies**：依赖 `hs300_tr` 日线已同步到当日（`make sync-market` 工作日执行 + 部署同步任务），否则最后交易日判定与取数降级；依赖 LLM 供应商配置（`GLM_API_KEY` 等），未配置则自动/手动生成均 `failed` 降级。
