@@ -54,4 +54,28 @@ export const queryKeys = {
     q: string,
     cursor: string,
   ) => ["sectors", "catalog", taxonomy, level, parent, q, cursor] as const,
+  /** 认知策略（API-137~162）：文档/规则/评估/画像/对比。 */
+  strategies: (status: string, cursor: string) =>
+    ["strategies", "list", status, cursor] as const,
+  strategy: (strategyId: string) => ["strategies", "detail", strategyId] as const,
+  strategyVersions: (strategyId: string, cursor: string) =>
+    ["strategies", "versions", strategyId, cursor] as const,
+  strategyVersion: (strategyId: string, versionNo: number) =>
+    ["strategies", "version", strategyId, versionNo] as const,
+  strategyRules: (strategyId: string, status: string) =>
+    ["strategies", "rules", strategyId, status] as const,
+  strategyEvaluations: (strategyId: string) =>
+    ["strategies", "evaluations", strategyId] as const,
+  strategyEvaluation: (runId: string) => ["strategies", "evaluation", runId] as const,
+  strategyEvalResults: (runId: string, verdict: string) =>
+    ["strategies", "evaluation-results", runId, verdict] as const,
+  strategyEvalEvidence: (runId: string, resultId: string) =>
+    ["strategies", "evaluation-evidence", runId, resultId] as const,
+  strategyTemplates: () => ["strategies", "templates"] as const,
+  strategyFeatures: () => ["strategies", "features"] as const,
+  persona: (periodStart: string, periodEnd: string) =>
+    ["strategies", "persona", periodStart, periodEnd] as const,
+  personaHistory: () => ["strategies", "persona-history"] as const,
+  strategyComparison: (query: Record<string, string | number>) =>
+    ["strategies", "comparison", query] as const,
 } as const;

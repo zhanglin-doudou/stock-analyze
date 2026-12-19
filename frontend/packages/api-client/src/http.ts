@@ -28,6 +28,7 @@ import type {
   DashboardOut,
   DashboardTradeFlagsOut,
   ErrorCatalogOut,
+  FeatureCatalog,
   HealthOut,
   ImportBatch,
   ImportMappingIn,
@@ -51,6 +52,10 @@ import type {
   PasswordResetIn,
   ProfilePatchIn,
   PatCreateResponse,
+  PersonaOut,
+  PersonaPage,
+  PersonaRebuildAccepted,
+  PersonaRebuildIn,
   Preview,
   PreviewOptions,
   Problem,
@@ -87,6 +92,25 @@ import type {
   SectorsOverview,
   SettingsOut,
   SettingsPatchIn,
+  StrategyComparison,
+  StrategyCreateIn,
+  StrategyDetail,
+  StrategyEvalAccepted,
+  StrategyEvalCreateIn,
+  StrategyEvalEvidencePage,
+  StrategyEvalPage,
+  StrategyEvalResultPage,
+  StrategyEvalRun,
+  StrategyExtractAccepted,
+  StrategyPage,
+  StrategyRule,
+  StrategyRuleCreateIn,
+  StrategyRulePage,
+  StrategyRulePatchIn,
+  StrategyTemplatePage,
+  StrategyUpdateIn,
+  StrategyVersionDetail,
+  StrategyVersionPage,
   TokenList,
   TradeFlagRebuildAccepted,
   TradeFlagRebuildIn,
@@ -1451,6 +1475,243 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-137：特征目录 + 12 类规则元数据（只读，无用户数据）。 */
+  const features = {
+    catalog(query: { scope?: string; source?: string; include_lookahead?: boolean } = {}) {
+      return send<FeatureCatalog>({
+        path: "/features",
+        query: {
+          scope: query.scope,
+          source: query.source,
+          include_lookahead: query.include_lookahead,
+        },
+      }).then((r) => r.data);
+    },
+  };
+
+  /** API-138~145 / 146~150 / 162：认知策略文档、版本、抽取与规则。 */
+  const strategies = {
+    list(query: { status?: string; limit?: number; cursor?: string } = {}) {
+      return send<StrategyPage>({
+        path: "/strategies",
+        query: { status: query.status, limit: query.limit, cursor: query.cursor },
+      }).then((r) => r.data);
+    },
+    /** API-139：新建（可复制模板）；幂等键必填。 */
+    create(body: StrategyCreateIn, idempotencyKey: string) {
+      return send<StrategyDetail>({
+        path: "/strategies",
+        method: "POST",
+        body,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    get(strategyId: string) {
+      return send<StrategyDetail>({
+        path: `/strategies/${encodeURIComponent(strategyId)}`,
+      }).then((r) => r.data);
+    },
+    /** API-141：保存正文生成新版本；`ifMatch` = 文档 `version`。 */
+    update(strategyId: string, body: StrategyUpdateIn, ifMatch: string) {
+      return send<StrategyDetail>({
+        path: `/strategies/${encodeURIComponent(strategyId)}`,
+        method: "PUT",
+        body,
+        ifMatch,
+      }).then((r) => r.data);
+    },
+    /** API-142：激活（需要 ≥1 confirmed）；`ifMatch` = 文档 `version`。 */
+    activate(strategyId: string, ifMatch: string, idempotencyKey: string) {
+      return send<StrategyDetail>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/activate`,
+        method: "POST",
+        ifMatch,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    /** API-143：归档（只读）；`ifMatch` = 文档 `version`。 */
+    archive(strategyId: string, ifMatch: string, idempotencyKey: string) {
+      return send<StrategyDetail>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/archive`,
+        method: "POST",
+        ifMatch,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    versions(strategyId: string, query: { limit?: number; cursor?: string } = {}) {
+      return send<StrategyVersionPage>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/versions`,
+        query: { limit: query.limit, cursor: query.cursor },
+      }).then((r) => r.data);
+    },
+    version(strategyId: string, versionNo: number) {
+      return send<StrategyVersionDetail>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/versions/${versionNo}`,
+      }).then((r) => r.data);
+    },
+    /** API-146：入队抽取（202 + job_id）；归档/在途由后端 409。 */
+    extract(strategyId: string, versionId: string, idempotencyKey: string) {
+      return send<StrategyExtractAccepted>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/extract`,
+        method: "POST",
+        body: { version_id: versionId },
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    rules(
+      strategyId: string,
+      query: { status?: string; version_id?: string; limit?: number; cursor?: string } = {},
+    ) {
+      return send<StrategyRulePage>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/rules`,
+        query: {
+          status: query.status,
+          version_id: query.version_id,
+          limit: query.limit,
+          cursor: query.cursor,
+        },
+      }).then((r) => r.data);
+    },
+    /** API-148：编辑规则；`ifMatch` = 规则 `rule_version`。 */
+    updateRule(strategyId: string, ruleId: string, body: StrategyRulePatchIn, ifMatch: string) {
+      return send<StrategyRule>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/rules/${encodeURIComponent(ruleId)}`,
+        method: "PATCH",
+        body,
+        ifMatch,
+      }).then((r) => r.data);
+    },
+    /** API-149：确认规则；`ifMatch` = 规则 `rule_version`。 */
+    confirmRule(strategyId: string, ruleId: string, ifMatch: string, idempotencyKey: string) {
+      return send<StrategyRule>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/rules/${encodeURIComponent(ruleId)}/confirm`,
+        method: "POST",
+        ifMatch,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    /** API-150：拒绝规则（保留 span 审计）；`ifMatch` = 规则 `rule_version`。 */
+    rejectRule(strategyId: string, ruleId: string, ifMatch: string, idempotencyKey: string) {
+      return send<StrategyRule>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/rules/${encodeURIComponent(ruleId)}/reject`,
+        method: "POST",
+        ifMatch,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    /** API-162：手工创建规则（`rule_type` 决定 feature/operator/scope）。 */
+    createRule(strategyId: string, body: StrategyRuleCreateIn, idempotencyKey: string) {
+      return send<StrategyRule>({
+        path: `/strategies/${encodeURIComponent(strategyId)}/rules`,
+        method: "POST",
+        body,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+  };
+
+  /** API-151：3 个内置模板（代码常量，只有元数据）。 */
+  const strategyTemplates = {
+    list() {
+      return send<StrategyTemplatePage>({ path: "/strategy-templates" }).then((r) => r.data);
+    },
+  };
+
+  /** API-152~157：策略评估运行、结果与证据。 */
+  const strategyEvaluations = {
+    /** API-152：202 新 run / 200 复用（`reused=true`）；幂等键必填。 */
+    create(body: StrategyEvalCreateIn, idempotencyKey: string) {
+      return send<StrategyEvalAccepted>({
+        path: "/strategy-evaluations",
+        method: "POST",
+        body,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    list(
+      query: { strategy_id?: string; status?: string; limit?: number; cursor?: string } = {},
+    ) {
+      return send<StrategyEvalPage>({
+        path: "/strategy-evaluations",
+        query: {
+          strategy_id: query.strategy_id,
+          status: query.status,
+          limit: query.limit,
+          cursor: query.cursor,
+        },
+      }).then((r) => r.data);
+    },
+    get(runId: string) {
+      return send<StrategyEvalRun>({
+        path: `/strategy-evaluations/${encodeURIComponent(runId)}`,
+      }).then((r) => r.data);
+    },
+    /** API-155：取消（202 已取消 / 200 已终态，幂等）。 */
+    cancel(runId: string, idempotencyKey: string) {
+      return send<StrategyEvalRun>({
+        path: `/strategy-evaluations/${encodeURIComponent(runId)}/cancel`,
+        method: "POST",
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+    results(runId: string, query: { verdict?: string; limit?: number; cursor?: string } = {}) {
+      return send<StrategyEvalResultPage>({
+        path: `/strategy-evaluations/${encodeURIComponent(runId)}/results`,
+        query: { verdict: query.verdict, limit: query.limit, cursor: query.cursor },
+      }).then((r) => r.data);
+    },
+    evidence(runId: string, query: { result_id?: string; limit?: number; cursor?: string } = {}) {
+      return send<StrategyEvalEvidencePage>({
+        path: `/strategy-evaluations/${encodeURIComponent(runId)}/evidence`,
+        query: { result_id: query.result_id, limit: query.limit, cursor: query.cursor },
+      }).then((r) => r.data);
+    },
+  };
+
+  /** API-158~160：人物画像（P1 不输出百分位/排名）。 */
+  const persona = {
+    get(query: { period_start?: string; period_end?: string } = {}) {
+      return send<PersonaOut>({
+        path: "/persona",
+        query: { period_start: query.period_start, period_end: query.period_end },
+      }).then((r) => r.data);
+    },
+    history(query: { limit?: number; cursor?: string } = {}) {
+      return send<PersonaPage>({
+        path: "/persona/history",
+        query: { limit: query.limit, cursor: query.cursor },
+      }).then((r) => r.data);
+    },
+    /** API-160：重建画像（202 + job_id）；同期间同输入幂等。 */
+    rebuild(body: PersonaRebuildIn, idempotencyKey: string) {
+      return send<PersonaRebuildAccepted>({
+        path: "/persona/rebuild",
+        method: "POST",
+        body,
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+  };
+
+  /** API-161：声明 vs 实际 / 期间 A/B / 版本 A/B。 */
+  const strategyComparisons = {
+    get(query: {
+      strategy_id: string;
+      mode: "declared" | "period" | "version";
+      run_id?: string;
+      period_a_start?: string;
+      period_a_end?: string;
+      period_b_start?: string;
+      period_b_end?: string;
+      period_start?: string;
+      period_end?: string;
+      version_a?: number;
+      version_b?: number;
+    }) {
+      return send<StrategyComparison>({ path: "/strategy-comparisons", query }).then((r) => r.data);
+    },
+  };
+
   return {
     auth,
     session,
@@ -1470,6 +1731,12 @@ export function createClient(options: ClientOptions) {
     reports,
     reportTemplates,
     shares,
+    features,
+    strategies,
+    strategyTemplates,
+    strategyEvaluations,
+    persona,
+    strategyComparisons,
     metrics: metricsApi,
     ops,
     request: send,

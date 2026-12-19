@@ -1,0 +1,332 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes, type RouteObject } from "react-router-dom";
+import { QueryClientProvider } from "@tanstack/react-query";
+import type {
+  FeatureCatalog,
+  StrategyDetail,
+  StrategyEvalRun,
+  StrategyRule,
+} from "@sa/api-client";
+import { createQueryClient } from "../../data/queryClient";
+import { StrategyCenter } from "./StrategyCenter";
+import { StrategyRules } from "./StrategyRules";
+import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
+import { StrategyPersona } from "./StrategyPersona";
+import { formatScaled } from "./format";
+import type { StrategyOutletContext } from "./StrategyLayout";
+import { api } from "../../client";
+
+vi.mock("../../client", () => ({
+  api: {
+    strategies: {
+      list: vi.fn(),
+      create: vi.fn(),
+      get: vi.fn(),
+      rules: vi.fn(),
+      confirmRule: vi.fn(),
+      rejectRule: vi.fn(),
+      updateRule: vi.fn(),
+      createRule: vi.fn(),
+    },
+    strategyTemplates: { list: vi.fn() },
+    strategyEvaluations: { list: vi.fn(), get: vi.fn(), results: vi.fn(), evidence: vi.fn() },
+    features: { catalog: vi.fn() },
+    persona: { get: vi.fn(), history: vi.fn() },
+  },
+}));
+
+const strategies = vi.mocked(api.strategies);
+const templates = vi.mocked(api.strategyTemplates);
+const evaluations = vi.mocked(api.strategyEvaluations);
+const features = vi.mocked(api.features);
+const persona = vi.mocked(api.persona);
+
+const CATALOG: FeatureCatalog = {
+  feature_version: "features@1.1",
+  rule_catalog_version: "rules@1.0",
+  features: [],
+  rule_types: [
+    {
+      rule_id: "R01",
+      rule_type: "max_single_position_weight",
+      feature_key: "holding.weight_mv_total",
+      operator: "<=",
+      scope: "daily",
+      unit: "ratio",
+      scale: 8,
+      label: "单票权重上限（占总资产）",
+      threshold_max_required: false,
+      requires_rule_params: false,
+    },
+  ],
+};
+
+const DETAIL: StrategyDetail = {
+  strategy_id: "s1",
+  title: "我的策略",
+  template_code: null,
+  status: "draft",
+  current_version_no: 1,
+  current_version_id: "v1",
+  content_sha256: "abc",
+  archived_at: null,
+  version: 1,
+  created_at: "2026-12-19T00:00:00Z",
+  updated_at: "2026-12-19T00:00:00Z",
+  current_version: {
+    version_id: "v1",
+    strategy_id: "s1",
+    version_no: 1,
+    content_sha256: "abc",
+    content_bytes: 12,
+    change_note: null,
+    extraction_status: "succeeded",
+    created_at: "2026-12-19T00:00:00Z",
+    content_md: "# 规则",
+  },
+  rule_counts: { draft: 1, confirmed: 0, rejected: 0, superseded: 0 },
+  rules: [],
+};
+
+function renderWithProvider(routes: RouteObject[], entry: string, element: React.ReactElement) {
+  const client = createQueryClient();
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          {routes.map((route) => (
+            <Route key={route.path ?? "root"} path={route.path} element={route.element}>
+              {route.children?.map((child) => (
+                <Route key={child.path ?? "index"} path={child.path} element={child.element} />
+              ))}
+            </Route>
+          ))}
+          <Route path="*" element={element} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function outletContext(): StrategyOutletContext {
+  return {
+    strategyId: "s1",
+    detail: DETAIL,
+    refresh: async () => undefined,
+    archived: false,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  features.catalog.mockResolvedValue(CATALOG);
+});
+
+afterEach(cleanup);
+
+describe("formatScaled 零口径", () => {
+  it("按字符串插入小数点，不补零、不四舍五入", () => {
+    expect(formatScaled({ value: "15000000", scale: 8 })).toBe("0.15");
+    expect(formatScaled({ value: "-80000000", scale: 8 })).toBe("-0.8");
+    expect(formatScaled({ value: "3", scale: 0 })).toBe("3");
+    expect(formatScaled({ value: "0", scale: 8 })).toBe("0");
+    expect(formatScaled(null)).toBe("—");
+  });
+});
+
+describe("策略中心", () => {
+  it("空态给出新建与模板入口", async () => {
+    strategies.list.mockResolvedValue({ items: [], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyCenter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("还没有策略")).toBeTruthy();
+    expect(screen.getByText("浏览 3 个模板")).toBeTruthy();
+    expect(screen.getAllByText("新建策略").length).toBeGreaterThan(0);
+  });
+});
+
+describe("规则审核", () => {
+  const rule: StrategyRule = {
+    rule_id: "r1",
+    rule_key: "R01-1",
+    rule_version: 2,
+    rule_type: "max_single_position_weight",
+    clause_key: "c1",
+    status: "draft",
+    threshold: { value: "15000000", scale: 8 },
+    threshold_max: null,
+    unit: "ratio",
+    sample_min: 3,
+    rule_params: null,
+    manual_edited: false,
+    reconfirm_required: false,
+    confirmed_at: null,
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  };
+
+  it("渲染规则并带 If-Match 确认", async () => {
+    strategies.rules.mockResolvedValue({ items: [rule], next_cursor: null });
+    strategies.confirmRule.mockResolvedValue({ ...rule, status: "confirmed" });
+
+    renderWithProvider(
+      [{ path: "/", element: <Outlet context={outletContext()} />, children: [{ path: "rules", element: <StrategyRules /> }] }],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    expect(await screen.findByText("R01 · 单票权重上限（占总资产）")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+
+    await waitFor(() => expect(strategies.confirmRule).toHaveBeenCalledTimes(1));
+    expect(strategies.confirmRule).toHaveBeenCalledWith("s1", "r1", "2", expect.any(String));
+  });
+
+  it("409 版本冲突展示 7807 文案", async () => {
+    strategies.rules.mockResolvedValue({ items: [rule], next_cursor: null });
+    strategies.confirmRule.mockRejectedValue({
+      type: "about:blank",
+      title: "VERSION_CONFLICT",
+      status: 409,
+      code: "VERSION_CONFLICT",
+      detail: "规则版本不匹配",
+      user_message: "规则已被更新，请刷新后重试。",
+      what_to_do: "刷新列表后重新确认。",
+      retryable: true,
+      request_id: "req_1",
+    });
+
+    renderWithProvider(
+      [{ path: "/", element: <Outlet context={outletContext()} />, children: [{ path: "rules", element: <StrategyRules /> }] }],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    await screen.findByText("R01 · 单票权重上限（占总资产）");
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+
+    expect(await screen.findByText("规则已被更新，请刷新后重试。")).toBeTruthy();
+  });
+});
+
+describe("评估报告", () => {
+  it("M<3 时不出总体符合度，并渲染结果与判定", async () => {
+    const run: StrategyEvalRun = {
+      run_id: "run1",
+      strategy_id: "s1",
+      strategy_version_id: "v1",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      status: "succeeded",
+      engine_version: "strategy_engine@1.1.0",
+      features_version: "features@1.1",
+      inputs_hash: "hash",
+      rules_hash: "rules",
+      rule_catalog_version: "rules@1.0",
+      data_as_of: "2026-04-01",
+      sector_as_of: null,
+      holdings_built_through: null,
+      force: false,
+      job_id: null,
+      error_code: null,
+      error_detail: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-04-01T00:00:00Z",
+      summary: { N: 1, M: 1, rule_coverage: 100, data_coverage: 40, pass: 1, violation: 0, insufficient: 0, not_applicable: 0, rules_total: 1, sample_n: 4, applicable_n: 10 },
+    };
+    evaluations.get.mockResolvedValue(run);
+    evaluations.results.mockResolvedValue({
+      items: [
+        {
+          result_id: "res1",
+          run_id: "run1",
+          rule_id: "r1",
+          verdict: "violation",
+          measured: { value: "20000000", scale: 8 },
+          threshold: { value: "15000000", scale: 8 },
+          threshold_max: null,
+          sample_n: 4,
+          applicable_n: 10,
+          sample_min: 3,
+          evidence_summary: {},
+          missing: [],
+          explanation_md: null,
+          computed_at: "2026-04-01T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+    strategies.rules.mockResolvedValue({
+      items: [
+        {
+          rule_id: "r1",
+          rule_key: "R01-1",
+          rule_version: 1,
+          rule_type: "max_single_position_weight",
+          clause_key: "c1",
+          status: "confirmed",
+          threshold: { value: "15000000", scale: 8 },
+          threshold_max: null,
+          unit: "ratio",
+          sample_min: 3,
+          rule_params: null,
+          manual_edited: false,
+          reconfirm_required: false,
+          confirmed_at: null,
+          created_at: "2026-12-19T00:00:00Z",
+          updated_at: "2026-12-19T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [
+            {
+              path: "strategies/:strategyId/evaluations/:runId",
+              element: <StrategyEvaluationReport />,
+            },
+          ],
+        },
+      ],
+      "/strategies/s1/evaluations/run1",
+      <StrategyEvaluationReport />,
+    );
+
+    expect(await screen.findByText(/暂不出总体符合度/)).toBeTruthy();
+    expect(screen.getAllByText("违背").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/R01 · 单票权重上限/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("人物画像", () => {
+  it("无快照时展示空态与缺失原因", async () => {
+    persona.get.mockResolvedValue({ snapshot: null, missing: [{ code: "PERSONA_NO_EVAL_RUN" }] });
+    persona.history.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyPersona />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("还没有可展示的画像")).toBeTruthy();
+    expect(await screen.findByText(/缺少覆盖该期间的评估/)).toBeTruthy();
+  });
+});
