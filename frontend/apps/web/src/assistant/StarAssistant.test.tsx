@@ -315,6 +315,8 @@ describe("StarAssistant", () => {
     renderWithShell();
     await user.click(screen.getByRole("button", { name: "打开星星助手" }));
     expect(await screen.findByRole("dialog", { name: "星星助手" })).toBeTruthy();
+    // 弹窗外壳仍保留自己的紧凑 header（页面 /chat 已改为独立顶部栏）；Portal 在 body 下。
+    expect(document.querySelector(".sa-assistant-header")).toBeTruthy();
     expect(screen.getByLabelText("问答助手")).toBeTruthy();
     expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
   });

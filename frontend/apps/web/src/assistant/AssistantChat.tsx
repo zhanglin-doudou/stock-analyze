@@ -1,14 +1,7 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import {
-  AssistantDialogDescription,
-  AssistantDialogTitle,
-} from "@/components/ui/assistant-dialog";
-import { HintTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useEffect, useState, type ReactNode } from "react";
 import { isApiProblemError, type ChatCapabilitiesOut, type ChatMessageOut } from "@sa/api-client";
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { api } from "../client";
-import { Icon } from "../ui/icons";
 import {
   AssistantSessionProvider,
   AssistantThread,
@@ -143,123 +136,23 @@ export function useAssistantBoot(enabled = true): AssistantBootData {
   };
 }
 
-export interface AssistantChatProps {
-  /** dialog：悬浮窗内；page：/chat 全页。二者共用同一套会话与消息逻辑。 */
-  variant: "dialog" | "page";
+export interface AssistantConversationProps {
   data: AssistantBootData;
-  canDock?: boolean;
-  docked?: boolean;
-  onToggleMode?: () => void;
-  onClose?: () => void;
+  /**
+   * 外壳顶部栏：悬浮窗与 `/chat` 各自渲染（弹窗标题/关闭，或页面标题/说明），
+   * 共享层只注入「打开能力介绍」，避免两种外壳互相耦合。
+   */
+  header?: (actions: { openCapabilities: () => void }) => ReactNode;
 }
 
-function AssistantHeader({
-  variant,
-  canDock,
-  docked,
-  onToggleMode,
-  onClose,
-  onOpenCapabilities,
-}: {
-  variant: "dialog" | "page";
-  canDock: boolean;
-  docked: boolean;
-  onToggleMode?: () => void;
-  onClose?: () => void;
-  onOpenCapabilities: () => void;
-}) {
-  const modeLabel = docked ? "切换为悬浮窗" : "固定到右侧";
-  return (
-    <header className="sa-assistant-header">
-      <div>
-        <div className="sa-assistant-title-row">
-          {variant === "dialog" ? (
-            <AssistantDialogTitle className="sa-assistant-title">星星助手</AssistantDialogTitle>
-          ) : (
-            <h1 className="sa-assistant-title">星星助手</h1>
-          )}
-          <button
-            type="button"
-            className="sa-cap-trigger"
-            onClick={onOpenCapabilities}
-            aria-haspopup="dialog"
-          >
-            能力介绍
-          </button>
-          {/* 图标单独可聚焦；DOM 放最后、视觉用 order 提前，避免自动聚焦时先打开 tooltip。 */}
-          <HintTooltip content="问答助手" label="问答助手" className="sa-assistant-icon-help">
-            <Icon name="star" size={20} />
-          </HintTooltip>
-        </div>
-        {variant === "dialog" ? (
-          <AssistantDialogDescription id="sa-assistant-desc" className="sa-assistant-subtitle">
-            基于你的账单、回合、指标与归因回答
-          </AssistantDialogDescription>
-        ) : (
-          <p id="sa-assistant-desc" className="sa-assistant-subtitle">
-            基于你的账单、回合、指标与归因回答
-          </p>
-        )}
-      </div>
-      <div className="sa-assistant-header-actions">
-        {variant === "dialog" && canDock && onToggleMode ? (
-          <button
-            type="button"
-            className="sa-icon-button sa-assistant-mode-toggle"
-            title={modeLabel}
-            aria-label={modeLabel}
-            aria-pressed={docked}
-            onClick={onToggleMode}
-          >
-            <Icon name="chevron" size={16} />
-          </button>
-        ) : null}
-        <Link
-          to="/chat/history"
-          className="sa-icon-button"
-          title="问答历史"
-          aria-label="问答历史"
-          onClick={onClose}
-        >
-          <Icon name="history" size={16} />
-        </Link>
-        {onClose ? (
-          <Tooltip delayDuration={150}>
-            <TooltipTrigger asChild>
-              <button type="button" className="sa-icon-button" aria-label="关闭" onClick={onClose}>
-                <span aria-hidden="true">×</span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">关闭</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </div>
-    </header>
-  );
-}
-
-/** 星星助手对话主体：悬浮窗与 `/chat` 共用同一会话、同一 SSE/工具/引用渲染。 */
-export function AssistantChat({
-  variant,
-  data,
-  canDock = false,
-  docked = false,
-  onToggleMode,
-  onClose,
-}: AssistantChatProps) {
+/** 星星助手对话主体：会话、SSE、工具与引用渲染；顶部栏由外壳传入。 */
+export function AssistantConversation({ data, header }: AssistantConversationProps) {
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const { boot, capabilities, capabilitiesError, pendingPrompt, pendingTurn } = data;
 
   return (
     <>
-      <AssistantHeader
-        variant={variant}
-        canDock={canDock}
-        docked={docked}
-        onToggleMode={onToggleMode}
-        onClose={onClose}
-        onOpenCapabilities={() => setCapabilitiesOpen(true)}
-      />
+      {header?.({ openCapabilities: () => setCapabilitiesOpen(true) })}
       <CapabilityDialog
         open={capabilitiesOpen}
         data={capabilities}
