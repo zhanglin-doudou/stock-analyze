@@ -44,6 +44,8 @@ def _version_dict(row: StrategyDocumentVersion, *, include_content: bool) -> dic
         "content_bytes": row.content_bytes,
         "change_note": row.change_note,
         "extraction_status": row.extraction_status,
+        "extraction_summary": row.extraction_summary or {},
+        "extraction_error_code": row.extraction_error_code,
         "created_at": row.created_at,
     }
     if include_content:

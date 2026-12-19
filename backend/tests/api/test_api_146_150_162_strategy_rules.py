@@ -412,6 +412,14 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
 
     first = await _run_extract(settings, user, doc, _payload(text_md))
     assert first["status"] == "succeeded"
+    version = await client.get(
+        f"{_API}/strategies/{doc['strategy_id']}/versions/{doc['current_version']['version_no']}",
+        headers=user.headers,
+    )
+    assert version.status_code == 200, version.text
+    summary = version.json()["extraction_summary"]
+    assert summary["accepted"] == 1 and summary["rejected"] == 0
+    assert version.json()["extraction_error_code"] is None
     rules = (
         await client.get(f"{_API}/strategies/{doc['strategy_id']}/rules", headers=user.headers)
     ).json()["items"]
@@ -475,6 +483,10 @@ async def test_extraction_adapter_failure_marks_job_and_version_failed(
     detail = await client.get(f"{_API}/strategies/{doc['strategy_id']}", headers=user.headers)
     assert detail.status_code == 200, detail.text
     assert detail.json()["current_version"]["extraction_status"] == "failed"
+    assert (
+        detail.json()["current_version"]["extraction_error_code"]
+        == EXTRACTION_ERROR_LLM_UNAVAILABLE
+    )
 
     job = await client.get(f"{_API}/jobs/{result['job_id']}", headers=user.headers)
     assert job.status_code == 200, job.text

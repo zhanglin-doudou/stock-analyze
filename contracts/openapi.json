@@ -16303,6 +16303,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "extraction_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Error Code"
+          },
           "extraction_status": {
             "enum": [
               "none",
@@ -16312,6 +16323,11 @@
             ],
             "title": "Extraction Status",
             "type": "string"
+          },
+          "extraction_summary": {
+            "additionalProperties": true,
+            "title": "Extraction Summary",
+            "type": "object"
           },
           "strategy_id": {
             "format": "uuid",
@@ -16369,6 +16385,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "extraction_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Error Code"
+          },
           "extraction_status": {
             "enum": [
               "none",
@@ -16378,6 +16405,11 @@
             ],
             "title": "Extraction Status",
             "type": "string"
+          },
+          "extraction_summary": {
+            "additionalProperties": true,
+            "title": "Extraction Summary",
+            "type": "object"
           },
           "strategy_id": {
             "format": "uuid",
@@ -40083,7 +40115,9 @@
                     "content_md": "示例",
                     "content_sha256": "示例",
                     "created_at": "2026-09-30T09:30:00Z",
+                    "extraction_error_code": "示例",
                     "extraction_status": "none",
+                    "extraction_summary": {},
                     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_no": 1
@@ -40340,7 +40374,9 @@
                     "content_md": "示例",
                     "content_sha256": "示例",
                     "created_at": "2026-09-30T09:30:00Z",
+                    "extraction_error_code": "示例",
                     "extraction_status": "none",
+                    "extraction_summary": {},
                     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_no": 1
@@ -40598,7 +40634,9 @@
                     "content_md": "示例",
                     "content_sha256": "示例",
                     "created_at": "2026-09-30T09:30:00Z",
+                    "extraction_error_code": "示例",
                     "extraction_status": "none",
+                    "extraction_summary": {},
                     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_no": 1
@@ -40909,7 +40947,9 @@
                     "content_md": "示例",
                     "content_sha256": "示例",
                     "created_at": "2026-09-30T09:30:00Z",
+                    "extraction_error_code": "示例",
                     "extraction_status": "none",
+                    "extraction_summary": {},
                     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_no": 1
@@ -41200,7 +41240,9 @@
                     "content_md": "示例",
                     "content_sha256": "示例",
                     "created_at": "2026-09-30T09:30:00Z",
+                    "extraction_error_code": "示例",
                     "extraction_status": "none",
+                    "extraction_summary": {},
                     "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                     "version_no": 1
@@ -43094,7 +43136,9 @@
                       "content_bytes": 1,
                       "content_sha256": "示例",
                       "created_at": "2026-09-30T09:30:00Z",
+                      "extraction_error_code": "示例",
                       "extraction_status": "none",
+                      "extraction_summary": {},
                       "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "version_no": 1
@@ -43314,7 +43358,9 @@
                   "content_md": "示例",
                   "content_sha256": "示例",
                   "created_at": "2026-09-30T09:30:00Z",
+                  "extraction_error_code": "示例",
                   "extraction_status": "none",
+                  "extraction_summary": {},
                   "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "version_no": 1

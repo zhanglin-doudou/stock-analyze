@@ -290,6 +290,64 @@ def test_parse_extraction_clause_rejections() -> None:
         assert parsed.rejected[0].reason == expected, clause
 
 
+def test_parse_extraction_sample_min_defaults_to_one() -> None:
+    """模型省略 `sample_min` 时后端补 1（无样本要求），其余字段仍必须齐全。"""
+    clause = _clause()
+    del clause["sample_min"]
+
+    parsed = parse_extraction(_payload(clauses=[clause]), content_md=TEXT)
+
+    assert parsed.rejected == ()
+    assert parsed.clauses[0].sample_min == 1
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "clause_key",
+        "span",
+        "confidence_ppm",
+        "rule_type",
+        "threshold",
+        "threshold_max",
+        "rule_params",
+        "explanation",
+    ],
+)
+def test_parse_extraction_other_missing_fields_rejected(missing: str) -> None:
+    clause = _clause()
+    del clause[missing]
+
+    parsed = parse_extraction(_payload(clauses=[clause]), content_md=TEXT)
+
+    assert parsed.clauses == ()
+    assert parsed.rejected[0].reason == REJECT_SCHEMA
+
+
+def test_parse_extraction_quote_anchor_recovers_wrong_offsets() -> None:
+    """模型偏移不可信但 quote 逐字且唯一时，按 quote 真实区间落 span。"""
+    for span in (
+        {"start": 5, "end": 6, "quote": "仓位"},
+        {"start": 0, "end": 999, "quote": "仓位"},
+    ):
+        parsed = parse_extraction(_payload(clauses=[_clause(span=span)]), content_md=TEXT)
+        assert parsed.rejected == (), span
+        clause = parsed.clauses[0]
+        assert (clause.span.start, clause.span.end) == (2, 4)
+        assert TEXT[clause.span.start : clause.span.end] == clause.span.quote
+
+
+def test_parse_extraction_ambiguous_quote_rejected() -> None:
+    """quote 在正文中不唯一时不做猜测，按 SPAN_MISMATCH 拒绝。"""
+    text = "仓位不超过15%；仓位不超过15%"
+    clause = _clause(span={"start": 3, "end": 5, "quote": "仓位"})
+
+    parsed = parse_extraction(_payload(clauses=[clause]), content_md=text)
+
+    assert parsed.clauses == ()
+    assert parsed.rejected[0].reason == REJECT_SPAN_MISMATCH
+
+
 def test_parse_extraction_confidence_and_explanation_branches() -> None:
     for clause in (
         _clause(confidence_ppm=True),
@@ -310,6 +368,9 @@ def test_parse_extraction_ambiguity_filtered() -> None:
             {"span": {"start": 0, "end": 1}, "reason": "ok", "extra": 1},
             {"span": {"start": 0, "end": 0}, "reason": "ok"},
             {"span": {"start": 0, "end": 1, "quote": "x"}, "reason": "ok"},
+            {"span": "x", "reason": "ok"},
+            {"span": {"start": True, "end": 1}, "reason": "ok"},
+            {"span": {"start": "0", "end": 1}, "reason": "ok"},
             {"span": {"start": 0, "end": 1}, "reason": "ok"},
             {"span": {"start": 0, "end": 1}, "reason": 1},
             {"span": {"start": 0, "end": 1}, "reason": "x" * 301},

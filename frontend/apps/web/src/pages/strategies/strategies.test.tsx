@@ -20,7 +20,7 @@ import { StrategyTemplates } from "./StrategyTemplates";
 import { StrategyCompare } from "./StrategyCompare";
 import { diffRows } from "./diff";
 import { formatScaled, personaFactRows } from "./format";
-import { StrategyProblemView } from "./shared";
+import { StrategyProblemView, ExtractionResultPanel } from "./shared";
 import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import { api } from "../../client";
@@ -281,6 +281,64 @@ describe("规则审核（当前版本口径）", () => {
     await waitFor(() => expect(strategies.rules).toHaveBeenCalled());
     expect(strategies.rules).toHaveBeenCalledWith("s1", { status: undefined, version_id: "v1", limit: 200 });
     expect(await screen.findByText("仅当前版本 v1")).toBeTruthy();
+  });
+
+  it("回显抽取结果：采纳数、拒绝数与 rejected_reasons", async () => {
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+    strategies.versions.mockResolvedValue({ items: [], next_cursor: null });
+    const base = outletContext();
+    const context: StrategyOutletContext = {
+      ...base,
+      detail: {
+        ...base.detail,
+        current_version: {
+          ...base.detail.current_version!,
+          extraction_summary: {
+            clauses_total: 15,
+            accepted: 2,
+            rejected: 13,
+            needs_review: 1,
+            rejected_reasons: { INVALID_SCHEMA: 13 },
+          },
+        },
+      },
+    };
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={context} />,
+          children: [{ path: "rules", element: <StrategyRules /> }],
+        },
+      ],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看抽取结果" }));
+
+    expect(await screen.findByText("采纳 2 条")).toBeTruthy();
+    expect(screen.getByText("拒绝 13 条")).toBeTruthy();
+    expect(screen.getByText(/clause 字段不完整或含多余字段/)).toBeTruthy();
+    expect(screen.getByText(/模型返回 15 条 clause/)).toBeTruthy();
+  });
+
+  it("抽取结果默认折叠，revealSignal 触发后自动展开", async () => {
+    const version = {
+      ...DETAIL.current_version!,
+      extraction_summary: { clauses_total: 3, accepted: 1, rejected: 2, needs_review: 0 },
+    };
+    const { rerender } = render(<ExtractionResultPanel version={version} />);
+
+    expect(screen.getByRole("button", { name: "查看抽取结果" })).toBeTruthy();
+    expect(screen.queryByText("采纳 1 条")).toBeNull();
+
+    rerender(<ExtractionResultPanel version={version} revealSignal={1} />);
+
+    expect(await screen.findByText("采纳 1 条")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "收起抽取结果" }));
+    expect(screen.queryByText("采纳 1 条")).toBeNull();
   });
 
   it("superseded 规则隐藏确认/拒绝/编辑操作", async () => {

@@ -49,16 +49,25 @@ _SYSTEM_PROMPT = """你是 A 股交易策略文档的规则抽取器。只输出
 }
 
 硬约束：
-1. 只能抽取下列 rule_type，禁止输出 feature_key/operator/scope：
+1. 只能抽取下列 rule_type：rule_type 必须逐字取自清单，禁止输出 feature_key/operator/scope
+   或任何字段名；不属于清单的条款（纯声明、流程说明、基准比较）不要输出 clause，放进 ambiguities：
 {rule_types}
-2. span.start/span.end 是**NFC 规范化后正文**的 Unicode code point 偏移（左闭右开），
-   span.quote 必须与原文该区间逐字符一致。
-3. threshold.value 是十进制字符串，threshold.scale 是 0~8 的小数位数；
+2. 每条 clause 必须包含 schema 中的全部 9 个字段（clause_key、span、confidence_ppm、
+   rule_type、threshold、threshold_max、sample_min、rule_params、explanation），
+   即使取值为 null 也必须保留键，禁止省略任何字段。
+3. span.quote 必须是原文的连续逐字切片（含标点、括号与百分号，禁止截断、省略、
+   改写或用「…」），并且只截取包含阈值/参数的最小片段（一般不超过 40 字），
+   不要整行复制。span.start/span.end 必须与该 quote 对应（NFC 规范化后正文的
+   Unicode code point 偏移，左闭右开）。若无法准确计数，可填 start=0、end=quote
+   字符数——后端会按 quote 重新定位，但 quote 本身必须逐字一致。
+4. threshold.value 是十进制字符串，threshold.scale 是 0~8 的小数位数；
    R04（position_ratio_range）必须同时给 threshold_max，其余规则 threshold_max 为 null。
-4. rule_params 只允许 stop_loss_execution（R08）使用，且必须给
-   stop_pct（负数）、target_pct（正数）、horizon_bars（正整数）；其他规则必须为 null。
-5. 没有把握的条款放进 ambiguities，不要编造阈值；无法抽取时 clauses 返回空数组。
-6. 只输出 JSON，不要调用任何工具、不要访问链接、不要执行代码。"""
+5. sample_min 是正整数：原文没有明确的样本要求时填 1，有明确要求时按原文填写。
+6. rule_params 只允许 stop_loss_execution（R08）使用；R08 必须同时给出 threshold
+   （止损触达后允许的交易日数，按原文；无明确要求填 1）与 rule_params：
+   stop_pct（负数）、target_pct（正数）、horizon_bars（正整数）；其他规则 rule_params 必须为 null。
+7. 没有把握的条款放进 ambiguities，不要编造阈值；无法抽取时 clauses 返回空数组。
+8. 只输出 JSON，不要调用任何工具、不要访问链接、不要执行代码。"""
 
 
 def build_messages(content_md: str) -> tuple[str, str]:
@@ -119,7 +128,7 @@ class StrategyExtractionAdapter:
                     purpose="strategy.extract",
                     system=system,
                     user=user,
-                    max_tokens=min(self._settings.llm_max_output_tokens, 8192),
+                    max_tokens=min(self._settings.llm_max_output_tokens, 4096),
                     json_mode=True,
                 )
             except Exception as exc:  # LlmError 由 delivery.chat 定义，这里只按可重试性分流

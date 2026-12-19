@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
 from collections.abc import Mapping
+from contextlib import suppress
 from datetime import datetime
 from typing import Any
 
@@ -297,6 +299,12 @@ async def run_extraction_job(
         )
         return {"job_id": job_id, "status": "failed", "error": EXTRACTION_ERROR_VERSION_MISSING}
 
+    await queue.progress_committed(
+        user_id, job_id, percent=5, stage="preparing", message="已读取正文，准备调用模型"
+    )
+    # LLM 单次调用通常 30~60s：调用期间由独立短事务每 5s 上报一次心跳进度，
+    # 否则前端只能看到 claim 后的 0% 与最终 done（全部 SSE 帧在长事务提交后才可见）。
+    ticker = asyncio.create_task(_extraction_progress_ticker(queue, user_id, job_id))
     try:
         text = normalize_nfc(str(version["content_md"]))
         response: ExtractionResponse = await extraction.extract(content_md=text)
@@ -341,12 +349,23 @@ async def run_extraction_job(
             error_code=EXTRACTION_ERROR_BAD_RESPONSE,
             message=str(exc)[:300] or "strategy_extract 未知异常",
         )
+    finally:
+        ticker.cancel()
+        with suppress(asyncio.CancelledError):
+            await ticker
 
     summary = dict(parsed.summary)
     summary["schema_version"] = EXTRACTION_SCHEMA_VERSION
     meta = dict(response.meta.as_dict())
     meta["features_version"] = FEATURE_VERSION
 
+    await queue.progress_committed(
+        user_id,
+        job_id,
+        percent=80,
+        stage="validating",
+        message=f"校验完成：采纳 {len(parsed.clauses)} 条，拒绝 {len(parsed.rejected)} 条",
+    )
     await _persist_rules(
         repo,
         user_id=user_id,
@@ -354,6 +373,9 @@ async def run_extraction_job(
         version_id=version_id,
         clauses=parsed.clauses,
         now=clock.now(),
+    )
+    await queue.progress_committed(
+        user_id, job_id, percent=95, stage="persisting", message="写入规则与版本状态"
     )
     await repo.update_version_extraction(
         user_id=user_id,
@@ -389,6 +411,33 @@ async def run_extraction_job(
         "version_id": str(version_id),
         "summary": summary,
     }
+
+
+async def _extraction_progress_ticker(
+    queue: JobQueue,
+    user_id: uuid.UUID,
+    job_id: str,
+    *,
+    interval: float = 5.0,
+) -> None:
+    """LLM 调用期间每 `interval` 秒上报一次心跳进度（best-effort，不阻断抽取）。
+
+    进度在 15%~70% 之间递增，超过 70% 后停在 70% 等校验阶段接手；上报失败一律吞掉，
+    业务结果仍以版本状态与 job 终态为准。
+    """
+    elapsed = 0.0
+    while True:
+        await asyncio.sleep(interval)
+        elapsed += interval
+        percent = min(70, 15 + int(elapsed // interval) * 5)
+        with suppress(Exception):
+            await queue.progress_committed(
+                user_id,
+                job_id,
+                percent=percent,
+                stage="llm",
+                message=f"正在调用模型抽取规则，已等待 {int(elapsed)} 秒（通常 30~60 秒）",
+            )
 
 
 async def _fail_extraction(

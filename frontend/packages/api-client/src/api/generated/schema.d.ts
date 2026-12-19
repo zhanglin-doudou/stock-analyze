@@ -8450,11 +8450,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Extraction Error Code */
+            extraction_error_code?: string | null;
             /**
              * Extraction Status
              * @enum {string}
              */
             extraction_status: "none" | "pending" | "succeeded" | "failed";
+            /** Extraction Summary */
+            extraction_summary?: {
+                [key: string]: unknown;
+            };
             /**
              * Strategy Id
              * Format: uuid
@@ -8481,11 +8487,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Extraction Error Code */
+            extraction_error_code?: string | null;
             /**
              * Extraction Status
              * @enum {string}
              */
             extraction_status: "none" | "pending" | "succeeded" | "failed";
+            /** Extraction Summary */
+            extraction_summary?: {
+                [key: string]: unknown;
+            };
             /**
              * Strategy Id
              * Format: uuid

@@ -102,6 +102,22 @@ export interface JobProgressProps {
   onDone?: JobDoneHandler;
 }
 
+/** 后端 stage 是稳定英文标识；这里只做展示映射，未知 stage 原样显示。 */
+const STAGE_LABELS: Record<string, string> = {
+  queued: "排队中",
+  parsing: "领取任务",
+  preparing: "读取正文",
+  llm: "模型抽取中",
+  validating: "校验结果",
+  persisting: "写入规则",
+  recomputing: "重算中",
+  writing: "写入中",
+  finalizing: "收尾",
+  build: "构建中",
+  generate: "生成中",
+  done: "完成",
+};
+
 /** 任务进度条：订阅逻辑见 `useJobCompletion`，本组件只负责展示。 */
 export function JobProgress({ jobId, scope = "generic", onDone }: JobProgressProps) {
   const { progress, stage, message, status, error } = useJobCompletion(jobId, onDone);
@@ -119,7 +135,8 @@ export function JobProgress({ jobId, scope = "generic", onDone }: JobProgressPro
         <div className="job-progress-fill" style={{ width: `${progress}%` }} />
       </div>
       <p className="muted" aria-live="polite">
-        任务 {jobId}：{progress}%{stage ? ` · ${stage}` : ""}{status ? ` · ${status}` : ""}
+        任务 {jobId}：{progress}%{stage ? ` · ${STAGE_LABELS[stage] ?? stage}` : ""}
+        {status ? ` · ${status}` : ""}
       </p>
       {message ? <p className="muted">{message}</p> : null}
       {error ? <ProblemView error={jobErrorToProblem(error, scope)} /> : null}

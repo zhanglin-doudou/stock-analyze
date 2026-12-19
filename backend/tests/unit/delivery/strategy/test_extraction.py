@@ -70,6 +70,8 @@ def test_build_messages_keeps_json_braces_and_rule_catalog() -> None:
     assert user == _CONTENT
     assert '"schema_version": "strategy_extract.v1"' in system
     assert "{rule_types}" not in system
+    assert "sample_min" in system and "填 1" in system
+    assert "rule_type 必须逐字取自清单" in system
     for spec in RULE_TYPES:
         assert spec.rule_type in system
 

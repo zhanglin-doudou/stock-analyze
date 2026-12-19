@@ -13,7 +13,7 @@ import {
   extractionStatusLabel,
   summaryNumber,
 } from "./format";
-import { RuleStatusTag, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
+import { ExtractionResultPanel, RuleStatusTag, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
 
@@ -22,6 +22,7 @@ export function StrategyOverview(): ReactElement {
   const { strategyId, detail, refresh, archived } = useOutletContext<StrategyOutletContext>();
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobRunning, setJobRunning] = useState(false);
+  const [revealSignal, setRevealSignal] = useState(0);
   const [extractError, setExtractError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -67,6 +68,7 @@ export function StrategyOverview(): ReactElement {
       );
       setJobId(accepted.job_id);
       setJobRunning(true);
+      setRevealSignal((value) => value + 1);
       toast.success("已提交规则抽取任务");
       // 立刻回读详情：让 extraction_status 变成 pending，按钮在任务期禁用，避免重复入队 409。
       await refresh();
@@ -150,6 +152,7 @@ export function StrategyOverview(): ReactElement {
                 }}
               />
             ) : null}
+            <ExtractionResultPanel version={current} revealSignal={revealSignal} />
           </>
         ) : (
           <p className="muted">还没有正文版本。</p>

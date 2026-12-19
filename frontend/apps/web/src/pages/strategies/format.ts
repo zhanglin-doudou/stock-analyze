@@ -141,6 +141,70 @@ export function extractionStatusLabel(status: StrategyExtractionStatus | string)
   return status;
 }
 
+/** 抽取拒绝码（`extraction_summary.rejected_reasons` 的键，是响应字段不是错误码）。 */
+const REJECT_REASON_LABELS: Record<string, string> = {
+  INVALID_SCHEMA: "clause 字段不完整或含多余字段",
+  SPAN_MISMATCH: "原文定位（span/quote）不一致",
+  UNKNOWN_RULE_TYPE: "规则类型不在目录内",
+  INVALID_THRESHOLD: "阈值格式或范围非法",
+  INVALID_SAMPLE_MIN: "样本下限非法（1~1000）",
+  INVALID_RULE_PARAMS: "R08 参数非法（止损为负、目标为正、窗口为正）",
+  DUPLICATE_CLAUSE_KEY: "clause_key 重复（保留置信度高者）",
+};
+
+export function rejectReasonLabel(code: string): string {
+  return REJECT_REASON_LABELS[code] ?? code;
+}
+
+export function extractionErrorLabel(code: string): string {
+  if (code === "LLM_TIMEOUT") return "模型调用超时";
+  if (code === "LLM_UNAVAILABLE") return "模型不可用或未配置";
+  if (code === "EXTRACTION_BAD_RESPONSE") return "模型返回非 JSON 或抽取异常";
+  if (code === "EXTRACTION_INVALID_SCHEMA") return "抽取结果 schema 校验失败";
+  if (code === "EXTRACTION_VERSION_MISSING") return "版本不存在或已被删除";
+  return code;
+}
+
+/** 抽取汇总回显视图；缺关键计数时返回 null（不补 0）。 */
+export interface ExtractionSummaryView {
+  clausesTotal: number;
+  accepted: number;
+  rejected: number;
+  needsReview: number | undefined;
+  reasons: Array<{ code: string; count: number }>;
+}
+
+function countField(raw: Record<string, unknown>, key: string): number | undefined {
+  const value = raw[key];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** 只读后端 `extraction_summary`：计数与拒绝原因原样搬运，不聚合、不换算。 */
+export function extractionSummaryView(
+  summary: Record<string, unknown> | null | undefined,
+): ExtractionSummaryView | null {
+  if (!summary) return null;
+  const clausesTotal = countField(summary, "clauses_total");
+  const accepted = countField(summary, "accepted");
+  const rejected = countField(summary, "rejected");
+  if (clausesTotal === undefined || accepted === undefined || rejected === undefined) return null;
+  const rawReasons = summary["rejected_reasons"];
+  const reasons =
+    rawReasons && typeof rawReasons === "object" && !Array.isArray(rawReasons)
+      ? Object.entries(rawReasons as Record<string, unknown>)
+          .filter((entry): entry is [string, number] => typeof entry[1] === "number")
+          .map(([code, count]) => ({ code, count }))
+          .sort((a, b) => b.count - a.count)
+      : [];
+  return {
+    clausesTotal,
+    accepted,
+    rejected,
+    needsReview: countField(summary, "needs_review"),
+    reasons,
+  };
+}
+
 export function ruleStatusLabel(status: StrategyRuleStatus | string): string {
   if (status === "draft") return "待确认";
   if (status === "confirmed") return "已确认";

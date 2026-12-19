@@ -3207,6 +3207,9 @@ class StrategyVersionOut(StrictModel):
     content_bytes: int
     change_note: str | None
     extraction_status: Literal["none", "pending", "succeeded", "failed"]
+    #: `parse_extraction` 的汇总（accepted/rejected/clauses_total/needs_review/rejected_reasons）。
+    extraction_summary: dict[str, Any] = Field(default_factory=dict)
+    extraction_error_code: str | None = None
     created_at: datetime
 
 
