@@ -6,6 +6,7 @@ import { CommandPalette } from "../ui/CommandPalette";
 import { Icon } from "../ui/icons";
 import { toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
+import { BackToParent } from "./BackToParent";
 import {
   NAV_GROUPS,
   SETTINGS_ITEM,
@@ -379,13 +380,36 @@ export function AppShell() {
 
       <div className="shell-main">
         <header className="shell-topbar">
-          <div className="shell-crumb">
-            <span className="shell-crumb-root">交易复盘</span>
-            <span className="shell-crumb-sep" aria-hidden="true">
-              /
-            </span>
-            <span className="shell-crumb-current">{meta.breadcrumb.slice(-1)[0]}</span>
-          </div>
+          <nav className="shell-crumb" aria-label="面包屑">
+            {meta.breadcrumb.map((crumb, index) => {
+              const isFirst = index === 0;
+              const isLast = index === meta.breadcrumb.length - 1;
+              return (
+                <span className="shell-crumb-item" key={`${crumb.label}-${index}`}>
+                  {index > 0 ? (
+                    <span className="shell-crumb-sep" aria-hidden="true">
+                      /
+                    </span>
+                  ) : null}
+                  {isFirst ? (
+                    // 一级根「交易复盘」固定不可点。
+                    <span className="shell-crumb-root">{crumb.label}</span>
+                  ) : isLast ? (
+                    <span className="shell-crumb-current" aria-current="page">
+                      {crumb.label}
+                    </span>
+                  ) : crumb.to ? (
+                    // 中间层级必须走 router Link：保留 SPA 跳转，禁止裸 <a href>。
+                    <Link className="shell-crumb-link" to={crumb.to}>
+                      {crumb.label}
+                    </Link>
+                  ) : (
+                    <span className="shell-crumb-current">{crumb.label}</span>
+                  )}
+                </span>
+              );
+            })}
+          </nav>
           <div className="shell-topbar-grow" />
           <button
             type="button"
@@ -446,6 +470,7 @@ export function AppShell() {
 
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         <main className="shell-content" id="main-content" tabIndex={-1}>
+          <BackToParent />
           <Suspense fallback={<p className="shell-loading">加载中…</p>}>
             <Outlet />
           </Suspense>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "../router";
 import { clearSession } from "../store/session";
@@ -38,7 +38,12 @@ function renderShell(path: string) {
         <Route element={<Layout />}>
           <Route path="/metrics" element={<div>指标页占位</div>} />
           <Route path="/assets" element={<div>资产页占位</div>} />
-          <Route path="/rounds/insights" element={<div>回合洞察占位</div>} />
+          <Route path="/dashboard" element={<div>看板页占位</div>} />
+          <Route path="/rounds-insights" element={<div>回合洞察占位</div>} />
+          <Route path="/rounds/:roundId" element={<div>回合详情占位</div>} />
+          <Route path="/strategies/:strategyId/rules" element={<div>规则确认占位</div>} />
+          <Route path="/chat" element={<div>星星助手占位</div>} />
+          <Route path="/chat/history" element={<div>问答历史占位</div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -134,11 +139,36 @@ describe("AppShell 两级菜单", () => {
     expect(screen.getByRole("button", { name: "退出专注模式" })).toBeTruthy();
   });
 
-  it("/rounds/insights 高亮「回合洞察」，不误伤「回合」", () => {
-    renderShell("/rounds/insights");
+  it("/rounds-insights 高亮「回合洞察」，不误伤「回合」", () => {
+    renderShell("/rounds-insights");
     expect(screen.getByRole("link", { name: "回合洞察" }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
     expect(screen.getByRole("link", { name: "回合" }).getAttribute("aria-current")).toBeNull();
+    // 一级页不显示返回按钮。
+    expect(screen.queryByRole("link", { name: /返回/ })).toBeNull();
+  });
+
+  it("面包屑按路由层级生成：根与当前页不可点，中间层走 Link", () => {
+    renderShell("/strategies/s1/rules");
+    const crumb = screen.getByRole("navigation", { name: "面包屑" });
+    expect(within(crumb).getByText("交易复盘").closest("a")).toBeNull();
+    expect(within(crumb).getByRole("link", { name: "认知策略" }).getAttribute("href")).toBe(
+      "/strategies",
+    );
+    expect(within(crumb).getByRole("link", { name: "策略详情" }).getAttribute("href")).toBe(
+      "/strategies/s1",
+    );
+    expect(within(crumb).getByText("规则确认").closest("a")).toBeNull();
+  });
+
+  it("二级页显示返回上级并指向父路由，一级页不显示", () => {
+    const first = renderShell("/rounds/r1");
+    const back = screen.getByRole("link", { name: "返回回合" });
+    expect(back.getAttribute("href")).toBe("/rounds");
+    first.unmount();
+
+    renderShell("/dashboard");
+    expect(screen.queryByRole("link", { name: /返回/ })).toBeNull();
   });
 
   it("⌘K 打开命令面板", () => {

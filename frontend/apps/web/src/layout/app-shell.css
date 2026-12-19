@@ -579,10 +579,34 @@
   display: flex;
   align-items: baseline;
   gap: var(--s2);
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--fs-xs);
   letter-spacing: 0.08em;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.shell-crumb-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.shell-crumb-link {
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.18s var(--ease);
+}
+
+.shell-crumb-link:hover,
+.shell-crumb-link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .shell-crumb-sep {
@@ -593,6 +617,8 @@
   color: var(--text);
   font-weight: var(--fw-medium);
   letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shell-topbar-grow {
