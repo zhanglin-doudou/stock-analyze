@@ -867,6 +867,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "async": True,
         "error_codes": [
             "JOB_ALREADY_RUNNING",
+            "STRATEGY_EVAL_IN_PROGRESS",
             "QUOTA_EXCEEDED",
             "IDEMPOTENCY_KEY_REUSED",
             "IDEMPOTENCY_IN_PROGRESS",

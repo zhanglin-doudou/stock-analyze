@@ -96,6 +96,35 @@ def _exit_point(row: Any) -> ExitPoint:
     )
 
 
+async def ensure_persona_buildable(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> None:
+    """画像前置校验：无已完成覆盖 run 且存在 queued/running 评估 → 409。
+
+    避免「评估刚入队就重建画像」写出 insufficient 空快照；已有 completed run 时
+    正常放行，后续取最新 completed run（不等待在途评估）。
+    """
+    eval_repo = StrategyEvalRepository(session)
+    run = await eval_repo.latest_succeeded_run_covering(
+        user_id,
+        strategy_id=None,
+        period_start=period_start,
+        period_end=period_end,
+    )
+    if run is not None:
+        return
+    active = await eval_repo.find_active_run(user_id)
+    if active is not None:
+        raise ApiError(
+            ErrorCode.STRATEGY_EVAL_IN_PROGRESS,
+            detail="存在排队/执行中的策略评估，请完成后再重建画像",
+        )
+
+
 async def build_and_store_persona(
     session: AsyncSession,
     *,
@@ -108,6 +137,10 @@ async def build_and_store_persona(
     """组装并幂等落库一张画像快照（同期间/同输入复用同一行）。"""
     if period_start > period_end:
         raise _invalid("period_start 不能晚于 period_end")
+
+    await ensure_persona_buildable(
+        session, user_id=user_id, period_start=period_start, period_end=period_end
+    )
 
     eval_repo = StrategyEvalRepository(session)
     run = await eval_repo.latest_succeeded_run_covering(

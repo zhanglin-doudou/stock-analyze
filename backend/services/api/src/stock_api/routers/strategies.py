@@ -1583,6 +1583,12 @@ async def rebuild_persona_endpoint(
     request_hash = _request_hash(payload.model_dump(mode="json"))
 
     async with state.db.session(user_id=user_id, begin=True) as session:
+        await app_persona.ensure_persona_buildable(
+            session,
+            user_id=user_id,
+            period_start=payload.period_start,
+            period_end=payload.period_end,
+        )
         record = await state.idempotency.begin(
             session,
             user_id=user_id,

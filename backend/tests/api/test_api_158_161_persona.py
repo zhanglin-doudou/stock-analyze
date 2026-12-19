@@ -352,14 +352,81 @@ async def test_api_158_concentration_uses_hhi_equity_not_total(
 
     snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
     payload = snapshot.json()["snapshot"]
-    dimension = next(
-        item for item in payload["dimensions"] if item["dimension"] == "concentration"
-    )
+    dimension = next(item for item in payload["dimensions"] if item["dimension"] == "concentration")
     codes = {dimension["main_tag"]["code"]} if dimension["main_tag"] else set()
     codes |= {tag["code"] for tag in dimension["aux_tags"]}
     assert "concentration_low" in codes, dimension
     assert "concentration_high" not in codes
     assert dimension["evidence"]["avg_hhi_equity_units"] == 5_000_000
+
+
+async def test_persona_rebuild_blocks_while_eval_in_flight(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """评估刚入队时重建画像 → 409；有 completed run 后正常并取最新 completed。"""
+    doc = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(owner_engine, user.user_id)
+
+    created = await client.post(
+        f"{_API}/strategy-evaluations",
+        json={"strategy_id": doc["strategy_id"], **_PERIOD, "force": False},
+        headers=_headers(user, key="persona-race-eval"),
+    )
+    assert created.status_code == 202, created.text
+    blocked = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-race-blocked"),
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "STRATEGY_EVAL_IN_PROGRESS"
+
+    run = created.json()
+    outcome = await _run_job(
+        settings,
+        user,
+        run["links"]["self"].rsplit("/", 1)[-1],
+        {"run_id": run["run_id"]},
+    )
+    assert outcome["status"] == "succeeded", outcome
+
+    # 新的在途评估不影响已有 completed run 覆盖的期间。
+    second = await client.post(
+        f"{_API}/strategy-evaluations",
+        json={
+            "strategy_id": doc["strategy_id"],
+            "period_start": "2026-02-01",
+            "period_end": "2026-02-28",
+            "force": False,
+        },
+        headers=_headers(user, key="persona-race-eval-2"),
+    )
+    assert second.status_code == 202, second.text
+
+    rebuilt = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-race-rebuild"),
+    )
+    assert rebuilt.status_code == 202, rebuilt.text
+    body = rebuilt.json()
+    persona_outcome = await _run_job(
+        settings,
+        user,
+        body["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert persona_outcome["status"] == "succeeded", persona_outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert snapshot.status_code == 200, snapshot.text
+    payload = snapshot.json()["snapshot"]
+    assert payload["status"] != "insufficient"
+    assert all(item["code"] != "PERSONA_NO_EVAL_RUN" for item in payload["missing"])
 
 
 async def test_api_159_history_and_rebuild_conflict(
@@ -448,9 +515,7 @@ async def test_api_161_declared_period_version(
     assert payload["items"][0]["a"]["threshold"] == {"value": "20", "scale": 2}
     assert payload["items"][0]["b"]["verdict"] == "violation"
     # 规则按 `clause_key + rule_type` 对齐（手工规则 clause_key 以 manual- 开头）
-    assert payload["items"][0]["key"] == (
-        f"max_single_position_weight:{doc['rule']['clause_key']}"
-    )
+    assert payload["items"][0]["key"] == (f"max_single_position_weight:{doc['rule']['clause_key']}")
     for side in ("a", "b"):
         coverage = payload["items"][0][side]["data_coverage"]
         if coverage is None:  # declared 侧是口径声明，无样本覆盖
