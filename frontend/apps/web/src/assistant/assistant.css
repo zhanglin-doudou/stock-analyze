@@ -68,20 +68,64 @@
   box-shadow: var(--focus-ring);
 }
 
-/* /chat 全页对话：与弹窗共用 AssistantChat，只替换外壳尺寸。 */
+/* /chat 全页对话：卡片外壳 + 页面级顶部栏，整页不滚动，只有消息 viewport 滚动。 */
+/* 用 flex 高度链把 shell 可用高度锁定，避免固定高度溢出后整页滚动（不用 position:fixed）。 */
+.shell-main:has(.sa-assistant-page) {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.shell-content:has(> .sa-assistant-page) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
 .sa-assistant-page {
   display: flex;
   flex: 1;
   flex-direction: column;
   width: 100%;
   max-width: 960px;
-  height: calc(100dvh - var(--topbar-h) - 40px);
-  min-height: 460px;
+  min-height: 0;
   margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   background: var(--surface-raised);
+}
+
+/* 页面顶部栏：沿用「问答历史」等页面标题/说明的视觉规范，不复用弹窗紧凑 header。 */
+.sa-chat-head {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s4);
+  flex-wrap: wrap;
+  padding: var(--s5) var(--s6);
+  border-bottom: 1px solid var(--line-strong);
+}
+.sa-chat-head-text { min-width: 0; }
+.sa-chat-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  letter-spacing: -0.02em;
+}
+.sa-chat-sub {
+  margin: var(--s2) 0 0;
+  max-width: 640px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.sa-chat-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
 }
 
 .sa-assistant-panel {
@@ -158,9 +202,10 @@
   .sa-assistant-fab { padding: 0 14px 0 10px; }
   .sa-assistant-fab-secondary { width: 44px; height: 44px; }
   .sa-assistant-page {
-    height: calc(100dvh - var(--topbar-h) - 24px);
-    min-height: 380px;
     border-radius: var(--r-md);
+  }
+  .sa-chat-head {
+    padding: var(--s4);
   }
   .sa-assistant-panel {
     left: 16px;

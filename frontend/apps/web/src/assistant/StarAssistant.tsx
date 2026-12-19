@@ -3,13 +3,15 @@ import { Link } from "react-router-dom";
 import {
   AssistantDialog,
   AssistantDialogContent,
+  AssistantDialogDescription,
+  AssistantDialogTitle,
   AssistantDialogTrigger,
 } from "@/components/ui/assistant-dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { HintTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CardStackPlusIcon } from "@/components/ui/radix-icons";
 import { Icon } from "../ui/icons";
 import { useMediaQuery } from "../layout/useMediaQuery";
-import { AssistantChat, useAssistantBoot } from "./AssistantChat";
+import { AssistantConversation, useAssistantBoot } from "./AssistantChat";
 import "./assistant.css";
 
 type AssistantMode = "dialog" | "docked";
@@ -71,6 +73,80 @@ function AssistantFabGroup({ open, onOpen }: { open: boolean; onOpen: () => void
         <TooltipContent side="top">页面对话</TooltipContent>
       </Tooltip>
     </div>
+  );
+}
+
+/** 悬浮窗顶部栏：紧凑样式、星星图标、宽度切换与关闭 tooltip 都属于弹窗外壳。 */
+function DialogAssistantHeader({
+  canDock,
+  docked,
+  onToggleMode,
+  onClose,
+  onOpenCapabilities,
+}: {
+  canDock: boolean;
+  docked: boolean;
+  onToggleMode?: () => void;
+  onClose?: () => void;
+  onOpenCapabilities: () => void;
+}) {
+  const modeLabel = docked ? "切换为悬浮窗" : "固定到右侧";
+  return (
+    <header className="sa-assistant-header">
+      <div>
+        <div className="sa-assistant-title-row">
+          <AssistantDialogTitle className="sa-assistant-title">星星助手</AssistantDialogTitle>
+          <button
+            type="button"
+            className="sa-cap-trigger"
+            onClick={onOpenCapabilities}
+            aria-haspopup="dialog"
+          >
+            能力介绍
+          </button>
+          {/* 图标单独可聚焦；DOM 放最后、视觉用 order 提前，避免自动聚焦时先打开 tooltip。 */}
+          <HintTooltip content="问答助手" label="问答助手" className="sa-assistant-icon-help">
+            <Icon name="star" size={20} />
+          </HintTooltip>
+        </div>
+        <AssistantDialogDescription id="sa-assistant-desc" className="sa-assistant-subtitle">
+          基于你的账单、回合、指标与归因回答
+        </AssistantDialogDescription>
+      </div>
+      <div className="sa-assistant-header-actions">
+        {canDock && onToggleMode ? (
+          <button
+            type="button"
+            className="sa-icon-button sa-assistant-mode-toggle"
+            title={modeLabel}
+            aria-label={modeLabel}
+            aria-pressed={docked}
+            onClick={onToggleMode}
+          >
+            <Icon name="chevron" size={16} />
+          </button>
+        ) : null}
+        <Link
+          to="/chat/history"
+          className="sa-icon-button"
+          title="问答历史"
+          aria-label="问答历史"
+          onClick={onClose}
+        >
+          <Icon name="history" size={16} />
+        </Link>
+        {onClose ? (
+          <Tooltip delayDuration={150}>
+            <TooltipTrigger asChild>
+              <button type="button" className="sa-icon-button" aria-label="关闭" onClick={onClose}>
+                <span aria-hidden="true">×</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">关闭</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </div>
+    </header>
   );
 }
 
@@ -136,13 +212,17 @@ export function StarAssistant() {
   }
 
   const chat = (
-    <AssistantChat
-      variant="dialog"
+    <AssistantConversation
       data={bootData}
-      canDock={canDock}
-      docked={docked}
-      onToggleMode={toggleMode}
-      onClose={close}
+      header={({ openCapabilities }) => (
+        <DialogAssistantHeader
+          canDock={canDock}
+          docked={docked}
+          onToggleMode={toggleMode}
+          onClose={close}
+          onOpenCapabilities={openCapabilities}
+        />
+      )}
     />
   );
 

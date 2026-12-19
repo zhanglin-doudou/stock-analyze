@@ -1,0 +1,462 @@
+diff --git a/frontend/apps/web/src/assistant/AssistantChat.tsx b/frontend/apps/web/src/assistant/AssistantChat.tsx
+index 34f9a11..d17425f 100644
+--- a/frontend/apps/web/src/assistant/AssistantChat.tsx
++++ b/frontend/apps/web/src/assistant/AssistantChat.tsx
+@@ -1,14 +1,7 @@
+-import { useEffect, useState } from "react";
+-import { Link } from "react-router-dom";
+-import {
+-  AssistantDialogDescription,
+-  AssistantDialogTitle,
+-} from "@/components/ui/assistant-dialog";
+-import { HintTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
++import { useEffect, useState, type ReactNode } from "react";
+ import { isApiProblemError, type ChatCapabilitiesOut, type ChatMessageOut } from "@sa/api-client";
+ import type { ThreadMessageLike } from "@assistant-ui/react";
+ import { api } from "../client";
+-import { Icon } from "../ui/icons";
+ import {
+   AssistantSessionProvider,
+   AssistantThread,
+@@ -143,123 +136,23 @@ export function useAssistantBoot(enabled = true): AssistantBootData {
+   };
+ }
+ 
+-export interface AssistantChatProps {
+-  /** dialog：悬浮窗内；page：/chat 全页。二者共用同一套会话与消息逻辑。 */
+-  variant: "dialog" | "page";
++export interface AssistantConversationProps {
+   data: AssistantBootData;
+-  canDock?: boolean;
+-  docked?: boolean;
+-  onToggleMode?: () => void;
+-  onClose?: () => void;
+-}
+-
+-function AssistantHeader({
+-  variant,
+-  canDock,
+-  docked,
+-  onToggleMode,
+-  onClose,
+-  onOpenCapabilities,
+-}: {
+-  variant: "dialog" | "page";
+-  canDock: boolean;
+-  docked: boolean;
+-  onToggleMode?: () => void;
+-  onClose?: () => void;
+-  onOpenCapabilities: () => void;
+-}) {
+-  const modeLabel = docked ? "切换为悬浮窗" : "固定到右侧";
+-  return (
+-    <header className="sa-assistant-header">
+-      <div>
+-        <div className="sa-assistant-title-row">
+-          {variant === "dialog" ? (
+-            <AssistantDialogTitle className="sa-assistant-title">星星助手</AssistantDialogTitle>
+-          ) : (
+-            <h1 className="sa-assistant-title">星星助手</h1>
+-          )}
+-          <button
+-            type="button"
+-            className="sa-cap-trigger"
+-            onClick={onOpenCapabilities}
+-            aria-haspopup="dialog"
+-          >
+-            能力介绍
+-          </button>
+-          {/* 图标单独可聚焦；DOM 放最后、视觉用 order 提前，避免自动聚焦时先打开 tooltip。 */}
+-          <HintTooltip content="问答助手" label="问答助手" className="sa-assistant-icon-help">
+-            <Icon name="star" size={20} />
+-          </HintTooltip>
+-        </div>
+-        {variant === "dialog" ? (
+-          <AssistantDialogDescription id="sa-assistant-desc" className="sa-assistant-subtitle">
+-            基于你的账单、回合、指标与归因回答
+-          </AssistantDialogDescription>
+-        ) : (
+-          <p id="sa-assistant-desc" className="sa-assistant-subtitle">
+-            基于你的账单、回合、指标与归因回答
+-          </p>
+-        )}
+-      </div>
+-      <div className="sa-assistant-header-actions">
+-        {variant === "dialog" && canDock && onToggleMode ? (
+-          <button
+-            type="button"
+-            className="sa-icon-button sa-assistant-mode-toggle"
+-            title={modeLabel}
+-            aria-label={modeLabel}
+-            aria-pressed={docked}
+-            onClick={onToggleMode}
+-          >
+-            <Icon name="chevron" size={16} />
+-          </button>
+-        ) : null}
+-        <Link
+-          to="/chat/history"
+-          className="sa-icon-button"
+-          title="问答历史"
+-          aria-label="问答历史"
+-          onClick={onClose}
+-        >
+-          <Icon name="history" size={16} />
+-        </Link>
+-        {onClose ? (
+-          <Tooltip delayDuration={150}>
+-            <TooltipTrigger asChild>
+-              <button type="button" className="sa-icon-button" aria-label="关闭" onClick={onClose}>
+-                <span aria-hidden="true">×</span>
+-              </button>
+-            </TooltipTrigger>
+-            <TooltipContent side="bottom">关闭</TooltipContent>
+-          </Tooltip>
+-        ) : null}
+-      </div>
+-    </header>
+-  );
++  /**
++   * 外壳顶部栏：悬浮窗与 `/chat` 各自渲染（弹窗标题/关闭，或页面标题/说明），
++   * 共享层只注入「打开能力介绍」，避免两种外壳互相耦合。
++   */
++  header?: (actions: { openCapabilities: () => void }) => ReactNode;
+ }
+ 
+-/** 星星助手对话主体：悬浮窗与 `/chat` 共用同一会话、同一 SSE/工具/引用渲染。 */
+-export function AssistantChat({
+-  variant,
+-  data,
+-  canDock = false,
+-  docked = false,
+-  onToggleMode,
+-  onClose,
+-}: AssistantChatProps) {
++/** 星星助手对话主体：会话、SSE、工具与引用渲染；顶部栏由外壳传入。 */
++export function AssistantConversation({ data, header }: AssistantConversationProps) {
+   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+   const { boot, capabilities, capabilitiesError, pendingPrompt, pendingTurn } = data;
+ 
+   return (
+     <>
+-      <AssistantHeader
+-        variant={variant}
+-        canDock={canDock}
+-        docked={docked}
+-        onToggleMode={onToggleMode}
+-        onClose={onClose}
+-        onOpenCapabilities={() => setCapabilitiesOpen(true)}
+-      />
++      {header?.({ openCapabilities: () => setCapabilitiesOpen(true) })}
+       <CapabilityDialog
+         open={capabilitiesOpen}
+         data={capabilities}
+diff --git a/frontend/apps/web/src/assistant/ChatPage.test.tsx b/frontend/apps/web/src/assistant/ChatPage.test.tsx
+index d0f9513..c1584d1 100644
+--- a/frontend/apps/web/src/assistant/ChatPage.test.tsx
++++ b/frontend/apps/web/src/assistant/ChatPage.test.tsx
+@@ -76,4 +76,24 @@ describe("ChatPage 全页对话", () => {
+       "/chat/history",
+     );
+   });
++
++  it("使用页面级顶部栏，不复用弹窗 header，输入框常驻可见", async () => {
++    const { container } = render(
++      <MemoryRouter>
++        <ChatPage />
++      </MemoryRouter>,
++    );
++
++    expect(await screen.findByText("全页回答正文")).toBeTruthy();
++    // 弹窗的紧凑 header（星星图标/关闭按钮）不出现在全页。
++    expect(container.querySelector(".sa-assistant-header")).toBeNull();
++    const head = container.querySelector(".sa-chat-head");
++    expect(head).toBeTruthy();
++    expect(head?.querySelector("h1")?.textContent).toBe("星星助手");
++    expect(head?.querySelector(".sa-chat-sub")?.textContent).toContain("数据来源");
++    // 能力介绍与问答历史在页面顶部栏；输入框（composer）始终渲染。
++    expect(screen.getByRole("button", { name: "能力介绍" })).toBeTruthy();
++    expect(screen.getByLabelText("向星星助手提问")).toBeTruthy();
++    expect(container.querySelector(".sa-assistant-viewport")).toBeTruthy();
++  });
+ });
+diff --git a/frontend/apps/web/src/assistant/StarAssistant.test.tsx b/frontend/apps/web/src/assistant/StarAssistant.test.tsx
+index 63973ef..0253230 100644
+--- a/frontend/apps/web/src/assistant/StarAssistant.test.tsx
++++ b/frontend/apps/web/src/assistant/StarAssistant.test.tsx
+@@ -315,6 +315,8 @@ describe("StarAssistant", () => {
+     renderWithShell();
+     await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+     expect(await screen.findByRole("dialog", { name: "星星助手" })).toBeTruthy();
++    // 弹窗外壳仍保留自己的紧凑 header（页面 /chat 已改为独立顶部栏）；Portal 在 body 下。
++    expect(document.querySelector(".sa-assistant-header")).toBeTruthy();
+     expect(screen.getByLabelText("问答助手")).toBeTruthy();
+     expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
+   });
+diff --git a/frontend/apps/web/src/assistant/StarAssistant.tsx b/frontend/apps/web/src/assistant/StarAssistant.tsx
+index 87c40f0..8cdebfe 100644
+--- a/frontend/apps/web/src/assistant/StarAssistant.tsx
++++ b/frontend/apps/web/src/assistant/StarAssistant.tsx
+@@ -3,13 +3,15 @@ import { Link } from "react-router-dom";
+ import {
+   AssistantDialog,
+   AssistantDialogContent,
++  AssistantDialogDescription,
++  AssistantDialogTitle,
+   AssistantDialogTrigger,
+ } from "@/components/ui/assistant-dialog";
+-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
++import { HintTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import { CardStackPlusIcon } from "@/components/ui/radix-icons";
+ import { Icon } from "../ui/icons";
+ import { useMediaQuery } from "../layout/useMediaQuery";
+-import { AssistantChat, useAssistantBoot } from "./AssistantChat";
++import { AssistantConversation, useAssistantBoot } from "./AssistantChat";
+ import "./assistant.css";
+ 
+ type AssistantMode = "dialog" | "docked";
+@@ -74,6 +76,80 @@ function AssistantFabGroup({ open, onOpen }: { open: boolean; onOpen: () => void
+   );
+ }
+ 
++/** 悬浮窗顶部栏：紧凑样式、星星图标、宽度切换与关闭 tooltip 都属于弹窗外壳。 */
++function DialogAssistantHeader({
++  canDock,
++  docked,
++  onToggleMode,
++  onClose,
++  onOpenCapabilities,
++}: {
++  canDock: boolean;
++  docked: boolean;
++  onToggleMode?: () => void;
++  onClose?: () => void;
++  onOpenCapabilities: () => void;
++}) {
++  const modeLabel = docked ? "切换为悬浮窗" : "固定到右侧";
++  return (
++    <header className="sa-assistant-header">
++      <div>
++        <div className="sa-assistant-title-row">
++          <AssistantDialogTitle className="sa-assistant-title">星星助手</AssistantDialogTitle>
++          <button
++            type="button"
++            className="sa-cap-trigger"
++            onClick={onOpenCapabilities}
++            aria-haspopup="dialog"
++          >
++            能力介绍
++          </button>
++          {/* 图标单独可聚焦；DOM 放最后、视觉用 order 提前，避免自动聚焦时先打开 tooltip。 */}
++          <HintTooltip content="问答助手" label="问答助手" className="sa-assistant-icon-help">
++            <Icon name="star" size={20} />
++          </HintTooltip>
++        </div>
++        <AssistantDialogDescription id="sa-assistant-desc" className="sa-assistant-subtitle">
++          基于你的账单、回合、指标与归因回答
++        </AssistantDialogDescription>
++      </div>
++      <div className="sa-assistant-header-actions">
++        {canDock && onToggleMode ? (
++          <button
++            type="button"
++            className="sa-icon-button sa-assistant-mode-toggle"
++            title={modeLabel}
++            aria-label={modeLabel}
++            aria-pressed={docked}
++            onClick={onToggleMode}
++          >
++            <Icon name="chevron" size={16} />
++          </button>
++        ) : null}
++        <Link
++          to="/chat/history"
++          className="sa-icon-button"
++          title="问答历史"
++          aria-label="问答历史"
++          onClick={onClose}
++        >
++          <Icon name="history" size={16} />
++        </Link>
++        {onClose ? (
++          <Tooltip delayDuration={150}>
++            <TooltipTrigger asChild>
++              <button type="button" className="sa-icon-button" aria-label="关闭" onClick={onClose}>
++                <span aria-hidden="true">×</span>
++              </button>
++            </TooltipTrigger>
++            <TooltipContent side="bottom">关闭</TooltipContent>
++          </Tooltip>
++        ) : null}
++      </div>
++    </header>
++  );
++}
++
+ export function StarAssistant() {
+   const canDock = useMediaQuery(DOCK_QUERY);
+   const [open, setOpen] = useState(false);
+@@ -136,13 +212,17 @@ export function StarAssistant() {
+   }
+ 
+   const chat = (
+-    <AssistantChat
+-      variant="dialog"
++    <AssistantConversation
+       data={bootData}
+-      canDock={canDock}
+-      docked={docked}
+-      onToggleMode={toggleMode}
+-      onClose={close}
++      header={({ openCapabilities }) => (
++        <DialogAssistantHeader
++          canDock={canDock}
++          docked={docked}
++          onToggleMode={toggleMode}
++          onClose={close}
++          onOpenCapabilities={openCapabilities}
++        />
++      )}
+     />
+   );
+ 
+diff --git a/frontend/apps/web/src/assistant/assistant.css b/frontend/apps/web/src/assistant/assistant.css
+index ab845fe..c8cd4dd 100644
+--- a/frontend/apps/web/src/assistant/assistant.css
++++ b/frontend/apps/web/src/assistant/assistant.css
+@@ -68,15 +68,26 @@
+   box-shadow: var(--focus-ring);
+ }
+ 
+-/* /chat 全页对话：与弹窗共用 AssistantChat，只替换外壳尺寸。 */
++/* /chat 全页对话：卡片外壳 + 页面级顶部栏，整页不滚动，只有消息 viewport 滚动。 */
++/* 用 flex 高度链把 shell 可用高度锁定，避免固定高度溢出后整页滚动（不用 position:fixed）。 */
++.shell-main:has(.sa-assistant-page) {
++  height: 100dvh;
++  min-height: 0;
++  overflow: hidden;
++}
++.shell-content:has(> .sa-assistant-page) {
++  display: flex;
++  flex-direction: column;
++  min-height: 0;
++  overflow: hidden;
++}
+ .sa-assistant-page {
+   display: flex;
+   flex: 1;
+   flex-direction: column;
+   width: 100%;
+   max-width: 960px;
+-  height: calc(100dvh - var(--topbar-h) - 40px);
+-  min-height: 460px;
++  min-height: 0;
+   margin: 0 auto;
+   overflow: hidden;
+   border: 1px solid var(--line-strong);
+@@ -84,6 +95,39 @@
+   background: var(--surface-raised);
+ }
+ 
++/* 页面顶部栏：沿用「问答历史」等页面标题/说明的视觉规范，不复用弹窗紧凑 header。 */
++.sa-chat-head {
++  display: flex;
++  flex: none;
++  align-items: flex-end;
++  justify-content: space-between;
++  gap: var(--s4);
++  flex-wrap: wrap;
++  padding: var(--s5) var(--s6);
++  border-bottom: 1px solid var(--line-strong);
++}
++.sa-chat-head-text { min-width: 0; }
++.sa-chat-title {
++  margin: 0;
++  font-size: 26px;
++  font-weight: var(--fw-medium);
++  line-height: var(--lh-tight);
++  letter-spacing: -0.02em;
++}
++.sa-chat-sub {
++  margin: var(--s2) 0 0;
++  max-width: 640px;
++  color: var(--muted);
++  font-size: 13px;
++  line-height: 1.6;
++}
++.sa-chat-actions {
++  display: flex;
++  align-items: center;
++  gap: var(--s2);
++  flex-wrap: wrap;
++}
++
+ .sa-assistant-panel {
+   position: fixed;
+   right: 24px;
+@@ -158,10 +202,11 @@
+   .sa-assistant-fab { padding: 0 14px 0 10px; }
+   .sa-assistant-fab-secondary { width: 44px; height: 44px; }
+   .sa-assistant-page {
+-    height: calc(100dvh - var(--topbar-h) - 24px);
+-    min-height: 380px;
+     border-radius: var(--r-md);
+   }
++  .sa-chat-head {
++    padding: var(--s4);
++  }
+   .sa-assistant-panel {
+     left: 16px;
+     right: 16px;
+diff --git a/frontend/apps/web/src/pages/ChatPage.tsx b/frontend/apps/web/src/pages/ChatPage.tsx
+index 217a252..f0569f6 100644
+--- a/frontend/apps/web/src/pages/ChatPage.tsx
++++ b/frontend/apps/web/src/pages/ChatPage.tsx
+@@ -1,15 +1,43 @@
+ import type { ReactElement } from "react";
+-import { AssistantChat, useAssistantBoot } from "../assistant/AssistantChat";
++import { Link } from "react-router-dom";
++import { Button } from "@/components/ui/button";
++import { AssistantConversation, useAssistantBoot } from "../assistant/AssistantChat";
+ 
+ /**
+- * 星星助手全页对话（/chat）：与悬浮窗共用 `AssistantChat` 与同一后端会话，
+- * 只是外壳变为页面级容器；问答历史仍在 `/chat/history`。
++ * 星星助手全页对话（/chat）：与悬浮窗共用 `AssistantConversation` 与同一后端会话，
++ * 顶部栏与底部输入区各自独立——页面只让消息 viewport 滚动，整页不滚动。
++ * 问答历史仍在 `/chat/history`。
+  */
+ export function ChatPage(): ReactElement {
+   const bootData = useAssistantBoot();
+   return (
+     <section className="sa-assistant-page" aria-label="星星助手" data-testid="chat-page">
+-      <AssistantChat variant="page" data={bootData} />
++      <AssistantConversation
++        data={bootData}
++        header={({ openCapabilities }) => (
++          <header className="sa-chat-head">
++            <div className="sa-chat-head-text">
++              <h1 className="sa-chat-title">星星助手</h1>
++              <p className="sa-chat-sub">
++                基于你的账单、回合、指标与归因回答，每个数字都能在「数据来源」里找到出处。
++              </p>
++            </div>
++            <div className="sa-chat-actions">
++              <Button
++                variant="secondary"
++                size="sm"
++                aria-haspopup="dialog"
++                onClick={openCapabilities}
++              >
++                能力介绍
++              </Button>
++              <Button variant="outline" size="sm" asChild>
++                <Link to="/chat/history">问答历史</Link>
++              </Button>
++            </div>
++          </header>
++        )}
++      />
+     </section>
+   );
+ }
