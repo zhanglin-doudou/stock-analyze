@@ -6,6 +6,7 @@ import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import { Input } from "@/components/ui/input";
 import { missingCodeLabel, personaFactRows, personaSampleRows } from "./format";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
@@ -69,7 +70,10 @@ export function StrategyPersona(): ReactElement {
     <div className="strategy-page">
       <header className="strategy-head">
         <div>
-          <h1>人物画像</h1>
+          <h1>
+            人物画像
+            <CardHelp page="人物画像" card="人物画像" />
+          </h1>
           <p className="muted">
             用中性标签描述本人的交易结构（仓位/集中度/行业/现金等）；P1 不展示百分位、评分或排名。
           </p>
@@ -145,6 +149,7 @@ export function StrategyPersona(): ReactElement {
               <ToneTag tone={snapshot.status === "ok" ? "ok" : snapshot.status === "partial" ? "warn" : "muted"}>
                 {snapshot.status === "ok" ? "完整" : snapshot.status === "partial" ? "部分维度样本不足" : "样本不足"}
               </ToneTag>
+              <CardHelp page="人物画像" card="画像概览" corner />
             </div>
             <dl className="strategy-dl">
               {personaSampleRows(snapshot.sample).map(([label, value]) => (
@@ -176,6 +181,7 @@ export function StrategyPersona(): ReactElement {
                   <ToneTag tone={dimension.status === "ok" ? "ok" : "muted"}>
                     {dimension.status === "ok" ? "可展示" : "样本不足"}
                   </ToneTag>
+                  <CardHelp page="人物画像" card="维度卡" corner />
                 </div>
                 {dimension.main_tag ? <PersonaTagChip tag={dimension.main_tag} /> : <p className="muted">无主标签</p>}
                 {(dimension.aux_tags ?? []).length > 0 ? (
@@ -209,6 +215,7 @@ export function StrategyPersona(): ReactElement {
         <div className="strategy-card-head">
           <h3>画像历史</h3>
           <span className="muted">按计算时间倒序（最近 10 条）</span>
+          <CardHelp page="人物画像" card="画像历史" corner />
         </div>
         <StrategyProblemView error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
         {historyQuery.data && (historyQuery.data.items ?? []).length === 0 ? (

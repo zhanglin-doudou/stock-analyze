@@ -9,6 +9,7 @@ import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { useCopy } from "../../lib/useCopy";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { StrategyDisclaimer, StrategyMarkdown, StrategyProblemView, ToneTag } from "./shared";
@@ -64,7 +65,10 @@ export function StrategyTemplates(): ReactElement {
     <div className="strategy-page">
       <header className="strategy-head">
         <div>
-          <h1>策略模板库</h1>
+          <h1>
+            策略模板库
+            <CardHelp page="模板库" card="模板库" />
+          </h1>
           <p className="muted">
             3 个内置模板以代码常量维护；复制只改副本，模板本身不会被修改。
           </p>
@@ -81,6 +85,7 @@ export function StrategyTemplates(): ReactElement {
             <div className="strategy-card-head">
               <h2>{template.name}</h2>
               {template.is_default ? <ToneTag tone="info">默认</ToneTag> : null}
+              <CardHelp page="模板库" card="模板卡" corner />
             </div>
             <p>{template.description}</p>
             <dl className="strategy-dl">
@@ -127,6 +132,7 @@ export function StrategyTemplates(): ReactElement {
         <DialogContent className="tw-max-w-3xl">
           <DialogHeader>
             <DialogTitle>模板正文：{preview?.name}</DialogTitle>
+            <CardHelp page="模板库" card="查看正文" />
             <DialogDescription>
               只读预览；复制后会生成 v1 文档（规则全部为待确认）。正文哈希{" "}
               <code>{preview?.content_sha256.slice(0, 12)}…</code>
@@ -162,6 +168,7 @@ export function StrategyTemplates(): ReactElement {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>复制模板：{selected?.name}</DialogTitle>
+            <CardHelp page="模板库" card="复制并新建" />
             <DialogDescription>
               复制后会生成 v1 文档，规则全部为待确认；确认至少 1 条后才能激活。
             </DialogDescription>

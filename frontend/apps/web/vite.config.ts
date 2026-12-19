@@ -82,6 +82,10 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+    fs: {
+      // 使用指南正文在仓库根 docs/user-guide，由产品统一维护；开发态需放行仓库根。
+      allow: [fileURLToPath(new URL("../../..", import.meta.url))],
+    },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:8000",
