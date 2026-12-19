@@ -181,6 +181,30 @@ api / worker   顶层，可依赖所有下层；下层禁止反向依赖
 | 数据库列名：`user_id`（UUID）、`*_units`（BigInteger 标度整数） | 全仓一致 |
 | SQL 注入防护：参数化查询；cursor 解码时损坏一律 `INVALID_CURSOR` 拒绝 | 仓储层 |
 
+## 前端导航与路由规则（2026-12-19）
+
+适用于 `frontend/apps/web` 的所有页面；实现入口是 [`layout/navigation.ts`](frontend/apps/web/src/layout/navigation.ts)、[`layout/AppShell.tsx`](frontend/apps/web/src/layout/AppShell.tsx) 与 [`layout/BackToParent.tsx`](frontend/apps/web/src/layout/BackToParent.tsx)。
+
+**页面层级**
+
+| 层级 | 例子 | 面包屑 | 返回按钮 |
+|---|---|---|---|
+| 一级页（单段路由） | `/dashboard`、`/rounds`、`/rounds-insights`、`/metrics`、`/strategies`、`/chat` | 根 + 当前页 | 不显示 |
+| 二级页 | `/rounds/:roundId`、`/metrics/:metricId`、`/strategies/templates`、`/chat/history` | 根 + 一级 + 当前页 | 左上角显示 |
+| 三级页 | `/strategies/:strategyId`、`/strategies/:strategyId/rules`、`/strategies/:strategyId/evaluations/:runId` | 根 + 一级 + 二级 + 当前页 | 左上角显示 |
+
+**强制约定**
+
+1. **面包屑由路由层级生成**：`pageMeta(pathname)` 返回完整 `breadcrumb`（含根），AppShell 只负责渲染；禁止在页面里手写面包屑。
+2. **一级根「交易复盘」不可点**；**当前页不可点**；两者都渲染为纯文本。中间层级**必须可点**。
+3. **中间层级必须用 router `Link`**（渲染真实 `href`、同窗口、SPA 不整页刷新）。禁止用裸 `<a href>` 做站内跳转——这是 2026-12-19 code review #60 的返工点；只有 `/guide` 等 SPA 外的静态页才允许整页跳转。
+4. **返回按钮统一用 `BackToParent`**：二级/三级页左上角自动出现，一级页不显示；不要在页面内重复实现。
+   - `position: sticky` 吸附在 `shell-topbar` 下方（`top: var(--topbar-h)`），滚动越过顶栏后才出现底色与分隔线。
+   - 图标 + 文字统一 14px，`icon` 14px；`:before`（底色）与 `:after`（分隔线）用透明度过渡，禁止生硬闪现。
+   - 点击目标由 `parentLink(pathname)` 推导，必须是真实存在的上级路由；不得跳回根或当前页。
+5. **新增页面接入清单**：`router.tsx` 注册路由 → `navigation.ts` 的 `TOP_LEVEL_PAGES` / `SECOND_LEVEL_PAGES` / 动态前缀补 `pageMeta` → 需要侧栏时加 `NAV_GROUPS` 项（图标遵守唯一性测试）→ 补 `router.test.tsx` / `AppShell.test.tsx`。
+6. **路由改名**：`/rounds-insights` 是一级页（不再有 `/rounds/insights`）；`/chat` 为星星助手预留页、`/chat/history` 保留问答历史。改名必须同步导航、面包屑、测试与页面内链接。
+
 ## 导入排序（ruff I001 强制）
 
 ```python

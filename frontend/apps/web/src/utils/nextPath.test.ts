@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sanitizeNextPath } from "./nextPath";
 
 describe("sanitizeNextPath", () => {
-  it.each(["/", "/assets", "/assets?period=2026-01", "/rounds/insights#top"])(
+  it.each(["/", "/assets", "/assets?period=2026-01", "/rounds-insights#top"])(
     "保留站内路径 %s",
     (path) => {
       expect(sanitizeNextPath(path)).toBe(path);

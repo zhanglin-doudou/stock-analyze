@@ -47,13 +47,13 @@ describe("router / Layout（FT-09 导航与登录保护）", () => {
     expect(screen.getByRole("link", { name: "看板" }).getAttribute("href")).toBe("/dashboard");
   });
 
-  it("/rounds/insights 命中静态路由（不被 rounds/:roundId 吃掉）", async () => {
+  it("/rounds-insights 命中一级路由", async () => {
     saveTokens({ access_token: "access-token" });
     // 页面挂载后会把默认期间写回 `?period=`（replace 导航）。数据路由在 jsdom 下会
     // 用 jsdom 的 AbortSignal 构造 node 的 Request 而抛未处理拒绝，这里用 MemoryRouter
     // 渲染同一份 appRoutes，路由表与导航高亮的断言等价。
     render(
-      <MemoryRouter initialEntries={["/rounds/insights"]}>
+      <MemoryRouter initialEntries={["/rounds-insights"]}>
         <AppRoutes />
       </MemoryRouter>,
     );
@@ -61,11 +61,31 @@ describe("router / Layout（FT-09 导航与登录保护）", () => {
     // 页面是 lazy chunk：首次动态 import 在 jsdom + 冷缓存下可能超过 findBy 默认 1s。
     expect(await screen.findByRole("heading", { name: "回合洞察" }, { timeout: 5000 })).toBeTruthy();
     // 面包屑/标题不能被“回合详情”前缀规则误伤。
-    expect(pageMeta("/rounds/insights").title).toBe("回合洞察");
+    expect(pageMeta("/rounds-insights").title).toBe("回合洞察");
     // 菜单激活：回合洞察命中自身，不把「回合」也高亮。
     expect(screen.getByRole("link", { name: "回合洞察" }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(screen.getByRole("button", { name: "分析" }));
     expect(screen.getByRole("link", { name: "回合" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("/chat 命中星星助手预留页，/chat/history 仍保留", async () => {
+    saveTokens({ access_token: "access-token" });
+    render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("chat-reserved", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看问答历史" }).getAttribute("href")).toBe(
+      "/chat/history",
+    );
+    // 面包屑：/chat 是一级页，只有根 + 当前页，且不显示返回按钮。
+    expect(pageMeta("/chat").breadcrumb.map((crumb) => crumb.label)).toEqual([
+      "交易复盘",
+      "星星助手",
+    ]);
+    expect(screen.queryByRole("link", { name: /返回/ })).toBeNull();
   });
 
   it("未登录访问根路径时整页跳转独立引导页", () => {

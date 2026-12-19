@@ -173,7 +173,7 @@ function flagCount(flag: string, counts?: Record<string, number>): number | unde
   return COUNT_FLAGS.has(flag) && typeof count === "number" ? count : undefined;
 }
 
-/** 回合洞察（/rounds/insights）：事后统计，只渲染后端产出字符串（前端零口径）。 */
+/** 回合洞察（/rounds-insights）：事后统计，只渲染后端产出字符串（前端零口径）。 */
 export function RoundInsights() {
   const [search, setSearch] = useSearchParams();
   const periodParam = search.get("period") ?? "";
