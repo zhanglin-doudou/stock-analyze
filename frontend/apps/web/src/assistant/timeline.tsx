@@ -23,6 +23,7 @@ type TimelinePayload = {
   purpose?: string;
   retry?: boolean;
   attempt?: number;
+  to?: string;
 };
 
 function payloadOf(event: ChatTimelineEventOut): TimelinePayload {
