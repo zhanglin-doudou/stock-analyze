@@ -67,8 +67,14 @@ export function StrategyRules(): ReactElement {
     staleTime: 10 * 60_000,
   });
   const rulesQuery = useQuery({
-    queryKey: queryKeys.strategyRules(strategyId, status),
-    queryFn: () => api.strategies.rules(strategyId, { status: status || undefined, limit: 200 }),
+    queryKey: queryKeys.strategyRules(strategyId, status, detail.current_version_id ?? ""),
+    queryFn: () =>
+      api.strategies.rules(strategyId, {
+        status: status || undefined,
+        // 只取当前版本：跨版本同名规则会重复，历史版本可在「版本」页查看。
+        version_id: detail.current_version_id ?? undefined,
+        limit: 200,
+      }),
   });
 
   const catalog: FeatureCatalog | undefined = featuresQuery.data;
@@ -125,6 +131,7 @@ export function StrategyRules(): ReactElement {
       <div className="strategy-section-head">
         <h2>规则审核</h2>
         <div className="strategy-actions">
+          <span className="muted">仅当前版本 v{detail.current_version_no}</span>
           {!archived ? (
             <Button type="button" onClick={() => setCreating(true)}>
               手工创建规则
@@ -222,7 +229,11 @@ export function StrategyRules(): ReactElement {
                 </div>
               </dl>
 
-              {!archived ? (
+              {rule.status === "superseded" ? (
+                <p className="muted">该规则已被同版本重抽取替代，只读；请审核当前有效规则。</p>
+              ) : null}
+
+              {!archived && rule.status !== "superseded" ? (
                 <div className="strategy-actions">
                   {rule.status === "confirmed" ? null : (
                     <Button type="button" loading={busy} onClick={() => void confirmRule(rule)}>

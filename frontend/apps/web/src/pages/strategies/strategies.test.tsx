@@ -11,9 +11,11 @@ import type {
 import { createQueryClient } from "../../data/queryClient";
 import { StrategyCenter } from "./StrategyCenter";
 import { StrategyRules } from "./StrategyRules";
+import { StrategyOverview } from "./StrategyOverview";
 import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
 import { StrategyPersona } from "./StrategyPersona";
 import { formatScaled } from "./format";
+import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import { api } from "../../client";
 
@@ -152,6 +154,34 @@ describe("策略中心", () => {
     expect(screen.getByText("浏览 3 个模板")).toBeTruthy();
     expect(screen.getAllByText("新建策略").length).toBeGreaterThan(0);
   });
+
+  it("空白新建会带最小正文，避免后端 422", async () => {
+    strategies.list.mockResolvedValue({ items: [], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+    strategies.create.mockResolvedValue({ ...DETAIL, strategy_id: "new1" });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <Routes>
+            <Route path="*" element={<StrategyCenter />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "新建策略" }))[0]);
+    fireEvent.change(await screen.findByLabelText("策略名称"), {
+      target: { value: "空白策略" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建并编辑" }));
+
+    await waitFor(() => expect(strategies.create).toHaveBeenCalledTimes(1));
+    const [body] = strategies.create.mock.calls[0];
+    expect(body.title).toBe("空白策略");
+    expect(body.template_code).toBeNull();
+    expect(body.content_md).toContain("# 我的策略");
+  });
 });
 
 describe("规则审核", () => {
@@ -215,6 +245,119 @@ describe("规则审核", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
 
     expect(await screen.findByText("规则已被更新，请刷新后重试。")).toBeTruthy();
+  });
+});
+
+describe("规则审核（当前版本口径）", () => {
+  it("只请求当前版本，避免跨版本同名规则重复", async () => {
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [{ path: "rules", element: <StrategyRules /> }],
+        },
+      ],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    await waitFor(() => expect(strategies.rules).toHaveBeenCalled());
+    expect(strategies.rules).toHaveBeenCalledWith("s1", { status: undefined, version_id: "v1", limit: 200 });
+    expect(await screen.findByText("仅当前版本 v1")).toBeTruthy();
+  });
+
+  it("superseded 规则隐藏确认/拒绝/编辑操作", async () => {
+    strategies.rules.mockResolvedValue({
+      items: [
+        {
+          ...({
+            rule_id: "r9",
+            rule_key: "R01-1",
+            rule_version: 4,
+            rule_type: "max_single_position_weight",
+            clause_key: "c9",
+            status: "superseded",
+            threshold: { value: "15000000", scale: 8 },
+            threshold_max: null,
+            unit: "ratio",
+            sample_min: 3,
+            rule_params: null,
+            manual_edited: false,
+            reconfirm_required: false,
+            confirmed_at: null,
+            created_at: "2026-12-19T00:00:00Z",
+            updated_at: "2026-12-19T00:00:00Z",
+          } as StrategyRule),
+        },
+      ],
+      next_cursor: null,
+    });
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [{ path: "rules", element: <StrategyRules /> }],
+        },
+      ],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    expect(await screen.findByText(/重抽取替代，只读/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "确认" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑阈值" })).toBeNull();
+  });
+});
+
+describe("概览（当前版本口径）", () => {
+  it("当前版本无规则时给空态引导，不再显示跨版本确认数", async () => {
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+    evaluations.list.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<Outlet context={outletContext()} />}>
+              <Route index element={<StrategyOverview />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/当前版本还没有规则/)).toBeTruthy();
+    expect(strategies.rules).toHaveBeenCalledWith("s1", { version_id: "v1", limit: 200 });
+    // DETAIL.rule_counts 里是跨版本聚合（confirmed=0/draft=1），当前版本无规则时不应再当作当前版本口径。
+    expect(screen.getByText("规则状态 · 当前版本 v1")).toBeTruthy();
+  });
+});
+
+describe("任务失败码映射", () => {
+  it("LLM_UNAVAILABLE 透出人话而不是 UNEXPECTED_ERROR", () => {
+    const problem = jobErrorToProblem({ code: "LLM_UNAVAILABLE", detail: "LLM 未启用" }) as {
+      code: string;
+      user_message: string;
+      retryable: boolean;
+    };
+    expect(problem.code).toBe("LLM_UNAVAILABLE");
+    expect(problem.user_message).toContain("LLM 未启用");
+    expect(problem.retryable).toBe(true);
+  });
+
+  it("未知任务错误保留后端 code 与 detail", () => {
+    const problem = jobErrorToProblem({ code: "SOMETHING_NEW", detail: "后端细节" }) as {
+      code: string;
+      user_message: string;
+    };
+    expect(problem.code).toBe("SOMETHING_NEW");
+    expect(problem.user_message).toBe("后端细节");
   });
 });
 

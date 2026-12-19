@@ -62,8 +62,8 @@ export const queryKeys = {
     ["strategies", "versions", strategyId, cursor] as const,
   strategyVersion: (strategyId: string, versionNo: number) =>
     ["strategies", "version", strategyId, versionNo] as const,
-  strategyRules: (strategyId: string, status: string) =>
-    ["strategies", "rules", strategyId, status] as const,
+  strategyRules: (strategyId: string, status: string, versionId = "") =>
+    ["strategies", "rules", strategyId, status, versionId] as const,
   strategyEvaluations: (strategyId: string) =>
     ["strategies", "evaluations", strategyId] as const,
   strategyEvaluation: (runId: string) => ["strategies", "evaluation", runId] as const,
