@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from stock_contracts.clock import FrozenClock
+from stock_contracts.strategy_persona import PERSONA_DIMENSIONS
 from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
@@ -78,6 +79,7 @@ async def _seed_exposure(
     day: date,
     hhi_equity: int,
     hhi_total: int,
+    top1_equity: int = 20_000_000,
 ) -> None:
     asset_id = f"ast_{uuid.uuid4().hex[:32]}"
     async with engine.begin() as conn:
@@ -108,7 +110,7 @@ async def _seed_exposure(
                 " industry_top1_units, position_ratio_units, cash_ratio_units, status, missing, "
                 " definition_version, rebuilt_at) "
                 "values (:id, :uid, :day, :aid, 5000000, 5000000, 10000000, 5000000, 0, "
-                " 5000000, 5000000, 20000000, 40000000, :hhi_total, :hhi_equity, 30000000, "
+                " 5000000, 5000000, :top1, 40000000, :hhi_total, :hhi_equity, 30000000, "
                 " 50000000, 50000000, 'ok', '[]'::jsonb, :ver, :at)"
             ),
             {
@@ -116,6 +118,7 @@ async def _seed_exposure(
                 "uid": user_id,
                 "day": day,
                 "aid": asset_id,
+                "top1": top1_equity,
                 "hhi_total": hhi_total,
                 "hhi_equity": hhi_equity,
                 "ver": ASSET_DEFINITION_VERSION,
@@ -174,7 +177,7 @@ async def _activate(client: httpx.AsyncClient, account: Any, strategy_id: str) -
 
 async def _active_strategy(client: httpx.AsyncClient, account: Any) -> dict[str, Any]:
     doc = await _create_strategy(client, account)
-    await _add_and_confirm_rule(client, account, doc["strategy_id"])
+    doc["rule"] = await _add_and_confirm_rule(client, account, doc["strategy_id"])
     await _activate(client, account, doc["strategy_id"])
     return doc
 
@@ -291,11 +294,72 @@ async def test_api_158_partial_with_eval_and_neutral_tags(
     assert snapshot.status_code == 200, snapshot.text
     payload = snapshot.json()["snapshot"]
     assert payload["status"] == "partial"
+    # 11 维口径：key 与契约冻结顺序一致，每维带状态/样本/标签/证据
+    dimensions = payload["dimensions"]
+    assert len(dimensions) == 11
+    assert {item["dimension"] for item in dimensions} == set(PERSONA_DIMENSIONS)
+    for dimension in dimensions:
+        assert dimension["status"] in {"ok", "insufficient"}
+        assert isinstance(dimension["sample"], dict)
+        assert dimension["main_tag"] is None or dimension["main_tag"]["code"]
+    sample = payload["sample"]
+    assert isinstance(sample["rule_data_coverage"], int)
+    assert not isinstance(sample["rule_data_coverage"], bool)
+    assert 0 <= sample["rule_data_coverage"] <= 100
+    for field in ("days", "entries", "exits", "rounds", "flags", "rule_measurable"):
+        assert isinstance(sample[field], int), (field, sample[field])
     labels = {tag["label"] for tag in payload["tags"]}
     assert "仓位适中" in labels or "相对均衡" in labels
     forbidden = {"优秀", "差", "韭菜", "赌徒", "纪律差", "能力弱"}
     assert not (labels & forbidden)
     assert "percentile" not in snapshot.text
+
+
+async def test_api_158_concentration_uses_hhi_equity_not_total(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """集中度只用 `hhi_equity`：hhi_total 很高（含现金）也不得判为集中。"""
+    doc = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(owner_engine, user.user_id)
+    for day in range(1, 21):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=5_000_000,
+            hhi_total=90_000_000,
+            top1_equity=10_000_000,
+        )
+    await _create_and_run_eval(client, user, settings, doc["strategy_id"])
+    rebuilt = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-rebuild-concentration"),
+    )
+    assert rebuilt.status_code == 202, rebuilt.text
+    body = rebuilt.json()
+    outcome = await _run_job(
+        settings,
+        user,
+        body["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert outcome["status"] == "succeeded", outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    payload = snapshot.json()["snapshot"]
+    dimension = next(
+        item for item in payload["dimensions"] if item["dimension"] == "concentration"
+    )
+    codes = {dimension["main_tag"]["code"]} if dimension["main_tag"] else set()
+    codes |= {tag["code"] for tag in dimension["aux_tags"]}
+    assert "concentration_low" in codes, dimension
+    assert "concentration_high" not in codes
+    assert dimension["evidence"]["avg_hhi_equity_units"] == 5_000_000
 
 
 async def test_api_159_history_and_rebuild_conflict(
@@ -383,6 +447,16 @@ async def test_api_161_declared_period_version(
     assert payload["items"]
     assert payload["items"][0]["a"]["threshold"] == {"value": "20", "scale": 2}
     assert payload["items"][0]["b"]["verdict"] == "violation"
+    # 规则按 `clause_key + rule_type` 对齐（手工规则 clause_key 以 manual- 开头）
+    assert payload["items"][0]["key"] == (
+        f"max_single_position_weight:{doc['rule']['clause_key']}"
+    )
+    for side in ("a", "b"):
+        coverage = payload["items"][0][side]["data_coverage"]
+        if coverage is None:  # declared 侧是口径声明，无样本覆盖
+            assert side == "a"
+            continue
+        assert isinstance(coverage, int) and 0 <= coverage <= 100
     assert payload["conclusion"]
 
     period = await client.get(
