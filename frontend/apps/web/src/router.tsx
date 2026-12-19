@@ -67,6 +67,41 @@ const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit
 const SharedReport = lazy(() =>
   import("./pages/SharedReport").then((m) => ({ default: m.SharedReport })),
 );
+const StrategyCenter = lazy(() =>
+  import("./pages/strategies/StrategyCenter").then((m) => ({ default: m.StrategyCenter })),
+);
+const StrategyTemplates = lazy(() =>
+  import("./pages/strategies/StrategyTemplates").then((m) => ({ default: m.StrategyTemplates })),
+);
+const StrategyPersona = lazy(() =>
+  import("./pages/strategies/StrategyPersona").then((m) => ({ default: m.StrategyPersona })),
+);
+const StrategyCompare = lazy(() =>
+  import("./pages/strategies/StrategyCompare").then((m) => ({ default: m.StrategyCompare })),
+);
+const StrategyLayout = lazy(() =>
+  import("./pages/strategies/StrategyLayout").then((m) => ({ default: m.StrategyLayout })),
+);
+const StrategyOverview = lazy(() =>
+  import("./pages/strategies/StrategyOverview").then((m) => ({ default: m.StrategyOverview })),
+);
+const StrategyEditor = lazy(() =>
+  import("./pages/strategies/StrategyEditor").then((m) => ({ default: m.StrategyEditor })),
+);
+const StrategyRules = lazy(() =>
+  import("./pages/strategies/StrategyRules").then((m) => ({ default: m.StrategyRules })),
+);
+const StrategyVersions = lazy(() =>
+  import("./pages/strategies/StrategyVersions").then((m) => ({ default: m.StrategyVersions })),
+);
+const StrategyEvaluations = lazy(() =>
+  import("./pages/strategies/StrategyEvaluations").then((m) => ({ default: m.StrategyEvaluations })),
+);
+const StrategyEvaluationReport = lazy(() =>
+  import("./pages/strategies/StrategyEvaluationReport").then((m) => ({
+    default: m.StrategyEvaluationReport,
+  })),
+);
 
 /** 路由表（导出供测试用 memory router 复放；顺序即匹配优先级）。 */
 export const appRoutes: RouteObject[] = [
@@ -101,6 +136,23 @@ export const appRoutes: RouteObject[] = [
       { path: "assets", element: <Assets /> },
       { path: "metrics", element: <Metrics /> },
       { path: "sectors", element: <Sectors /> },
+      // 认知策略：/strategies/profile 与 /strategies/compare 必须先于 /strategies/:strategyId。
+      { path: "strategies", element: <StrategyCenter /> },
+      { path: "strategies/templates", element: <StrategyTemplates /> },
+      { path: "strategies/profile", element: <StrategyPersona /> },
+      { path: "strategies/compare", element: <StrategyCompare /> },
+      {
+        path: "strategies/:strategyId",
+        element: <StrategyLayout />,
+        children: [
+          { index: true, element: <StrategyOverview /> },
+          { path: "edit", element: <StrategyEditor /> },
+          { path: "rules", element: <StrategyRules /> },
+          { path: "versions", element: <StrategyVersions /> },
+          { path: "evaluations", element: <StrategyEvaluations /> },
+          { path: "evaluations/:runId", element: <StrategyEvaluationReport /> },
+        ],
+      },
       { path: "metrics/catalog", element: <MetricsCatalog /> },
       { path: "metrics/:metricId", element: <MetricDetail /> },
       { path: "import", element: <Import /> },

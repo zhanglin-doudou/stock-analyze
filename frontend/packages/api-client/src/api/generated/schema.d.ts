@@ -616,6 +616,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Features Endpoint
+         * @description API-137：特征目录 + `rule_types[]` 元数据（只读、无用户表）。
+         */
+        get: operations["listFeatures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/holdings/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Holding Daily Endpoint
+         * @description API-131：按日分页的每日持仓 + 当前页真实持仓 items。
+         */
+        get: operations["listHoldingDaily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/holdings/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Holdings Endpoint
+         * @description API-134：仅刷新行业列（`scope=sector`）；全量回填走 API-082 mode=full。
+         */
+        post: operations["rebuildHoldings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports": {
         parameters: {
             query?: never;
@@ -1082,6 +1142,86 @@ export interface paths {
          *     计算并落库 `review.nav_daily`，blocked 日不返回资产值（unit_nav/twr_daily 为 "0"）。
          */
         get: operations["getNav"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/persona": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Persona Endpoint
+         * @description API-158：本人画像快照（未构建 200 空态；百分位不展示）。
+         */
+        get: operations["getPersona"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/persona/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Persona History Endpoint
+         * @description API-159：本人画像快照列表（computed_at 倒序 + 游标）。
+         */
+        get: operations["listPersonaHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/persona/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Persona Endpoint
+         * @description API-160：期间合法即入队；同期间同输入幂等，冲突 409。
+         */
+        post: operations["rebuildPersona"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/portfolio/exposure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Portfolio Exposure Endpoint
+         * @description API-132：组合暴露日序列（默认近 1 年，上限 5 年）。
+         */
+        get: operations["listPortfolioExposure"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1594,6 +1734,382 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/strategies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategies Endpoint
+         * @description API-138：本人策略文档列表（updated_at 倒序；跨账号不可见）。
+         */
+        get: operations["listStrategies"];
+        put?: never;
+        /**
+         * Create Strategy Endpoint
+         * @description API-139：新建策略文档（可复制模板）；幂等键必填。
+         */
+        post: operations["createStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Endpoint
+         * @description API-140：文档 + 当前版本 + 规则计数/`rule_params`。
+         */
+        get: operations["getStrategy"];
+        /**
+         * Update Strategy Endpoint
+         * @description API-141：保存正文（`If-Match`；内容不变不建新版本）。
+         */
+        put: operations["updateStrategy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Strategy Endpoint
+         * @description API-142：激活（需 ≥1 confirmed；已 active 重放 200）。
+         */
+        post: operations["activateStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Strategy Endpoint
+         * @description API-143：归档（active/draft → archived；归档后只读）。
+         */
+        post: operations["archiveStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extract Strategy Rules Endpoint
+         * @description API-146：入队 `strategy_extract`；归档 409、在途 409、跨账号/版本不符 404。
+         */
+        post: operations["extractStrategyRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Rules Endpoint
+         * @description API-147：规则列表（`status/version_id` 过滤；含 `rule_params`）。
+         */
+        get: operations["listStrategyRules"];
+        put?: never;
+        /**
+         * Create Strategy Rule Endpoint
+         * @description API-162：手工规则（`manual-*`，当前版本同类型唯一，重复 409）。
+         */
+        post: operations["createStrategyRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Strategy Rule Endpoint
+         * @description API-148：编辑阈值/上下限/样本/解释/`rule_params`，返回新 draft 版本。
+         */
+        patch: operations["updateStrategyRule"];
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/rules/{rule_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Strategy Rule Endpoint
+         * @description API-149：确认前再跑校验；已 confirmed 重放 200。
+         */
+        post: operations["confirmStrategyRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/rules/{rule_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Strategy Rule Endpoint
+         * @description API-150：拒绝保留 span 供审计；已 rejected 重放 200。
+         */
+        post: operations["rejectStrategyRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Versions Endpoint
+         * @description API-144：版本列表（version_no 倒序，不含正文）。
+         */
+        get: operations["listStrategyVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/{strategy_id}/versions/{version_no}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Version Endpoint
+         * @description API-145：单版本正文（历史版本只读）。
+         */
+        get: operations["getStrategyVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-comparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Comparison Endpoint
+         * @description API-161：三种对比；结论只用 hhi_equity，hhi_total 仅展示。
+         */
+        get: operations["getStrategyComparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Evaluations Endpoint
+         * @description API-153：本人评估列表（created_at 倒序；可按策略/状态过滤）。
+         */
+        get: operations["listStrategyEvaluations"];
+        put?: never;
+        /**
+         * Create Strategy Evaluation Endpoint
+         * @description API-152：创建评估；同 hash 命中复用 200，force=true 新建 202。
+         */
+        post: operations["createStrategyEvaluation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-evaluations/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Strategy Evaluation Endpoint
+         * @description API-154：run + summary（跨账号 404）。
+         */
+        get: operations["getStrategyEvaluation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-evaluations/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Strategy Evaluation Endpoint
+         * @description API-155：queued/running → cancelled；running 由 worker 提交前收口。
+         */
+        post: operations["cancelStrategyEvaluation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-evaluations/{run_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Eval Evidence Endpoint
+         * @description API-157：证据全量（按期结果 + rank 升序；日期倒序由 rank 固化）。
+         */
+        get: operations["listStrategyEvalEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-evaluations/{run_id}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Eval Results Endpoint
+         * @description API-156：单 run 的规则结果（verdict 过滤 + 游标）。
+         */
+        get: operations["listStrategyEvalResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategy-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Strategy Templates Endpoint
+         * @description API-151：3 个内置模板元数据（代码常量，只读）。
+         */
+        get: operations["listStrategyTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/summary-rules": {
         parameters: {
             query?: never;
@@ -1683,6 +2199,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/trade-contexts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Trade Contexts Endpoint
+         * @description API-136：上下文列表（默认排除 orphan；期间/证券/方向过滤）。
+         */
+        get: operations["listTradeContexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/trades": {
         parameters: {
             query?: never;
@@ -1729,6 +2265,26 @@ export interface paths {
          * @description API-018：单行修正（If-Match 乐观锁）；版本冲突 → 409。
          */
         patch: operations["patchTrade"];
+        trace?: never;
+    };
+    "/api/v1/trades/{trade_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Trade Context Endpoint
+         * @description API-135：单笔入场/退出上下文 + 场景 + `feature_status/missing`。
+         */
+        get: operations["getTradeContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/trades/{trade_id}/history": {
@@ -3422,6 +3978,48 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ComparisonItemOut */
+        ComparisonItemOut: {
+            a: components["schemas"]["ComparisonSideOut"];
+            b: components["schemas"]["ComparisonSideOut"];
+            delta: components["schemas"]["ScaledOut"] | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Note */
+            note: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "insufficient";
+            /** Unit */
+            unit: string;
+        };
+        /** ComparisonSideOut */
+        ComparisonSideOut: {
+            /** Applicable N */
+            applicable_n: number | null;
+            /** Data Coverage */
+            data_coverage: number | null;
+            measured: components["schemas"]["ScaledOut"] | null;
+            /** Rule Params */
+            rule_params: {
+                [key: string]: unknown;
+            } | null;
+            /** Sample N */
+            sample_n: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "insufficient";
+            threshold: components["schemas"]["ScaledOut"] | null;
+            threshold_max: components["schemas"]["ScaledOut"] | null;
+            /** Verdict */
+            verdict: string | null;
+        };
         /** ConceptExcludedOut */
         ConceptExcludedOut: {
             /** Code */
@@ -3940,6 +4538,161 @@ export interface components {
             }[];
         };
         /**
+         * ExposurePageOut
+         * @description API-132：组合暴露分页（1 行/日，不返回 count）。
+         */
+        ExposurePageOut: {
+            build: components["schemas"]["HoldingBuildStateOut"];
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Definition Version */
+            definition_version: string;
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["ExposurePointOut"][];
+            /** Missing */
+            missing?: components["schemas"]["HoldingsMissingOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * ExposurePointOut
+         * @description API-132：组合暴露日行（金额为 asset_daily 同事务副本）。
+         */
+        ExposurePointOut: {
+            /** Cash */
+            cash?: string | null;
+            /** Cash Ratio */
+            cash_ratio?: string | null;
+            /** Cash Ratio Pct */
+            cash_ratio_pct?: string | null;
+            /**
+             * Classified Holding Count
+             * @default 0
+             */
+            classified_holding_count: number;
+            /** Coverage */
+            coverage?: string | null;
+            /** Coverage Pct */
+            coverage_pct?: string | null;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Equity Cost */
+            equity_cost?: string | null;
+            /**
+             * Equity Holding Count
+             * @default 0
+             */
+            equity_holding_count: number;
+            /** Equity Market Value */
+            equity_market_value?: string | null;
+            /** Equity Ratio */
+            equity_ratio?: string | null;
+            /** Equity Ratio Pct */
+            equity_ratio_pct?: string | null;
+            /** Hhi Equity */
+            hhi_equity?: string | null;
+            /** Hhi Total */
+            hhi_total?: string | null;
+            /** Holding Cost */
+            holding_cost?: string | null;
+            /**
+             * Holding Count
+             * @default 0
+             */
+            holding_count: number;
+            /** Holding Market Value */
+            holding_market_value?: string | null;
+            /**
+             * Industry Count
+             * @default 0
+             */
+            industry_count: number;
+            /** Industry Hhi */
+            industry_hhi?: string | null;
+            /** Industry Top1 */
+            industry_top1?: string | null;
+            /** Industry Top1 Pct */
+            industry_top1_pct?: string | null;
+            /** Mapped Market Value */
+            mapped_market_value?: string | null;
+            /** Missing */
+            missing?: components["schemas"]["HoldingsMissingOut"][];
+            /** Non Stock Market Value */
+            non_stock_market_value?: string | null;
+            /** Position Ratio */
+            position_ratio?: string | null;
+            /** Position Ratio Pct */
+            position_ratio_pct?: string | null;
+            /** Sector As Of */
+            sector_as_of?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "blocked";
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Top1 Mv Equity */
+            top1_mv_equity?: string | null;
+            /** Top1 Mv Total */
+            top1_mv_total?: string | null;
+            /** Top3 Mv Equity */
+            top3_mv_equity?: string | null;
+            /** Top3 Mv Total */
+            top3_mv_total?: string | null;
+            /** Total Assets */
+            total_assets?: string | null;
+            /** Unclassified Market Value */
+            unclassified_market_value?: string | null;
+            /** Unrealized Pnl */
+            unrealized_pnl?: string | null;
+        };
+        /**
+         * FeatureCatalogOut
+         * @description API-137：特征目录 + 12 类规则元数据（同一 `features_version`）。
+         */
+        FeatureCatalogOut: {
+            /** Feature Version */
+            feature_version: string;
+            /** Features */
+            features: components["schemas"]["FeatureOut"][];
+            /** Rule Catalog Version */
+            rule_catalog_version: string;
+            /** Rule Types */
+            rule_types: components["schemas"]["RuleTypeOut"][];
+        };
+        /** FeatureOut */
+        FeatureOut: {
+            /** Available At */
+            available_at: string;
+            /** Feature Key */
+            feature_key: string;
+            /** Label */
+            label: string;
+            /** Lookahead */
+            lookahead: boolean;
+            /** Scale */
+            scale: number;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+            /** Unit */
+            unit: string;
+            /** Version */
+            version: string;
+        };
+        /**
          * FlagGlossaryOut
          * @description 旗标枚举值的解释（code + 中英文标签与说明），前端零口径直接渲染。
          */
@@ -4011,6 +4764,227 @@ export interface components {
             status: "ok";
             /** Version */
             version: string;
+        };
+        /**
+         * HoldingBuildStateOut
+         * @description API-131/132 全局 build 块（逐日状态只在 day/item 上）。
+         */
+        HoldingBuildStateOut: {
+            /** Definition Version */
+            definition_version: string;
+            /**
+             * Exposure Rows Count
+             * @default 0
+             */
+            exposure_rows_count: number;
+            /** Holding Definition Version */
+            holding_definition_version?: string | null;
+            /**
+             * Holding Rows Count
+             * @default 0
+             */
+            holding_rows_count: number;
+            /** Holdings Built Through */
+            holdings_built_through?: string | null;
+            /** Holdings Status */
+            holdings_status?: ("missing" | "ok" | "degraded" | "blocked") | null;
+            /** Holdings Status Reason */
+            holdings_status_reason?: string | null;
+            /** Last Built At */
+            last_built_at?: string | null;
+            /** Last Built Through */
+            last_built_through?: string | null;
+            /** Sector As Of */
+            sector_as_of?: string | null;
+            /**
+             * Snapshot Rows Count
+             * @default 0
+             */
+            snapshot_rows_count: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "missing" | "current" | "stale" | "blocked";
+        };
+        /**
+         * HoldingDailyPageOut
+         * @description API-131：按日分页（`days[]` + `items[]`；不返回 count）。
+         */
+        HoldingDailyPageOut: {
+            build: components["schemas"]["HoldingBuildStateOut"];
+            /** Days */
+            days: components["schemas"]["HoldingDayOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["HoldingItemOut"][];
+            /** Missing */
+            missing?: components["schemas"]["HoldingsMissingOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * HoldingDayOut
+         * @description API-131 `days[]`：每个资产日一行（blocked 日金额 null + missing）。
+         */
+        HoldingDayOut: {
+            /** Cash */
+            cash?: string | null;
+            /** Cash Ratio */
+            cash_ratio?: string | null;
+            /** Cash Ratio Pct */
+            cash_ratio_pct?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Exposure Status
+             * @enum {string}
+             */
+            exposure_status: "ok" | "degraded" | "blocked";
+            /**
+             * Holding Count
+             * @default 0
+             */
+            holding_count: number;
+            /** Holding Market Value */
+            holding_market_value?: string | null;
+            /** Missing */
+            missing?: components["schemas"]["HoldingsMissingOut"][];
+            /** Position Ratio */
+            position_ratio?: string | null;
+            /** Position Ratio Pct */
+            position_ratio_pct?: string | null;
+            /** Total Assets */
+            total_assets?: string | null;
+        };
+        /**
+         * HoldingItemOut
+         * @description API-131 `items[]`：真实持仓行（数量/成本/市值/权重/行业）。
+         */
+        HoldingItemOut: {
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "stock" | "fund" | "bond" | "other";
+            /** Avg Cost */
+            avg_cost: string;
+            /** Classification Version */
+            classification_version?: string | null;
+            /** Close Price */
+            close_price?: string | null;
+            /** Cost */
+            cost: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Industry Code */
+            industry_code?: string | null;
+            /** Industry Effective From */
+            industry_effective_from?: string | null;
+            /** Industry Name */
+            industry_name?: string | null;
+            /**
+             * Industry Status
+             * @enum {string}
+             */
+            industry_status: "pit" | "not_covered" | "missing" | "not_applicable";
+            /** Market Value */
+            market_value: string;
+            /** Quantity */
+            quantity: string;
+            /** Sector As Of */
+            sector_as_of?: string | null;
+            /** Security Code */
+            security_code: string;
+            /** Security Name */
+            security_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded";
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Unrealized Pnl */
+            unrealized_pnl: string;
+            /**
+             * Valuation Basis
+             * @enum {string}
+             */
+            valuation_basis: "market" | "cost" | "new_stock_cost";
+            /** Weight Cost Equity */
+            weight_cost_equity?: string | null;
+            /** Weight Cost Equity Pct */
+            weight_cost_equity_pct?: string | null;
+            /** Weight Cost Total */
+            weight_cost_total?: string | null;
+            /** Weight Cost Total Pct */
+            weight_cost_total_pct?: string | null;
+            /** Weight Industry */
+            weight_industry?: string | null;
+            /** Weight Industry Pct */
+            weight_industry_pct?: string | null;
+            /** Weight Mv Equity */
+            weight_mv_equity?: string | null;
+            /** Weight Mv Equity Pct */
+            weight_mv_equity_pct?: string | null;
+            /** Weight Mv Total */
+            weight_mv_total?: string | null;
+            /** Weight Mv Total Pct */
+            weight_mv_total_pct?: string | null;
+        };
+        /**
+         * HoldingRebuildAccepted
+         * @description API-134：202 专用响应（同参复用返回同一 job）。
+         */
+        HoldingRebuildAccepted: {
+            /** Job Id */
+            job_id: string;
+            links: components["schemas"]["JobLinks"];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Type
+             * @default build_assets
+             * @constant
+             */
+            type: "build_assets";
+        };
+        /**
+         * HoldingRebuildIn
+         * @description API-134：仅允许 `scope=sector`（全量回填走 API-082 mode=full）。
+         */
+        HoldingRebuildIn: {
+            /**
+             * Scope
+             * @default sector
+             * @constant
+             */
+            scope: "sector";
+        };
+        /**
+         * HoldingsMissingOut
+         * @description 持仓/上下文缺失项（`code` 是响应字段，不是 ErrorCode）。
+         */
+        HoldingsMissingOut: {
+            /** Code */
+            code: string;
+            /** Field */
+            field: string;
         };
         /** ImportCommitIn */
         ImportCommitIn: {
@@ -5192,6 +6166,161 @@ export interface components {
             /** Token Id */
             token_id: string;
         };
+        /** PersonaDimensionOut */
+        PersonaDimensionOut: {
+            /** Aux Tags */
+            aux_tags?: components["schemas"]["PersonaTagOut"][];
+            /** Dimension */
+            dimension: string;
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Label */
+            label: string;
+            main_tag: components["schemas"]["PersonaTagOut"] | null;
+            /** Sample */
+            sample: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "insufficient";
+        };
+        /** PersonaMissingOut */
+        PersonaMissingOut: {
+            /** Code */
+            code: string;
+            /** Dimension */
+            dimension?: string | null;
+        };
+        /** PersonaOut */
+        PersonaOut: {
+            /** Missing */
+            missing?: components["schemas"]["PersonaMissingOut"][];
+            snapshot: components["schemas"]["PersonaSummaryOut"] | null;
+        };
+        /** PersonaPageOut */
+        PersonaPageOut: {
+            /** Items */
+            items?: components["schemas"]["PersonaSummaryOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** PersonaRebuildAccepted */
+        PersonaRebuildAccepted: {
+            /** Job Id */
+            job_id: string;
+            links: components["schemas"]["JobLinks"];
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Type
+             * @default persona_build
+             * @constant
+             */
+            type: "persona_build";
+        };
+        /** PersonaRebuildIn */
+        PersonaRebuildIn: {
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+        };
+        /** PersonaSampleOut */
+        PersonaSampleOut: {
+            /** Days */
+            days: number;
+            /** Entries */
+            entries: number;
+            /** Exits */
+            exits: number;
+            /** Flags */
+            flags: number;
+            /** Period Kind */
+            period_kind: string;
+            /** Rounds */
+            rounds: number;
+            /** Rule Data Coverage */
+            rule_data_coverage: number;
+            /** Rule Measurable */
+            rule_measurable: number;
+        };
+        /** PersonaSummaryOut */
+        PersonaSummaryOut: {
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+            /** Dimensions */
+            dimensions: components["schemas"]["PersonaDimensionOut"][];
+            /** Engine Version */
+            engine_version: string;
+            /** Features Version */
+            features_version: string;
+            /** Inputs Hash */
+            inputs_hash: string;
+            /** Missing */
+            missing: components["schemas"]["PersonaMissingOut"][];
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Persona Id
+             * Format: uuid
+             */
+            persona_id: string;
+            sample: components["schemas"]["PersonaSampleOut"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "insufficient";
+            /** Tags */
+            tags: components["schemas"]["PersonaTagOut"][];
+        };
+        /** PersonaTagOut */
+        PersonaTagOut: {
+            /** Code */
+            code: string;
+            /** Definition */
+            definition: string;
+            /** Dimension */
+            dimension: string;
+            /** Label */
+            label: string;
+        };
         /** PreviewBlocking */
         PreviewBlocking: {
             /** Code */
@@ -6227,6 +7356,52 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** RuleTypeOut */
+        RuleTypeOut: {
+            /** Feature Key */
+            feature_key: string;
+            /** Label */
+            label: string;
+            /**
+             * Operator
+             * @enum {string}
+             */
+            operator: "<=" | ">=" | "between";
+            /** Requires Rule Params */
+            requires_rule_params: boolean;
+            /** Rule Id */
+            rule_id: string;
+            /** Rule Type */
+            rule_type: string;
+            /** Scale */
+            scale: number;
+            /** Scope */
+            scope: string;
+            /** Threshold Max Required */
+            threshold_max_required: boolean;
+            /** Unit */
+            unit: string;
+        };
+        /**
+         * ScaledIn
+         * @description 标度整数输入：`value` 十进制字符串、`scale` 小数位（0~8）。
+         */
+        ScaledIn: {
+            /** Scale */
+            scale: number;
+            /** Value */
+            value: string;
+        };
+        /**
+         * ScaledOut
+         * @description 标度整数边界表示：`value` 是 `*_units` 的十进制字符串，`scale` 为小数位。
+         */
+        ScaledOut: {
+            /** Scale */
+            scale: number;
+            /** Value */
+            value: string;
+        };
         /** SectorCatalogItemOut */
         SectorCatalogItemOut: {
             /** Classification Version */
@@ -6738,6 +7913,578 @@ export interface components {
             expires_at?: string | null;
             report: components["schemas"]["SharedReportMetaOut"];
         };
+        /** StrategyComparisonOut */
+        StrategyComparisonOut: {
+            /** Caliber Diff */
+            caliber_diff?: string[];
+            /** Conclusion */
+            conclusion: string | null;
+            /** Items */
+            items?: components["schemas"]["ComparisonItemOut"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "declared" | "period" | "version";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
+        };
+        /** StrategyCreateIn */
+        StrategyCreateIn: {
+            /** Content Md */
+            content_md?: string | null;
+            /** Template Code */
+            template_code?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** StrategyDetailOut */
+        StrategyDetailOut: {
+            /** Archived At */
+            archived_at: string | null;
+            /** Content Sha256 */
+            content_sha256: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            current_version: components["schemas"]["StrategyVersionDetailOut"] | null;
+            /** Current Version Id */
+            current_version_id: string | null;
+            /** Current Version No */
+            current_version_no: number;
+            /** Rule Counts */
+            rule_counts: {
+                [key: string]: number;
+            };
+            /** Rules */
+            rules: components["schemas"]["StrategyRuleOut"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "active" | "archived";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /** Template Code */
+            template_code: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * StrategyEvalAcceptedOut
+         * @description API-152：202 新 run / 200 复用（`reused=true`），带任务链接。
+         */
+        StrategyEvalAcceptedOut: {
+            /** Force */
+            force: boolean;
+            /** Inputs Hash */
+            inputs_hash: string;
+            links: components["schemas"]["JobLinks"];
+            /** Reused */
+            reused: boolean;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        };
+        /**
+         * StrategyEvalCreateIn
+         * @description API-152：同一 `inputs_hash` 已成功且 `force=false` 时复用旧 run。
+         */
+        StrategyEvalCreateIn: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+        };
+        /** StrategyEvalEvidenceOut */
+        StrategyEvalEvidenceOut: {
+            /** Api Path */
+            api_path: string;
+            /** Data As Of */
+            data_as_of: string | null;
+            /** Definition Version */
+            definition_version: string;
+            /** Evidence Date */
+            evidence_date: string | null;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Evidence Type */
+            evidence_type: string;
+            /** Label */
+            label: string;
+            /** Rank */
+            rank: number;
+            /**
+             * Result Id
+             * Format: uuid
+             */
+            result_id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Status */
+            status: string;
+            /** Unit */
+            unit: string | null;
+            value: components["schemas"]["ScaledOut"] | null;
+            /** Value Display */
+            value_display: string | null;
+        };
+        /** StrategyEvalEvidencePageOut */
+        StrategyEvalEvidencePageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyEvalEvidenceOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** StrategyEvalPageOut */
+        StrategyEvalPageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyEvalRunOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** StrategyEvalResultOut */
+        StrategyEvalResultOut: {
+            /** Applicable N */
+            applicable_n: number;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+            /** Evidence Summary */
+            evidence_summary: {
+                [key: string]: unknown;
+            };
+            /** Explanation Md */
+            explanation_md: string | null;
+            measured: components["schemas"]["ScaledOut"] | null;
+            /** Missing */
+            missing: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Result Id
+             * Format: uuid
+             */
+            result_id: string;
+            /**
+             * Rule Id
+             * Format: uuid
+             */
+            rule_id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Sample Min */
+            sample_min: number;
+            /** Sample N */
+            sample_n: number;
+            threshold: components["schemas"]["ScaledOut"];
+            threshold_max: components["schemas"]["ScaledOut"] | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "pass" | "violation" | "insufficient" | "not_applicable";
+        };
+        /** StrategyEvalResultPageOut */
+        StrategyEvalResultPageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyEvalResultOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** StrategyEvalRunOut */
+        StrategyEvalRunOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Data As Of */
+            data_as_of: string | null;
+            /** Engine Version */
+            engine_version: string;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Detail */
+            error_detail: string | null;
+            /** Features Version */
+            features_version: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Force */
+            force: boolean;
+            /** Holdings Built Through */
+            holdings_built_through: string | null;
+            /** Inputs Hash */
+            inputs_hash: string;
+            /** Job Id */
+            job_id: string | null;
+            /**
+             * Period End
+             * Format: date
+             */
+            period_end: string;
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Rule Catalog Version */
+            rule_catalog_version: string;
+            /** Rules Hash */
+            rules_hash: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Sector As Of */
+            sector_as_of: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /**
+             * Strategy Version Id
+             * Format: uuid
+             */
+            strategy_version_id: string;
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * StrategyExtractAccepted
+         * @description API-146：202 抽取任务（`Location: /jobs/{id}`）。
+         */
+        StrategyExtractAccepted: {
+            /** Job Id */
+            job_id: string;
+            links: components["schemas"]["JobLinks"];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Type
+             * @default strategy_extract
+             * @constant
+             */
+            type: "strategy_extract";
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /** StrategyExtractIn */
+        StrategyExtractIn: {
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /** StrategyPageOut */
+        StrategyPageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategySummaryOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * StrategyRuleCreateIn
+         * @description API-162：手工规则；`rule_type` 决定 feature/operator/scope（服务端固定映射）。
+         */
+        StrategyRuleCreateIn: {
+            /** Explanation */
+            explanation?: string | null;
+            /** Rule Params */
+            rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Rule Type */
+            rule_type: string;
+            /** Sample Min */
+            sample_min: number;
+            threshold: components["schemas"]["ScaledIn"];
+            threshold_max?: components["schemas"]["ScaledIn"] | null;
+        };
+        /** StrategyRuleOut */
+        StrategyRuleOut: {
+            /** Clause Key */
+            clause_key: string;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Manual Edited */
+            manual_edited: boolean;
+            /** Reconfirm Required */
+            reconfirm_required: boolean;
+            /**
+             * Rule Id
+             * Format: uuid
+             */
+            rule_id: string;
+            /** Rule Key */
+            rule_key: string;
+            /** Rule Params */
+            rule_params: {
+                [key: string]: unknown;
+            } | null;
+            /** Rule Type */
+            rule_type: string;
+            /** Rule Version */
+            rule_version: number;
+            /** Sample Min */
+            sample_min: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "confirmed" | "rejected" | "superseded";
+            threshold: components["schemas"]["ScaledOut"];
+            threshold_max: components["schemas"]["ScaledOut"] | null;
+            /** Unit */
+            unit: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** StrategyRulePageOut */
+        StrategyRulePageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyRuleOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * StrategyRulePatchIn
+         * @description API-148：所有字段可选；未出现的字段保持原值（`model_fields_set` 区分）。
+         */
+        StrategyRulePatchIn: {
+            /** Explanation */
+            explanation?: string | null;
+            /** Rule Params */
+            rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Sample Min */
+            sample_min?: number | null;
+            threshold?: components["schemas"]["ScaledIn"] | null;
+            threshold_max?: components["schemas"]["ScaledIn"] | null;
+        };
+        /** StrategySummaryOut */
+        StrategySummaryOut: {
+            /** Archived At */
+            archived_at: string | null;
+            /** Content Sha256 */
+            content_sha256: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Current Version Id */
+            current_version_id: string | null;
+            /** Current Version No */
+            current_version_no: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "active" | "archived";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /** Template Code */
+            template_code: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** StrategyTemplateOut */
+        StrategyTemplateOut: {
+            /** Applicable */
+            applicable: string;
+            /** Code */
+            code: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /** Description */
+            description: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Name */
+            name: string;
+            /** Rule Count Max */
+            rule_count_max: number;
+            /** Rule Count Min */
+            rule_count_min: number;
+        };
+        /** StrategyTemplatePageOut */
+        StrategyTemplatePageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyTemplateOut"][];
+        };
+        /** StrategyUpdateIn */
+        StrategyUpdateIn: {
+            /** Change Note */
+            change_note?: string | null;
+            /** Content Md */
+            content_md: string;
+        };
+        /** StrategyVersionDetailOut */
+        StrategyVersionDetailOut: {
+            /** Change Note */
+            change_note: string | null;
+            /** Content Bytes */
+            content_bytes: number;
+            /** Content Md */
+            content_md: string;
+            /** Content Sha256 */
+            content_sha256: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Extraction Status
+             * @enum {string}
+             */
+            extraction_status: "none" | "pending" | "succeeded" | "failed";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+            /** Version No */
+            version_no: number;
+        };
+        /** StrategyVersionOut */
+        StrategyVersionOut: {
+            /** Change Note */
+            change_note: string | null;
+            /** Content Bytes */
+            content_bytes: number;
+            /** Content Sha256 */
+            content_sha256: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Extraction Status
+             * @enum {string}
+             */
+            extraction_status: "none" | "pending" | "succeeded" | "failed";
+            /**
+             * Strategy Id
+             * Format: uuid
+             */
+            strategy_id: string;
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+            /** Version No */
+            version_no: number;
+        };
+        /** StrategyVersionPageOut */
+        StrategyVersionPageOut: {
+            /** Items */
+            items?: components["schemas"]["StrategyVersionOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /**
          * SummaryRuleCreateIn
          * @description API-023：`code` 由服务端生成（`usr_`+8hex），客户端不可指定。
@@ -6828,6 +8575,186 @@ export interface components {
             priority?: number | null;
             /** Side */
             side?: ("buy" | "sell" | "both") | null;
+        };
+        /**
+         * TradeContextOut
+         * @description API-135：单笔上下文（金额/价格/比率一律定点字符串；缺失显式 null）。
+         */
+        TradeContextOut: {
+            /** Asset Definition Version */
+            asset_definition_version?: string | null;
+            /** Avg Cost Before */
+            avg_cost_before?: string | null;
+            /** Bars Fingerprint */
+            bars_fingerprint?: string | null;
+            /** Computed At */
+            computed_at?: string | null;
+            /** Context Id */
+            context_id?: string | null;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Days To Stop */
+            days_to_stop?: number | null;
+            /** Days To Target */
+            days_to_target?: number | null;
+            /** Definition Version */
+            definition_version: string;
+            /** Dist High 20 */
+            dist_high_20?: string | null;
+            /** Dist High 60 */
+            dist_high_60?: string | null;
+            /** Entry Net Price */
+            entry_net_price?: string | null;
+            /** Feature Status */
+            feature_status?: {
+                [key: string]: unknown;
+            };
+            /** Fee Bps */
+            fee_bps?: string | null;
+            /** First Hit */
+            first_hit?: ("stop" | "target" | "both_same_day" | "pending" | "neither") | null;
+            /** Forward Status */
+            forward_status?: {
+                [key: string]: unknown;
+            };
+            /** Holding Definition Version */
+            holding_definition_version?: string | null;
+            /** Holding Trading Days */
+            holding_trading_days?: number | null;
+            /** Holdings Built Through */
+            holdings_built_through?: string | null;
+            /**
+             * Industry Status After
+             * @enum {string}
+             */
+            industry_status_after: "pit" | "not_covered" | "missing" | "not_applicable";
+            /**
+             * Industry Status Before
+             * @enum {string}
+             */
+            industry_status_before: "pit" | "not_covered" | "missing" | "not_applicable";
+            /** Industry Weight After */
+            industry_weight_after?: string | null;
+            /** Industry Weight Before */
+            industry_weight_before?: string | null;
+            /** Mae Day Index */
+            mae_day_index?: number | null;
+            /** Mae Pct */
+            mae_pct?: string | null;
+            /** Max Close 20 */
+            max_close_20?: string | null;
+            /** Measure End Date */
+            measure_end_date?: string | null;
+            /** Measure Start Date */
+            measure_start_date?: string | null;
+            /** Mfe Day Index */
+            mfe_day_index?: number | null;
+            /** Mfe Pct */
+            mfe_pct?: string | null;
+            /** Missing */
+            missing?: components["schemas"]["HoldingsMissingOut"][];
+            /** Position After */
+            position_after?: string | null;
+            /** Position Before */
+            position_before?: string | null;
+            /** Post Buy 10 */
+            post_buy_10?: string | null;
+            /** Post Buy 20 */
+            post_buy_20?: string | null;
+            /** Post Buy 5 */
+            post_buy_5?: string | null;
+            /** Post Sell 10 */
+            post_sell_10?: string | null;
+            /** Post Sell 20 */
+            post_sell_20?: string | null;
+            /** Post Sell 5 */
+            post_sell_5?: string | null;
+            /** Ret 20D Pre */
+            ret_20d_pre?: string | null;
+            /** Ret 5D Pre */
+            ret_5d_pre?: string | null;
+            /** Ret Vs Cost */
+            ret_vs_cost?: string | null;
+            scenario: components["schemas"]["TradeContextScenarioOut"];
+            /** Sector As Of */
+            sector_as_of?: string | null;
+            /** Security Code */
+            security_code: string;
+            /** Security Name */
+            security_name: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "insufficient" | "blocked" | "orphan" | "missing";
+            /**
+             * Trade Date
+             * Format: date
+             */
+            trade_date: string;
+            /** Trade Id */
+            trade_id: string;
+            /** Trade Version */
+            trade_version: number;
+            /** Up Streak Pre */
+            up_streak_pre?: number | null;
+            /** Weight Cost Equity After */
+            weight_cost_equity_after?: string | null;
+            /** Weight Cost Equity Before */
+            weight_cost_equity_before?: string | null;
+            /** Weight Cost Total After */
+            weight_cost_total_after?: string | null;
+            /** Weight Cost Total Before */
+            weight_cost_total_before?: string | null;
+            /** Weight Mv Equity After */
+            weight_mv_equity_after?: string | null;
+            /** Weight Mv Equity Before */
+            weight_mv_equity_before?: string | null;
+            /** Weight Mv Total After */
+            weight_mv_total_after?: string | null;
+            /** Weight Mv Total Before */
+            weight_mv_total_before?: string | null;
+        };
+        /**
+         * TradeContextPageOut
+         * @description API-136：上下文列表（默认排除 orphan；游标分页）。
+         */
+        TradeContextPageOut: {
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["TradeContextOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * TradeContextScenarioOut
+         * @description API-135：场景参数（stop/target 为 bps，horizon 为 bar 数）。
+         */
+        TradeContextScenarioOut: {
+            /** Code */
+            code: string;
+            /** Horizon Bars */
+            horizon_bars: number;
+            /** Scenario Hash */
+            scenario_hash: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "default" | "user";
+            /** Stop Pct Bps */
+            stop_pct_bps: number;
+            /** Target Pct Bps */
+            target_pct_bps: number;
         };
         /**
          * TradeFlagCountOut
@@ -9358,6 +11285,204 @@ export interface operations {
             };
         };
     };
+    listFeatures: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                source?: string | null;
+                include_lookahead?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureCatalogOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listHoldingDaily: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                security_code?: string | null;
+                industry_code?: string | null;
+                /** @description ok|degraded */
+                status?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldingDailyPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rebuildHoldings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HoldingRebuildIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldingRebuildAccepted"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listImports: {
         parameters: {
             query?: {
@@ -11029,6 +13154,262 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NavOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getPersona: {
+        parameters: {
+            query?: {
+                period_start?: string | null;
+                period_end?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPersonaHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rebuildPersona: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaRebuildIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaRebuildAccepted"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPortfolioExposure: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExposurePageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
                 };
             };
             /** @description 未认证或凭证无效 */
@@ -12795,6 +15176,1609 @@ export interface operations {
             };
         };
     };
+    listStrategies: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createStrategy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 上传文件过大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getStrategy: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateStrategy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 上传文件过大 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    activateStrategy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    archiveStrategy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    extractStrategyRules: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyExtractIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyExtractAccepted"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyRules: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                version_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRulePageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createStrategyRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRuleCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateStrategyRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyRulePatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    confirmStrategyRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rejectStrategyRule: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyRuleOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyVersions: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyVersionPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getStrategyVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                strategy_id: string;
+                version_no: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyVersionDetailOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getStrategyComparison: {
+        parameters: {
+            query: {
+                strategy_id: string;
+                mode: "declared" | "period" | "version";
+                run_id?: string | null;
+                period_a_start?: string | null;
+                period_a_end?: string | null;
+                period_b_start?: string | null;
+                period_b_end?: string | null;
+                period_start?: string | null;
+                period_end?: string | null;
+                version_a?: number | null;
+                version_b?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyComparisonOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyEvaluations: {
+        parameters: {
+            query?: {
+                strategy_id?: string | null;
+                status?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createStrategyEvaluation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrategyEvalCreateIn"];
+            };
+        };
+        responses: {
+            /** @description 同 inputs_hash 已成功且 force=false，复用旧 run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalAcceptedOut"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalAcceptedOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getStrategyEvaluation: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalRunOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    cancelStrategyEvaluation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已终态（幂等重放，不重复变更） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalRunOut"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalRunOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyEvalEvidence: {
+        parameters: {
+            query?: {
+                result_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalEvidencePageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyEvalResults: {
+        parameters: {
+            query?: {
+                verdict?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyEvalResultPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listStrategyTemplates: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrategyTemplatePageOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listSummaryRules: {
         parameters: {
             query?: never;
@@ -13212,6 +17196,75 @@ export interface operations {
             };
         };
     };
+    listTradeContexts: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                security_code?: string | null;
+                side?: string | null;
+                scenario_hash?: string | null;
+                status?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradeContextPageOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listTrades: {
         parameters: {
             query?: {
@@ -13468,6 +17521,70 @@ export interface operations {
             };
             /** @description 资源状态冲突 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getTradeContext: {
+        parameters: {
+            query?: {
+                scenario_hash?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                trade_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradeContextOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
