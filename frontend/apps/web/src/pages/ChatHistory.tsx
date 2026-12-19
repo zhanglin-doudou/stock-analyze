@@ -30,67 +30,7 @@ type TurnRow = {
   answer: string;
   status: string;
   createdAt: string;
-  citations: CitationItem[];
 };
-
-/** `content_json.citations` 的收窄形状（后端 ChatCitationOut；content_json 是自由 dict）。 */
-type CitationItem = {
-  number: number;
-  citation_id: string;
-  label: string;
-  value: string;
-  source_endpoint?: string | null;
-  source_params?: Record<string, unknown> | null;
-  definition_version?: string | null;
-  data_as_of?: string | null;
-};
-
-function citationsOf(message: ChatHistoryMessageOut): CitationItem[] {
-  const contentJson = message.content_json as { citations?: unknown } | null | undefined;
-  const raw = contentJson?.citations;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((item) => (typeof item === "object" && item !== null ? [item as CitationItem] : []));
-}
-
-/** chat.answer.v5：聊天界面正则过滤 [[n]]；问答历史按**原位**展示引用位置（sup 上标）。 */
-function stripCitationMarkers(text: string): string {
-  return text
-    .replace(/\[\[([^\]]+)\]\]/g, "")
-    // 标记删除后收敛标点前多余空白（不做数字整形）。
-    .replace(/\s+([，。、；：！？）】》（【《])/g, "$1");
-}
-
-/** 详情正文：[[n]] 渲染为原位引用上标（title 带引用条目），其余文本原样。 */
-function renderAnswerWithMarkers(text: string, citations: CitationItem[]) {
-  const byNumber = new Map(citations.map((item) => [String(item.number), item]));
-  return text.split(/(\[\[\d+\]\])/g).map((part, index) => {
-    const match = /^\[\[(\d+)\]\]$/.exec(part);
-    if (!match) {
-      return <span key={index}>{part}</span>;
-    }
-    const item = byNumber.get(match[1]);
-    return (
-      <sup
-        key={index}
-        className="chat-cite-marker"
-        title={item ? citationText(item) : `引用 ${match[1]}`}
-      >
-        [{match[1]}]
-      </sup>
-    );
-  });
-}
-
-function citationText(item: CitationItem): string {
-  const meta = [
-    item.source_endpoint ? String(item.source_endpoint) : "",
-    item.data_as_of ? `截至 ${item.data_as_of}` : "",
-  ]
-    .filter(Boolean)
-    .join("，");
-  const base = `[${item.number}] ${item.label}：${item.value}`;
-  return meta ? `${base}（${meta}）` : base;
-}
 
 function buildTurns(conversation: ChatConversationOut): TurnRow[] {
   const byTurn = new Map<string, TurnRow>();
@@ -102,7 +42,6 @@ function buildTurns(conversation: ChatConversationOut): TurnRow[] {
       answer: "",
       status: message.status,
       createdAt: message.created_at,
-      citations: [],
     };
     if (message.role === "user") {
       current.question = message.content;
@@ -110,7 +49,6 @@ function buildTurns(conversation: ChatConversationOut): TurnRow[] {
     } else {
       current.answer = message.content;
       current.status = message.status;
-      current.citations = citationsOf(message);
     }
     byTurn.set(message.turn_id, current);
   }
@@ -140,7 +78,7 @@ function statusLabel(status: string): string {
 }
 
 function answerPreview(answer: string): string {
-  const text = stripCitationMarkers(answer).replace(/\s+/g, " ").trim();
+  const text = answer.replace(/\s+/g, " ").trim();
   return text.length > 72 ? `${text.slice(0, 72)}…` : text || "（无回答）";
 }
 
@@ -372,25 +310,7 @@ export function ChatHistory() {
                     {replayLoading ? <LoadingState label="回放中…" /> : "回放（确定性）"}
                   </button>
                 </div>
-                <div className="chat-detail-answer">
-                  {selected.answer
-                    ? renderAnswerWithMarkers(selected.answer, selected.citations)
-                    : "（无回答）"}
-                </div>
-                {selected.citations.length > 0 ? (
-                  <details className="chat-detail-section chat-detail-citations">
-                    <summary className="chat-trace-key">
-                      数据来源（{selected.citations.length}）
-                    </summary>
-                    <ul className="chat-citation-list">
-                      {selected.citations.map((item, index) => (
-                        <li key={item.citation_id || String(item.number ?? index)}>
-                          {citationText(item)}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
+                <div className="chat-detail-answer">{selected.answer || "（无回答）"}</div>
                 <ProblemView error={replayError} />
                 {replay ? (
                   replay.match ? (

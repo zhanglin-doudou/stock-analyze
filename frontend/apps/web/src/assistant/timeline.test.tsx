@@ -24,71 +24,22 @@ function event(
 }
 
 describe("TimelineList", () => {
-  it("按事件渲染内部/外部工具与下一步模型思考（按 purpose 区分文案）", () => {
+  it("按事件渲染内部/外部工具与下一步模型思考", () => {
     render(
       <TimelineList
         events={[
           event(1, "tool.call.started", { title: "流水查询", source: "builtin" }, "call_1"),
           event(2, "tool.call.succeeded", { title: "流水查询", row_count: 2 }, "call_1"),
-          event(3, "model.thinking.started", { purpose: "understand_plan" }),
-          event(4, "model.thinking.completed", { purpose: "understand_plan", status: "ok" }),
+          event(3, "model.thinking.started", { purpose: "plan" }),
+          event(4, "model.thinking.completed", { purpose: "plan", status: "ok" }),
           event(5, "tool.call.started", { title: "实时行情", source: "mcp" }, "call_2"),
         ]}
       />,
     );
     expect(screen.getByText("正在调用内部工具：流水查询")).toBeTruthy();
     expect(screen.getByText("流水查询调用成功（2 行）")).toBeTruthy();
-    expect(screen.getByText("下一步 · 正在理解意图并规划查询")).toBeTruthy();
-    expect(screen.getByText("意图理解与查询规划完成")).toBeTruthy();
+    expect(screen.getByText("下一步 · 模型正在思考")).toBeTruthy();
     expect(screen.getByText("下一步 · 正在调用外部工具：实时行情")).toBeTruthy();
-  });
-
-  it("模型思考文案按 purpose 区分，支持重试与失败，未知 purpose 走兜底", () => {
-    render(
-      <TimelineList
-        events={[
-          event(1, "model.thinking.started", { purpose: "answer" }),
-          event(2, "model.thinking.completed", { purpose: "answer", status: "ok" }),
-          event(3, "model.thinking.started", { purpose: "compression" }),
-          event(4, "model.thinking.completed", { purpose: "compression", status: "ok" }),
-          event(5, "model.thinking.started", { purpose: "report.plan" }),
-          event(6, "model.thinking.completed", { purpose: "report.plan", status: "ok" }),
-          event(7, "model.thinking.started", { purpose: "report.compose" }),
-          event(8, "model.thinking.completed", { purpose: "report.compose", status: "ok" }),
-          event(9, "model.thinking.started", { purpose: "compose" }),
-          event(10, "model.thinking.completed", { purpose: "compose", status: "ok" }),
-          event(11, "model.thinking.started", { purpose: "answer", retry: true }),
-          event(12, "model.thinking.completed", { purpose: "answer", status: "error" }),
-        ]}
-      />,
-    );
-    expect(screen.getByText("正在组织回答")).toBeTruthy();
-    expect(screen.getByText("回答组织完成")).toBeTruthy();
-    expect(screen.getByText("正在压缩较早的对话")).toBeTruthy();
-    expect(screen.getByText("压缩完成")).toBeTruthy();
-    expect(screen.getByText("正在规划报告")).toBeTruthy();
-    expect(screen.getByText("报告规划完成")).toBeTruthy();
-    expect(screen.getByText("正在撰写报告")).toBeTruthy();
-    expect(screen.getByText("报告撰写完成")).toBeTruthy();
-    // 未知 purpose（如历史值 compose）保持兜底文案。
-    expect(screen.getByText("模型正在思考")).toBeTruthy();
-    expect(screen.getByText("模型思考完成")).toBeTruthy();
-    // 重试加前缀；completed + status=error 用对应动作的失败文案。
-    expect(screen.getByText("正在重试 · 正在组织回答")).toBeTruthy();
-    expect(screen.getByText("组织回答失败")).toBeTruthy();
-  });
-
-  it("plan.repair / plan.fallback 显示可读文案而不是英文 kind", () => {
-    render(
-      <TimelineList
-        events={[
-          event(1, "plan.repair", { attempt: 2, error: "未知工具" }),
-          event(2, "plan.fallback", { from: "llm", to: "rules", reason: "坏输出" }),
-        ]}
-      />,
-    );
-    expect(screen.getByText("计划校验未通过，正在修正（第 2 次）")).toBeTruthy();
-    expect(screen.getByText("模型规划失败，已切换为规则查询")).toBeTruthy();
   });
 
   it("失败事件带错误文案", () => {
@@ -246,31 +197,6 @@ describe("ExecutionProcess（星星助手执行过程）", () => {
     const texts = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
     expect(texts).toHaveLength(4);
     expect(texts[3]).toContain("流水查询调用成功（12 行）");
-  });
-
-  it("摘要不显示步数（与事件语义对不上、有歧义），只报工具数与耗时", () => {
-    const workEvents = [
-      event(1, "model.thinking.started", { purpose: "understand_plan" }),
-      event(2, "model.thinking.completed", { purpose: "understand_plan", status: "ok" }),
-      event(3, "tool.call.started", { title: "资产表", source: "builtin" }, "call_1"),
-      event(4, "tool.call.succeeded", { title: "资产表", row_count: 1 }, "call_1"),
-      event(5, "tool.call.started", { title: "净值摘要", source: "builtin" }, "call_2"),
-      event(6, "tool.call.succeeded", { title: "净值摘要", row_count: 1 }, "call_2"),
-      event(7, "model.thinking.started", { purpose: "answer" }),
-      event(8, "model.thinking.completed", { purpose: "answer", status: "ok" }),
-      event(9, "turn.completed", { total_ms: 4200 }),
-    ];
-    render(<ExecutionProcess events={workEvents} />);
-    const summary = screen.getByRole("button", { name: /2 个工具/ });
-    expect(summary.textContent).toContain("2 个工具");
-    expect(summary.textContent).toContain("4.2s");
-    expect(summary.textContent).not.toMatch(/\d+\s*步/);
-  });
-
-  it("没有任何工作项时也不显示步数", () => {
-    render(<ExecutionProcess events={[event(1, "turn.completed", { total_ms: 300 })]} />);
-    const empty = screen.getByRole("button", { name: /0 个工具/ });
-    expect(empty.textContent).not.toMatch(/\d+\s*步/);
   });
 });
 

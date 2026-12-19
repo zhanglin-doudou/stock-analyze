@@ -42,15 +42,3 @@
   color: var(--status-ok);
   font-size: 12.5px;
 }
-
-/* 引用项折叠块（chat.answer.v4：历史页默认折叠展示，聊天界面不显示）。 */
-.chat-detail-citations { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 12px; background: var(--surface); }
-.chat-detail-citations > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.chat-citation-list { margin: 8px 0 2px; padding-left: 18px; display: grid; gap: 4px; color: var(--text-2); font-size: 12px; line-height: 1.6; }
-
-/* 引用位置标注（chat.answer.v5：历史页原位显示 [[n]]，聊天界面过滤）。 */
-.chat-cite-marker {
-  margin-left: 0.15em;
-  font-size: 0.75em;
-  color: var(--sa-text-muted, #6b7280);
-}

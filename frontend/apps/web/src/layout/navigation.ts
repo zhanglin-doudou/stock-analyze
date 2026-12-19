@@ -42,6 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
+      { to: "/strategies", label: "认知策略", icon: "strategies" },
     ],
   },
   {
@@ -77,6 +78,9 @@ export function isNavItemActive(pathname: string, to: string): boolean {
   if (to === "/metrics") {
     return pathname.startsWith("/metrics/");
   }
+  if (to === "/strategies") {
+    return pathname === "/strategies" || pathname.startsWith("/strategies/");
+  }
   return false;
 }
 
@@ -108,6 +112,10 @@ const STATIC_PAGES: Record<string, PageMeta> = {
   "/chat/history": { title: "问答历史", breadcrumb: ["数据", "问答历史"] },
   "/reports": { title: "报告", breadcrumb: ["数据", "报告"] },
   "/audit": { title: "本人审计", breadcrumb: ["数据", "本人审计"] },
+  "/strategies": { title: "认知策略", breadcrumb: ["分析", "认知策略"] },
+  "/strategies/templates": { title: "策略模板", breadcrumb: ["分析", "认知策略", "模板库"] },
+  "/strategies/profile": { title: "人物画像", breadcrumb: ["分析", "认知策略", "人物画像"] },
+  "/strategies/compare": { title: "策略对比", breadcrumb: ["分析", "认知策略", "对比"] },
   "/exports": { title: "导出", breadcrumb: ["数据", "导出"] },
   "/settings": { title: "设置", breadcrumb: ["设置"] },
 };
@@ -120,6 +128,9 @@ export function pageMeta(pathname: string): PageMeta {
   }
   if (pathname.startsWith("/metrics/")) {
     return { title: "指标详情", breadcrumb: ["分析", "指标", "详情"] };
+  }
+  if (pathname.startsWith("/strategies/")) {
+    return { title: "认知策略", breadcrumb: ["分析", "认知策略", "详情"] };
   }
   return { title: "交易复盘", breadcrumb: ["交易复盘"] };
 }

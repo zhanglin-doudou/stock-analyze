@@ -90,14 +90,14 @@ export function toInitialMessages(conversation: ChatConversationOut): ThreadMess
 }
 
 function renderAnswer(data: ChatMessageOut): string {
-  // chat.answer.v4 口径：[[n]] 只是引用标注，聊天界面既不显示标记也不显示引用项
-  // （引用项只在「问答历史」页默认折叠展示），正文里直接删除标记。
-  let text = data.answer
-    .replace(/\[\[([^\]]+)\]\]/g, "")
-    // 标记删除后收敛标点前多余空白（如「55.00% [[1]]。」→「55.00%。」），不做数字整形。
-    .replace(/\s+([，。、；：！？）】》（【《])/g, "$1");
+  const citations = data.citations ?? [];
+  const numbers = new Map(citations.map((item) => [item.citation_id, item.number]));
+  let text = data.answer.replace(/\[\[([^\]]+)\]\]/g, (_, id: string) => {
+    const number = numbers.get(id);
+    return number === undefined ? `[${id}]` : `[${number}]`;
+  });
 
-  // 暂停/已停止：不叠加降级提示；暂停保留可继续语义。
+  // 暂停/已停止：不叠加降级提示与数据来源；暂停保留可继续语义。
   if (isStoppedStatus(data.status)) {
     return text.trim() ? text : data.status === "paused" ? PAUSED_TEXT : STOPPED_TEXT;
   }
@@ -117,6 +117,18 @@ function renderAnswer(data: ChatMessageOut): string {
       (data.status === "needs_clarification" ? "需要补充一点信息" : "本次回答已降级");
     const action = data.what_to_do ? `\n>\n> ${data.what_to_do}` : "";
     text = `> ${reason}${action}\n\n${text}`;
+  }
+
+  if (citations.length > 0) {
+    const sources = citations
+      .map(
+        (item) =>
+          `- [${item.number}] ${item.label}：${item.value}（${item.source_endpoint}${
+            item.data_as_of ? `，截至 ${item.data_as_of}` : ""
+          }）`,
+      )
+      .join("\n");
+    text = `${text}\n\n**数据来源**\n${sources}`;
   }
   return text;
 }
