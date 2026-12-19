@@ -5,6 +5,7 @@
  * 需要新图标时在此按需重导出，再按子模块路径消费。
  */
 export {
+  CardStackPlusIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,

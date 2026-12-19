@@ -1,9 +1,15 @@
-/* 星星助手悬浮窗：只消费 tokens.css 语义变量。 */
-.sa-assistant-fab {
+/* 星星助手悬浮入口组：主按钮打开弹窗，次级按钮进入 /chat 全页。 */
+.sa-assistant-fab-group {
   position: fixed;
   right: 24px;
   bottom: 24px;
   z-index: var(--z-command);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sa-assistant-fab {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -34,6 +40,48 @@
   width: 22px;
   height: 22px;
   color: var(--accent);
+}
+
+.sa-assistant-fab-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  transition: transform var(--dur) ease, box-shadow var(--dur) ease, background var(--dur) ease,
+    color var(--dur) ease;
+}
+
+.sa-assistant-fab-secondary:hover {
+  transform: translateY(-1px);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sa-assistant-fab-secondary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* /chat 全页对话：与弹窗共用 AssistantChat，只替换外壳尺寸。 */
+.sa-assistant-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  height: calc(100dvh - var(--topbar-h) - 40px);
+  min-height: 460px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface-raised);
 }
 
 .sa-assistant-panel {
@@ -106,7 +154,14 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (max-width: 640px) {
-  .sa-assistant-fab { right: 16px; bottom: 16px; }
+  .sa-assistant-fab-group { right: 16px; bottom: 16px; }
+  .sa-assistant-fab { padding: 0 14px 0 10px; }
+  .sa-assistant-fab-secondary { width: 44px; height: 44px; }
+  .sa-assistant-page {
+    height: calc(100dvh - var(--topbar-h) - 24px);
+    min-height: 380px;
+    border-radius: var(--r-md);
+  }
   .sa-assistant-panel {
     left: 16px;
     right: 16px;
@@ -482,6 +537,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.sa-assistant-title-row > .sa-assistant-icon-help {
+  order: -1;
 }
 .sa-cap-trigger {
   border: 1px solid var(--line);

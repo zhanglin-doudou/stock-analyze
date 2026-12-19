@@ -54,7 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/trades", label: "交易流水", icon: "trades" },
       { to: "/import", label: "导入账单", icon: "import" },
       { to: "/imports", label: "导入记录", icon: "history" },
-      { to: "/chat", label: "星星助手", icon: "star", placeholder: true },
+      { to: "/chat", label: "星星助手", icon: "star" },
       { to: "/chat/history", label: "问答历史", icon: "chat" },
       { to: "/reports", label: "报告", icon: "report" },
       { to: "/audit", label: "本人审计", icon: "audit" },

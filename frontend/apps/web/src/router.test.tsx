@@ -76,8 +76,8 @@ describe("router / Layout（FT-09 导航与登录保护）", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByTestId("chat-reserved", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "查看问答历史" }).getAttribute("href")).toBe(
+    const page = await screen.findByTestId("chat-page", {}, { timeout: 5000 });
+    expect(within(page).getByRole("link", { name: "问答历史" }).getAttribute("href")).toBe(
       "/chat/history",
     );
     // 面包屑：/chat 是一级页，只有根 + 当前页，且不显示返回按钮。
