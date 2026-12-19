@@ -48,6 +48,24 @@ describe("FromNow 空值与无效值", () => {
   });
 });
 
+describe("FromNow 触发区与行点击", () => {
+  it("点击触发区不冒泡到行点击（移动端 tap 只开 tooltip，不触发行动作）", async () => {
+    const user = userEvent.setup();
+    const onRowClick = vi.fn();
+    render(
+      <div onClick={onRowClick}>
+        <FromNow value="2026-12-20T09:57:05" />
+      </div>,
+    );
+
+    const time = document.querySelector("time");
+    if (!time) throw new Error("缺少 time 元素");
+    await user.click(time);
+
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+});
+
 describe("FromNow 完整时间 tooltip", () => {
   it("hover 显示 YYYY-MM-DD HH:mm:ss", async () => {
     const user = userEvent.setup();

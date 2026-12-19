@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement, type SyntheticEvent } from "react";
 import { HintTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatChatDateTime, formatFromNow, parseTime } from "../lib/datetime";
@@ -33,8 +33,16 @@ export function FromNow({ value, className }: FromNowProps): ReactElement {
     return <span className={cn("tw-text-faint", className)}>—</span>;
   }
 
+  // 表格行常带整行点击：触发区的 pointer/click 不冒泡，移动端 tap 只开 tooltip 不触发行动作。
+  const stopActivation = (event: SyntheticEvent): void => event.stopPropagation();
+
   return (
-    <HintTooltip content={formatChatDateTime(time.toDate())} className="tw-align-middle">
+    <HintTooltip
+      content={formatChatDateTime(time.toDate())}
+      className="tw-align-middle"
+      onPointerDown={stopActivation}
+      onClick={stopActivation}
+    >
       <time
         className={cn("tw-whitespace-nowrap tw-tabular-nums", className)}
         dateTime={time.toISOString()}

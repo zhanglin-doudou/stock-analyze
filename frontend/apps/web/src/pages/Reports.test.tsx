@@ -744,6 +744,27 @@ describe("Reports 分享卡", () => {
     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
   });
 
+  it("分享卡时间 tooltip 交互不会关闭分享卡", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    const user = userEvent.setup();
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    await openShareCard();
+    await screen.findByDisplayValue(SHARE.url);
+
+    const time = screen.getByText(/创建于/).querySelector("time");
+    if (!time) throw new Error("缺少创建时间");
+    await user.hover(time);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+    // Tooltip 的 Portal 在 Popover 之外：其上的 pointer/click 不应被当作外部点击关闭分享卡。
+    fireEvent.pointerDown(tooltip);
+    fireEvent.click(tooltip);
+    expect(screen.getByDisplayValue(SHARE.url)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
+  });
+
   it("撤销需二次确认；取消后链接保留", async () => {
     getReportShare.mockResolvedValue({ share: SHARE });
     renderReports();

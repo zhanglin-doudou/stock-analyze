@@ -1,0 +1,158 @@
+diff --git a/frontend/apps/web/src/components/FromNow.test.tsx b/frontend/apps/web/src/components/FromNow.test.tsx
+index 4e7ef4d..5c8d687 100644
+--- a/frontend/apps/web/src/components/FromNow.test.tsx
++++ b/frontend/apps/web/src/components/FromNow.test.tsx
+@@ -48,6 +48,24 @@ describe("FromNow 空值与无效值", () => {
+   });
+ });
+ 
++describe("FromNow 触发区与行点击", () => {
++  it("点击触发区不冒泡到行点击（移动端 tap 只开 tooltip，不触发行动作）", async () => {
++    const user = userEvent.setup();
++    const onRowClick = vi.fn();
++    render(
++      <div onClick={onRowClick}>
++        <FromNow value="2026-12-20T09:57:05" />
++      </div>,
++    );
++
++    const time = document.querySelector("time");
++    if (!time) throw new Error("缺少 time 元素");
++    await user.click(time);
++
++    expect(onRowClick).not.toHaveBeenCalled();
++  });
++});
++
+ describe("FromNow 完整时间 tooltip", () => {
+   it("hover 显示 YYYY-MM-DD HH:mm:ss", async () => {
+     const user = userEvent.setup();
+diff --git a/frontend/apps/web/src/components/FromNow.tsx b/frontend/apps/web/src/components/FromNow.tsx
+index f2c98f7..ccabab6 100644
+--- a/frontend/apps/web/src/components/FromNow.tsx
++++ b/frontend/apps/web/src/components/FromNow.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState, type ReactElement } from "react";
++import { useEffect, useState, type ReactElement, type SyntheticEvent } from "react";
+ import { HintTooltip } from "@/components/ui/tooltip";
+ import { cn } from "@/lib/utils";
+ import { formatChatDateTime, formatFromNow, parseTime } from "../lib/datetime";
+@@ -33,8 +33,16 @@ export function FromNow({ value, className }: FromNowProps): ReactElement {
+     return <span className={cn("tw-text-faint", className)}>—</span>;
+   }
+ 
++  // 表格行常带整行点击：触发区的 pointer/click 不冒泡，移动端 tap 只开 tooltip 不触发行动作。
++  const stopActivation = (event: SyntheticEvent): void => event.stopPropagation();
++
+   return (
+-    <HintTooltip content={formatChatDateTime(time.toDate())} className="tw-align-middle">
++    <HintTooltip
++      content={formatChatDateTime(time.toDate())}
++      className="tw-align-middle"
++      onPointerDown={stopActivation}
++      onClick={stopActivation}
++    >
+       <time
+         className={cn("tw-whitespace-nowrap tw-tabular-nums", className)}
+         dateTime={time.toISOString()}
+diff --git a/frontend/apps/web/src/components/ui/tooltip.tsx b/frontend/apps/web/src/components/ui/tooltip.tsx
+index f57f401..d88a366 100644
+--- a/frontend/apps/web/src/components/ui/tooltip.tsx
++++ b/frontend/apps/web/src/components/ui/tooltip.tsx
+@@ -67,6 +67,12 @@ export interface HintTooltipProps {
+   label?: string;
+   className?: string;
+   contentClassName?: string;
++  /**
++   * 触发区的指针/点击回调：嵌在可点击行内时，调用方可用 `stopPropagation`
++   * 避免 tap 触发父级行动作（tooltip 仍由 hover/focus 打开）。
++   */
++  onPointerDown?: React.PointerEventHandler<HTMLSpanElement>;
++  onClick?: React.MouseEventHandler<HTMLSpanElement>;
+ }
+ 
+ /**
+@@ -84,6 +90,8 @@ function HintTooltip({
+   label,
+   className,
+   contentClassName,
++  onPointerDown,
++  onClick,
+ }: HintTooltipProps) {
+   return (
+     <Tooltip delayDuration={delayDuration}>
+@@ -91,6 +99,8 @@ function HintTooltip({
+         <span
+           tabIndex={0}
+           aria-label={label}
++          onPointerDown={onPointerDown}
++          onClick={onClick}
+           className={cn(
+             "tw-inline-flex tw-cursor-help tw-items-center tw-rounded-sm tw-outline-none focus-visible:tw-ring-2 focus-visible:tw-ring-ring focus-visible:tw-ring-offset-2 focus-visible:tw-ring-offset-background",
+             className,
+diff --git a/frontend/apps/web/src/pages/Reports.test.tsx b/frontend/apps/web/src/pages/Reports.test.tsx
+index 2cdce61..6522a9a 100644
+--- a/frontend/apps/web/src/pages/Reports.test.tsx
++++ b/frontend/apps/web/src/pages/Reports.test.tsx
+@@ -744,6 +744,27 @@ describe("Reports 分享卡", () => {
+     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
+   });
+ 
++  it("分享卡时间 tooltip 交互不会关闭分享卡", async () => {
++    getReportShare.mockResolvedValue({ share: SHARE });
++    const user = userEvent.setup();
++    renderReports();
++    await screen.findByRole("heading", { name: "2026-05 月报" });
++    await openShareCard();
++    await screen.findByDisplayValue(SHARE.url);
++
++    const time = screen.getByText(/创建于/).querySelector("time");
++    if (!time) throw new Error("缺少创建时间");
++    await user.hover(time);
++    const tooltip = await screen.findByRole("tooltip");
++    expect(tooltip.textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
++
++    // Tooltip 的 Portal 在 Popover 之外：其上的 pointer/click 不应被当作外部点击关闭分享卡。
++    fireEvent.pointerDown(tooltip);
++    fireEvent.click(tooltip);
++    expect(screen.getByDisplayValue(SHARE.url)).toBeTruthy();
++    expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
++  });
++
+   it("撤销需二次确认；取消后链接保留", async () => {
+     getReportShare.mockResolvedValue({ share: SHARE });
+     renderReports();
+diff --git a/frontend/apps/web/src/pages/reports/ShareCard.tsx b/frontend/apps/web/src/pages/reports/ShareCard.tsx
+index 0502670..669660d 100644
+--- a/frontend/apps/web/src/pages/reports/ShareCard.tsx
++++ b/frontend/apps/web/src/pages/reports/ShareCard.tsx
+@@ -16,6 +16,16 @@ interface ShareCardProps {
+   report: ReportDetailOut | null;
+ }
+ 
++/**
++ * Tooltip 通过 Portal 挂到 body，Radix Popover 会把它当作「外部交互」而关闭分享卡。
++ * 命中 tooltip 内容时取消关闭；tooltip 本身仍由 hover/focus 控制。
++ */
++function isTooltipPortalEvent(event: Event): boolean {
++  const original = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
++  const target = original?.target;
++  return target instanceof Element && target.closest('[role="tooltip"]') !== null;
++}
++
+ /**
+  * 报告分享卡（登录后 `/reports` 右侧栏）：
+  * - 打开报告时查询 API-130，刷新后能回显当前活跃链接；
+@@ -152,8 +162,11 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
+           align="end"
+           sideOffset={6}
+           aria-label="分享链接"
++          onPointerDownOutside={(event) => {
++            if (isTooltipPortalEvent(event)) event.preventDefault();
++          }}
+           onInteractOutside={(event) => {
+-            if (confirmOpen) event.preventDefault();
++            if (confirmOpen || isTooltipPortalEvent(event)) event.preventDefault();
+           }}
+         >
+           <div className="reports-share-panel">

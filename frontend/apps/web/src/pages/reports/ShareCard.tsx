@@ -17,6 +17,16 @@ interface ShareCardProps {
 }
 
 /**
+ * Tooltip 通过 Portal 挂到 body，Radix Popover 会把它当作「外部交互」而关闭分享卡。
+ * 命中 tooltip 内容时取消关闭；tooltip 本身仍由 hover/focus 控制。
+ */
+function isTooltipPortalEvent(event: Event): boolean {
+  const original = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
+  const target = original?.target;
+  return target instanceof Element && target.closest('[role="tooltip"]') !== null;
+}
+
+/**
  * 报告分享卡（登录后 `/reports` 右侧栏）：
  * - 打开报告时查询 API-130，刷新后能回显当前活跃链接；
  * - 创建走 API-043（已有活跃链接时后端直接返回现有 share）；
@@ -152,8 +162,11 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
           align="end"
           sideOffset={6}
           aria-label="分享链接"
+          onPointerDownOutside={(event) => {
+            if (isTooltipPortalEvent(event)) event.preventDefault();
+          }}
           onInteractOutside={(event) => {
-            if (confirmOpen) event.preventDefault();
+            if (confirmOpen || isTooltipPortalEvent(event)) event.preventDefault();
           }}
         >
           <div className="reports-share-panel">

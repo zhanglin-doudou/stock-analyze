@@ -67,6 +67,12 @@ export interface HintTooltipProps {
   label?: string;
   className?: string;
   contentClassName?: string;
+  /**
+   * 触发区的指针/点击回调：嵌在可点击行内时，调用方可用 `stopPropagation`
+   * 避免 tap 触发父级行动作（tooltip 仍由 hover/focus 打开）。
+   */
+  onPointerDown?: React.PointerEventHandler<HTMLSpanElement>;
+  onClick?: React.MouseEventHandler<HTMLSpanElement>;
 }
 
 /**
@@ -84,6 +90,8 @@ function HintTooltip({
   label,
   className,
   contentClassName,
+  onPointerDown,
+  onClick,
 }: HintTooltipProps) {
   return (
     <Tooltip delayDuration={delayDuration}>
@@ -91,6 +99,8 @@ function HintTooltip({
         <span
           tabIndex={0}
           aria-label={label}
+          onPointerDown={onPointerDown}
+          onClick={onClick}
           className={cn(
             "tw-inline-flex tw-cursor-help tw-items-center tw-rounded-sm tw-outline-none focus-visible:tw-ring-2 focus-visible:tw-ring-ring focus-visible:tw-ring-offset-2 focus-visible:tw-ring-offset-background",
             className,
