@@ -8,7 +8,7 @@ import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { extractionStatusLabel } from "./format";
-import { StrategyDisclaimer, StrategyMarkdown, ToneTag } from "./shared";
+import { ExtractionResultPanel, StrategyDisclaimer, StrategyMarkdown, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
 
@@ -25,6 +25,8 @@ export function StrategyEditor(): ReactElement {
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobRunning, setJobRunning] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  // 手动触发抽取后自动展开「抽取结果」面板（默认折叠）。
+  const [revealSignal, setRevealSignal] = useState(0);
 
   // 版本变化（保存成功/切换版本）后同步编辑器；同版本的后台刷新不覆盖未保存编辑。
   const syncedVersion = useRef(current?.version_id);
@@ -69,6 +71,7 @@ export function StrategyEditor(): ReactElement {
       );
       setJobId(accepted.job_id);
       setJobRunning(true);
+      setRevealSignal((value) => value + 1);
       toast.success("已提交抽取任务");
       // 回读详情拿到 extraction_status=pending，按钮在任务期保持禁用，避免重复点击触发 409。
       await refresh();
@@ -187,6 +190,7 @@ export function StrategyEditor(): ReactElement {
           <p className="muted">
             抽取结果全部是「待确认」；未确认的规则不会进入评估。请先保存正文（有未保存修改时按钮禁用）。
           </p>
+          <ExtractionResultPanel version={current} revealSignal={revealSignal} />
           {jobId ? (
             <JobProgress
               jobId={jobId}

@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,6 +7,7 @@ import type {
   PersonaTag,
   StrategyEvalEvidence,
   StrategyRuleStatus,
+  StrategyVersion,
   StrategyVerdict,
 } from "@sa/api-client";
 import { isApiProblemError } from "@sa/api-client";
@@ -24,7 +25,10 @@ import { ProblemView } from "../../ui/Problem";
 import {
   ADMIN_STRATEGY_FORBIDDEN_ACTION,
   ADMIN_STRATEGY_FORBIDDEN_COPY,
+  extractionErrorLabel,
+  extractionSummaryView,
   formatScaled,
+  rejectReasonLabel,
   unitLabel,
   verdictLabel,
   verdictTone,
@@ -106,6 +110,86 @@ export function StrategyDisclaimer(): ReactElement {
     <p className="strategy-disclaimer">
       认知策略用于复盘「声明 vs 实际」，规则与结果只描述事实与证据，不构成投资建议；平台不提供买入/卖出指令、目标价或收益预测。
     </p>
+  );
+}
+
+/**
+ * 抽取结果回显（后端 `extraction_summary` / `extraction_error_code`）：
+ * 默认折叠，点「查看抽取结果」展开；手动触发抽取后由 `revealSignal` 自动展开。
+ */
+export function ExtractionResultPanel({
+  version,
+  revealSignal = 0,
+}: {
+  version: StrategyVersion | null | undefined;
+  /** 手动触发抽取时递增；大于 0 即展开一次（默认折叠）。 */
+  revealSignal?: number;
+}): ReactElement | null {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (revealSignal > 0) setOpen(true);
+  }, [revealSignal]);
+
+  if (!version || version.extraction_status === "none" || version.extraction_status === "pending") {
+    return null;
+  }
+  const failed = version.extraction_status === "failed";
+  const summary = failed ? null : extractionSummaryView(version.extraction_summary);
+
+  return (
+    <section className="strategy-extraction-result" aria-label="抽取结果">
+      <button
+        type="button"
+        className="btn-text strategy-extraction-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {open ? "收起抽取结果" : "查看抽取结果"}
+      </button>
+      {!open ? null : failed ? (
+        <p className="strategy-note">
+          抽取失败：
+          {version.extraction_error_code
+            ? `${extractionErrorLabel(version.extraction_error_code)}（${version.extraction_error_code}）`
+            : "后端未返回错误码"}
+          ；可修正正文后重试。
+        </p>
+      ) : !summary ? (
+        <p className="strategy-note">
+          本次抽取已完成，但后端没有返回汇总；请到「规则」页确认是否有待确认规则。
+        </p>
+      ) : (
+        <>
+          <div className="strategy-actions">
+            <ToneTag tone={summary.accepted > 0 ? "ok" : "warn"}>采纳 {summary.accepted} 条</ToneTag>
+            <ToneTag tone={summary.rejected > 0 ? "danger" : "muted"}>拒绝 {summary.rejected} 条</ToneTag>
+            <span className="muted">模型返回 {summary.clausesTotal} 条 clause</span>
+            {summary.needsReview !== undefined ? (
+              <span className="muted">其中需人工复核 {summary.needsReview} 条</span>
+            ) : null}
+          </div>
+          {summary.rejected > 0 ? (
+            summary.reasons.length > 0 ? (
+              <ul className="strategy-reject-reasons" aria-label="拒绝原因">
+                {summary.reasons.map((item) => (
+                  <li key={item.code}>
+                    <code>{item.code}</code> · {rejectReasonLabel(item.code)} × {item.count}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">拒绝 {summary.rejected} 条，但后端未返回拒绝原因。</p>
+            )
+          ) : null}
+          {summary.clausesTotal === 0 ? (
+            <p className="muted">模型没有返回任何 clause；请检查正文是否包含可执行的量化条款。</p>
+          ) : null}
+          {summary.accepted === 0 && summary.clausesTotal > 0 ? (
+            <p className="muted">没有 clause 通过校验；请按上方拒绝原因修正正文后重新抽取。</p>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }
 

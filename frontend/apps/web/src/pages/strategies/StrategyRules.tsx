@@ -24,7 +24,7 @@ import {
   spanExcerpt,
   unitLabel,
 } from "./format";
-import { RuleStatusTag, RuleTypeLabel, ruleTypeMeta, ToneTag } from "./shared";
+import { ExtractionResultPanel, RuleStatusTag, RuleTypeLabel, ruleTypeMeta, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
 
@@ -170,6 +170,8 @@ export function StrategyRules(): ReactElement {
       <ProblemView error={error} />
       <ProblemView error={rulesQuery.error} onRetry={() => void rulesQuery.refetch()} />
       <ProblemView error={featuresQuery.error} onRetry={() => void featuresQuery.refetch()} />
+
+      <ExtractionResultPanel version={detail.current_version} />
 
       {rulesQuery.isLoading ? <p className="muted">加载规则…</p> : null}
 
