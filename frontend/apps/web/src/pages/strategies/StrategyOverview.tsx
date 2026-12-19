@@ -8,6 +8,7 @@ import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import {
   evalStatusLabel,
   extractionStatusLabel,
@@ -90,6 +91,7 @@ export function StrategyOverview(): ReactElement {
               {extractionStatusLabel(current.extraction_status)}
             </ToneTag>
           ) : null}
+          <CardHelp page="概览" card="当前版本" corner />
         </div>
         {current ? (
           <>
@@ -160,6 +162,7 @@ export function StrategyOverview(): ReactElement {
         <div className="strategy-card-head">
           <h2>规则状态 · 当前版本 v{detail.current_version_no}</h2>
           <Link to={`/strategies/${strategyId}/rules`}>规则审核</Link>
+          <CardHelp page="概览" card="规则状态" corner />
         </div>
         <StrategyProblemView error={currentRulesQuery.error} onRetry={() => void currentRulesQuery.refetch()} />
         {currentRulesQuery.isLoading ? <p className="muted">加载当前版本规则…</p> : null}
@@ -210,6 +213,7 @@ export function StrategyOverview(): ReactElement {
         <div className="strategy-card-head">
           <h2>最近评估</h2>
           <Link to={`/strategies/${strategyId}/evaluations`}>全部评估</Link>
+          <CardHelp page="概览" card="最近评估" corner />
         </div>
         <StrategyProblemView error={evaluationsQuery.error} onRetry={() => void evaluationsQuery.refetch()} />
         {!currentRulesQuery.isLoading && !currentRulesQuery.isError && counts.confirmed === 0 ? (
@@ -230,19 +234,28 @@ export function StrategyOverview(): ReactElement {
             </p>
             <div className="strategy-kpis">
               <div className="strategy-kpi">
-                <span className="strategy-kpi-label">N / M</span>
+                <span className="strategy-kpi-label">
+                  规则符合（N/M）
+                  <CardHelp page="概览" card="N / M" />
+                </span>
                 <strong>
                   {summaryNumber(latestRun, "N") ?? "—"} / {summaryNumber(latestRun, "M") ?? "—"}
                 </strong>
-                <span className="muted">符合 / 可判定</span>
+                <span className="muted">N 符合 / M 可判定</span>
               </div>
               <div className="strategy-kpi">
-                <span className="strategy-kpi-label">规则覆盖</span>
+                <span className="strategy-kpi-label">
+                  规则覆盖
+                  <CardHelp page="概览" card="规则覆盖" />
+                </span>
                 <strong>{summaryNumber(latestRun, "rule_coverage") ?? "—"}%</strong>
                 <span className="muted">M / 已确认规则</span>
               </div>
               <div className="strategy-kpi">
-                <span className="strategy-kpi-label">数据覆盖</span>
+                <span className="strategy-kpi-label">
+                  数据覆盖
+                  <CardHelp page="概览" card="数据覆盖" />
+                </span>
                 <strong>{summaryNumber(latestRun, "data_coverage") ?? "—"}%</strong>
                 <span className="muted">sample_n / applicable_n</span>
               </div>

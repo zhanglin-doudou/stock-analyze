@@ -660,3 +660,199 @@
     overflow-x: auto;
   }
 }
+
+/* ── 卡片问号说明（CardHelp） ───────────────────────────── */
+.strategy-card,
+.strategy-template-card {
+  position: relative;
+}
+
+.strategy-card-head {
+  /* 给右上角问号留位，不遮挡状态标签/操作按钮。 */
+  padding-right: 26px;
+}
+
+.strategy-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.strategy-card-help {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: help;
+  transition: color 0.18s var(--ease, ease), background 0.18s var(--ease, ease);
+}
+
+.strategy-card-help:hover,
+.strategy-card-help:focus-visible {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.strategy-card-help:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.strategy-card-help.is-corner {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+}
+
+/* ── 模块使用指南（StrategyGuide） ─────────────────────── */
+.strategy-guide {
+  gap: 10px;
+}
+
+.strategy-guide-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.strategy-guide-action {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  transition: color 0.18s var(--ease, ease);
+}
+
+.strategy-guide-toggle:hover .strategy-guide-action,
+.strategy-guide-toggle:focus-visible .strategy-guide-action {
+  color: var(--text);
+}
+
+.strategy-guide-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: var(--r-sm, 6px);
+}
+
+.strategy-guide-body {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.strategy-guide-body h1,
+.strategy-guide-body h2,
+.strategy-guide-body h3,
+.strategy-guide-body h4 {
+  color: var(--text);
+  line-height: 1.35;
+  margin: 1.1em 0 0.45em;
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+
+.strategy-guide-body h1 {
+  font-size: 21px;
+}
+
+.strategy-guide-body h2 {
+  font-size: 17px;
+}
+
+.strategy-guide-body h3,
+.strategy-guide-body h4 {
+  font-size: 14.5px;
+}
+
+.strategy-guide-body p {
+  margin: 0.55em 0;
+}
+
+.strategy-guide-body ul,
+.strategy-guide-body ol {
+  margin: 0.55em 0;
+  padding-left: 1.4em;
+}
+
+.strategy-guide-body li {
+  margin: 0.25em 0;
+}
+
+.strategy-guide-body a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.strategy-guide-body code {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.strategy-guide-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+
+.strategy-guide-body pre code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.strategy-guide-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.strategy-guide-body table {
+  border-collapse: collapse;
+  min-width: 520px;
+  margin: 0.8em 0;
+  font-size: 12.5px;
+}
+
+.strategy-guide-body th,
+.strategy-guide-body td {
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  text-align: left;
+}
+
+.strategy-guide-body th {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.strategy-guide-body blockquote {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--line);
+  padding: 4px 12px;
+  color: var(--muted);
+}

@@ -6,6 +6,7 @@ import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { currentDate, currentYearToken } from "../../lib/date";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import { Input } from "@/components/ui/input";
 import { sideStatusLabel } from "./format";
 import { ScaledText, StrategyDisclaimer, StrategyProblemView, ToneTag, VerdictTag } from "./shared";
@@ -186,6 +187,10 @@ export function StrategyCompare(): ReactElement {
       <StrategyDisclaimer />
 
       <section className="strategy-card" aria-label="对比条件">
+        <div className="strategy-card-head">
+          <h2>对比条件</h2>
+          <CardHelp page="对比" card="对比条件" corner />
+        </div>
         <div className="strategy-form-row">
           <label className="strategy-field strategy-field-grow">
             <span>策略</span>
@@ -209,8 +214,14 @@ export function StrategyCompare(): ReactElement {
               ))}
             </select>
           </label>
-          <label className="strategy-field">
-            <span>对比模式</span>
+          <div className="strategy-field">
+            <span>
+              对比模式
+              <CardHelp
+                page="对比"
+                card={mode === "declared" ? "声明 vs 实际" : mode === "period" ? "期间 A/B" : "版本 A/B"}
+              />
+            </span>
             <select
               className="strategy-select"
               aria-label="对比模式"
@@ -224,7 +235,7 @@ export function StrategyCompare(): ReactElement {
               <option value="period">期间 A/B</option>
               <option value="version">版本 A/B</option>
             </select>
-          </label>
+          </div>
         </div>
 
         {mode === "declared" ? (
@@ -389,7 +400,10 @@ export function StrategyCompare(): ReactElement {
       {result ? (
         <>
           <section className="strategy-card" aria-label="口径差异">
-            <h2>口径差异</h2>
+            <div className="strategy-card-head">
+              <h2>口径差异</h2>
+              <CardHelp page="对比" card="口径差异" corner />
+            </div>
             {caliberDiff.length === 0 ? (
               <p className="muted">两侧口径一致。</p>
             ) : (
@@ -402,7 +416,10 @@ export function StrategyCompare(): ReactElement {
           </section>
 
           <section className="strategy-card" aria-label="对比结论">
-            <h2>结论</h2>
+            <div className="strategy-card-head">
+              <h2>结论</h2>
+              <CardHelp page="对比" card="结论" corner />
+            </div>
             {result.conclusion ? (
               <p className="strategy-conclusion">{result.conclusion}</p>
             ) : (

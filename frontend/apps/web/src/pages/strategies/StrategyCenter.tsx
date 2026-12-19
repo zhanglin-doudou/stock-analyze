@@ -8,6 +8,7 @@ import { queryKeys } from "../../data/queryClient";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -153,6 +154,7 @@ export function StrategyCenter(): ReactElement {
             <ToneTag tone={current.status === "active" ? "ok" : current.status === "archived" ? "muted" : "warn"}>
               {docStatusLabel(current.status)}
             </ToneTag>
+            <CardHelp page="策略中心" card="当前策略" corner />
           </div>
 
           <StrategyProblemView
@@ -166,7 +168,10 @@ export function StrategyCenter(): ReactElement {
 
           <div className="strategy-kpis">
             <div className="strategy-kpi">
-              <span className="strategy-kpi-label">已确认规则（全部版本）</span>
+              <span className="strategy-kpi-label">
+                已确认规则（全部版本）
+                <CardHelp page="策略中心" card="已确认规则（全部版本）" />
+              </span>
               <strong>{detailQuery.isError ? "—" : (ruleCounts["confirmed"] ?? 0)}</strong>
               <span className="muted">
                 {detailQuery.isError
@@ -175,14 +180,18 @@ export function StrategyCenter(): ReactElement {
               </span>
             </div>
             <div className="strategy-kpi">
-              <span className="strategy-kpi-label">最新评估</span>
+              <span className="strategy-kpi-label">
+                最新评估：规则符合
+                <CardHelp page="策略中心" card="最新评估" />
+              </span>
               {latestRun ? (
                 <>
                   <strong>
                     {summaryNumber(latestRun, "N") ?? "—"}/{summaryNumber(latestRun, "M") ?? "—"}
                   </strong>
                   <span className="muted">
-                    {latestRun.period_start} ~ {latestRun.period_end} · {evalStatusLabel(latestRun.status)}
+                    N/M（符合规则数 / 可判定规则数） · {latestRun.period_start} ~ {latestRun.period_end} ·{" "}
+                    {evalStatusLabel(latestRun.status)}
                   </span>
                 </>
               ) : (
@@ -195,7 +204,10 @@ export function StrategyCenter(): ReactElement {
               )}
             </div>
             <div className="strategy-kpi">
-              <span className="strategy-kpi-label">双覆盖</span>
+              <span className="strategy-kpi-label">
+                双覆盖
+                <CardHelp page="策略中心" card="双覆盖" />
+              </span>
               <strong>
                 {latestRun ? `${summaryNumber(latestRun, "rule_coverage") ?? "—"}%` : "—"} /{" "}
                 {latestRun ? `${summaryNumber(latestRun, "data_coverage") ?? "—"}%` : "—"}
@@ -239,7 +251,10 @@ export function StrategyCenter(): ReactElement {
 
       <section aria-label="策略列表" className="strategy-section">
         <div className="strategy-section-head">
-          <h2>全部策略</h2>
+          <h2>
+            全部策略
+            <CardHelp page="策略中心" card="策略列表" />
+          </h2>
           <label className="strategy-inline">
             状态
             <select

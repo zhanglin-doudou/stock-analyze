@@ -13,6 +13,7 @@ import { queryKeys } from "../../data/queryClient";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import {
@@ -140,7 +141,10 @@ export function StrategyRules(): ReactElement {
   return (
     <div className="strategy-stack">
       <div className="strategy-section-head">
-        <h2>规则审核</h2>
+        <h2>
+          规则审核
+          <CardHelp page="规则审核" card="规则审核" />
+        </h2>
         <div className="strategy-actions">
           <span className="muted">仅当前版本 v{detail.current_version_no}</span>
           {!archived ? (
@@ -215,25 +219,38 @@ export function StrategyRules(): ReactElement {
                   ) : (
                     <span className="muted">无置信度（手工/旧数据）</span>
                   )}
+                  <CardHelp page="规则审核" card="置信度" />
                   {rule.reconfirm_required ? <span className="strategy-flag">需重新确认</span> : null}
                 </div>
               </div>
 
               <dl className="strategy-dl">
                 <div>
-                  <dt>阈值</dt>
+                  <dt>
+                    阈值
+                    <CardHelp page="规则审核" card="阈值" />
+                  </dt>
                   <dd>{formatThreshold(rule.threshold, rule.unit, rule.threshold_max)}</dd>
                 </div>
                 <div>
-                  <dt>样本下限</dt>
+                  <dt>
+                    样本下限
+                    <CardHelp page="规则审核" card="样本下限" />
+                  </dt>
                   <dd>{rule.sample_min}</dd>
                 </div>
                 <div>
-                  <dt>作用域</dt>
+                  <dt>
+                    作用域
+                    <CardHelp page="规则审核" card="作用域" />
+                  </dt>
                   <dd>{meta ? scopeLabel(meta.scope) : "—"}</dd>
                 </div>
                 <div>
-                  <dt>证据特征</dt>
+                  <dt>
+                    证据特征
+                    <CardHelp page="规则审核" card="证据特征" />
+                  </dt>
                   <dd>{meta ? <code>{meta.feature_key}</code> : "—"}</dd>
                 </div>
                 {params.map((row) => (
@@ -350,6 +367,7 @@ function RuleSource({
     <div className="strategy-source">
       <div className="strategy-actions">
         <strong>抽取原文</strong>
+        <CardHelp page="规则审核" card="抽取原文" />
         <span className="muted">
           {versionNo != null ? `来源版本 v${versionNo}` : "来源版本未知"}
           {rule.source_span ? ` · span ${rule.source_span.start}-${rule.source_span.end}` : " · 无 span"}
