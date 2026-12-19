@@ -9,5 +9,6 @@ export {
   CopyIcon,
   ExternalLinkIcon,
   Link2Icon,
+  QuestionMarkCircledIcon,
   Share1Icon,
 } from "@radix-ui/react-icons";

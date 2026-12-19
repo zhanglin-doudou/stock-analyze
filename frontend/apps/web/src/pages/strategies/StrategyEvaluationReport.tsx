@@ -7,6 +7,7 @@ import { queryKeys } from "../../data/queryClient";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { CardHelp } from "./CardHelp";
 import {
   CANCEL_REQUESTED_COPY,
   evalStatusLabel,
@@ -176,6 +177,7 @@ export function StrategyEvaluationReport(): ReactElement {
         <div className="strategy-card-head">
           <h3>结论</h3>
           <span className="muted">只描述符合/违背与样本，不输出买卖建议</span>
+          <CardHelp page="评估报告" card="结论" corner />
         </div>
         {overallReady ? (
           <p className="strategy-conclusion">
@@ -195,28 +197,46 @@ export function StrategyEvaluationReport(): ReactElement {
         )}
         <div className="strategy-kpis">
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">规则总数</span>
+            <span className="strategy-kpi-label">
+              规则总数
+              <CardHelp page="评估报告" card="规则总数" />
+            </span>
             <strong>{summaryNumber(run, "rules_total") ?? "—"}</strong>
             <span className="muted">评估写入的结果行（含不足/不适用）</span>
           </div>
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">符合</span>
+            <span className="strategy-kpi-label">
+              符合
+              <CardHelp page="评估报告" card="符合" />
+            </span>
             <strong>{summaryNumber(run, "pass") ?? "—"}</strong>
           </div>
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">违背</span>
+            <span className="strategy-kpi-label">
+              违背
+              <CardHelp page="评估报告" card="违背" />
+            </span>
             <strong>{summaryNumber(run, "violation") ?? "—"}</strong>
           </div>
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">样本不足</span>
+            <span className="strategy-kpi-label">
+              样本不足
+              <CardHelp page="评估报告" card="样本不足" />
+            </span>
             <strong>{summaryNumber(run, "insufficient") ?? "—"}</strong>
           </div>
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">不适用</span>
+            <span className="strategy-kpi-label">
+              不适用
+              <CardHelp page="评估报告" card="不适用" />
+            </span>
             <strong>{summaryNumber(run, "not_applicable") ?? "—"}</strong>
           </div>
           <div className="strategy-kpi">
-            <span className="strategy-kpi-label">样本 / 可判定</span>
+            <span className="strategy-kpi-label">
+              样本 / 可判定
+              <CardHelp page="评估报告" card="样本 / 可判定" />
+            </span>
             <strong>
               {summaryNumber(run, "sample_n") ?? "—"} / {summaryNumber(run, "applicable_n") ?? "—"}
             </strong>
@@ -228,7 +248,10 @@ export function StrategyEvaluationReport(): ReactElement {
       </section>
 
       <div className="strategy-section-head">
-        <h3>规则明细</h3>
+        <h3>
+          规则明细
+          <CardHelp page="评估报告" card="规则明细" />
+        </h3>
         <div className="strategy-toggle" role="group" aria-label="判定筛选">
           {VERDICT_TABS.map((tab) => (
             <button
@@ -277,6 +300,7 @@ export function StrategyEvaluationReport(): ReactElement {
                   >
                     证据
                   </Button>
+                  <CardHelp page="评估报告" card="证据" />
                 </div>
               </div>
               <dl className="strategy-dl">

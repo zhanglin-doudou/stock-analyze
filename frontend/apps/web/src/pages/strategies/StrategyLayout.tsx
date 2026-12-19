@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { docStatusLabel } from "./format";
+import { StrategyGuide } from "./StrategyGuide";
 import { StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
@@ -188,6 +189,8 @@ export function StrategyLayout(): ReactElement {
 
       {/* key 跟随策略：切换策略时卸载子路由，清掉上一策略的版本号/编辑草稿/冲突状态。 */}
       <Outlet key={strategyId} context={context} />
+
+      <StrategyGuide />
     </div>
   );
 }
