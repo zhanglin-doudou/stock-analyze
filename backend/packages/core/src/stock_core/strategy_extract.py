@@ -226,7 +226,7 @@ def _clause_reject(clause_key: str, reason: str) -> RejectedClause:
     return RejectedClause(clause_key=clause_key, reason=reason)
 
 
-def _parse_span(raw: object, *, text_length: int, require_quote: bool) -> ExtractionSpan:
+def _parse_int_span(raw: object, *, text_length: int) -> tuple[int, int]:
     if not isinstance(raw, Mapping) or set(raw) - _SPAN_KEYS:
         raise ValueError("span 结构非法")
     start = raw.get("start")
@@ -237,26 +237,55 @@ def _parse_span(raw: object, *, text_length: int, require_quote: bool) -> Extrac
         raise ValueError("span 必须是整数偏移")
     if start < 0 or end <= start or end > text_length:
         raise ValueError("span 越界")
-    quote = raw.get("quote")
-    if require_quote:
-        if not isinstance(quote, str) or not quote:
-            raise ValueError("span.quote 不能为空")
-    elif quote not in (None, ""):
+    return start, end
+
+
+def _parse_ambiguity_span(raw: object, *, text_length: int) -> ExtractionSpan:
+    start, end = _parse_int_span(raw, text_length=text_length)
+    if isinstance(raw, Mapping) and raw.get("quote") not in (None, ""):
         raise ValueError("ambiguity span 不接受 quote")
-    return ExtractionSpan(start=start, end=end, quote="" if quote is None else str(quote))
+    return ExtractionSpan(start=start, end=end, quote="")
+
+
+def _parse_clause_span(raw: object, *, text: str) -> ExtractionSpan:
+    """clause 的 span：偏移正确即用偏移；否则以 `quote` 原文锚点重新定位。
+
+    模型（尤其小模型）经常给出与原文档无关的占位偏移，却能把 quote 逐字抄对。
+    这里把 **quote 当作唯一可信定位**：`text[start:end] == quote` 直接采纳；
+    不相等时要求 quote 在正文中唯一出现，用其真实区间替代；找不到/不唯一仍拒绝。
+    """
+    if not isinstance(raw, Mapping) or set(raw) - _SPAN_KEYS:
+        raise ValueError("span 结构非法")
+    quote = raw.get("quote")
+    if not isinstance(quote, str) or not quote:
+        raise ValueError("span.quote 不能为空")
+    start = raw.get("start")
+    end = raw.get("end")
+    if isinstance(start, bool) or isinstance(end, bool):
+        raise ValueError("span 必须是整数偏移")
+    if not isinstance(start, int) or not isinstance(end, int):
+        raise ValueError("span 必须是整数偏移")
+    if 0 <= start < end <= len(text) and text[start:end] == quote:
+        return ExtractionSpan(start=start, end=end, quote=quote)
+    found = text.find(quote)
+    if found < 0 or text.find(quote, found + 1) >= 0:
+        raise ValueError("span.quote 与原文不一致")
+    return ExtractionSpan(start=found, end=found + len(quote), quote=quote)
 
 
 def _parse_clause(
     raw: Mapping[str, Any], *, text: str
 ) -> ExtractedClause:
-    if set(raw) != _CLAUSE_KEYS:
-        raise ValueError("clause 字段必须完整且不得多余")
+    # `sample_min` 允许缺省（模型常省略无样本要求的条款），由后端补 1；其余 8 个字段必须齐全。
+    keys = set(raw)
+    if keys - _CLAUSE_KEYS:
+        raise ValueError("clause 含未定义字段")
+    if _CLAUSE_KEYS - keys - {"sample_min"}:
+        raise ValueError("clause 缺少必备字段")
     clause_key = raw.get("clause_key")
     if not isinstance(clause_key, str) or not _CLAUSE_KEY_RE.match(clause_key):
         raise ValueError("clause_key 非法")
-    span = _parse_span(raw.get("span"), text_length=len(text), require_quote=True)
-    if text[span.start : span.end] != span.quote:
-        raise ValueError("span.quote 与原文不一致")
+    span = _parse_clause_span(raw.get("span"), text=text)
 
     rule_type = raw.get("rule_type")
     if not isinstance(rule_type, str):
@@ -286,7 +315,7 @@ def _parse_clause(
         threshold_max_scale=threshold_max_scale,
     )
 
-    sample_min = validate_sample_min(raw.get("sample_min"))
+    sample_min = validate_sample_min(raw.get("sample_min", 1))
     rule_params = validate_rule_params_values(spec.rule_type, raw.get("rule_params"))
     explanation = validate_explanation(raw.get("explanation"))
 
@@ -329,7 +358,7 @@ def _parse_ambiguity(raw: object, *, text_length: int) -> ExtractionAmbiguity | 
     if not reason or len(reason) > MAX_AMBIGUITY_REASON_CHARS:
         return None
     try:
-        span = _parse_span(raw.get("span"), text_length=text_length, require_quote=False)
+        span = _parse_ambiguity_span(raw.get("span"), text_length=text_length)
     except ValueError:
         return None
     return ExtractionAmbiguity(span=span, reason=reason)
