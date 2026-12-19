@@ -203,8 +203,72 @@ export function personaSampleRows(sample: PersonaSummary["sample"]): Array<[stri
   ];
 }
 
-/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */
-export function evidenceLink(type: string, sourceId: string): string | null {
+/** 画像维度证据字段的中文标签（后端键名固定；未知键不展示，避免裸 snake_case）。 */
+const PERSONA_FACT_LABELS: Record<string, string> = {
+  avg_position_ratio_units: "平均仓位（比例）",
+  avg_hhi_equity_units: "平均 HHI（权益）",
+  avg_top1_equity_units: "平均第一大持仓权重",
+  avg_industry_top1_units: "平均第一大行业权重",
+  industry_rows: "行业有效行数",
+  avg_cash_ratio_units: "平均现金比例",
+  avg_ret_20d_pre_units: "买入前 20 日平均涨跌",
+  avg_dist_high_20_units: "买入时距 20 日高点",
+  avg_up_streak_pre: "买入前平均连涨天数",
+  median_days_to_stop: "止损延迟中位数（天）",
+  loss_n: "亏损卖出样本",
+  target_hits: "目标价命中笔数",
+  early_hits: "提前止盈笔数",
+  profit_n: "盈利卖出样本",
+  median_holding_days: "持有天数中位数",
+  M: "可判定规则 M",
+  N: "符合规则 N",
+  pass_pct: "规则符合率",
+  rule_coverage: "规则覆盖率",
+  data_coverage: "数据覆盖率",
+};
+
+/** 后端已是整数百分比的键；展示时只补 `%`，不做换算。 */
+const PERSONA_PERCENT_KEYS = new Set(["pass_pct", "rule_coverage", "data_coverage"]);
+
+const PERSONA_SAMPLE_LABELS: Record<string, string> = {
+  n: "样本数",
+  min: "最小样本",
+};
+
+/** 画像维度值：`*_units` 按 evidence.scale 格式化为小数；null 显式 `—`，不展示裸整数。 */
+function personaFactValue(key: string, value: unknown, scale: number): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (typeof value === "number") {
+    if (key.endsWith("_units") && Number.isInteger(value)) {
+      return formatScaled({ value: String(value), scale });
+    }
+    return PERSONA_PERCENT_KEYS.has(key) ? `${value}%` : String(value);
+  }
+  if (typeof value === "string") return value;
+  return "—";
+}
+
+/** 画像维度样本/证据 → 可读键值行；只渲染已知字段。 */
+export function personaFactRows(
+  sample: Record<string, unknown>,
+  evidence: Record<string, unknown>,
+): Array<[string, string]> {
+  const scale = typeof evidence["scale"] === "number" ? evidence["scale"] : 8;
+  const rows: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(sample)) {
+    const label = PERSONA_SAMPLE_LABELS[key];
+    if (label) rows.push([label, personaFactValue(key, value, scale)]);
+  }
+  for (const [key, value] of Object.entries(evidence)) {
+    if (key === "scale") continue;
+    const label = PERSONA_FACT_LABELS[key];
+    if (label) rows.push([label, personaFactValue(key, value, scale)]);
+  }
+  return rows;
+}
+
+/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */export function evidenceLink(type: string, sourceId: string): string | null {
   if (type === "round") return `/rounds/${encodeURIComponent(sourceId)}`;
   if (type === "metric") return `/metrics/${encodeURIComponent(sourceId)}`;
   if (type === "holding" || type === "exposure") return "/assets";

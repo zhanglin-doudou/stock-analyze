@@ -63,6 +63,10 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
       return "正在规划查询";
     case "plan.created":
       return `计划调用 ${payload.calls?.length ?? 0} 个工具`;
+    case "plan.repair":
+      return "正在修正查询计划";
+    case "plan.fallback":
+      return "规划降级为规则匹配";
     case "model.thinking.started":
       return previous?.kind === "tool.call.succeeded" || previous?.kind === "tool.call.failed"
         ? "下一步 · 模型正在思考"
@@ -96,7 +100,8 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
     case "turn.failed":
       return `处理失败${payload.message ? `：${payload.message}` : ""}`;
     default:
-      return event.kind;
+      // 未知事件不暴露内部事件名，只给中性文案。
+      return "处理中";
   }
 }
 

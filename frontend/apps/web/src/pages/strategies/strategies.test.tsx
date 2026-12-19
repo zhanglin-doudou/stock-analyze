@@ -7,17 +7,19 @@ import type {
   StrategyDetail,
   StrategyEvalRun,
   StrategyRule,
+  StrategySummary,
 } from "@sa/api-client";
 import { ApiProblemError } from "@sa/api-client";
-import { createQueryClient } from "../../data/queryClient";
+import { createQueryClient, queryKeys } from "../../data/queryClient";
 import { StrategyCenter } from "./StrategyCenter";
 import { StrategyRules } from "./StrategyRules";
 import { StrategyOverview } from "./StrategyOverview";
 import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
 import { StrategyPersona } from "./StrategyPersona";
 import { StrategyTemplates } from "./StrategyTemplates";
+import { StrategyCompare } from "./StrategyCompare";
 import { diffRows } from "./diff";
-import { formatScaled } from "./format";
+import { formatScaled, personaFactRows } from "./format";
 import { StrategyProblemView } from "./shared";
 import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
@@ -39,6 +41,7 @@ vi.mock("../../client", () => ({
     },
     strategyTemplates: { list: vi.fn() },
     strategyEvaluations: { list: vi.fn(), get: vi.fn(), results: vi.fn(), evidence: vi.fn() },
+    strategyComparisons: { get: vi.fn() },
     features: { catalog: vi.fn() },
     persona: { get: vi.fn(), history: vi.fn() },
   },
@@ -47,6 +50,7 @@ vi.mock("../../client", () => ({
 const strategies = vi.mocked(api.strategies);
 const templates = vi.mocked(api.strategyTemplates);
 const evaluations = vi.mocked(api.strategyEvaluations);
+const comparisons = vi.mocked(api.strategyComparisons);
 const features = vi.mocked(api.features);
 const persona = vi.mocked(api.persona);
 
@@ -678,5 +682,276 @@ describe("人物画像", () => {
 
     expect(await screen.findByText("还没有可展示的画像")).toBeTruthy();
     expect(await screen.findByText(/缺少覆盖该期间的评估/)).toBeTruthy();
+  });
+
+  it("请求失败时只显示错误，不与空态同屏", async () => {
+    persona.get.mockRejectedValue(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "INTERNAL",
+        status: 500,
+        detail: "画像服务异常",
+        code: "INTERNAL",
+        user_message: "画像加载失败。",
+        what_to_do: "稍后重试。",
+        retryable: true,
+        request_id: "req_persona",
+      }),
+    );
+    persona.history.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyPersona />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("画像加载失败。", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByText("还没有可展示的画像")).toBeNull();
+  });
+
+  it("维度值按 *_units 的 scale 展示，不出现裸整数/null/snake_case", () => {
+    expect(
+      personaFactRows(
+        { n: 20, min: 10 },
+        { avg_cash_ratio_units: 15_000_000, scale: 8 },
+      ),
+    ).toEqual([
+      ["样本数", "20"],
+      ["最小样本", "10"],
+      ["平均现金比例", "0.15"],
+    ]);
+    expect(personaFactRows({}, { avg_top1_equity_units: null, scale: 8 })).toEqual([
+      ["平均第一大持仓权重", "—"],
+    ]);
+    expect(personaFactRows({}, { mystery_key: 1 })).toEqual([]);
+  });
+});
+
+describe("错误与空态互斥", () => {
+  it("策略中心列表失败时不再显示「还没有策略」", async () => {
+    strategies.list.mockRejectedValue(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "INTERNAL",
+        status: 500,
+        detail: "列表异常",
+        code: "INTERNAL",
+        user_message: "策略列表加载失败。",
+        what_to_do: "稍后重试。",
+        retryable: true,
+        request_id: "req_list",
+      }),
+    );
+    templates.list.mockResolvedValue({ items: [] });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyCenter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("策略列表加载失败。", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByText("还没有策略")).toBeNull();
+  });
+
+  it("概览规则加载失败时不出空态、0 KPI 与假的未就绪提示", async () => {
+    strategies.rules.mockRejectedValue(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "INTERNAL",
+        status: 500,
+        detail: "规则异常",
+        code: "INTERNAL",
+        user_message: "规则加载失败。",
+        what_to_do: "稍后重试。",
+        retryable: true,
+        request_id: "req_rules",
+      }),
+    );
+    evaluations.list.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<Outlet context={outletContext()} />}>
+              <Route index element={<StrategyOverview />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("规则加载失败。", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.queryByText(/当前版本还没有规则/)).toBeNull();
+    expect(screen.queryByText(/STRATEGY_EVAL_NOT_READY/)).toBeNull();
+  });
+});
+
+describe("策略对比版本状态机", () => {
+  const SUMMARY: StrategySummary = {
+    strategy_id: "s1",
+    title: "我的策略",
+    template_code: null,
+    status: "active",
+    current_version_no: 2,
+    current_version_id: "v2",
+    content_sha256: "sha",
+    archived_at: null,
+    version: 3,
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  };
+
+  function renderCompare() {
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/strategies/compare?strategy_id=s1"]}>
+          <StrategyCompare />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("初始版本为空占位，未选择时提交只给校验错误，不发请求", async () => {
+    strategies.list.mockResolvedValue({ items: [SUMMARY], next_cursor: null });
+    evaluations.list.mockResolvedValue({ items: [], next_cursor: null });
+    strategies.versions.mockResolvedValue({
+      items: [
+        {
+          version_id: "v2",
+          strategy_id: "s1",
+          version_no: 2,
+          content_sha256: "sha2",
+          content_bytes: 20,
+          change_note: null,
+          extraction_status: "succeeded",
+          created_at: "2026-12-19T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+
+    renderCompare();
+
+    fireEvent.change(await screen.findByLabelText("对比模式"), {
+      target: { value: "version" },
+    });
+    const versionA = (await screen.findByLabelText("版本 A")) as HTMLSelectElement;
+    expect(versionA.value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
+
+    expect(await screen.findByText("版本 A/B 需要选择正整数版本号")).toBeTruthy();
+    expect(comparisons.get).not.toHaveBeenCalled();
+  });
+
+  it("下拉查询失败时渲染错误与重试，而不是静默空列表", async () => {
+    strategies.list.mockRejectedValue(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "INTERNAL",
+        status: 500,
+        detail: "策略列表异常",
+        code: "INTERNAL",
+        user_message: "策略下拉加载失败。",
+        what_to_do: "稍后重试。",
+        retryable: true,
+        request_id: "req_compare",
+      }),
+    );
+
+    renderCompare();
+
+    expect(await screen.findByText("策略下拉加载失败。", {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+});
+
+describe("总体结论由后端 overall_available 决定", () => {
+  function runWith(summary: Record<string, unknown>): StrategyEvalRun {
+    return {
+      run_id: "run1",
+      strategy_id: "s1",
+      strategy_version_id: "v1",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      status: "succeeded",
+      engine_version: "strategy_engine@1.1.0",
+      features_version: "features@1.1",
+      inputs_hash: "hash",
+      rules_hash: "rules",
+      rule_catalog_version: "rules@1.0",
+      data_as_of: "2026-04-01",
+      sector_as_of: null,
+      holdings_built_through: null,
+      force: false,
+      job_id: null,
+      cancel_requested: false,
+      error_code: null,
+      error_detail: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-04-01T00:00:00Z",
+      summary,
+    } as StrategyEvalRun;
+  }
+
+  function renderReport() {
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [
+            {
+              path: "strategies/:strategyId/evaluations/:runId",
+              element: <StrategyEvaluationReport />,
+            },
+          ],
+        },
+      ],
+      "/strategies/s1/evaluations/run1",
+      <StrategyEvaluationReport />,
+    );
+  }
+
+  it("M/覆盖率足够但 overall_available=false 时仍不出总体结论", async () => {
+    evaluations.get.mockResolvedValue(
+      runWith({ N: 2, M: 4, rule_coverage: 100, data_coverage: 90, overall_available: false }),
+    );
+    evaluations.results.mockResolvedValue({ items: [], next_cursor: null });
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+
+    renderReport();
+
+    expect(await screen.findByText(/暂不出总体符合度/)).toBeTruthy();
+  });
+
+  it("overall_available=true 时即使 M/覆盖率很低也展示后端结论", async () => {
+    evaluations.get.mockResolvedValue(
+      runWith({ N: 0, M: 1, rule_coverage: 10, data_coverage: 5, overall_available: true }),
+    );
+    evaluations.results.mockResolvedValue({ items: [], next_cursor: null });
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+
+    renderReport();
+
+    expect(await screen.findByText(/条可判定规则符合/)).toBeTruthy();
+    expect(screen.queryByText(/暂不出总体符合度/)).toBeNull();
+  });
+});
+
+describe("queryKeys 带上 limit", () => {
+  it("不同 limit 使用不同 key，避免列表被截断复用", () => {
+    expect(queryKeys.strategies("", "", 50)).not.toEqual(queryKeys.strategies("", "", 100));
+    expect(queryKeys.strategyEvaluations("s1", 3)).not.toEqual(
+      queryKeys.strategyEvaluations("s1", 50),
+    );
   });
 });

@@ -33,7 +33,7 @@ export function StrategyCenter(): ReactElement {
   const [submitting, setSubmitting] = useState(false);
 
   const listQuery = useQuery({
-    queryKey: queryKeys.strategies(statusFilter, ""),
+    queryKey: queryKeys.strategies(statusFilter, "", 50),
     queryFn: () => api.strategies.list({ status: statusFilter || undefined, limit: 50 }),
   });
   const templatesQuery = useQuery({
@@ -52,7 +52,7 @@ export function StrategyCenter(): ReactElement {
     enabled: Boolean(currentId),
   });
   const evaluationsQuery = useQuery({
-    queryKey: queryKeys.strategyEvaluations(currentId),
+    queryKey: queryKeys.strategyEvaluations(currentId, 5),
     queryFn: () => api.strategyEvaluations.list({ strategy_id: currentId, limit: 5 }),
     enabled: Boolean(currentId),
   });
@@ -120,7 +120,7 @@ export function StrategyCenter(): ReactElement {
 
       <StrategyProblemView error={listQuery.error} onRetry={() => void listQuery.refetch()} />
 
-      {!listQuery.isLoading && items.length === 0 ? (
+      {!listQuery.isLoading && !listQuery.error && items.length === 0 ? (
         <section className="strategy-empty" aria-label="空策略">
           <h2>还没有策略</h2>
           <p>
@@ -155,12 +155,23 @@ export function StrategyCenter(): ReactElement {
             </ToneTag>
           </div>
 
+          <StrategyProblemView
+            error={detailQuery.error}
+            onRetry={() => void detailQuery.refetch()}
+          />
+          <StrategyProblemView
+            error={evaluationsQuery.error}
+            onRetry={() => void evaluationsQuery.refetch()}
+          />
+
           <div className="strategy-kpis">
             <div className="strategy-kpi">
               <span className="strategy-kpi-label">已确认规则（全部版本）</span>
-              <strong>{ruleCounts["confirmed"] ?? 0}</strong>
+              <strong>{detailQuery.isError ? "—" : (ruleCounts["confirmed"] ?? 0)}</strong>
               <span className="muted">
-                跨版本合计 · 待确认 {draftCount ?? 0} · 已拒绝 {ruleCounts["rejected"] ?? 0}
+                {detailQuery.isError
+                  ? "规则计数加载失败，用重试重新拉取"
+                  : `跨版本合计 · 待确认 ${draftCount ?? 0} · 已拒绝 ${ruleCounts["rejected"] ?? 0}`}
               </span>
             </div>
             <div className="strategy-kpi">
@@ -177,7 +188,9 @@ export function StrategyCenter(): ReactElement {
               ) : (
                 <>
                   <strong>—</strong>
-                  <span className="muted">还没有评估</span>
+                  <span className="muted">
+                    {evaluationsQuery.isError ? "评估加载失败" : "还没有评估"}
+                  </span>
                 </>
               )}
             </div>

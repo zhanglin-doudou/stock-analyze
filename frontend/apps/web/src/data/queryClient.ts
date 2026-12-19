@@ -55,8 +55,8 @@ export const queryKeys = {
     cursor: string,
   ) => ["sectors", "catalog", taxonomy, level, parent, q, cursor] as const,
   /** 认知策略（API-137~162）：文档/规则/评估/画像/对比。 */
-  strategies: (status: string, cursor: string) =>
-    ["strategies", "list", status, cursor] as const,
+  strategies: (status: string, cursor: string, limit: number) =>
+    ["strategies", "list", status, cursor, limit] as const,
   strategy: (strategyId: string) => ["strategies", "detail", strategyId] as const,
   strategyVersions: (strategyId: string, cursor: string) =>
     ["strategies", "versions", strategyId, cursor] as const,
@@ -64,8 +64,8 @@ export const queryKeys = {
     ["strategies", "version", strategyId, versionNo] as const,
   strategyRules: (strategyId: string, status: string, versionId = "") =>
     ["strategies", "rules", strategyId, status, versionId] as const,
-  strategyEvaluations: (strategyId: string) =>
-    ["strategies", "evaluations", strategyId] as const,
+  strategyEvaluations: (strategyId: string, limit: number) =>
+    ["strategies", "evaluations", strategyId, limit] as const,
   strategyEvaluation: (runId: string) => ["strategies", "evaluation", runId] as const,
   strategyEvalResults: (runId: string, verdict: string) =>
     ["strategies", "evaluation-results", runId, verdict] as const,

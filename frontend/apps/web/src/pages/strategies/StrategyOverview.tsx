@@ -5,7 +5,6 @@ import { newIdempotencyKey } from "@sa/api-client";
 import type { StrategyRuleStatus } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
-import { ProblemView } from "../../ui/Problem";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -14,7 +13,7 @@ import {
   extractionStatusLabel,
   summaryNumber,
 } from "./format";
-import { RuleStatusTag, StrategyDisclaimer, ToneTag } from "./shared";
+import { RuleStatusTag, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
 
@@ -22,11 +21,12 @@ import "./strategies.css";
 export function StrategyOverview(): ReactElement {
   const { strategyId, detail, refresh, archived } = useOutletContext<StrategyOutletContext>();
   const [jobId, setJobId] = useState<string | null>(null);
+  const [jobRunning, setJobRunning] = useState(false);
   const [extractError, setExtractError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const evaluationsQuery = useQuery({
-    queryKey: queryKeys.strategyEvaluations(strategyId),
+    queryKey: queryKeys.strategyEvaluations(strategyId, 3),
     queryFn: () => api.strategyEvaluations.list({ strategy_id: strategyId, limit: 3 }),
   });
 
@@ -66,7 +66,10 @@ export function StrategyOverview(): ReactElement {
         newIdempotencyKey(),
       );
       setJobId(accepted.job_id);
+      setJobRunning(true);
       toast.success("已提交规则抽取任务");
+      // 立刻回读详情：让 extraction_status 变成 pending，按钮在任务期禁用，避免重复入队 409。
+      await refresh();
     } catch (err) {
       setExtractError(err);
     } finally {
@@ -77,7 +80,7 @@ export function StrategyOverview(): ReactElement {
   return (
     <div className="strategy-stack">
       <StrategyDisclaimer />
-      <ProblemView error={extractError} />
+      <StrategyProblemView error={extractError} />
 
       <section className="strategy-card" aria-label="当前版本">
         <div className="strategy-card-head">
@@ -124,17 +127,19 @@ export function StrategyOverview(): ReactElement {
                 <Button
                   type="button"
                   loading={submitting}
-                  disabled={current.extraction_status === "pending"}
+                  disabled={current.extraction_status === "pending" || jobRunning}
                   onClick={() => void extract()}
                 >
-                  {current.extraction_status === "pending" ? "抽取中…" : "抽取规则"}
+                  {current.extraction_status === "pending" || jobRunning ? "抽取中…" : "抽取规则"}
                 </Button>
               ) : null}
             </div>
             {jobId ? (
               <JobProgress
                 jobId={jobId}
+                scope="extraction"
                 onDone={(status) => {
+                  setJobRunning(false);
                   if (status === "succeeded") {
                     toast.success("规则抽取完成，请逐条确认");
                     void refresh();
@@ -156,9 +161,9 @@ export function StrategyOverview(): ReactElement {
           <h2>规则状态 · 当前版本 v{detail.current_version_no}</h2>
           <Link to={`/strategies/${strategyId}/rules`}>规则审核</Link>
         </div>
-        <ProblemView error={currentRulesQuery.error} onRetry={() => void currentRulesQuery.refetch()} />
+        <StrategyProblemView error={currentRulesQuery.error} onRetry={() => void currentRulesQuery.refetch()} />
         {currentRulesQuery.isLoading ? <p className="muted">加载当前版本规则…</p> : null}
-        {!currentRulesQuery.isLoading && versionRules.length === 0 ? (
+        {!currentRulesQuery.isLoading && !currentRulesQuery.isError && versionRules.length === 0 ? (
           <div className="strategy-note">
             当前版本还没有规则：先保存正文并「抽取规则」，或直接手工创建；确认至少 1 条规则后才能激活与评估。
             <div className="strategy-actions">
@@ -171,28 +176,30 @@ export function StrategyOverview(): ReactElement {
             </div>
           </div>
         ) : null}
-        <div className="strategy-kpis">
-          <div className="strategy-kpi">
-            <span className="strategy-kpi-label">已确认</span>
-            <strong>{counts.confirmed}</strong>
-            <RuleStatusTag status="confirmed" />
+        {!currentRulesQuery.isLoading && !currentRulesQuery.isError ? (
+          <div className="strategy-kpis">
+            <div className="strategy-kpi">
+              <span className="strategy-kpi-label">已确认</span>
+              <strong>{counts.confirmed}</strong>
+              <RuleStatusTag status="confirmed" />
+            </div>
+            <div className="strategy-kpi">
+              <span className="strategy-kpi-label">待确认</span>
+              <strong>{counts.draft}</strong>
+              <RuleStatusTag status="draft" />
+            </div>
+            <div className="strategy-kpi">
+              <span className="strategy-kpi-label">已拒绝</span>
+              <strong>{counts.rejected}</strong>
+              <RuleStatusTag status="rejected" />
+            </div>
+            <div className="strategy-kpi">
+              <span className="strategy-kpi-label">已替代</span>
+              <strong>{counts.superseded}</strong>
+              <RuleStatusTag status="superseded" />
+            </div>
           </div>
-          <div className="strategy-kpi">
-            <span className="strategy-kpi-label">待确认</span>
-            <strong>{counts.draft}</strong>
-            <RuleStatusTag status="draft" />
-          </div>
-          <div className="strategy-kpi">
-            <span className="strategy-kpi-label">已拒绝</span>
-            <strong>{counts.rejected}</strong>
-            <RuleStatusTag status="rejected" />
-          </div>
-          <div className="strategy-kpi">
-            <span className="strategy-kpi-label">已替代</span>
-            <strong>{counts.superseded}</strong>
-            <RuleStatusTag status="superseded" />
-          </div>
-        </div>
+        ) : null}
         <p className="muted">
           仅统计当前版本 v{detail.current_version_no}；历史版本的规则不计入。未确认的规则不会进入评估；
           重抽取后内容变化的已确认规则需要重新确认。
@@ -204,8 +211,8 @@ export function StrategyOverview(): ReactElement {
           <h2>最近评估</h2>
           <Link to={`/strategies/${strategyId}/evaluations`}>全部评估</Link>
         </div>
-        <ProblemView error={evaluationsQuery.error} onRetry={() => void evaluationsQuery.refetch()} />
-        {!currentRulesQuery.isLoading && counts.confirmed === 0 ? (
+        <StrategyProblemView error={evaluationsQuery.error} onRetry={() => void evaluationsQuery.refetch()} />
+        {!currentRulesQuery.isLoading && !currentRulesQuery.isError && counts.confirmed === 0 ? (
           <p className="strategy-note">
             当前版本没有已确认规则，发起评估会被后端拒绝（409 `STRATEGY_EVAL_NOT_READY`）。
             <Link to={`/strategies/${strategyId}/rules`}>先去确认规则</Link>

@@ -23,6 +23,7 @@ export function StrategyEditor(): ReactElement {
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [jobRunning, setJobRunning] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
   // 版本变化（保存成功/切换版本）后同步编辑器；同版本的后台刷新不覆盖未保存编辑。
@@ -67,7 +68,10 @@ export function StrategyEditor(): ReactElement {
         newIdempotencyKey(),
       );
       setJobId(accepted.job_id);
+      setJobRunning(true);
       toast.success("已提交抽取任务");
+      // 回读详情拿到 extraction_status=pending，按钮在任务期保持禁用，避免重复点击触发 409。
+      await refresh();
     } catch (err) {
       setError(err);
     } finally {
@@ -169,10 +173,15 @@ export function StrategyEditor(): ReactElement {
             <Button
               type="button"
               loading={extracting}
-              disabled={!detail.current_version_id || dirty || current?.extraction_status === "pending"}
+              disabled={
+                !detail.current_version_id ||
+                dirty ||
+                jobRunning ||
+                current?.extraction_status === "pending"
+              }
               onClick={() => void extract()}
             >
-              抽取规则
+              {jobRunning || current?.extraction_status === "pending" ? "抽取中…" : "抽取规则"}
             </Button>
           </div>
           <p className="muted">
@@ -181,7 +190,9 @@ export function StrategyEditor(): ReactElement {
           {jobId ? (
             <JobProgress
               jobId={jobId}
+              scope="extraction"
               onDone={(status) => {
+                setJobRunning(false);
                 if (status === "succeeded") {
                   toast.success("抽取完成，请逐条确认");
                   void refresh();

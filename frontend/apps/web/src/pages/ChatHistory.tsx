@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   ChatConversationOut,
   ChatReplayOut,
@@ -30,7 +30,73 @@ type TurnRow = {
   answer: string;
   status: string;
   createdAt: string;
+  citations: CitationItem[];
 };
+
+/** `content_json.citations` 的收窄形状（后端 ChatCitationOut；content_json 是自由 dict）。 */
+type CitationItem = {
+  number: number;
+  citation_id: string;
+  label: string;
+  value: string;
+  source_endpoint?: string | null;
+  source_params?: Record<string, unknown> | null;
+  definition_version?: string | null;
+  data_as_of?: string | null;
+};
+
+function citationsOf(message: ChatHistoryMessageOut): CitationItem[] {
+  const contentJson = message.content_json as { citations?: unknown } | null | undefined;
+  const raw = contentJson?.citations;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => (typeof item === "object" && item !== null ? [item as CitationItem] : []));
+}
+
+/** citation_id 与 number 都能定位条目：历史回答里标记可能是 id，也可能已是序号。 */
+function citationIndex(citations: CitationItem[]): Map<string, CitationItem> {
+  const byKey = new Map<string, CitationItem>();
+  for (const item of citations) {
+    if (item.citation_id) byKey.set(item.citation_id, item);
+    if (typeof item.number === "number") byKey.set(String(item.number), item);
+  }
+  return byKey;
+}
+
+/**
+ * 标记移除后收敛标点前的空白；`[[n]]` 查不到引用时直接移除，不把内部 citation_id 泄漏到页面。
+ */
+function collapseMarkerSpacing(text: string): string {
+  return text.replace(/\s+([，。、；：！？）】》])/g, "$1");
+}
+
+/** 详情正文：`[[id]]` 按 citations 渲染为原位引用上标（title 带引用条目）。 */
+function renderAnswerWithMarkers(text: string, citations: CitationItem[]): ReactNode[] {
+  const byKey = citationIndex(citations);
+  const cleaned = collapseMarkerSpacing(
+    text.replace(/\[\[([^\]]+)\]\]/g, (marker, key: string) => (byKey.has(key) ? marker : "")),
+  );
+  return cleaned.split(/(\[\[[^\]]+\]\])/g).map((part, index) => {
+    const match = /^\[\[([^\]]+)\]\]$/.exec(part);
+    if (!match) return <span key={index}>{part}</span>;
+    const item = byKey.get(match[1]);
+    return (
+      <sup key={index} className="chat-cite-marker" title={item ? citationText(item) : undefined}>
+        [{item?.number ?? match[1]}]
+      </sup>
+    );
+  });
+}
+
+function citationText(item: CitationItem): string {
+  const meta = [
+    item.source_endpoint ? String(item.source_endpoint) : "",
+    item.data_as_of ? `截至 ${item.data_as_of}` : "",
+  ]
+    .filter(Boolean)
+    .join("，");
+  const base = `[${item.number}] ${item.label}：${item.value}`;
+  return meta ? `${base}（${meta}）` : base;
+}
 
 function buildTurns(conversation: ChatConversationOut): TurnRow[] {
   const byTurn = new Map<string, TurnRow>();
@@ -42,6 +108,7 @@ function buildTurns(conversation: ChatConversationOut): TurnRow[] {
       answer: "",
       status: message.status,
       createdAt: message.created_at,
+      citations: [],
     };
     if (message.role === "user") {
       current.question = message.content;
@@ -49,6 +116,7 @@ function buildTurns(conversation: ChatConversationOut): TurnRow[] {
     } else {
       current.answer = message.content;
       current.status = message.status;
+      current.citations = citationsOf(message);
     }
     byTurn.set(message.turn_id, current);
   }
@@ -77,8 +145,16 @@ function statusLabel(status: string): string {
   return "已降级";
 }
 
-function answerPreview(answer: string): string {
-  const text = answer.replace(/\s+/g, " ").trim();
+function answerPreview(answer: string, citations: CitationItem[]): string {
+  const byKey = citationIndex(citations);
+  const text = collapseMarkerSpacing(
+    answer.replace(/\[\[([^\]]+)\]\]/g, (_, key: string) => {
+      const item = byKey.get(key);
+      return item ? `[${item.number}]` : "";
+    }),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
   return text.length > 72 ? `${text.slice(0, 72)}…` : text || "（无回答）";
 }
 
@@ -282,7 +358,7 @@ export function ChatHistory() {
                 onClick={() => setSelectedTurn(turn.turnId)}
               >
                 <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
-                <div className="chat-turn-preview">{answerPreview(turn.answer)}</div>
+                <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
                 <div className="chat-turn-meta">
                   <span className={`chat-history-status ${statusClass(turn.status)}`}>
                     {statusLabel(turn.status)}
@@ -310,7 +386,25 @@ export function ChatHistory() {
                     {replayLoading ? <LoadingState label="回放中…" /> : "回放（确定性）"}
                   </button>
                 </div>
-                <div className="chat-detail-answer">{selected.answer || "（无回答）"}</div>
+                <div className="chat-detail-answer">
+                  {selected.answer
+                    ? renderAnswerWithMarkers(selected.answer, selected.citations)
+                    : "（无回答）"}
+                </div>
+                {selected.citations.length > 0 ? (
+                  <details className="chat-detail-section chat-detail-citations">
+                    <summary className="chat-trace-key">
+                      数据来源（{selected.citations.length}）
+                    </summary>
+                    <ul className="chat-citation-list">
+                      {selected.citations.map((item, index) => (
+                        <li key={item.citation_id || String(item.number ?? index)}>
+                          {citationText(item)}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
                 <ProblemView error={replayError} />
                 {replay ? (
                   replay.match ? (

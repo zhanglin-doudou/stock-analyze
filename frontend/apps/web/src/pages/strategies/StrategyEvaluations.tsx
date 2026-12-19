@@ -29,7 +29,7 @@ export function StrategyEvaluations(): ReactElement {
   const [cancelling, setCancelling] = useState<string | null>(null);
 
   const runsQuery = useQuery({
-    queryKey: queryKeys.strategyEvaluations(strategyId),
+    queryKey: queryKeys.strategyEvaluations(strategyId, 50),
     queryFn: () => api.strategyEvaluations.list({ strategy_id: strategyId, limit: 50 }),
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];

@@ -79,7 +79,8 @@ export function StrategyEvaluationReport(): ReactElement {
   const evidenceRule = evidenceResult ? ruleById.get(evidenceResult.rule_id) : undefined;
   const M = run ? summaryNumber(run, "M") : undefined;
   const dataCoverage = run ? summaryNumber(run, "data_coverage") : undefined;
-  const overallReady = M !== undefined && dataCoverage !== undefined && M >= 3 && dataCoverage >= 50;
+  // 是否可出总体结论由后端 `overall_available` 决定（阈值在后端常量里），前端不重复判定。
+  const overallReady = run?.summary?.["overall_available"] === true;
 
   async function cancel(): Promise<void> {
     if (!run) return;
@@ -179,14 +180,17 @@ export function StrategyEvaluationReport(): ReactElement {
         {overallReady ? (
           <p className="strategy-conclusion">
             <strong>
-              {summaryNumber(run, "N") ?? "—"}/{M}
+              {summaryNumber(run, "N") ?? "—"}/{M ?? "—"}
             </strong>{" "}
-            条可判定规则符合；规则覆盖 {summaryNumber(run, "rule_coverage") ?? "—"}%，数据覆盖 {dataCoverage}%。
+            条可判定规则符合；规则覆盖 {summaryNumber(run, "rule_coverage") ?? "—"}
+            {summaryNumber(run, "rule_coverage") === undefined ? "" : "%"}，数据覆盖 {dataCoverage ?? "—"}
+            {dataCoverage === undefined ? "" : "%"}。
           </p>
         ) : (
           <p className="strategy-conclusion">
-            暂不出总体符合度：需要可判定规则 M≥3 且数据覆盖 ≥50%（当前 M={M ?? "—"}，数据覆盖=
-            {dataCoverage ?? "—"}%）。
+            暂不出总体符合度：后端判定当前可判定规则与数据覆盖还不足以支撑总体结论（当前 M=
+            {M ?? "—"}，数据覆盖 {dataCoverage ?? "—"}
+            {dataCoverage === undefined ? "" : "%"}）。
           </p>
         )}
         <div className="strategy-kpis">

@@ -56,6 +56,21 @@ describe("TimelineList", () => {
     );
     expect(screen.getByText("实时行情调用失败：认证失败")).toBeTruthy();
   });
+  it("plan.repair/plan.fallback 映射为可读文案，未知事件不暴露内部事件名", () => {
+    render(
+      <TimelineList
+        events={[
+          event(1, "plan.repair"),
+          event(2, "plan.fallback"),
+          event(3, "mystery.internal.event"),
+        ]}
+      />,
+    );
+    expect(screen.getByText("正在修正查询计划")).toBeTruthy();
+    expect(screen.getByText("规划降级为规则匹配")).toBeTruthy();
+    expect(screen.getByText("处理中")).toBeTruthy();
+    expect(screen.queryByText("mystery.internal.event")).toBeNull();
+  });
 });
 
 const TRACE: ChatTraceOut = {
