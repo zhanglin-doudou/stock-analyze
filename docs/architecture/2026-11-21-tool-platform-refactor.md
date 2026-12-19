@@ -1,6 +1,5 @@
 # 工具注册 · LLM 理解 · 工具调用重构设计 v1.1
 
-> **2026-12-18 supersession**：本文的 `TOOL_PLATFORM_ENABLED` 双路径与「灰度/退出」计划已由 [工具平台下线 + 理解/规划合并调用](2026-12-18-tool-platform-retirement-unified-interpret.md) §9 接管——flag 已下线、legacy `runtime._tools_for()` 已删除，`ToolRegistry → Planner → ToolExecutor` 是唯一工具链；本文其余章节（注册表/执行器/事件契约/外部 MCP）仍有效。
 > 状态：**设计修订（2026-11-21）**；本版按 5 项评审结论更新。
 > 实现进度（2026-11-21）：P0-1 契约、P0-2 注册表/内置 Provider/规则 Planner、P0-3 执行器与运行时接线、P0-4 事件/SSE/删除/保留、P0-5 前端时间线均已落地（`TOOL_PLATFORM_ENABLED` 默认关闭；SSE `step` 由图事件回调实时推送，前端时间线边跑边更新）。
 > 关联：[智能分析助手设计 v1.0](2026-11-20-intelligent-assistant-design.md)、[API-Catalog](v2/API-Catalog.md)、[ADR-0022](v2/ADR.md)、根 [AGENTS.md](../../AGENTS.md)。

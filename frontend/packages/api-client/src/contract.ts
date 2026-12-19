@@ -487,6 +487,68 @@ export type AuditTarget = ApiSchemas["AuditTargetOut"];
 /** API-065 响应：服务端游标分页，`has_more=false` 即末页。 */
 export type AuditLogPage = ApiSchemas["AuditLogPage"];
 
+// ── 认知策略 P1（2026-12-19，API-137~162）────────────────────────────
+/** API-137：特征目录 + 12 类规则元数据（`rules@1.0`）。 */
+export type FeatureCatalog = ApiSchemas["FeatureCatalogOut"];
+export type Feature = ApiSchemas["FeatureOut"];
+export type RuleTypeMeta = ApiSchemas["RuleTypeOut"];
+
+/** API-138~145：策略文档 / 版本。 */
+export type StrategySummary = ApiSchemas["StrategySummaryOut"];
+export type StrategyDetail = ApiSchemas["StrategyDetailOut"];
+export type StrategyPage = ApiSchemas["StrategyPageOut"];
+export type StrategyCreateIn = ApiSchemas["StrategyCreateIn"];
+export type StrategyUpdateIn = ApiSchemas["StrategyUpdateIn"];
+export type StrategyVersion = ApiSchemas["StrategyVersionOut"];
+export type StrategyVersionDetail = ApiSchemas["StrategyVersionDetailOut"];
+export type StrategyVersionPage = ApiSchemas["StrategyVersionPageOut"];
+export type StrategyDocStatus = StrategySummary["status"];
+export type StrategyExtractionStatus = StrategyVersion["extraction_status"];
+
+/** API-146~150 / 162：规则与手工规则（`rule_params` 仅 R08）。 */
+export type StrategyRule = ApiSchemas["StrategyRuleOut"];
+export type StrategyRulePage = ApiSchemas["StrategyRulePageOut"];
+export type StrategyRuleCreateIn = ApiSchemas["StrategyRuleCreateIn"];
+export type StrategyRulePatchIn = ApiSchemas["StrategyRulePatchIn"];
+export type StrategyRuleStatus = StrategyRule["status"];
+export type StrategyExtractAccepted = ApiSchemas["StrategyExtractAccepted"];
+
+/** API-151：内置模板元数据（正文只在复制后的文档里返回）。 */
+export type StrategyTemplate = ApiSchemas["StrategyTemplateOut"];
+export type StrategyTemplatePage = ApiSchemas["StrategyTemplatePageOut"];
+
+/** API-152~157：评估运行 / 结果 / 证据。 */
+export type StrategyEvalRun = ApiSchemas["StrategyEvalRunOut"];
+export type StrategyEvalPage = ApiSchemas["StrategyEvalPageOut"];
+export type StrategyEvalCreateIn = ApiSchemas["StrategyEvalCreateIn"];
+export type StrategyEvalAccepted = ApiSchemas["StrategyEvalAcceptedOut"];
+export type StrategyEvalStatus = StrategyEvalRun["status"];
+export type StrategyEvalResult = ApiSchemas["StrategyEvalResultOut"];
+export type StrategyEvalResultPage = ApiSchemas["StrategyEvalResultPageOut"];
+export type StrategyVerdict = StrategyEvalResult["verdict"];
+export type StrategyEvalEvidence = ApiSchemas["StrategyEvalEvidenceOut"];
+export type StrategyEvalEvidencePage = ApiSchemas["StrategyEvalEvidencePageOut"];
+
+/** API-158~160：人物画像。 */
+export type PersonaOut = ApiSchemas["PersonaOut"];
+export type PersonaSummary = ApiSchemas["PersonaSummaryOut"];
+export type PersonaDimension = ApiSchemas["PersonaDimensionOut"];
+export type PersonaTag = ApiSchemas["PersonaTagOut"];
+export type PersonaSample = ApiSchemas["PersonaSampleOut"];
+export type PersonaMissing = ApiSchemas["PersonaMissingOut"];
+export type PersonaPage = ApiSchemas["PersonaPageOut"];
+export type PersonaRebuildIn = ApiSchemas["PersonaRebuildIn"];
+export type PersonaRebuildAccepted = ApiSchemas["PersonaRebuildAccepted"];
+
+/** API-161：三种对比（声明 / 期间 / 版本）。 */
+export type StrategyComparison = ApiSchemas["StrategyComparisonOut"];
+export type ComparisonItem = ApiSchemas["ComparisonItemOut"];
+export type ComparisonSide = ApiSchemas["ComparisonSideOut"];
+export type ComparisonMode = StrategyComparison["mode"];
+
+/** 标度整数（策略阈值/度量）：`value` 是十进制单位串，`scale` 小数位。 */
+export type ScaledValue = ApiSchemas["ScaledOut"];
+
 // ── 编译期断言：后端契约变化必须在这里/typecheck 里炸出来 ─────────────────
 
 /** http.ts / UI 读取的核心字段必须仍存在于 generated schema。 */
@@ -697,6 +759,117 @@ export type AssertAuditLogPageFields = Assert<FieldsPresent<AuditLogPage, "items
 /** 审计端点必须仍以 `listAuditLogs` 出现在契约里（后端移除 → tsc 失败）。 */
 export type AssertAuditListOperation = Assert<
   "listAuditLogs" extends keyof ApiOperations ? true : false
+>;
+
+/** API-140/141/142/143：详情页与乐观锁读取的字段必须仍存在。 */
+export type AssertStrategyDetailFields = Assert<
+  FieldsPresent<
+    StrategyDetail,
+    | "strategy_id"
+    | "title"
+    | "status"
+    | "version"
+    | "current_version_no"
+    | "current_version_id"
+    | "current_version"
+    | "rule_counts"
+    | "rules"
+    | "archived_at"
+  >
+>;
+/** API-151：模板正文（v2.4 起返回 `content_md`，前端不硬编码）。 */
+export type AssertStrategyTemplateFields = Assert<
+  FieldsPresent<StrategyTemplate, "code" | "name" | "content_md" | "content_sha256" | "is_default">
+>;
+/** API-147/148/149：规则审核页渲染/回传的字段。 */
+export type AssertStrategyRuleFields = Assert<
+  FieldsPresent<
+    StrategyRule,
+    | "rule_id"
+    | "rule_key"
+    | "rule_version"
+    | "rule_type"
+    | "clause_key"
+    | "status"
+    | "threshold"
+    | "threshold_max"
+    | "unit"
+    | "sample_min"
+    | "rule_params"
+    | "manual_edited"
+    | "reconfirm_required"
+    | "confirmed_at"
+    | "source_version_id"
+    | "source_quote"
+    | "source_span"
+    | "confidence_ppm"
+  >
+>;
+/** API-152/154/156：报告页读取的 run 与结果字段。 */
+export type AssertStrategyEvalRunFields = Assert<
+  FieldsPresent<
+    StrategyEvalRun,
+    | "run_id"
+    | "strategy_id"
+    | "period_start"
+    | "period_end"
+    | "status"
+    | "summary"
+    | "error_code"
+    | "error_detail"
+    | "engine_version"
+    | "features_version"
+    | "cancel_requested"
+  >
+>;
+export type AssertStrategyEvalResultFields = Assert<
+  FieldsPresent<
+    StrategyEvalResult,
+    | "result_id"
+    | "rule_id"
+    | "verdict"
+    | "measured"
+    | "threshold"
+    | "threshold_max"
+    | "sample_n"
+    | "applicable_n"
+    | "sample_min"
+    | "missing"
+    | "explanation_md"
+  >
+>;
+/** API-157：证据卡片/深链读取的字段。 */export type AssertStrategyEvidenceFields = Assert<
+  FieldsPresent<
+    StrategyEvalEvidence,
+    "evidence_id" | "evidence_type" | "source_id" | "label" | "value_display" | "unit" | "status" | "api_path"
+  >
+>;
+/** API-158：画像维度卡字段。 */
+export type AssertPersonaDimensionFields = Assert<
+  FieldsPresent<
+    PersonaDimension,
+    "dimension" | "label" | "status" | "sample" | "main_tag" | "aux_tags" | "evidence"
+  >
+>;
+/** API-161：对比项字段（前端只渲染，不比较大小）。 */
+export type AssertComparisonItemFields = Assert<
+  FieldsPresent<ComparisonItem, "key" | "label" | "unit" | "a" | "b" | "delta" | "status" | "note">
+>;
+/** 策略端点必须仍以这些 operationId 出现在契约里。 */
+export type AssertStrategyOperations = Assert<
+  "listStrategies" extends keyof ApiOperations
+    ? "createStrategy" extends keyof ApiOperations
+      ? "listStrategyRules" extends keyof ApiOperations
+        ? "createStrategyEvaluation" extends keyof ApiOperations
+          ? "getPersona" extends keyof ApiOperations
+            ? "getStrategyComparison" extends keyof ApiOperations
+              ? true
+              : false
+            : false
+          : false
+        : false
+      : false
+    : false
 >;
 
 

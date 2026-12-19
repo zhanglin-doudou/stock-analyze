@@ -53,7 +53,7 @@ const message = {
 };
 
 describe("createChatAdapter SSE", () => {
-  it("逐块 yield，done 后替换为最终回答并删除引用标记与数据来源", async () => {
+  it("逐块 yield，done 后补充引用并替换为最终回答", async () => {
     mocks.streamMessage.mockResolvedValue(
       sseResponse([
         'event: meta\ndata: {"turn_id":"trn_1"}\n\n',
@@ -76,11 +76,8 @@ describe("createChatAdapter SSE", () => {
     }
     expect(chunks[0]).toBe("最终");
     expect(chunks[1]).toBe("最终回答");
-    // chat.answer.v4：聊天界面不显示 [[n]] 标记，也不拼「数据来源」列表。
-    expect(chunks.at(-1)).toBe("最终回答");
-    expect(chunks.at(-1)).not.toContain("[1]");
-    expect(chunks.at(-1)).not.toContain("[[");
-    expect(chunks.at(-1)).not.toContain("数据来源");
+    expect(chunks.at(-1)).toContain("最终回答[1]");
+    expect(chunks.at(-1)).toContain("数据来源");
     expect(mocks.streamMessage).toHaveBeenCalledWith("cnv_1", { message: "本月赚多少？" }, { signal: undefined });
   });
 
@@ -153,6 +150,28 @@ describe("createChatAdapter SSE", () => {
       // 消费完流
     }
     expect(turnIdRef.current).toBe("trn_meta");
+  });
+
+  it("引用条目缺失时移除标记，不泄漏 citation_id", async () => {
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([
+        `event: done\ndata: ${JSON.stringify({
+          message: { ...message, answer: "最终回答[[c_missing]]。" },
+        })}\n\n`,
+      ]),
+    );
+    const adapter = createChatAdapter("cnv_1");
+    const chunks: string[] = [];
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    } as never) as AsyncIterable<{ content: Array<{ type: string; text: string }> }>;
+    for await (const result of generator) {
+      const part = result.content[0];
+      if (part && part.type === "text") chunks.push(part.text);
+    }
+    const last = chunks.at(-1) ?? "";
+    expect(last).not.toContain("c_missing");
+    expect(last.startsWith("最终回答。")).toBe(true);
   });
 
   it("abort 时保留已收分片、输出停止说明并标记 incomplete/cancelled", async () => {

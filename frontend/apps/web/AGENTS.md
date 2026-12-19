@@ -35,7 +35,7 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 ### 路由与登录守卫
 
 - `src/router.tsx` 的 `RequireAuth` 只负责登录态：未登录访问根路径跳 `/guide`，访问深层受保护页跳 `/login?next=...`；当前没有角色 403 路由守卫。
-- `/rounds/insights` 必须先于 `/rounds/:roundId` 注册，激活匹配也不能被 `/rounds` 前缀吞掉。
+- `/rounds-insights` 是一级路由（不再挂在 `/rounds/` 下），导航激活按精确匹配，不能被 `/rounds` 前缀吞掉。
 - 未完成的导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载；`/reports` 已真实化（2026-12-13），不得回退占位。
 - `/s/:token` 是公开只读报告分享路由（API-044，2026-12-18）：必须注册在通配 `*` 之前、`RequireAuth`/AppShell 之外；页面不读会话、不跳登录，只展示后端快照并设置 `noindex`。
 - `/audit` 是独立顶层语义路由（本人审计），只在全局导航「数据」组有一个入口；不得在 Settings/Dashboard 等页面内嵌子路由或标签。

@@ -20,10 +20,6 @@ type TimelinePayload = {
   message?: string;
   period?: string | null;
   calls?: unknown[];
-  purpose?: string;
-  retry?: boolean;
-  attempt?: number;
-  to?: string;
 };
 
 function payloadOf(event: ChatTimelineEventOut): TimelinePayload {
@@ -53,39 +49,6 @@ function sourceLabel(source: string | undefined): string {
   return source === "mcp" ? "外部工具" : "内部工具";
 }
 
-/** 模型调用按 purpose 区分动作文案（2026-12-18）；未知 purpose 走「思考」兜底。 */
-const MODEL_PHASE_LABELS: Record<string, { started: string; done: string; action: string }> = {
-  understand_plan: {
-    started: "正在理解意图并规划查询",
-    done: "意图理解与查询规划完成",
-    action: "意图理解与查询规划",
-  },
-  answer: { started: "正在组织回答", done: "回答组织完成", action: "组织回答" },
-  compression: {
-    started: "正在压缩较早的对话",
-    done: "压缩完成",
-    action: "压缩较早的对话",
-  },
-  "report.plan": { started: "正在规划报告", done: "报告规划完成", action: "规划报告" },
-  "report.compose": { started: "正在撰写报告", done: "报告撰写完成", action: "撰写报告" },
-};
-
-function modelThinkingLabel(payload: TimelinePayload, stage: "started" | "completed"): string {
-  const phase = MODEL_PHASE_LABELS[String(payload.purpose ?? "")];
-  const base = phase
-    ? stage === "started"
-      ? phase.started
-      : payload.status === "error"
-        ? `${phase.action}失败`
-        : phase.done
-    : stage === "started"
-      ? "模型正在思考"
-      : payload.status === "error"
-        ? "模型思考失败"
-        : "模型思考完成";
-  return payload.retry === true ? `正在重试 · ${base}` : base;
-}
-
 function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut | undefined): string {
   const payload = payloadOf(event);
   const title = displayTitle(payload);
@@ -100,21 +63,16 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
       return "正在规划查询";
     case "plan.created":
       return `计划调用 ${payload.calls?.length ?? 0} 个工具`;
-    case "model.thinking.started":
-      return `${
-        previous?.kind === "tool.call.succeeded" || previous?.kind === "tool.call.failed"
-          ? "下一步 · "
-          : ""
-      }${modelThinkingLabel(payload, "started")}`;
-    case "model.thinking.completed":
-      return modelThinkingLabel(payload, "completed");
     case "plan.repair":
-      return `计划校验未通过，正在修正（第 ${payload.attempt ?? 1} 次）`;
+      return "正在修正查询计划";
     case "plan.fallback":
-      // to=rules：规划坏回退 RulePlanner；to=none：llm 模式失败降级直答（不是切规则）。
-      return payload.to === "none"
-        ? "模型规划失败，已降级直答"
-        : "模型规划失败，已切换为规则查询";
+      return "规划降级为规则匹配";
+    case "model.thinking.started":
+      return previous?.kind === "tool.call.succeeded" || previous?.kind === "tool.call.failed"
+        ? "下一步 · 模型正在思考"
+        : "模型正在思考";
+    case "model.thinking.completed":
+      return payload.status === "error" ? "模型思考失败" : "模型思考完成";
     case "tool.call.started":
       return `${previous?.kind === "model.thinking.completed" ? "下一步 · " : ""}正在调用${sourceLabel(payload.source)}：${title}`;
     case "tool.call.succeeded":
@@ -142,7 +100,8 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
     case "turn.failed":
       return `处理失败${payload.message ? `：${payload.message}` : ""}`;
     default:
-      return event.kind;
+      // 未知事件不暴露内部事件名，只给中性文案。
+      return "处理中";
   }
 }
 
@@ -162,13 +121,14 @@ function statusOf(event: ChatTimelineEventOut, isLast: boolean): "ok" | "warn" |
 function summaryOf(events: ChatTimelineEventOut[]): string {
   const tools = new Set<string>();
   let totalMs = 0;
+  let steps = 0;
   for (const event of events) {
     const payload = payloadOf(event);
     if (event.kind === "tool.call.started" && event.call_id) tools.add(event.call_id);
+    if (event.kind === "plan.created" && payload.calls) steps = Math.max(steps, 1);
     if (event.kind === "turn.completed" && payload.total_ms) totalMs = payload.total_ms;
   }
-  // 2026-12-19：去掉「N 步」计数——它与事件语义对不上、有歧义；只报工具数与耗时。
-  const parts = [`${tools.size} 个工具`];
+  const parts = [`${steps || 1} 步`, `${tools.size} 个工具`];
   if (totalMs > 0) {
     parts.push(
       totalMs >= 1000
@@ -462,17 +422,6 @@ function ToolCallItem({ call }: { call: ChatToolCallTraceOut }) {
   );
 }
 
-/** LLM 调用用途的显示名（trace `purpose` 是自由串；2026-12-18 合并调用新增 understand_plan）。
- *  只映射理解/规划系列（含历史行的 understanding/planning），其余保持原始 purpose。 */
-function purposeLabel(purpose: string | null | undefined): string {
-  const labels: Record<string, string> = {
-    understand_plan: "理解 + 规划",
-    understanding: "理解",
-    planning: "规划",
-  };
-  return labels[purpose || ""] || purpose || "调用";
-}
-
 function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
   const status = callStatus(call.status);
   const model = [call.provider, call.model].filter(Boolean).join("/");
@@ -488,7 +437,7 @@ function LlmCallItem({ call }: { call: ChatLlmCallTraceOut }) {
       <details className="sa-trace-call">
         <summary className="sa-trace-summary">
           <span className="sa-timeline-label">
-            模型 · {purposeLabel(call.purpose)}
+            模型 · {call.purpose || "调用"}
             {model ? ` · ${model}` : ""} · {statusText(call.status)}
           </span>
           {summaryMeta ? <span className="sa-timeline-meta">{summaryMeta}</span> : null}

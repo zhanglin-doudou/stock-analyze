@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,6 +126,62 @@ describe("ChatHistory", () => {
     expect(mocks.replay).toHaveBeenCalledWith("trn_test", "deterministic");
   });
 
+  it("详情恢复引用上标与来源块，列表预览不出现原始 [[n]]", async () => {
+    const user = userEvent.setup();
+    mocks.getConversation.mockResolvedValue({
+      conversation_id: "cnv_test",
+      messages: [
+        {
+          message_id: "msg_u",
+          conversation_id: "cnv_test",
+          turn_id: "trn_test",
+          role: "user",
+          content: "本月赚了多少？",
+          status: "ok",
+          created_at: "2026-11-20T10:00:00Z",
+        },
+        {
+          message_id: "msg_a",
+          conversation_id: "cnv_test",
+          turn_id: "trn_test",
+          role: "assistant",
+          content: "本月收益[[c1_1]]为正。",
+          status: "ok",
+          created_at: "2026-11-20T10:00:01Z",
+          content_json: {
+            citations: [
+              {
+                number: 1,
+                citation_id: "c1_1",
+                label: "本月收益",
+                value: "1.00",
+                source_endpoint: "GET /api/v1/dashboard",
+                data_as_of: "2026-11-20",
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <ChatHistory />
+      </MemoryRouter>,
+    );
+
+    const questions = await screen.findAllByText("本月赚了多少？");
+    // 列表预览：标记换成 [1]，不留 [[c1_1]]。
+    expect(screen.getByText("本月收益[1]为正。")).toBeTruthy();
+    expect(screen.queryByText(/\[\[/)).toBeNull();
+
+    await user.click(questions[0]);
+    expect(document.querySelector(".chat-cite-marker")?.textContent).toBe("[1]");
+    expect(screen.queryByText(/\[\[/)).toBeNull();
+    expect(await screen.findByText("数据来源（1）")).toBeTruthy();
+    expect(screen.getByText(/本月收益：1.00/)).toBeTruthy();
+  });
+
   it("清空问答历史需要二次确认", async () => {
     const user = userEvent.setup();
     render(
@@ -140,99 +196,5 @@ describe("ChatHistory", () => {
     expect(await screen.findByText("问答历史已清空。")).toBeTruthy();
     expect(mocks.deleteConversation).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/还没有问答记录/)).toBeTruthy();
-  });
-
-  it("回答原位显示引用位置（上标），引用项默认折叠在「数据来源」里", async () => {
-    const user = userEvent.setup();
-    mocks.getConversation.mockResolvedValue({
-      conversation_id: "cnv_test",
-      messages: [
-        {
-          message_id: "msg_u2",
-          conversation_id: "cnv_test",
-          turn_id: "trn_cit",
-          role: "user",
-          content: "本月胜率多少？",
-          status: "ok",
-          created_at: "2026-11-20T11:00:00Z",
-        },
-        {
-          message_id: "msg_a2",
-          conversation_id: "cnv_test",
-          turn_id: "trn_cit",
-          role: "assistant",
-          content: "本月胜率 55.00% [[1]]，最大回撤 8.00% [[2]]。",
-          content_json: {
-            citations: [
-              {
-                number: 1,
-                citation_id: "c1_1",
-                label: "胜率",
-                value: "55.00%",
-                source_endpoint: "GET /api/v1/metrics",
-                source_params: {},
-                definition_version: null,
-                data_as_of: "2026-11-18",
-              },
-              {
-                number: 2,
-                citation_id: "c1_2",
-                label: "最大回撤",
-                value: "8.00%",
-                source_endpoint: null,
-                source_params: {},
-                definition_version: null,
-                data_as_of: null,
-              },
-            ],
-          },
-          status: "ok",
-          created_at: "2026-11-20T11:00:01Z",
-        },
-      ],
-    });
-    render(
-      <MemoryRouter>
-        <ChatHistory />
-      </MemoryRouter>,
-    );
-    await screen.findAllByText("本月胜率多少？");
-
-    // (a) 预览过滤引用标记；详情**原位**显示引用位置（chat 对话过滤、历史可见）。
-    const preview = document.querySelector(".chat-turn-preview") as HTMLElement;
-    expect(preview.textContent).toContain("本月胜率 55.00%");
-    expect(preview.textContent).not.toContain("[[");
-    expect(preview.textContent).not.toContain("[1]");
-    const answer = document.querySelector(".chat-detail-answer") as HTMLElement;
-    expect(answer.textContent).toContain("本月胜率 55.00%");
-    expect(answer.textContent).toContain("最大回撤 8.00%");
-    expect(answer.textContent).not.toContain("[[");
-    expect(answer.textContent).toContain("[1]");
-    expect(answer.textContent).toContain("[2]");
-    expect(answer.querySelectorAll("sup.chat-cite-marker")).toHaveLength(2);
-
-    // (b) 引用项默认折叠（<details> 非 open），摘要显示条目数。
-    const summary = screen.getByText("数据来源（2）");
-    const details = summary.closest("details") as HTMLDetailsElement;
-    expect(details).toBeTruthy();
-    expect(details.open).toBe(false);
-
-    // (c) 展开后可见 label/value（source_endpoint/data_as_of 可空时省略括号内容）。
-    await user.click(summary);
-    expect(details.open).toBe(true);
-    expect(
-      within(details).getByText("[1] 胜率：55.00%（GET /api/v1/metrics，截至 2026-11-18）"),
-    ).toBeTruthy();
-    expect(within(details).getByText("[2] 最大回撤：8.00%")).toBeTruthy();
-  });
-
-  it("回答没有引用条目时不渲染「数据来源」块", async () => {
-    render(
-      <MemoryRouter>
-        <ChatHistory />
-      </MemoryRouter>,
-    );
-    await screen.findAllByText("本月赚了多少？");
-    expect(screen.queryByText(/数据来源（/)).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   ChatConversationOut,
   ChatReplayOut,
@@ -52,30 +52,36 @@ function citationsOf(message: ChatHistoryMessageOut): CitationItem[] {
   return raw.flatMap((item) => (typeof item === "object" && item !== null ? [item as CitationItem] : []));
 }
 
-/** chat.answer.v5：聊天界面正则过滤 [[n]]；问答历史按**原位**展示引用位置（sup 上标）。 */
-function stripCitationMarkers(text: string): string {
-  return text
-    .replace(/\[\[([^\]]+)\]\]/g, "")
-    // 标记删除后收敛标点前多余空白（不做数字整形）。
-    .replace(/\s+([，。、；：！？）】》（【《])/g, "$1");
+/** citation_id 与 number 都能定位条目：历史回答里标记可能是 id，也可能已是序号。 */
+function citationIndex(citations: CitationItem[]): Map<string, CitationItem> {
+  const byKey = new Map<string, CitationItem>();
+  for (const item of citations) {
+    if (item.citation_id) byKey.set(item.citation_id, item);
+    if (typeof item.number === "number") byKey.set(String(item.number), item);
+  }
+  return byKey;
 }
 
-/** 详情正文：[[n]] 渲染为原位引用上标（title 带引用条目），其余文本原样。 */
-function renderAnswerWithMarkers(text: string, citations: CitationItem[]) {
-  const byNumber = new Map(citations.map((item) => [String(item.number), item]));
-  return text.split(/(\[\[\d+\]\])/g).map((part, index) => {
-    const match = /^\[\[(\d+)\]\]$/.exec(part);
-    if (!match) {
-      return <span key={index}>{part}</span>;
-    }
-    const item = byNumber.get(match[1]);
+/**
+ * 标记移除后收敛标点前的空白；`[[n]]` 查不到引用时直接移除，不把内部 citation_id 泄漏到页面。
+ */
+function collapseMarkerSpacing(text: string): string {
+  return text.replace(/\s+([，。、；：！？）】》])/g, "$1");
+}
+
+/** 详情正文：`[[id]]` 按 citations 渲染为原位引用上标（title 带引用条目）。 */
+function renderAnswerWithMarkers(text: string, citations: CitationItem[]): ReactNode[] {
+  const byKey = citationIndex(citations);
+  const cleaned = collapseMarkerSpacing(
+    text.replace(/\[\[([^\]]+)\]\]/g, (marker, key: string) => (byKey.has(key) ? marker : "")),
+  );
+  return cleaned.split(/(\[\[[^\]]+\]\])/g).map((part, index) => {
+    const match = /^\[\[([^\]]+)\]\]$/.exec(part);
+    if (!match) return <span key={index}>{part}</span>;
+    const item = byKey.get(match[1]);
     return (
-      <sup
-        key={index}
-        className="chat-cite-marker"
-        title={item ? citationText(item) : `引用 ${match[1]}`}
-      >
-        [{match[1]}]
+      <sup key={index} className="chat-cite-marker" title={item ? citationText(item) : undefined}>
+        [{item?.number ?? match[1]}]
       </sup>
     );
   });
@@ -139,8 +145,16 @@ function statusLabel(status: string): string {
   return "已降级";
 }
 
-function answerPreview(answer: string): string {
-  const text = stripCitationMarkers(answer).replace(/\s+/g, " ").trim();
+function answerPreview(answer: string, citations: CitationItem[]): string {
+  const byKey = citationIndex(citations);
+  const text = collapseMarkerSpacing(
+    answer.replace(/\[\[([^\]]+)\]\]/g, (_, key: string) => {
+      const item = byKey.get(key);
+      return item ? `[${item.number}]` : "";
+    }),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
   return text.length > 72 ? `${text.slice(0, 72)}…` : text || "（无回答）";
 }
 
@@ -344,7 +358,7 @@ export function ChatHistory() {
                 onClick={() => setSelectedTurn(turn.turnId)}
               >
                 <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
-                <div className="chat-turn-preview">{answerPreview(turn.answer)}</div>
+                <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
                 <div className="chat-turn-meta">
                   <span className={`chat-history-status ${statusClass(turn.status)}`}>
                     {statusLabel(turn.status)}

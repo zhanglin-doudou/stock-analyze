@@ -55,7 +55,7 @@ describe("RoundInsights · StrictMode 下的网络请求", () => {
   it("同一参数只请求一次 /rounds/insights", async () => {
     render(
       <StrictMode>
-        <MemoryRouter initialEntries={["/rounds/insights?period=2026"]}>
+        <MemoryRouter initialEntries={["/rounds-insights?period=2026"]}>
           <RoundInsights />
         </MemoryRouter>
       </StrictMode>,

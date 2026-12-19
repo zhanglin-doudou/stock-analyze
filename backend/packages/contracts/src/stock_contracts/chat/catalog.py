@@ -678,7 +678,7 @@ def _contract(
 
 TOOL_CONTRACTS: dict[str, ToolDataContract] = {
     "builtin.trades_query": _contract(
-        answers="指定期间/证券的单笔交易流水与账单级旗标。默认 mode=summary 只返回汇总（笔数/金额/类别计数 category_label_summary）与旗标汇总，不含逐笔 items/citations——**绝大多数分析 summary 已足够**；仅当用户明确要求逐笔明细/单笔核对/逐笔解释时才显式传 mode=full（items + citations + 旗标解释）。",
+        answers="指定期间/证券的单笔交易流水与账单级旗标。默认 mode=summary 只返回汇总（笔数/金额/类别计数 category_label_summary）与旗标汇总，不含逐笔 items/citations；需要逐笔明细时显式传 mode=full（items + citations + 旗标解释）。",
         excludes="回合级汇总（用 rounds_query）、总资产（用 portfolio_snapshot）。",
         user_examples=("本月有哪些操作", "买卖记录", "今年抄底次数"),
         params=(
@@ -708,7 +708,7 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             ParamSpec(
                 "mode",
                 "string",
-                "返回模式：summary 仅汇总（默认，绝大多数分析够用）；full 逐笔明细 + citations（仅当用户明确要求逐笔分析时使用）",
+                "返回模式：summary 仅汇总（默认）；full 返回逐笔明细 + citations",
                 enum=("summary", "full"),
                 enum_labels={"summary": "汇总", "full": "完整明细"},
                 default="summary",

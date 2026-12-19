@@ -74,6 +74,25 @@ async def _enqueue_rebuild(
         )
 
 
+async def _enqueue_trade_context(queue: JobQueue, session: AsyncSession, job: JobPayload) -> None:
+    """资产构建成功后投递逐笔上下文构建；失败只记日志（不阻塞资产结果）。"""
+    user_id = uuid.UUID(str(job["user_id"]))
+    try:
+        await queue.enqueue(
+            session,
+            kind="build_trade_context",
+            user_id=user_id,
+            scope_key=f"{user_id}:trade_context",
+            params={"scope": "auto"},
+        )
+    except ApiError as exc:
+        log.warning(
+            "worker.trade_context_enqueue_skipped",
+            user_id=str(user_id),
+            code=exc.code.value,
+        )
+
+
 async def _import_commit(
     queue: JobQueue,
     session: AsyncSession,
@@ -135,10 +154,19 @@ async def _build_assets(
     clock: Clock,
     services: WorkerServices,
 ) -> dict[str, Any] | None:
-    """Period2-16（API-082）：构建/增量更新每日资产快照（行情估值需要行情端口）。"""
+    """Period2-16（API-082）/ T-CS-06（API-134）：构建资产或仅刷新行业列。"""
+    params = dict(job.get("params") or {})
+    if params.get("scope") == "sector":
+        from stock_review.application.holdings import refresh_holdings_sector_job
+
+        return await refresh_holdings_sector_job(queue, session, job, clock, services)
+
     from stock_review.application.assets import build_assets_job
 
-    return await build_assets_job(queue, session, job, clock, services.market_data)
+    result = await build_assets_job(queue, session, job, clock, services.market_data)
+    if not result.get("cancelled"):
+        await _enqueue_trade_context(queue, session, job)
+    return result
 
 
 async def _rebuild_period(
@@ -151,7 +179,23 @@ async def _rebuild_period(
     """API-083：按月一键编排 rounds → assets → nav → metrics。"""
     from stock_review.application.rebuild_period import rebuild_period_job
 
-    return await rebuild_period_job(queue, session, job, clock, services.market_data)
+    result = await rebuild_period_job(queue, session, job, clock, services.market_data)
+    if not result.get("cancelled"):
+        await _enqueue_trade_context(queue, session, job)
+    return result
+
+
+async def _build_trade_context(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-09/10/11：消费 snapshot/exposure/bar/forward，增量构建逐笔上下文。"""
+    from stock_review.application.trade_context import build_trade_context_job
+
+    return await build_trade_context_job(queue, session, job, clock, services.market_data)
 
 
 async def _rebuild_trade_flags(
@@ -200,6 +244,53 @@ async def _refresh_round_insights(
     }
 
 
+async def _strategy_extract(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-16b：读版本正文 → LLM 抽取 → core 校验 → draft/重抽取落库。"""
+    from stock_contracts.enums import JobStatus
+    from stock_contracts.errors import ErrorCode
+    from stock_contracts.strategy import (
+        EXTRACTION_ERROR_LLM_UNAVAILABLE,
+        StrategyExtractionPort,
+    )
+    from stock_delivery.strategy.extraction import StrategyExtractionAdapter
+    from stock_review.application.strategy_rules import run_extraction_job
+
+    if not services.settings.llm_enabled:
+        from stock_review.repositories.strategy import StrategyRepository
+
+        user_id = uuid.UUID(str(job["user_id"]))
+        params = dict(job.get("params") or {})
+        version_id = uuid.UUID(str(params.get("version_id")))
+        repo = StrategyRepository(session)
+        await repo.update_version_extraction(
+            user_id=user_id,
+            strategy_id=uuid.UUID(str(params.get("strategy_id"))),
+            version_id=version_id,
+            status="failed",
+            error_code=EXTRACTION_ERROR_LLM_UNAVAILABLE,
+        )
+        await queue.finish(
+            session,
+            str(job["id"]),
+            status=JobStatus.FAILED,
+            result={"version_id": str(version_id)},
+            error_code=ErrorCode.LLM_UNAVAILABLE.value,
+            error={"code": ErrorCode.LLM_UNAVAILABLE.value, "detail": "LLM 未启用"},
+        )
+        return {"job_id": str(job["id"]), "status": "failed"}
+
+    user_id = uuid.UUID(str(job["user_id"]))
+    llm = await _resolve_report_llm(services, session, user_id)
+    adapter: StrategyExtractionPort = StrategyExtractionAdapter(llm=llm, settings=services.settings)
+    return await run_extraction_job(queue, session, job, clock, extraction=adapter)
+
+
 async def _resolve_report_llm(
     services: WorkerServices, session: AsyncSession, user_id: uuid.UUID
 ) -> LlmProvider:
@@ -237,6 +328,32 @@ async def _report_fail(
         error={"code": error_code.value, "detail": error[:500]},
     )
     return {"job_id": job_id, "report_id": report_id, "status": "failed", "error": error[:500]}
+
+
+async def _strategy_eval(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    _services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-16c：读 P0/P1 本地表 → 判定 → 结果/证据同事务落库。"""
+    from stock_review.application.strategy_eval import run_evaluation_job
+
+    return await run_evaluation_job(queue, session, job, clock)
+
+
+async def _persona_build(
+    queue: JobQueue,
+    session: AsyncSession,
+    job: JobPayload,
+    clock: Clock,
+    _services: WorkerServices,
+) -> dict[str, Any] | None:
+    """T-CS-17a：画像取数 → 中性标签 → 快照幂等落库。"""
+    from stock_review.application.persona import run_persona_job
+
+    return await run_persona_job(queue, session, job, clock)
 
 
 class _ReportJobReporter:
@@ -375,7 +492,18 @@ async def _report_generate(
     data_cutoff = await market_data_cutoff(session, user_id=user_id, clock=clock)
 
     # ② 部署前提：报告依赖只读工具与 LLM；未启用时直接失败，不生成空正文。
-    # （2026-12-18：TOOL_PLATFORM_ENABLED 已下线，工具平台是唯一路径，只看 LLM。）
+    if not services.settings.tool_platform_enabled:
+        return await _report_fail(
+            queue,
+            session,
+            report_repo,
+            job_id=job_id,
+            user_id=user_id,
+            report_id=report_id,
+            clock=clock,
+            error="工具平台未启用（TOOL_PLATFORM_ENABLED=false），无法生成报告",
+            error_code=ErrorCode.INTERNAL_ERROR,
+        )
     if not services.settings.llm_enabled:
         return await _report_fail(
             queue,
@@ -456,8 +584,12 @@ HANDLERS: dict[str, JobHandler] = {
     "reclassify": _reclassify,
     "rebuild_rounds": _rebuild_rounds,
     "build_assets": _build_assets,
+    "build_trade_context": _build_trade_context,
     "rebuild_period": _rebuild_period,
     "rebuild_trade_flags": _rebuild_trade_flags,
     "refresh_round_insights": _refresh_round_insights,
     "report_generate": _report_generate,
+    "strategy_extract": _strategy_extract,
+    "strategy_eval": _strategy_eval,
+    "persona_build": _persona_build,
 }

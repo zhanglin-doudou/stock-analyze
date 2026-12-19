@@ -1,4 +1,4 @@
-/* 持有期分布图表（/rounds/insights）：只用 tokens 语义色，浅/暗主题自动跟随。 */
+/* 持有期分布图表（/rounds-insights）：只用 tokens 语义色，浅/暗主题自动跟随。 */
 .hdc {
   display: grid;
   /* 统计块在左，与饼图/柱图同排；列宽不足时由下方窄屏媒体查询改为单列。 */

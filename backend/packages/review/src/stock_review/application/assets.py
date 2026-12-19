@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import SHANGHAI, Clock
 from stock_contracts.constants import CURSOR_MAX_LIMIT
@@ -45,10 +45,16 @@ from stock_platform.market_models import DailyBar
 from stock_platform.obs import get_logger
 from stock_platform.ports import MarketDataSource, SyncableMarketSource
 from stock_platform.repositories.users import UserSettingRepository
-from stock_platform.symbols import needs_quote
+from stock_platform.symbols import classify_symbol, needs_quote
 
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.bridge import _initial_cash
+from stock_review.application.holdings import (
+    IndustryContext,
+    holding_definition_version,
+    load_industry_context,
+    project_day,
+)
 from stock_review.application.money_fund import (
     money_fund_balances,
     money_fund_codes,
@@ -57,6 +63,7 @@ from stock_review.application.money_fund import (
     money_fund_value_units,
 )
 from stock_review.application.rebuild import rights_resolution, trades_to_events
+from stock_review.application.replay import PositionReplay, stable_order
 from stock_review.application.rights import RightsResolution
 from stock_review.application.valuation import (
     CASHFLOW_CATEGORIES,
@@ -67,11 +74,17 @@ from stock_review.application.valuation import (
     is_cash_balance,
     load_prices,
     new_stock_pending_codes,
-    total_market_value,
+    position_values,
 )
 from stock_review.models import AssetBuildState as AssetBuildStateRow
 from stock_review.models import AssetDaily
 from stock_review.repositories.assets import AssetRepository
+from stock_review.repositories.holdings import (
+    HoldingDailyRepository,
+    PortfolioExposureRepository,
+    TradePositionSnapshotRepository,
+)
+from stock_review.repositories.trade_context import TradeContextRepository
 
 log = get_logger("stock_review.assets")
 
@@ -184,6 +197,12 @@ class AssetBuildSummary:
     status: str
     assumption: str | None
     data_as_of: date | None
+    # 认知策略 P0：同日持仓/暴露/快照摘要（job.result 透出，不扩 GET /jobs body）。
+    holding_rows_written: int = 0
+    exposure_rows_written: int = 0
+    snapshot_rows_written: int = 0
+    holdings_status: str | None = None
+    sector_as_of: date | None = None
 
 
 @dataclass(slots=True)
@@ -228,6 +247,10 @@ class _DailyValuations:
     stale_quotes: dict[str, date] = field(default_factory=dict)
     # 上述标的的行级原因文案（代码 + 名称），用于构建后把 state 标 stale 并透出原因。
     stale_quote_reason: str | None = None
+    # 认知策略 P0（T-CS-03/04）：同一次资产重放的副产物，与 asset_daily 同事务落库。
+    holding_rows: list[dict[str, object]] = field(default_factory=list)
+    exposure_rows: list[dict[str, object]] = field(default_factory=list)
+    snapshot_rows: list[dict[str, object]] = field(default_factory=list)
 
 
 def _asset_id(user_id: uuid.UUID, trade_date: date) -> str:
@@ -358,6 +381,7 @@ def compute_daily_valuations(
     oversell_proceeds: dict[str, int] | None = None,
     quotes_pull_attempted: bool = False,
     rights: RightsResolution | None = None,
+    industry: IndustryContext | None = None,
 ) -> _DailyValuations:
     """内存重放 `[start, end]`，为 `[rebuild_from, end]` 生成资产日行（纯计算，无 I/O）。
 
@@ -377,6 +401,8 @@ def compute_daily_valuations(
     alias = bond_alias or {}
     # 行级原因要透出「代码 + 名称」：按规范化代码取最近一次非空证券名称。
     quote_names: dict[str, str] = {}
+    # holdings/成本域统一稳定序（与仓储 SQL 同序；重复排序幂等）。
+    trades = stable_order(trades)
     for trade in trades:
         name = (trade.security_name or "").strip()
         if trade.security_code and name:
@@ -397,6 +423,18 @@ def compute_daily_valuations(
     oversell_proceeds_by_trade = oversell_proceeds or {}
     # 货币基金 = 现金等价物：不进持仓/成本/市值/行情，余额并入现金列（2.3 口径）。
     fund_codes = money_fund_codes(trades)
+    # 持仓/成本唯一重放（T-CS-02）：资产循环只消费逐笔 before/after，不再另写一套公式。
+    replay_steps = {
+        step.trade_id: step
+        for step in PositionReplay(alias=alias, rights=rights, fund_codes=fund_codes).run(trades)
+    }
+    industry_resolver = industry.resolver if industry is not None else None
+    sector_as_of = industry.sector_as_of if industry is not None else None
+    classification_version = industry.classification_version if industry is not None else None
+    holding_def_version = holding_definition_version(ASSET_DEFINITION_VERSION)
+    # `weight_before` 取上一已写日的 exposure/holding 权重；blocked 日置空。
+    prev_weights: dict[str, dict[str, int | None]] | None = None
+    prev_exposure_status: str | None = None
     # 同名不同代码的货基合并成同一身份键共享持仓（与余额/超卖口径一致）。
     fund_identity = money_fund_identity(trades)
     fund_balances: dict[str, int] = dict(money_fund_balances(trades, before=start))
@@ -410,6 +448,9 @@ def compute_daily_valuations(
     # None 表示首日之前或上一行 blocked。
     prior_total: int | None = None
     rows: list[dict[str, object]] = []
+    holding_rows: list[dict[str, object]] = []
+    exposure_rows: list[dict[str, object]] = []
+    snapshot_rows: list[dict[str, object]] = []
     missing_quotes: dict[str, tuple[date, date]] = {}
     stale_quote_map: dict[str, date] = {}
     stale_reason: str | None = None
@@ -447,23 +488,12 @@ def compute_daily_valuations(
                 continue
             if code:
                 code = canonical_code(alias, code)  # 发债代码归并上市代码（设计 D3）
-                delta = holding_delta(
-                    trade_category, trade.quantity_units, amount_units=trade.amount_units
-                )
-                if delta:
-                    # 超卖部分视同资金划转：持仓按 0 截断，不产生负持仓/负市值。
-                    old_qty = holdings.get(code, 0)
-                    new_qty = max(0, old_qty + delta)
-                    delta = new_qty - old_qty
-                    holdings[code] = new_qty
-                if trade_category in {"buy", "rights", "new_stock"} and trade.amount_units != 0:
-                    cost_basis[code] = cost_basis.get(code, 0) + (-trade.amount_units)
-                elif trade_category == "sell":
-                    # 卖出按比例结转成本：delta<0 且原持仓>0 时 cost=old_cost+old_cost*delta//old_qty。
-                    old_qty = holdings.get(code, 0) - delta
-                    if old_qty > 0 and delta < 0:
-                        old_cost = cost_basis.get(code, 0)
-                        cost_basis[code] = max(0, old_cost + (old_cost * delta) // old_qty)
+                # 持仓/成本唯一事实源：`PositionReplay` 已按 stable_order 推演完
+                # before/after；此处只取当日成交后的数量与剩余成本（含超卖截断 0）。
+                step = replay_steps.get(trade.id)
+                if step is not None:
+                    holdings[code] = step.quantity_after_units
+                    cost_basis[code] = step.cost_after_units
             day_cash_delta += trade.amount_units
             if trade_category in CASHFLOW_CATEGORIES:
                 cashflow_units += trade.amount_units
@@ -487,13 +517,16 @@ def compute_daily_valuations(
             cursor_date += timedelta(days=1)
             continue
 
-        market_value_units, missing, cost_fallback, _new_stock_fallback = total_market_value(
+        # 逐标的估值（共享原语）：同时给出市值、收盘价与估值来源，供 holding/snapshot 复用。
+        values, missing = position_values(
             holdings,
             ladder,
             cursor_date,
             cost_basis=cost_basis,
             new_stock_codes=pending_codes,
         )
+        market_value_units = sum(item.market_value_units for item in values.values())
+        cost_fallback = [symbol for symbol, item in values.items() if item.source == "cost"]
         # 债券/伪代码按买入价估值（含费成本）：不读行情、不阻断、不降级，只在 remark 留痕。
         nonzero_holdings = sum(1 for qty in holdings.values() if qty != 0)
 
@@ -508,17 +541,51 @@ def compute_daily_valuations(
             for symbol in missing:
                 first, last = missing_quotes.get(symbol, (cursor_date, cursor_date))
                 missing_quotes[symbol] = (min(first, cursor_date), max(last, cursor_date))
+            blocked_row = _blocked_row(
+                user_id=user_id,
+                trade_date=cursor_date,
+                reason=reason,
+                rebuilt_at=rebuilt_at,
+            )
             if cursor_date >= rebuild_from:
-                rows.append(
-                    _blocked_row(
-                        user_id=user_id,
-                        trade_date=cursor_date,
-                        reason=reason,
-                        rebuilt_at=rebuilt_at,
-                    )
-                )
+                rows.append(blocked_row)
                 # 窗口首行即 blocked：后续行 prev_total 必须为 NULL（链路在此断开）。
                 window_started = True
+            # exposure 镜像资产日期（含 blocked）；holding 不写行；snapshot 权重 null。
+            projection = project_day(
+                user_id=user_id,
+                trade_date=cursor_date,
+                rebuilt_at=rebuilt_at,
+                status=ROW_STATUS_BLOCKED,
+                status_reason=reason,
+                asset_row=blocked_row,
+                holdings=holdings,
+                cost_basis=cost_basis,
+                values={},
+                day_trades=day_trades,
+                steps=replay_steps,
+                ladder=ladder,
+                industry=industry_resolver,
+                security_names=quote_names,
+                sector_as_of=sector_as_of,
+                classification_version=classification_version,
+                data_as_of=as_of,
+                holdings_built_through=end,
+                asset_definition_version=ASSET_DEFINITION_VERSION,
+                holding_def_version=holding_def_version,
+                total_assets=0,
+                equity_market_value=0,
+                equity_cost=0,
+                mapped_market_value=0,
+                prev_weights=prev_weights,
+                prev_exposure_status=prev_exposure_status,
+            )
+            if cursor_date >= rebuild_from:
+                if projection.exposure_row is not None:
+                    exposure_rows.append(projection.exposure_row)
+                snapshot_rows.extend(projection.snapshot_rows)
+            prev_weights = projection.weights_by_code
+            prev_exposure_status = projection.exposure_status
             prior_total = None
             pending_cashflow = 0
             pending_oversell = 0
@@ -570,6 +637,9 @@ def compute_daily_valuations(
 
         # prev_total：首行取期初锚点；否则取上一**已写入行**（周末已跳过；上一行 blocked → NULL）。
         # 增量窗口首行用落库的 prev_row（窗口外行不重写，但必须与旧行衔接）。
+        effective_prev: int | None = None
+        daily_pnl_units: int | None = None
+        daily_return_units: int | None = None
         if cursor_date >= rebuild_from:
             if not window_started:
                 effective_prev = prev_row_total(
@@ -588,28 +658,73 @@ def compute_daily_valuations(
                 if effective_prev is None or effective_prev <= 0 or daily_pnl_units is None
                 else _ratio_units(daily_pnl_units, effective_prev)
             )
-            rows.append(
-                {
-                    "id": _asset_id(user_id, cursor_date),
-                    "user_id": user_id,
-                    "trade_date": cursor_date,
-                    "cash_units": cash_total_units,
-                    "market_value_units": market_value_units,
-                    "total_assets_units": total_assets_units,
-                    "holding_cost_units": holding_cost_units,
-                    "unrealized_pnl_units": unrealized_pnl_units,
-                    "holding_count": nonzero_holdings,
-                    "cashflow_units": pending_cashflow,
-                    "prev_total_assets_units": effective_prev,
-                    "daily_pnl_units": daily_pnl_units,
-                    "daily_return_units": daily_return_units,
-                    "status": status,
-                    "status_reason": status_reason,
-                    "remark": _cost_fallback_remark(cost_fallback),
-                    "definition_version": ASSET_DEFINITION_VERSION,
-                    "rebuilt_at": rebuilt_at,
-                }
-            )
+        asset_row: dict[str, object] = {
+            "id": _asset_id(user_id, cursor_date),
+            "user_id": user_id,
+            "trade_date": cursor_date,
+            "cash_units": cash_total_units,
+            "market_value_units": market_value_units,
+            "total_assets_units": total_assets_units,
+            "holding_cost_units": holding_cost_units,
+            "unrealized_pnl_units": unrealized_pnl_units,
+            "holding_count": nonzero_holdings,
+            "cashflow_units": pending_cashflow,
+            "prev_total_assets_units": effective_prev,
+            "daily_pnl_units": daily_pnl_units,
+            "daily_return_units": daily_return_units,
+            "status": status,
+            "status_reason": status_reason,
+            "remark": _cost_fallback_remark(cost_fallback),
+            "definition_version": ASSET_DEFINITION_VERSION,
+            "rebuilt_at": rebuilt_at,
+        }
+        if cursor_date >= rebuild_from:
+            rows.append(asset_row)
+
+        # 同一次重放产出 holding / exposure / snapshot（权重分母复用当日 exposure）。
+        equity_market_value = sum(
+            item.market_value_units
+            for code, item in values.items()
+            if classify_symbol(code) == "stock"
+        )
+        equity_cost = sum(
+            int(cost_basis.get(code, 0)) for code in values if classify_symbol(code) == "stock"
+        )
+        projection = project_day(
+            user_id=user_id,
+            trade_date=cursor_date,
+            rebuilt_at=rebuilt_at,
+            status=status,
+            status_reason=status_reason,
+            asset_row=asset_row,
+            holdings=holdings,
+            cost_basis=cost_basis,
+            values=values,
+            day_trades=day_trades,
+            steps=replay_steps,
+            ladder=ladder,
+            industry=industry_resolver,
+            security_names=quote_names,
+            sector_as_of=sector_as_of,
+            classification_version=classification_version,
+            data_as_of=as_of,
+            holdings_built_through=end,
+            asset_definition_version=ASSET_DEFINITION_VERSION,
+            holding_def_version=holding_def_version,
+            total_assets=total_assets_units,
+            equity_market_value=equity_market_value,
+            equity_cost=equity_cost,
+            mapped_market_value=0,
+            prev_weights=prev_weights,
+            prev_exposure_status=prev_exposure_status,
+        )
+        if cursor_date >= rebuild_from:
+            holding_rows.extend(projection.holding_rows)
+            if projection.exposure_row is not None:
+                exposure_rows.append(projection.exposure_row)
+            snapshot_rows.extend(projection.snapshot_rows)
+        prev_weights = projection.weights_by_code
+        prev_exposure_status = projection.exposure_status
 
         prior_total = total_assets_units
         pending_cashflow = 0
@@ -624,6 +739,9 @@ def compute_daily_valuations(
         missing_quotes=missing_quotes,
         stale_quotes=stale_quote_map,
         stale_quote_reason=stale_reason,
+        holding_rows=holding_rows,
+        exposure_rows=exposure_rows,
+        snapshot_rows=snapshot_rows,
     )
 
 
@@ -720,6 +838,15 @@ async def _reset_state(
         "last_rows_written": 0,
         "definition_version": ASSET_DEFINITION_VERSION,
         "rows_count": 0,
+        # 持仓/暴露/快照第二水位线（认知策略 P0）：重置时一并清空，避免旧行被误读。
+        "holdings_definition_version": holding_definition_version(ASSET_DEFINITION_VERSION),
+        "holdings_built_through": None,
+        "holdings_status": ("blocked" if last_status == BUILD_STATUS_BLOCKED else "missing"),
+        "holdings_status_reason": status_reason,
+        "sector_as_of": None,
+        "holding_rows_count": 0,
+        "exposure_rows_count": 0,
+        "snapshot_rows_count": 0,
     }
     await _persist_state(repo, user_id, existing=existing, fields=fields)
 
@@ -1053,6 +1180,27 @@ async def _pull_stale_quotes(
     return tuple(pulled), tuple(failed)
 
 
+async def acquire_assets_lock(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    """事务级 advisory lock `{user}:assets`（API-082/083 assets 阶段/API-134 共用）。
+
+    返回 False 表示同一用户已有资产构建在跑：worker handler 抛出
+    `JOB_ALREADY_RUNNING` 后按可重试任务失败处理，不伪装 HTTP 409。
+    """
+    return bool(
+        await session.scalar(
+            text("select pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"{user_id}:assets"},
+        )
+    )
+
+
+async def _clear_derived(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """资产整体清空（无流水/时钟回拨/全局 blocked）时同步清空持仓派生表。"""
+    await HoldingDailyRepository(session).delete_all(user_id)
+    await PortfolioExposureRepository(session).delete_all(user_id)
+    await TradePositionSnapshotRepository(session).delete_all(user_id)
+
+
 async def build_assets(
     session: AsyncSession,
     *,
@@ -1067,6 +1215,12 @@ async def build_assets(
     """
     if mode not in {"auto", "full"}:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知构建模式: {mode}")
+    # 唯一写入者单飞：事务级 advisory lock（跨 kind 运行期冲突 → 可重试任务失败）。
+    if not await acquire_assets_lock(session, user_id):
+        raise ApiError(
+            ErrorCode.JOB_ALREADY_RUNNING,
+            detail="该用户的资产构建正在执行，请稍后重试",
+        )
     repo = AssetRepository(session)
     state = await repo.get_state(user_id)
     # 偏好只查一次：data_ready_after 控制 valuation_end 口径，close_hour / notice_enabled
@@ -1079,6 +1233,7 @@ async def build_assets(
     # 1) 无有效流水：清空行 + reset state（无数据也是 ok）。
     if not live:
         await repo.delete_all(user_id)
+        await _clear_derived(session, user_id)
         await _reset_state(
             repo,
             user_id,
@@ -1099,6 +1254,7 @@ async def build_assets(
             status=BUILD_STATUS_OK,
             assumption=None,
             data_as_of=None,
+            holdings_status="missing",
         )
 
     start = min(trade.trade_date for trade in live)
@@ -1117,9 +1273,21 @@ async def build_assets(
             codes=bond_alias_unresolved,
         )
 
+    # 行业 PIT：一次预加载目录 + SCD2 区间 + sector_sync_state.as_of（逐日不查库）。
+    industry_symbols = sorted(
+        {
+            canonical_code(bond_alias, trade.security_code)
+            for trade in live
+            if trade.security_code
+            and classify_symbol(canonical_code(bond_alias, trade.security_code)) == "stock"
+        }
+    )
+    industry = await load_industry_context(session, symbols=industry_symbols)
+
     # 2) 未来流水 / 时钟回拨：清空并 reset（不出现负 rows_count）。
     if end < start:
         await repo.delete_all(user_id)
+        await _clear_derived(session, user_id)
         await _reset_state(
             repo,
             user_id,
@@ -1140,6 +1308,7 @@ async def build_assets(
             status=BUILD_STATUS_OK,
             assumption=None,
             data_as_of=None,
+            holdings_status="missing",
         )
 
     # 配股前置校验（2.4）：零金额且此前无持仓的配股按 broker_action 处理。
@@ -1238,6 +1407,11 @@ async def build_assets(
                     status=state.last_status,
                     assumption=state.assumption,
                     data_as_of=state.data_as_of,
+                    holding_rows_written=0,
+                    exposure_rows_written=0,
+                    snapshot_rows_written=0,
+                    holdings_status=state.holdings_status,
+                    sector_as_of=state.sector_as_of,
                 )
             rebuild_from = max(
                 start, min(last + timedelta(days=1), end - timedelta(days=SAFETY_DAYS - 1))
@@ -1301,6 +1475,7 @@ async def build_assets(
             oversell_proceeds=oversell_proceeds,
             quotes_pull_attempted=quotes_pull_attempted,
             rights=rights,
+            industry=industry,
         )
 
     # 7) 内存逐日推演（无 I/O）；仅窗口行待写。
@@ -1385,6 +1560,7 @@ async def build_assets(
     # 8) 全局无锚点：不写日行，state 标 blocked。
     if valuations.global_blocked:
         await repo.delete_all(user_id)
+        await _clear_derived(session, user_id)
         await _reset_state(
             repo,
             user_id,
@@ -1411,18 +1587,97 @@ async def build_assets(
             status=BUILD_STATUS_BLOCKED,
             assumption=None,
             data_as_of=market_as_of,
+            holdings_status="blocked",
         )
 
-    # 9) 落库：delete + insert + delete_after 与 state 同事务（失败原子回滚）。
+    # 9) 落库：资产 → holding → exposure → snapshot → state，同一事务（失败整体回滚）。
+    # 软删流水不参与重放：保留窗口内既有 orphan 行，重放后按 dedupe_key 统一置 orphan；
+    # 恢复的流水会以 live 行重新插入并翻转状态（M-B）。
+    holding_repo = HoldingDailyRepository(session)
+    exposure_repo = PortfolioExposureRepository(session)
+    snapshot_repo = TradePositionSnapshotRepository(session)
+    context_repo = TradeContextRepository(session)
+    window_from = start if full else rebuild_from
+    window_to = end
+    soft_deleted_keys = {
+        trade.dedupe_key
+        for trade in trades_all
+        if trade.deleted_at is not None and trade.dedupe_key
+    }
+    window_soft_keys = {
+        trade.dedupe_key
+        for trade in trades_all
+        if trade.deleted_at is not None
+        and trade.dedupe_key
+        and window_from <= trade.trade_date <= window_to
+    }
+    orphan_snapshot_rows = await snapshot_repo.load_orphans(
+        user_id,
+        date_from=None if full else window_from,
+        date_to=None if full else window_to,
+    )
+    soft_snapshot_rows = await snapshot_repo.load_by_dedupe_keys(
+        user_id,
+        dedupe_keys=tuple(soft_deleted_keys),
+        date_from=None if full else window_from,
+        date_to=None if full else window_to,
+    )
     if full:
         await repo.delete_all(user_id)
+        await holding_repo.delete_all(user_id)
+        await exposure_repo.delete_all(user_id)
+        await snapshot_repo.delete_all(user_id)
     else:
         await repo.delete_range(user_id, rebuild_from, end)
+        await holding_repo.delete_range(user_id, rebuild_from, end)
+        await exposure_repo.delete_range(user_id, rebuild_from, end)
+        await snapshot_repo.delete_range(user_id, rebuild_from, end)
     await repo.insert_rows(valuations.rows)
     if not full:
         await repo.delete_after(user_id, end)
+    await holding_repo.insert_rows(valuations.holding_rows)
+    await exposure_repo.insert_rows(valuations.exposure_rows)
+    await snapshot_repo.insert_rows(valuations.snapshot_rows)
+
+    live_dedupe_keys = {trade.dedupe_key for trade in live if trade.dedupe_key}
+    preserved: dict[str, dict[str, object]] = {}
+    for row in [*orphan_snapshot_rows, *soft_snapshot_rows]:
+        dedupe_key = str(row.get("trade_dedupe_key") or "")
+        if dedupe_key in live_dedupe_keys:
+            continue  # 恢复的流水：旧 orphan 行丢弃，由本轮 live 行翻转
+        preserved_row = dict(row)
+        if dedupe_key in soft_deleted_keys:
+            preserved_row["status"] = "orphan"
+        preserved[str(preserved_row["id"])] = preserved_row
+    if preserved:
+        await snapshot_repo.insert_rows(list(preserved.values()))
+
+    if window_soft_keys:
+        await snapshot_repo.mark_orphans(
+            user_id,
+            dedupe_keys=tuple(window_soft_keys),
+            date_from=window_from,
+            date_to=window_to,
+        )
+        # 上下文由独立任务构建（T-CS-11）；此处只维护 orphan 状态，恢复时重算翻转。
+        await context_repo.mark_orphans(
+            user_id,
+            dedupe_keys=tuple(window_soft_keys),
+            date_from=window_from,
+            date_to=window_to,
+        )
+
     rows_count = await repo.count(user_id)
+    holding_rows_count = await holding_repo.count(user_id)
+    exposure_rows_count = await exposure_repo.count(user_id)
+    snapshot_rows_count = await snapshot_repo.count(user_id)
     overall_status = await repo.overall_status(user_id)
+    if any(row["status"] == ROW_STATUS_BLOCKED for row in valuations.rows):
+        holdings_status = BUILD_STATUS_BLOCKED
+    elif overall_status != BUILD_STATUS_OK:
+        holdings_status = BUILD_STATUS_DEGRADED
+    else:
+        holdings_status = BUILD_STATUS_OK
     state_reason = _state_reason(overall_status, fifo_error=fifo_error_now, oversell=oversell_now)
     blocked_rows = sum(1 for row in valuations.rows if row["status"] == ROW_STATUS_BLOCKED)
     if blocked_rows and quotes_pull_attempted:
@@ -1505,6 +1760,15 @@ async def build_assets(
             "last_rows_written": len(valuations.rows),
             "definition_version": ASSET_DEFINITION_VERSION,
             "rows_count": rows_count,
+            # 认知策略 P0：持仓/暴露/快照水位线与摘要（同一事务）。
+            "holdings_definition_version": holding_definition_version(ASSET_DEFINITION_VERSION),
+            "holdings_built_through": end,
+            "holdings_status": holdings_status,
+            "holdings_status_reason": state_reason,
+            "sector_as_of": industry.sector_as_of,
+            "holding_rows_count": holding_rows_count,
+            "exposure_rows_count": exposure_rows_count,
+            "snapshot_rows_count": snapshot_rows_count,
         },
     )
     return AssetBuildSummary(
@@ -1516,6 +1780,11 @@ async def build_assets(
         status=overall_status,
         assumption="back_solved",
         data_as_of=market_as_of,
+        holding_rows_written=len(valuations.holding_rows),
+        exposure_rows_written=len(valuations.exposure_rows),
+        snapshot_rows_written=len(valuations.snapshot_rows),
+        holdings_status=holdings_status,
+        sector_as_of=industry.sector_as_of,
     )
 
 
@@ -1791,6 +2060,19 @@ async def build_assets_job(
         "status": summary.status,
         "assumption": summary.assumption,
         "data_as_of": _jsonable(summary.data_as_of),
+        "holdings": {
+            "rows_written": summary.holding_rows_written,
+            "status": summary.holdings_status,
+        },
+        "exposure": {
+            "rows_written": summary.exposure_rows_written,
+            "status": summary.holdings_status,
+        },
+        "snapshot": {
+            "rows_written": summary.snapshot_rows_written,
+            "status": summary.holdings_status,
+        },
+        "sector_as_of": _jsonable(summary.sector_as_of),
     }
     await queue.finish(session, job_id, status=JobStatus.SUCCEEDED, result=payload)
     return {"job_id": job_id, **payload}

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -13,8 +12,6 @@ from stock_contracts.clock import FrozenClock
 from stock_delivery.chat.graph import build_graph
 from stock_delivery.chat.provider import FakeProvider
 from stock_delivery.chat.runtime import ChatRuntime, _compact_results_for_llm, _next_focus
-from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
-from stock_review.application.chat.provider import BUILTIN_SPECS, BuiltinToolProvider
 
 pytestmark = pytest.mark.no_db
 
@@ -77,105 +74,20 @@ class _Data:
         )
 
 
-# ── 2026-12-18 合并调用（chat.interpret.v2）装配与 canned 响应 ──────
-# `tool_registry`/`tool_executor` 现在是 ChatRuntime 必填参数；LLM 一次合并
-# 输出「理解字段平铺 + plan 子对象」，随后的作答调用（purpose=answer）仍单独
-# 消耗一条 answer JSON。
-
-
-def _platform(data: Any) -> tuple[ToolRegistry, ToolExecutor]:
-    builtin = BuiltinToolProvider(data)
-    registry = ToolRegistry()
-    for spec in BUILTIN_SPECS:
-        registry.register(spec, builtin)
-    return registry, ToolExecutor(max_calls_per_turn=6)
-
-
-def _merged_json(
-    *,
-    intents: Sequence[str],
-    resolved_query: str,
-    calls: Sequence[Mapping[str, Any]] | None = None,
-    plan_answer: str | None = None,
-    plan_clarification: str | None = None,
-    period: Mapping[str, Any] | None = None,
-    confidence: float = 0.9,
-    needs_citations: bool = True,
-) -> str:
-    """合并输出：理解字段平铺 + `plan`（tool_calls | answer | clarify 三选一）。"""
-    if calls is not None:
-        plan: dict[str, Any] = {
-            "action": "call",
-            "tool_calls": [dict(item) for item in calls],
-            "answer": None,
-            "needs_clarification": False,
-            "clarification": None,
-            "reason": "按问题取数",
-        }
-    elif plan_clarification is not None:
-        plan = {
-            "action": "clarify",
-            "tool_calls": [],
-            "answer": None,
-            "needs_clarification": True,
-            "clarification": plan_clarification,
-            "reason": plan_clarification,
-        }
-    else:
-        plan = {
-            "action": "answer",
-            "tool_calls": [],
-            "answer": plan_answer,
-            "needs_clarification": False,
-            "clarification": None,
-            "reason": plan_answer,
-        }
-    return json.dumps(
-        {
-            "intents": list(intents),
-            "confidence": confidence,
-            "period": period
-            if period is not None
-            else {"kind": "month", "value": "2026-11", "label": "本月"},
-            "entities": [],
-            "constraints": {},
-            "resolved_query": resolved_query,
-            "needs_citations": needs_citations,
-            "needs_clarification": False,
-            "clarification": None,
-            "ambiguities": [],
-            "plan": plan,
-        }
-    )
-
-
-_PORTFOLIO_CALLS: tuple[dict[str, Any], ...] = (
-    {"tool_id": "builtin.assets_query", "args": {"period": "2026-11"}},
-    {"tool_id": "builtin.portfolio_snapshot", "args": {}},
-)
-
-_MERGED_PORTFOLIO = _merged_json(
-    intents=["portfolio"], resolved_query="本月赚了多少", calls=_PORTFOLIO_CALLS
-)
-
-
-def _answer_response(text: str) -> str:
-    return json.dumps(
-        {
-            "answer_markdown": text,
-            "claims": [],
-            "used_citations": ["c1_1"],
-            "confidence": "medium",
-            "followups": [],
-        }
-    )
-
-
 async def test_runtime_template_and_llm_path(settings) -> None:
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _MERGED_PORTFOLIO,
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
             json.dumps(
                 {
                     "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
@@ -194,11 +106,9 @@ async def test_runtime_template_and_llm_path(settings) -> None:
         ]
     )
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -212,8 +122,6 @@ async def test_runtime_template_and_llm_path(settings) -> None:
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     assert final["status"] == "ok"
@@ -226,12 +134,38 @@ async def test_runtime_template_and_llm_path(settings) -> None:
 async def test_restore_from_state_rebuilds_runtime(settings) -> None:
     """checkpoint 恢复只给 state：新 runtime 必须能重建 dataclass 与事件游标。"""
     settings.llm_provider = "auto"
-    provider = FakeProvider([_MERGED_PORTFOLIO, _answer_response("本月收益 -1,234.56 元 [[1]]")])
-    data = _Data()
-    registry, executor = _platform(data)
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [
+                        {
+                            "claim_id": "k1",
+                            "text": "本月收益 -1,234.56 元",
+                            "citation_ids": ["c1_1"],
+                        }
+                    ],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
     kwargs = {
         "repo": _Repo(),
-        "data_port": data,
+        "data_port": _Data(),
         "clock": FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         "settings": settings,
         "user_id": uuid.uuid4(),
@@ -244,8 +178,6 @@ async def test_restore_from_state_rebuilds_runtime(settings) -> None:
         },
         "turn_id": "trn_1",
         "question": "本月赚了多少",
-        "tool_registry": registry,
-        "tool_executor": executor,
     }
     first = ChatRuntime(llm=provider, **kwargs)  # type: ignore[arg-type]
     final = await build_graph(first).ainvoke({"question": "本月赚了多少"})
@@ -270,7 +202,16 @@ async def test_llm_answer_without_numbers_keeps_template_numbers(settings) -> No
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _MERGED_PORTFOLIO,
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
             json.dumps(
                 {
                     "answer_markdown": "整体表现平稳，建议继续关注。",
@@ -283,11 +224,9 @@ async def test_llm_answer_without_numbers_keeps_template_numbers(settings) -> No
         ]
     )
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -301,8 +240,6 @@ async def test_llm_answer_without_numbers_keeps_template_numbers(settings) -> No
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     assert final["status"] == "ok"
@@ -310,33 +247,11 @@ async def test_llm_answer_without_numbers_keeps_template_numbers(settings) -> No
     assert "整体表现平稳" in final["answer"]["answer_markdown"]
 
 
-#: 理解段坏类型（intents 给成字符串而非数组）的合并输出：必须回退、不能 500。
-_MERGED_BAD_UNDERSTANDING = json.dumps(
-    {
-        "intents": "trades",
-        "confidence": 0.9,
-        "plan": {
-            "action": "call",
-            "tool_calls": [{"tool_id": "builtin.trades_query", "args": {"period": "2026-11"}}],
-        },
-    }
-)
-
-
 async def test_invalid_understanding_json_falls_back_without_500(settings) -> None:
-    """坏类型理解段（intents 为字符串）必须回退规则理解，不能 500。
-
-    2026-12-18 合并调用：坏输出出现在合并 JSON 的理解段，先按契约修复 1 次
-    （`plan.repair`，多消耗 1 条 canned 合并输出），仍坏 → 整体规则兜底；
-    计数由旧口径的 2 条变 3 条 chat_llm_call（合并调用×2 + 作答×1）。
-    语义断言不变：规则理解 intents=portfolio、degrade_reason=LLM_BAD_RESPONSE、
-    persist 补「切换到 glm-4-flash」提示。
-    """
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _MERGED_BAD_UNDERSTANDING,
-            _MERGED_BAD_UNDERSTANDING,
+            '{"intents":"trades","confidence":0.9}',
             json.dumps(
                 {
                     "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
@@ -349,11 +264,9 @@ async def test_invalid_understanding_json_falls_back_without_500(settings) -> No
         ]
     )
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -367,18 +280,11 @@ async def test_invalid_understanding_json_falls_back_without_500(settings) -> No
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     assert final["understanding"]["intents"][0] == "portfolio"
     assert final["degrade_reason"] == "LLM_BAD_RESPONSE"
-    assert len(repo.llm_calls) == 3
-    assert [call["purpose"] for call in provider.calls] == [
-        "understand_plan",
-        "understand_plan",
-        "answer",
-    ]
+    assert len(repo.llm_calls) == 2
     # 理解失败但答案成功：persist 补「切换到 glm-4-flash」提示（fake-chat 非推荐模型）。
     assert "切换到 glm-4-flash" in (final["answer"].get("what_to_do") or "")
 
@@ -411,22 +317,32 @@ async def test_timeout_retries_both_understanding_and_answer(settings) -> None:
     provider = _FlakyProvider(
         [
             LlmError(DegradeReason.LLM_TIMEOUT, "Request timed out"),
-            _merged_json(
-                intents=["portfolio"],
-                resolved_query="本月赚了多少",
-                calls=_PORTFOLIO_CALLS,
-                period={"kind": "month", "value": "2026-11"},
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
             ),
             LlmError(DegradeReason.LLM_TIMEOUT, "Request timed out"),
-            _answer_response("本月收益 -1,234.56 元 [[1]]"),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "medium",
+                    "followups": [],
+                }
+            ),
         ]
     )
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -440,8 +356,6 @@ async def test_timeout_retries_both_understanding_and_answer(settings) -> None:
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     assert final["status"] == "ok"
@@ -492,20 +406,23 @@ async def test_model_failure_answer_fallback_hints_switch(settings) -> None:
     from stock_delivery.chat.provider import LlmError
 
     settings.llm_provider = "auto"
-    merged = _merged_json(
-        intents=["portfolio"],
-        resolved_query="本月赚了多少",
-        calls=_PORTFOLIO_CALLS,
+    understanding = json.dumps(
+        {
+            "intents": ["portfolio"],
+            "confidence": 0.9,
+            "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+            "entities": [],
+            "resolved_query": "本月赚了多少",
+            "needs_clarification": False,
+        }
     )
     error = LlmError(DegradeReason.LLM_RATE_LIMITED, "rate limited", retryable=True)
-    provider = _FlakyProvider([merged, error, error, error])
+    provider = _FlakyProvider([understanding, error, error, error])
     provider.model = "mimo-v2.6-pro"
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -519,8 +436,6 @@ async def test_model_failure_answer_fallback_hints_switch(settings) -> None:
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     answer = final["answer"]
@@ -604,7 +519,6 @@ class _NullFieldData:
 
 
 def _runtime(settings, provider, data: Any, question: str) -> ChatRuntime:
-    registry, executor = _platform(data)
     return ChatRuntime(
         repo=_Repo(),  # type: ignore[arg-type]
         data_port=data,
@@ -621,26 +535,29 @@ def _runtime(settings, provider, data: Any, question: str) -> ChatRuntime:
         },
         turn_id="trn_1",
         question=question,
-        tool_registry=registry,
-        tool_executor=executor,
     )
 
 
-async def test_answer_evidence_minimal_citation_index(settings) -> None:
-    """2026-12-18 citations 口径：模型只见 [[n]] 标注索引（number/label/value），
-    citation_id/来源/版本只用于回答后校验；used_citations 按正文 [[n]] 回填。"""
+async def test_answer_evidence_aggregates_citations_and_strips_duplicates(settings) -> None:
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _merged_json(
-                intents=["performance"],
-                resolved_query="本月胜率多少",
-                calls=[{"tool_id": "builtin.performance_metrics", "args": {"period": "2026-11"}}],
+            json.dumps(
+                {
+                    "intents": ["performance"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月胜率多少",
+                    "needs_clarification": False,
+                    "needs_citations": True,
+                }
             ),
             json.dumps(
                 {
                     "answer_markdown": "本月胜率 55.00% [[1]]",
                     "claims": [],
+                    "used_citations": ["c1_1"],
                     "confidence": "high",
                     "followups": [],
                 }
@@ -652,27 +569,19 @@ async def test_answer_evidence_minimal_citation_index(settings) -> None:
     assert final["status"] == "ok"
     answer_call = next(call for call in provider.calls if call["purpose"] == "answer")
     evidence = json.loads(answer_call["messages"][1]["content"])
-    # results 内不重复 citations；顶层只有最小引用索引。
+    # results 内不再重复 citations；顶层引用按 source 聚合。
     assert all("citations" not in result for result in evidence["results"])
-    assert "citation_sources" not in evidence
-    assert evidence["citations"] == [
-        {"number": 1, "label": "胜率", "value_display": "55.00%"},
-        {"number": 2, "label": "最大回撤", "value_display": "8.00%"},
+    assert evidence["citation_sources"] == [
+        {
+            "endpoint": "GET /api/v1/dashboard",
+            "params": {"period": "2026-11"},
+            "citation_ids": ["c1_1", "c1_2"],
+        }
     ]
-    for key in (
-        "citation_id",
-        "source_endpoint",
-        "source_params",
-        "definition_version",
-        "data_as_of",
-    ):
-        assert key not in evidence["citations"][0]
-    # 提示词不再讲引用内部结构（citations 只用于回答后校验）。
-    system_text = answer_call["messages"][0]["content"]
-    assert "citation_id" not in system_text and "citation_sources" not in system_text
-    assert "「引用索引」只用于 [[n]] 标注和回答后的系统校验" in system_text
-    # 模型不再维护引用 id：used_citations 按正文 [[n]] 标注回填。
-    assert final["answer"]["used_citations"] == ["c1_1"]
+    assert "source_endpoint" not in evidence["citations"][0]
+    assert "source_params" not in evidence["citations"][0]
+    assert evidence["citations"][0]["citation_id"] == "c1_1"
+    assert evidence["citations"][0]["number"] == 1
 
 
 async def test_answer_evidence_prunes_null_and_empty_fields_only_for_llm(settings) -> None:
@@ -680,11 +589,16 @@ async def test_answer_evidence_prunes_null_and_empty_fields_only_for_llm(setting
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _merged_json(
-                intents=["trades"],
-                resolved_query="本月有哪些操作",
-                calls=[{"tool_id": "builtin.trades_query", "args": {"period": "2026-11"}}],
-                needs_citations=False,
+            json.dumps(
+                {
+                    "intents": ["trades"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月有哪些操作",
+                    "needs_clarification": False,
+                    "needs_citations": False,
+                }
             ),
             json.dumps(
                 {
@@ -698,11 +612,9 @@ async def test_answer_evidence_prunes_null_and_empty_fields_only_for_llm(setting
         ]
     )
     repo = _Repo()
-    data = _NullFieldData()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_NullFieldData(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -716,8 +628,6 @@ async def test_answer_evidence_prunes_null_and_empty_fields_only_for_llm(setting
         },
         turn_id="trn_1",
         question="本月有哪些操作",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     await build_graph(runtime).ainvoke({"question": "本月有哪些操作"})
 
@@ -741,11 +651,16 @@ async def test_answer_evidence_omits_citations_for_count_only_question(settings)
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
-            _merged_json(
-                intents=["trades"],
-                resolved_query="本月有多少笔操作",
-                calls=[{"tool_id": "builtin.trades_query", "args": {"period": "2026-11"}}],
-                needs_citations=False,
+            json.dumps(
+                {
+                    "intents": ["trades"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月有多少笔操作",
+                    "needs_clarification": False,
+                    "needs_citations": False,
+                }
             ),
             json.dumps(
                 {
@@ -765,15 +680,11 @@ async def test_answer_evidence_omits_citations_for_count_only_question(settings)
     evidence = json.loads(answer_call["messages"][1]["content"])
     assert "citations" not in evidence
     assert "citation_sources" not in evidence
-    assert "不输出 [[n]] 引用标记" in answer_call["messages"][0]["content"]
+    assert "不要输出 [[n]]" in answer_call["messages"][0]["content"]
 
 
 async def test_understanding_structured_failure_emits_fallback_event(settings) -> None:
-    """理解模型返回空 JSON（结构化失败）时，时间线必须留痕，不能静默兜底。
-
-    2026-12-18 合并调用：兜底事件 reason 由旧口径 `structured_failure` 改为
-    合并流程的 `understanding_low_quality`（空对象 → 理解段低质量 → 整体规则兜底）。
-    """
+    """理解模型返回空 JSON（结构化失败）时，时间线必须留痕，不能静默兜底。"""
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
@@ -790,11 +701,9 @@ async def test_understanding_structured_failure_emits_fallback_event(settings) -
         ]
     )
     repo = _Repo()
-    data = _Data()
-    registry, executor = _platform(data)
     runtime = ChatRuntime(
         repo=repo,  # type: ignore[arg-type]
-        data_port=data,
+        data_port=_Data(),
         llm=provider,
         clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
         settings=settings,
@@ -808,15 +717,13 @@ async def test_understanding_structured_failure_emits_fallback_event(settings) -
         },
         turn_id="trn_1",
         question="本月赚了多少",
-        tool_registry=registry,
-        tool_executor=executor,
     )
     await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
     events = runtime.events()
     kinds = [event["kind"] for event in events]
     assert "understanding.fallback" in kinds
     fallback = next(event for event in events if event["kind"] == "understanding.fallback")
-    assert fallback["payload"]["reason"] == "understanding_low_quality"
+    assert fallback["payload"]["reason"] == "structured_failure"
     completed = next(event for event in events if event["kind"] == "understanding.completed")
     assert completed["payload"]["fallback"] is True
 
@@ -824,7 +731,29 @@ async def test_understanding_structured_failure_emits_fallback_event(settings) -
 async def test_state_keeps_promoted_fields_for_resume(settings) -> None:
     """状态提升：bundle/template/citations/plan/留痕 必须写回最终 state，且可 JSON 往返。"""
     settings.llm_provider = "auto"
-    provider = FakeProvider([_MERGED_PORTFOLIO, _answer_response("本月收益 -1,234.56 元 [[1]]")])
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["portfolio"],
+                    "confidence": 0.9,
+                    "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+                    "entities": [],
+                    "resolved_query": "本月赚了多少",
+                    "needs_clarification": False,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本月收益 -1,234.56 元 [[1]]",
+                    "claims": [],
+                    "used_citations": ["c1_1"],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
     runtime = _runtime(settings, provider, _Data(), "本月赚了多少")
     final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
 
@@ -904,18 +833,52 @@ def test_compact_results_for_llm_attaches_tool_args() -> None:
 
 
 # ── 校验重试上限（2026-12-17：残留 validation_errors 曾导致图内死循环）──────
-_UNDERSTANDING = _MERGED_PORTFOLIO
+_UNDERSTANDING = json.dumps(
+    {
+        "intents": ["portfolio"],
+        "confidence": 0.9,
+        "period": {"kind": "month", "value": "2026-11", "label": "本月"},
+        "entities": [],
+        "resolved_query": "本月赚了多少",
+        "needs_clarification": False,
+    }
+)
+
+
+def _answer_response(text: str) -> str:
+    return json.dumps(
+        {
+            "answer_markdown": text,
+            "claims": [],
+            "used_citations": ["c1_1"],
+            "confidence": "medium",
+            "followups": [],
+        }
+    )
 
 
 def _runtime_for_retry(settings: Any, provider: FakeProvider) -> ChatRuntime:
-    return _runtime(settings, provider, _Data(), "本月赚了多少")
+    return ChatRuntime(
+        repo=_Repo(),  # type: ignore[arg-type]
+        data_port=_Data(),
+        llm=provider,
+        clock=FrozenClock(datetime(2026, 11, 20, tzinfo=UTC)),
+        settings=settings,
+        user_id=uuid.uuid4(),
+        conversation={
+            "id": "cnv_1",
+            "summary": "",
+            "focus": {},
+            "window_turns": 10,
+            "summary_version": 0,
+        },
+        turn_id="trn_1",
+        question="本月赚了多少",
+    )
 
 
 async def test_validation_retry_then_success_uses_exactly_two_answer_calls(settings) -> None:
-    """首答被校验拒绝、二次通过后必须立刻 persist，不能因残留错误继续重试。
-
-    2026-12-18 合并调用：首条 canned 为合并输出（purpose=understand_plan）。
-    """
+    """首答被校验拒绝、二次通过后必须立刻 persist，不能因残留错误继续重试。"""
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
@@ -930,7 +893,7 @@ async def test_validation_retry_then_success_uses_exactly_two_answer_calls(setti
 
     assert final["status"] == "ok"
     assert "-1,234.56" in final["answer"]["answer_markdown"]
-    assert [call["purpose"] for call in provider.calls] == ["understand_plan", "answer", "answer"]
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
     kinds = [event["kind"] for event in runtime.events()]
     assert kinds.count("validation.passed") == 1
     completed = runtime.events()[-1]
@@ -939,10 +902,7 @@ async def test_validation_retry_then_success_uses_exactly_two_answer_calls(setti
 
 
 async def test_validation_failure_stops_after_two_answer_calls(settings) -> None:
-    """两次作答都不过校验 → 直接降级，不再发起第三次 answer 调用。
-
-    2026-12-18 合并调用：首条 canned 为合并输出（purpose=understand_plan）。
-    """
+    """两次作答都不过校验 → 直接降级，不再发起第三次 answer 调用。"""
     settings.llm_provider = "auto"
     provider = FakeProvider(
         [
@@ -959,14 +919,11 @@ async def test_validation_failure_stops_after_two_answer_calls(settings) -> None
     assert final["degrade_reason"] == "ANSWER_VALIDATION_FAILED"
     assert final["answer"]["retryable"] is False
     assert "切换到" not in (final["answer"].get("what_to_do") or "")
-    assert [call["purpose"] for call in provider.calls] == ["understand_plan", "answer", "answer"]
+    assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
 
 
 async def test_llm_call_budget_degrades_without_extra_calls(settings: Any) -> None:
-    """单轮 LLM 调用次数超预算：直接降级，不再发起后续调用。
-
-    2026-12-18 合并调用：理解+规划是同一次 `understand_plan` 调用。
-    """
+    """单轮 LLM 调用次数超预算：直接降级，不再发起后续调用。"""
     settings.llm_provider = "auto"
     settings.chat_max_llm_calls_per_turn = 1
     provider = FakeProvider(
@@ -981,7 +938,7 @@ async def test_llm_call_budget_degrades_without_extra_calls(settings: Any) -> No
     assert final["status"] == "degraded"
     assert final["degrade_reason"] == "LLM_CALL_BUDGET_EXCEEDED"
     assert final["answer"]["retryable"] is False
-    assert [call["purpose"] for call in provider.calls] == ["understand_plan"]
+    assert [call["purpose"] for call in provider.calls] == ["understanding"]
     kinds = [event["kind"] for event in runtime.events()]
     assert "llm.budget.exceeded" in kinds
 
@@ -997,74 +954,3 @@ async def test_turn_deadline_budget_blocks_llm_calls(settings: Any) -> None:
     assert final["status"] == "degraded"
     assert final["degrade_reason"] == "LLM_CALL_BUDGET_EXCEEDED"
     assert provider.calls == []
-
-
-async def test_persist_stores_citations_in_content_json(settings) -> None:
-    """引用项随消息落 content_json.citations（问答历史页默认折叠展示用；聊天界面不展示）。"""
-    settings.llm_provider = "auto"
-    provider = FakeProvider(
-        [
-            _merged_json(
-                intents=["performance"],
-                resolved_query="本月胜率多少",
-                calls=[{"tool_id": "builtin.performance_metrics", "args": {"period": "2026-11"}}],
-            ),
-            json.dumps(
-                {
-                    "answer_markdown": "本月胜率 55.00% [[1]]",
-                    "claims": [],
-                    "confidence": "high",
-                    "followups": [],
-                }
-            ),
-        ]
-    )
-    runtime = _runtime(settings, provider, _TwoCitationData(), "本月胜率多少")
-    await build_graph(runtime).ainvoke({"question": "本月胜率多少"})
-    stored = runtime.repo.messages[-1]["content_json"]
-    citations = stored["citations"]
-    assert [item["label"] for item in citations] == ["胜率", "最大回撤"]
-    assert citations[0]["value"] == "55.00%"
-    assert citations[0]["citation_id"] == "c1_1"
-    assert citations[0]["number"] == 1
-
-
-async def test_missing_citation_markers_retried_then_accepted(settings) -> None:
-    """chat.answer.v5：模型正文里的引用数字必须紧跟 [[n]]；缺失按校验错误重试一次。
-
-    模板合并进来的数字不在此列（test_llm_answer_without_numbers_keeps_template_numbers）。
-    """
-    settings.llm_provider = "auto"
-    provider = FakeProvider(
-        [
-            _MERGED_PORTFOLIO,
-            json.dumps(
-                {
-                    "answer_markdown": "本月总收益 1,234.56 元。",
-                    "claims": [],
-                    "confidence": "medium",
-                    "followups": [],
-                }
-            ),
-            json.dumps(
-                {
-                    "answer_markdown": "本月总收益 1,234.56 元[[1]]。",
-                    "claims": [],
-                    "confidence": "medium",
-                    "followups": [],
-                }
-            ),
-        ]
-    )
-    runtime = _runtime(settings, provider, _Data(), "本月赚了多少")
-    final = await build_graph(runtime).ainvoke({"question": "本月赚了多少"})
-    assert final["status"] == "ok"
-    assert final["answer"]["answer_markdown"] == "本月总收益 1,234.56 元[[1]]。"
-    # [[n]] 回填 used_citations（历史页按原位展示用）。
-    assert final["answer"]["used_citations"] == ["c1_1"]
-    assert [call["purpose"] for call in provider.calls] == [
-        "understand_plan",
-        "answer",
-        "answer",
-    ]
-    assert final["validation_errors"] == []

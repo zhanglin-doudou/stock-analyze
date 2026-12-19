@@ -447,3 +447,70 @@ async def test_cross_tenant_import_mapping_insert_rejected(
             await conn.execute(
                 text(_IMPORT_MAPPING_INSERTS[table]), _import_mapping_params(table, user_b)
             )
+
+
+# ── 认知策略 P1 三表 RLS（迁移 0035）────────────────────────
+_STRATEGY_TABLES = ("strategy_document", "strategy_document_version", "strategy_rule")
+
+
+async def _seed_strategy_rows(engine: AsyncEngine, user_id: uuid.UUID) -> None:
+    """owner 直插一条文档/版本/规则，用于验证 0035 三表的租户隔离。"""
+    strategy_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into review.strategy_document "
+                "(id, user_id, title, status, current_version_no, current_version_id, "
+                " content_sha256, version) "
+                "values (:id, :uid, '隔离测试', 'draft', 1, :vid, repeat('a', 64), 1)"
+            ),
+            {"id": strategy_id, "uid": user_id, "vid": version_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_document_version "
+                "(id, user_id, strategy_id, version_no, content_md, content_sha256, content_bytes) "
+                "values (:id, :uid, :sid, 1, '# 隔离测试', repeat('a', 64), 12)"
+            ),
+            {"id": version_id, "uid": user_id, "sid": strategy_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_rule "
+                "(id, user_id, strategy_id, source_version_id, clause_key, rule_key, "
+                " rule_type, threshold_units, threshold_scale, unit, sample_min, status) "
+                "values (:id, :uid, :sid, :vid, 'c1', :rk, 'max_single_position_weight', "
+                " 1500000000, 8, 'ratio', 10, 'draft')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "uid": user_id,
+                "sid": strategy_id,
+                "vid": version_id,
+                "rk": f"rk_{uuid.uuid4().hex[:16]}",
+            },
+        )
+
+
+async def _count_strategy_visible(
+    engine: AsyncEngine, user_id: uuid.UUID | None, table: str
+) -> int:
+    assert table in _STRATEGY_TABLES
+    async with engine.begin() as conn:
+        if user_id is not None:
+            await conn.execute(
+                text("select set_config('app.user_id', :uid, true)"), {"uid": str(user_id)}
+            )
+        return int(await conn.scalar(text(f"select count(*) from review.{table}")))  # type: ignore[arg-type]
+
+
+async def test_strategy_tables_are_tenant_isolated(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, two_users: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    user_a, user_b = two_users
+    await _seed_strategy_rows(owner_engine, user_a)
+    for table in _STRATEGY_TABLES:
+        assert await _count_strategy_visible(app_engine, user_a, table) == 1, table
+        assert await _count_strategy_visible(app_engine, user_b, table) == 0, table
+        assert await _count_strategy_visible(app_engine, None, table) == 0, table

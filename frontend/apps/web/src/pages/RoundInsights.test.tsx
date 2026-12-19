@@ -180,7 +180,7 @@ function makePage(overrides: Partial<RoundInsightsPage> = {}): RoundInsightsPage
   };
 }
 
-function renderPage(entry = "/rounds/insights"): ReturnType<typeof render> {
+function renderPage(entry = "/rounds-insights"): ReturnType<typeof render> {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <RoundInsights />
@@ -316,7 +316,7 @@ describe("RoundInsights 回合洞察页", () => {
 
     cleanup();
     listInsights.mockClear();
-    renderPage("/rounds/insights?period=2026-06");
+    renderPage("/rounds-insights?period=2026-06");
     await waitFor(() => {
       expect(listInsights).toHaveBeenCalledWith(expect.objectContaining({ period: "2026-06" }));
     });

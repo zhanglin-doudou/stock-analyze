@@ -151,7 +151,7 @@ flowchart TD
 
 > 入门要点：**LLM 输出是「建议」，不是「事实」**。在它后面接一层确定性规则做修正和兜底，体验和准确率都会上一个台阶。
 
-### 3.2 工具：白名单 + 单一工具链 + 预算
+### 3.2 工具：白名单 + 双路径 + 预算
 
 工具是 Agent 的「手」。星星助手的手有严格约束（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
 
@@ -168,7 +168,7 @@ flowchart TD
 这是星星助手里一个值得学的设计：把「意图、能力、槽位、工具」做成一份**单一来源**的目录 [catalog.py](../../../backend/packages/contracts/src/stock_contracts/chat/catalog.py#L1-L15)，放在零依赖的 contracts 层，谁都能引用：
 
 - 理解 prompt 从它渲染；
-- 合并调用（`chat.interpret.v2`，理解+规划一次输出）从它渲染意图/约束/工具列表；
+- `LlmPlanner` 从它渲染工具列表做规划；
 - 能力发现 API（`GET /chat/capabilities`）把它推给前端「能力介绍」弹窗；
 - 前端空态的建议问法 chips 也和它同源。
 
@@ -220,9 +220,9 @@ CI 用 `FakeProvider`，不花真钱、不依赖网络。
 
 ### 4.2 多工具
 
-新工具的真实扩展点（2026-12-18 起单一入口）：`stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler + citations + 测试；`ToolName` 是数据端口枚举（新工具加枚举值）。规则兜底要选中该工具时，同步补 `chat/tools/planner.py` 的 `INTENT_ROUTES` 与金标 `test_rule_planner_golden.py`。
+新工具的真实扩展点：`stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler（`TOOL_PLATFORM_ENABLED=true` 路径），或 legacy 的 `ToolName` + `_tools_for()`（`false` 路径）。注意**两条路径都要补**，且要补 citations 与测试。
 
-> 现状槽点（事实）：~~双路径长期并存是维护负担~~ **已结案（2026-12-18）**——`TOOL_PLATFORM_ENABLED` 下线、legacy `_tools_for()` 删除，工具链与登记点均收敛为一条（[Doc 1 §7.2](01-developer-architecture.md#7-扩展性槽点)、[设计](../../architecture/2026-12-18-tool-platform-retirement-unified-interpret.md)）。
+> 现状槽点（事实）：双路径长期并存是维护负担，理想是收敛到一条（[Doc 1 §7.2](01-developer-architecture.md#7-扩展性槽点)）。入门者学的时候看一条就行，别被两条绕晕。
 
 ### 4.3 长上下文
 

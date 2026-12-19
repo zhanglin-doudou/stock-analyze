@@ -50,6 +50,10 @@ _RESULT_KEYS = {
     "status",
     "assumption",
     "data_as_of",
+    "holdings",
+    "exposure",
+    "snapshot",
+    "sector_as_of",
 }
 
 

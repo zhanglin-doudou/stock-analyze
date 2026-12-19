@@ -268,6 +268,120 @@ async def _seed_report(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     return report_id
 
 
+async def _seed_strategy(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
+    """直插一条 owner 的策略文档（含 v1）；用于文档/版本/激活/归档越权用例。"""
+    strategy_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into review.strategy_document "
+                "(id, user_id, title, status, current_version_no, current_version_id, "
+                " content_sha256, version) "
+                "values (:id, :uid, '越权探针策略', 'draft', 1, :vid, repeat('a', 64), 1)"
+            ),
+            {"id": strategy_id, "uid": user_id, "vid": version_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_document_version "
+                "(id, user_id, strategy_id, version_no, content_md, content_sha256, content_bytes) "
+                "values (:id, :uid, :sid, 1, '# 越权探针', repeat('a', 64), 7)"
+            ),
+            {"id": version_id, "uid": user_id, "sid": strategy_id},
+        )
+    return str(strategy_id)
+
+
+async def _seed_strategy_rule(engine: AsyncEngine, *, user_id: uuid.UUID, strategy_id: str) -> str:
+    """在 owner 的 v1 上直插一条 draft 规则（供规则编辑/确认/拒绝越权用例）。"""
+    rule_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        version_id = await conn.scalar(
+            text(
+                "select id from review.strategy_document_version "
+                "where strategy_id = :sid and user_id = :uid limit 1"
+            ),
+            {"sid": uuid.UUID(str(strategy_id)), "uid": user_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_rule "
+                "(id, user_id, strategy_id, source_version_id, clause_key, rule_key, "
+                " rule_version, rule_type, threshold_units, threshold_scale, unit, "
+                " sample_min, status, rule_params) "
+                "values (:id, :uid, :sid, :vid, 'c1', :rk, 1, 'min_cash_ratio', "
+                "10, 2, 'ratio', 3, 'draft', '{}'::jsonb)"
+            ),
+            {
+                "id": rule_id,
+                "uid": user_id,
+                "sid": uuid.UUID(str(strategy_id)),
+                "vid": version_id,
+                "rk": f"rk_{uuid.uuid4().hex[:16]}",
+            },
+        )
+    return str(rule_id)
+
+
+async def _seed_strategy_eval_run(
+    engine: AsyncEngine, *, user_id: uuid.UUID, strategy_id: str
+) -> str:
+    """在 owner 的策略当前版本上直插一条 succeeded run（供评估跨租户用例）。"""
+    run_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        version_id = await conn.scalar(
+            text(
+                "select current_version_id from review.strategy_document "
+                "where id = :sid and user_id = :uid"
+            ),
+            {"sid": uuid.UUID(str(strategy_id)), "uid": user_id},
+        )
+        await conn.execute(
+            text(
+                "insert into review.strategy_eval_run "
+                "(id, user_id, strategy_id, strategy_version_id, period_start, period_end, "
+                " status, engine_version, features_version, rule_catalog_version, "
+                " rules_hash, inputs_hash, force, summary) "
+                "values (:id, :uid, :sid, :vid, :ps, :pe, 'succeeded', "
+                " 'strategy_engine@1.1.0', 'features@1.1', 'rules@1.0', "
+                " repeat('a', 64), repeat('b', 64), false, '{}'::jsonb)"
+            ),
+            {
+                "id": run_id,
+                "uid": user_id,
+                "sid": uuid.UUID(str(strategy_id)),
+                "vid": version_id,
+                "ps": date(2026, 1, 1),
+                "pe": date(2026, 12, 31),
+            },
+        )
+    return str(run_id)
+
+
+async def _seed_persona(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
+    """直插一条 owner 的画像快照；用于画像历史列表隔离用例。"""
+    persona_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into review.persona_snapshot "
+                "(id, user_id, period_start, period_end, status, engine_version, "
+                " features_version, inputs_hash, sample, dimensions, tags, comparison, missing) "
+                "values (:id, :uid, :ps, :pe, 'insufficient', 'persona_engine@1.1.0', "
+                " 'features@1.1', repeat('a', 64), '{}'::jsonb, '{}'::jsonb, "
+                " '[]'::jsonb, '{}'::jsonb, '[]'::jsonb)"
+            ),
+            {
+                "id": persona_id,
+                "uid": user_id,
+                "ps": date(2026, 1, 1),
+                "pe": date(2026, 3, 31),
+            },
+        )
+    return str(persona_id)
+
+
 async def _seed_round(engine: AsyncEngine, *, user_id: uuid.UUID) -> str:
     """直插一条 owner 的回合（owner 绕过 RLS；走 raw SQL 以避免测试耦合 review 包内部）。"""
     round_id = f"rnd_{uuid.uuid4().hex[:12]}"
@@ -358,6 +472,27 @@ RESOURCE_MATRIX: list[tuple[str, str]] = [
     ("get", "/reports/{report_id}"),
     # 2026-12-15（API-129）：报告进度 SSE 必须在建流前完成归属校验
     ("get", "/reports/{report_id}/events"),
+    # 2026-12-18（API-135）：逐笔上下文详情对他人流水一律 404
+    ("get", "/trades/{trade_id}/context"),
+    # 2026-12-18（API-140/141/142/143/144/145）：策略文档/版本跨租户 404
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    # 2026-12-19（API-146~150/162）：抽取与规则跨租户 404
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
+    # 2026-12-19（API-154~157）：评估跨租户 404
+    ("get", "/strategy-evaluations/{run_id}"),
+    ("post", "/strategy-evaluations/{run_id}/cancel"),
+    ("get", "/strategy-evaluations/{run_id}/results"),
+    ("get", "/strategy-evaluations/{run_id}/evidence"),
 ]
 
 #: 业务数据端点：admin 一律 403（运维角色不碰明细）
@@ -433,6 +568,42 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/report-templates/{type}"),
     ("put", "/report-templates/{type}"),
     ("post", "/report-templates/{type}/revert"),
+    # 2026-12-18（API-131/132/134/135/136）：认知策略 P0 业务数据（身份越权 → 403）
+    ("get", "/holdings/daily"),
+    ("get", "/portfolio/exposure"),
+    ("post", "/holdings/rebuild"),
+    ("get", "/trades/{trade_id}/context"),
+    ("get", "/trade-contexts"),
+    # 2026-12-18（API-137~145/151）：认知策略 P1（身份越权 → 403）
+    ("get", "/features"),
+    ("get", "/strategies"),
+    ("post", "/strategies"),
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    ("get", "/strategy-templates"),
+    # 2026-12-19（API-146~150/162）：抽取与规则（身份越权 → 403）
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
+    # 2026-12-19（API-152~157）：评估（身份越权 → 403）
+    ("post", "/strategy-evaluations"),
+    ("get", "/strategy-evaluations"),
+    ("get", "/strategy-evaluations/{run_id}"),
+    ("post", "/strategy-evaluations/{run_id}/cancel"),
+    ("get", "/strategy-evaluations/{run_id}/results"),
+    ("get", "/strategy-evaluations/{run_id}/evidence"),
+    # 2026-12-19（API-158~161）：画像与对比（身份越权 → 403）
+    ("get", "/persona"),
+    ("get", "/persona/history"),
+    ("post", "/persona/rebuild"),
+    ("get", "/strategy-comparisons"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -456,6 +627,12 @@ LIST_ISOLATION_MATRIX: list[tuple[str, str]] = [
     ("get", "/imports/templates"),
     # 2026-12-13（API-040）：报告列表（owner 有报告，B 的列表为空）
     ("get", "/reports"),
+    # 2026-12-18（API-138）：策略文档列表（owner 有文档，B 的列表为空）
+    ("get", "/strategies"),
+    # 2026-12-19（API-153）：评估列表（owner 有 run，B 的列表为空）
+    ("get", "/strategy-evaluations"),
+    # 2026-12-19（API-159）：画像历史列表（owner 有快照，B 的列表为空）
+    ("get", "/persona/history"),
     # 2026-12-17（API-065）：本人审计列表
     ("get", "/audit-logs"),
 ]
@@ -578,6 +755,42 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/reports/{report_id}/shares"),
     ("get", "/reports/{report_id}/share"),
     ("delete", "/shares/{share_id}"),
+    # 2026-12-18（API-131/132/134/135/136 认知策略 P0）
+    ("get", "/holdings/daily"),
+    ("get", "/portfolio/exposure"),
+    ("post", "/holdings/rebuild"),
+    ("get", "/trades/{trade_id}/context"),
+    ("get", "/trade-contexts"),
+    # 2026-12-18（API-137~145/151 认知策略 P1）
+    ("get", "/features"),
+    ("get", "/strategies"),
+    ("post", "/strategies"),
+    ("get", "/strategies/{strategy_id}"),
+    ("put", "/strategies/{strategy_id}"),
+    ("post", "/strategies/{strategy_id}/activate"),
+    ("post", "/strategies/{strategy_id}/archive"),
+    ("get", "/strategies/{strategy_id}/versions"),
+    ("get", "/strategies/{strategy_id}/versions/{version_no}"),
+    ("get", "/strategy-templates"),
+    # 2026-12-19（API-146~150/162 认知策略 P1 抽取与规则）
+    ("get", "/strategies/{strategy_id}/rules"),
+    ("post", "/strategies/{strategy_id}/extract"),
+    ("post", "/strategies/{strategy_id}/rules"),
+    ("patch", "/strategies/{strategy_id}/rules/{rule_id}"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/confirm"),
+    ("post", "/strategies/{strategy_id}/rules/{rule_id}/reject"),
+    # 2026-12-19（API-152~157 认知策略 P1 评估）
+    ("post", "/strategy-evaluations"),
+    ("get", "/strategy-evaluations"),
+    ("get", "/strategy-evaluations/{run_id}"),
+    ("post", "/strategy-evaluations/{run_id}/cancel"),
+    ("get", "/strategy-evaluations/{run_id}/results"),
+    ("get", "/strategy-evaluations/{run_id}/evidence"),
+    # 2026-12-19（API-158~161 认知策略 P1 画像与对比）
+    ("get", "/persona"),
+    ("get", "/persona/history"),
+    ("post", "/persona/rebuild"),
+    ("get", "/strategy-comparisons"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -586,7 +799,8 @@ _PLACEHOLDERS = {
     "batch_id": "bat_01J9Z6PLACEHOLDER",
     "job_id": "job_01J9Z6PLACEHOLDER",
     "token_id": "tok_01J9Z6PLACEHOLDER",
-    "rule_id": "rul_01J9Z6PLACEHOLDER",
+    # 策略规则路由的 `{rule_id}` 是 UUID 类型（summary-rules 是 str，UUID 串两者都合法）
+    "rule_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e61",
     "round_id": "rnd_01J9Z6PLACEHOLDER",
     "metric_id": "perf.placeholder",
     "preview_id": "prv_01J9Z6PLACEHOLDER",
@@ -595,8 +809,13 @@ _PLACEHOLDERS = {
     "turn_id": "trn_01J9Z6PLACEHOLDER",
     "report_id": "rpt_01J9Z6PLACEHOLDER",
     "share_id": "shr_01J9Z6PLACEHOLDER",
+    "strategy_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
+    "strategy_rule_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e60",
+    "run_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e62",
+    "version_no": "1",
     "type": "monthly",
 }
+
 
 #: 必填 query 参数的端点（矩阵里的通用请求需要补最小合法 query）；按方法区分，
 #: 避免把 GET 的 query 误加到同路径的 POST（如 `/reports`）。
@@ -616,6 +835,11 @@ _REQUIRED_QUERY: dict[tuple[str, str], str] = {
     ("get", "/rounds/insights"): "?period=2026-06",
     # 2026-12-13（API-040）：报告列表 type 必填
     ("get", "/reports"): "?type=monthly",
+    # 2026-12-19（API-161）：对比必须带策略与模式（否则 422 而非 401/403）
+    ("get", "/strategy-comparisons"): (
+        "?strategy_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f&mode=declared"
+        "&run_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e62"
+    ),
 }
 
 
@@ -632,6 +856,20 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if template == "/account":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+    elif template == "/strategies" and method == "post":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"title": "probe", "content_md": "# probe"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        kwargs["headers"] = {"If-Match": '"1"'}
+        kwargs["json"] = {"content_md": "# probe"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        kwargs["headers"] = {
+            "If-Match": '"1"',
+            "Idempotency-Key": "unauth-probe-" + "x" * 20,
+        }
     elif template == "/tokens" and method == "post":
         kwargs["json"] = {"name": "probe", "scopes": ["read"]}
     elif template == "/trades/{trade_id}" and method == "patch":
@@ -700,6 +938,40 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/report-templates/{type}" and method == "put":
         kwargs["headers"] = {"If-Match": "sha256:" + "a" * 64}
         kwargs["json"] = {"content": "probe"}
+    elif template == "/strategies/{strategy_id}/extract":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif template == "/strategies/{strategy_id}/rules/{rule_id}" and method == "patch":
+        kwargs["headers"] = {"If-Match": '"1"'}
+        kwargs["json"] = {"sample_min": 5}
+    elif template in {
+        "/strategies/{strategy_id}/rules/{rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{rule_id}/reject",
+    }:
+        kwargs["headers"] = {
+            "If-Match": '"1"',
+            "Idempotency-Key": "unauth-probe-" + "x" * 20,
+        }
+    elif template == "/strategy-evaluations" and method == "post":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {
+            "strategy_id": _PLACEHOLDERS["strategy_id"],
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+            "force": False,
+        }
+    elif template == "/strategy-evaluations/{run_id}/cancel":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+    elif template == "/persona/rebuild":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
+        kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
     return kwargs
 
 
@@ -734,12 +1006,38 @@ async def test_cross_account_returns_404(
         "round_id": await _seed_round(owner_engine, user_id=owner.user_id),
         "preview_id": await _seed_preview(owner_engine, user_id=owner.user_id),
         "template_id": await _seed_template(owner_engine, user_id=owner.user_id),
+        "strategy_id": await _seed_strategy(owner_engine, user_id=owner.user_id),
     }
+    ids["strategy_rule_id"] = await _seed_strategy_rule(
+        owner_engine, user_id=owner.user_id, strategy_id=ids["strategy_id"]
+    )
+    ids["run_id"] = await _seed_strategy_eval_run(
+        owner_engine, user_id=owner.user_id, strategy_id=ids["strategy_id"]
+    )
+    if "/strategies/{strategy_id}/rules/{rule_id}" in template:
+        # 策略规则路由与 summary-rules 共用 `{rule_id}`；这里换成策略规则自身的 UUID
+        ids["rule_id"] = ids["strategy_rule_id"]
     ids["session_id"], ids["turn_id"] = await _seed_chat(owner_engine, user_id=owner.user_id)
     ids["report_id"] = await _seed_report(owner_engine, user_id=owner.user_id)
     headers = dict(intruder.headers)
     json_body: dict[str, Any] | None = None
-    if method == "patch":
+    if template == "/strategies/{strategy_id}/extract":
+        headers["Idempotency-Key"] = "cross-tenant-extract"
+        json_body = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        headers["Idempotency-Key"] = "cross-tenant-rule"
+        json_body = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif "/rules/{rule_id}" in template and method == "patch":
+        headers["If-Match"] = '"1"'
+        json_body = {"sample_min": 5}
+    elif template.endswith("/confirm") or template.endswith("/reject"):
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "cross-tenant-rule-status"
+    elif method == "patch":
         headers["If-Match"] = '"1"'
         json_body = (
             {"name": "跨租户越权尝试"}
@@ -760,6 +1058,25 @@ async def test_cross_account_returns_404(
         json_body = {"answer_text": "跨租户越权尝试"}
     elif template == "/trades/{trade_id}/oversell-revision" and method == "put":
         json_body = {"cost": "1.00"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        headers["If-Match"] = '"1"'
+        json_body = {"content_md": "# 跨租户越权尝试"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "cross-tenant-strategy"
+    elif template == "/strategy-evaluations" and method == "post":
+        headers["Idempotency-Key"] = "cross-tenant-eval"
+        json_body = {
+            "strategy_id": ids["strategy_id"],
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+            "force": False,
+        }
+    elif template == "/strategy-evaluations/{run_id}/cancel":
+        headers["Idempotency-Key"] = "cross-tenant-eval-cancel"
     elif method == "put":
         # 2026-11-05（API-090）：理由写入需通过 body 校验才能抵达资源归属判定
         json_body = {"reason_code": "plan_build"}
@@ -802,6 +1119,11 @@ async def test_cross_account_list_isolated(
     template_id = await _seed_template(owner_engine, user_id=owner.user_id)
     asset_date = await _seed_asset_row(owner_engine, user_id=owner.user_id)
     report_id = await _seed_report(owner_engine, user_id=owner.user_id)
+    strategy_id = await _seed_strategy(owner_engine, user_id=owner.user_id)
+    run_id = await _seed_strategy_eval_run(
+        owner_engine, user_id=owner.user_id, strategy_id=strategy_id
+    )
+    persona_id = await _seed_persona(owner_engine, user_id=owner.user_id)
     await _seed_audit(owner_engine, user_id=owner.user_id)
 
     url = api_prefix + template + _required_query(method, template)
@@ -864,14 +1186,13 @@ async def test_cross_account_list_isolated(
         return
 
     if template == "/audit-logs":
-        assert all(
-            item["actor"]["id"] == str(intruder.user_id) for item in body["items"]
-        ), "B 的审计列表看到了 A 的事件"
+        assert all(item["actor"]["id"] == str(intruder.user_id) for item in body["items"]), (
+            "B 的审计列表看到了 A 的事件"
+        )
         owner_resp = await _call(client, method, url, owner.headers)
         assert owner_resp.status_code == 200
         assert any(
-            item["actor"]["id"] == str(owner.user_id)
-            for item in owner_resp.json()["items"]
+            item["actor"]["id"] == str(owner.user_id) for item in owner_resp.json()["items"]
         ), "A 自己的审计事件应可见（防止假阳性）"
         return
 
@@ -884,6 +1205,9 @@ async def test_cross_account_list_isolated(
         "/rounds/insights": "round_id",
         "/imports/templates": "template_id",
         "/reports": "report_id",
+        "/strategies": "strategy_id",
+        "/strategy-evaluations": "run_id",
+        "/persona/history": "persona_id",
     }[template]
     expected = {
         "trade_id": trade_id,
@@ -893,6 +1217,9 @@ async def test_cross_account_list_isolated(
         "round_id": round_id,
         "template_id": template_id,
         "report_id": report_id,
+        "strategy_id": strategy_id,
+        "run_id": run_id,
+        "persona_id": persona_id,
     }[id_field]
     assert body["items"] == [], f"B 的 {template} 泄露了 A 的数据"
     owner_resp = await _call(client, method, url, owner.headers)
@@ -931,6 +1258,50 @@ async def test_admin_forbidden_on_business_data(
     elif template == "/reports":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"type": "monthly", "period": "2026-05"}
+    elif template == "/strategies" and method == "post":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"title": "admin probe", "content_md": "# probe"}
+    elif template == "/strategies/{strategy_id}" and method == "put":
+        headers["If-Match"] = '"1"'
+        json_body = {"content_md": "# admin probe"}
+    elif template in {
+        "/strategies/{strategy_id}/activate",
+        "/strategies/{strategy_id}/archive",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+    elif template == "/strategies/{strategy_id}/extract":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"version_id": _PLACEHOLDERS["strategy_rule_id"]}
+    elif template == "/strategies/{strategy_id}/rules" and method == "post":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {
+            "rule_type": "min_cash_ratio",
+            "threshold": {"value": "0.1", "scale": 2},
+            "sample_min": 3,
+        }
+    elif template == "/strategies/{strategy_id}/rules/{rule_id}" and method == "patch":
+        headers["If-Match"] = '"1"'
+        json_body = {"sample_min": 5}
+    elif template in {
+        "/strategies/{strategy_id}/rules/{rule_id}/confirm",
+        "/strategies/{strategy_id}/rules/{rule_id}/reject",
+    }:
+        headers["If-Match"] = '"1"'
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+    elif template == "/strategy-evaluations" and method == "post":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {
+            "strategy_id": _PLACEHOLDERS["strategy_id"],
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+            "force": False,
+        }
+    elif template == "/strategy-evaluations/{run_id}/cancel":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+    elif template == "/persona/rebuild":
+        headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
+        json_body = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
     elif template == "/report-templates/{type}" and method == "put":
         headers["If-Match"] = "sha256:" + "a" * 64
         json_body = {"content": "admin probe"}

@@ -46,6 +46,7 @@ from stock_ledger.models import Trade
 from stock_platform.ports import Bar, MarketDataSource
 from stock_platform.repositories.users import UserSettingRepository
 
+from stock_review.application.replay import position_states
 from stock_review.metrics.context import Period
 from stock_review.metrics.datasets import DEFAULT_BENCHMARK, benchmark_fetch_symbol
 from stock_review.models import AssetDaily, TradeFlag
@@ -141,49 +142,6 @@ async def _fetch_bars(
     return collected
 
 
-def _trade_order_key(trade: Trade) -> tuple[date, int, str, int, int, str]:
-    """与 FIFO/回合洞察一致的稳定序（同日以文件行号破平局）。"""
-    return (
-        trade.trade_date,
-        trade.line_no or 0,
-        trade.summary or "",
-        trade.quantity_units,
-        trade.price_units,
-        trade.id,
-    )
-
-
-@dataclass(slots=True)
-class _PositionState:
-    qty_before: int = 0
-    avg_cost_before: int | None = None
-
-
-def _position_states(trades: Sequence[Trade]) -> dict[str, _PositionState]:
-    """按稳定序推演含费加权平均成本（scale=1e6）；公司行动增加份额、不增成本。"""
-    states: dict[str, _PositionState] = {}
-    qty: dict[str, int] = defaultdict(int)
-    cost: dict[str, int] = defaultdict(int)
-    for trade in sorted(trades, key=_trade_order_key):
-        held = qty[trade.security_code]
-        states[trade.id] = _PositionState(
-            qty_before=held,
-            avg_cost_before=(cost[trade.security_code] * 10**8 // held) if held > 0 else None,
-        )
-        if trade.side == "buy" and trade.quantity_units > 0:
-            qty[trade.security_code] += trade.quantity_units
-            # `amount_units` 已是含费净现金流（解析层统一），不能再叠加费用字段。
-            cost[trade.security_code] += abs(trade.amount_units)
-        elif trade.side == "sell" and trade.quantity_units > 0:
-            if held > 0:
-                sold = min(trade.quantity_units, held)
-                cost[trade.security_code] -= cost[trade.security_code] * sold // held
-                qty[trade.security_code] = held - sold
-        elif trade.quantity_units > 0 and trade.amount_units == 0:
-            qty[trade.security_code] += trade.quantity_units
-    return states
-
-
 def _is_analyzed_trade(trade: Trade) -> bool:
     return (
         trade.side in ("buy", "sell")
@@ -251,7 +209,7 @@ async def build_trade_flags_for_user(
     if not month_trades:
         return BuildResult(trades=0, rows=0, dry_run=dry_run, status_counts={})
 
-    states = _position_states(trades)
+    states = position_states(trades)
     bench_symbol = benchmark_fetch_symbol(DEFAULT_BENCHMARK, market_data)
     symbols = sorted({trade.security_code for trade in month_trades} | {bench_symbol})
     bars = await _fetch_bars(

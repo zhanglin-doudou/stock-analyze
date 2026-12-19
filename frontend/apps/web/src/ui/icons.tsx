@@ -23,6 +23,7 @@ export type IconName =
   | "nav"
   | "metrics"
   | "sectors"
+  | "strategies"
   // 数据组
   | "assets"
   | "trades"
@@ -113,6 +114,16 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="3" y="4" width="9.5" height="16" rx="1.6" />
       <rect x="15" y="4" width="6" height="7.2" rx="1.6" />
       <rect x="15" y="13.8" width="6" height="6.2" rx="1.6" />
+    </>
+  ),
+  // 认知策略：左右两个候选 + 汇合到下方（“声明 → 执行 → 复盘”的分支结构）
+  strategies: (
+    <>
+      <circle cx="6" cy="6" r="2.2" />
+      <circle cx="18" cy="6" r="2.2" />
+      <circle cx="12" cy="18" r="2.2" />
+      <path d="M8.2 6h7.6" />
+      <path d="M7 8.1l4 7.8M17 8.1l-4 7.8" />
     </>
   ),
 

@@ -29,7 +29,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: "core",
     items: [
       { to: "/dashboard", label: "看板", icon: "grid" },
-      { to: "/rounds/insights", label: "回合洞察", icon: "insights" },
+      { to: "/rounds-insights", label: "回合洞察", icon: "insights" },
       { to: "/attribution", label: "归因", icon: "attribution" },
     ],
   },
@@ -42,6 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
+      { to: "/strategies", label: "认知策略", icon: "strategies" },
     ],
   },
   {
@@ -53,6 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/trades", label: "交易流水", icon: "trades" },
       { to: "/import", label: "导入账单", icon: "import" },
       { to: "/imports", label: "导入记录", icon: "history" },
+      { to: "/chat", label: "星星助手", icon: "star", placeholder: true },
       { to: "/chat/history", label: "问答历史", icon: "chat" },
       { to: "/reports", label: "报告", icon: "report" },
       { to: "/audit", label: "本人审计", icon: "audit" },
@@ -65,17 +67,21 @@ export const SETTINGS_ITEM: NavItem = { to: "/settings", label: "设置", icon: 
 
 /**
  * 菜单激活匹配：
- * - `/rounds/insights` 是独立页面，不能被 `/rounds` 前缀吃掉；
+ * - `/rounds-insights` 是一级路由，按精确匹配，不会被 `/rounds` 前缀吃掉；
  * - `/rounds/:id` 仍归属「回合」，`/metrics/:id` 与 `/metrics/catalog` 归属「指标」；
+ * - `/chat` 与 `/chat/history` 各自精确匹配，避免一级聊天页抢走历史菜单；
  * - `/import` 与 `/imports`、`/nav` 等按精确匹配。
  */
 export function isNavItemActive(pathname: string, to: string): boolean {
   if (pathname === to) return true;
   if (to === "/rounds") {
-    return pathname.startsWith("/rounds/") && pathname !== "/rounds/insights";
+    return pathname.startsWith("/rounds/");
   }
   if (to === "/metrics") {
     return pathname.startsWith("/metrics/");
+  }
+  if (to === "/strategies") {
+    return pathname === "/strategies" || pathname.startsWith("/strategies/");
   }
   return false;
 }
@@ -87,39 +93,104 @@ export function activeGroupId(pathname: string): string | undefined {
   )?.id;
 }
 
-export interface PageMeta {
-  title: string;
-  breadcrumb: string[];
+export interface Crumb {
+  label: string;
+  /** 中间层级的 SPA 路由；根与当前页不设（不可点）。 */
+  to?: string;
 }
 
-const STATIC_PAGES: Record<string, PageMeta> = {
-  "/dashboard": { title: "看板", breadcrumb: ["核心", "看板"] },
-  "/trades": { title: "交易流水", breadcrumb: ["数据", "交易流水"] },
-  "/rounds": { title: "回合", breadcrumb: ["分析", "回合"] },
-  // 静态路由必须能被精确命中：否则会被 `/rounds/` 前缀规则误判为“回合详情”。
-  "/rounds/insights": { title: "回合洞察", breadcrumb: ["核心", "回合洞察"] },
-  "/nav": { title: "净值与收益", breadcrumb: ["分析", "净值与收益"] },
-  "/metrics": { title: "指标", breadcrumb: ["分析", "指标"] },
-  "/sectors": { title: "板块分析", breadcrumb: ["分析", "板块分析"] },
-  "/attribution": { title: "归因", breadcrumb: ["核心", "归因"] },
-  "/assets": { title: "资产", breadcrumb: ["数据", "资产"] },
-  "/import": { title: "导入账单", breadcrumb: ["数据", "导入账单"] },
-  "/imports": { title: "导入记录", breadcrumb: ["数据", "导入记录"] },
-  "/chat/history": { title: "问答历史", breadcrumb: ["数据", "问答历史"] },
-  "/reports": { title: "报告", breadcrumb: ["数据", "报告"] },
-  "/audit": { title: "本人审计", breadcrumb: ["数据", "本人审计"] },
-  "/exports": { title: "导出", breadcrumb: ["数据", "导出"] },
-  "/settings": { title: "设置", breadcrumb: ["设置"] },
+export interface PageMeta {
+  title: string;
+  /** 含根「交易复盘」的完整层级，最后一项是当前页。 */
+  breadcrumb: Crumb[];
+}
+
+const ROOT_CRUMB: Crumb = { label: "交易复盘" };
+
+/** 一级页面：直接挂在 `/` 下，无返回按钮。 */
+const TOP_LEVEL_PAGES: Record<string, string> = {
+  "/dashboard": "看板",
+  "/rounds": "回合",
+  "/rounds-insights": "回合洞察",
+  "/nav": "净值与收益",
+  "/metrics": "指标",
+  "/sectors": "板块分析",
+  "/attribution": "归因",
+  "/assets": "资产",
+  "/trades": "交易流水",
+  "/import": "导入账单",
+  "/imports": "导入记录",
+  "/chat": "星星助手",
+  "/reports": "报告",
+  "/audit": "本人审计",
+  "/exports": "导出",
+  "/settings": "设置",
 };
 
-/** 由路径推导页面标题/面包屑；详情页按前缀匹配。 */
+/** 固定二级页面：parent 必须是同一层级路由。 */
+const SECOND_LEVEL_PAGES: Record<string, { label: string; parent: string }> = {
+  "/metrics/catalog": { label: "指标目录", parent: "/metrics" },
+  "/strategies/templates": { label: "模板库", parent: "/strategies" },
+  "/strategies/profile": { label: "人物画像", parent: "/strategies" },
+  "/strategies/compare": { label: "策略对比", parent: "/strategies" },
+  "/chat/history": { label: "问答历史", parent: "/chat" },
+};
+
+/** 策略详情下的三级页标签；`evaluations/:runId` 单独成四级但面包屑同样完整。 */
+const STRATEGY_TAB_LABELS: Record<string, string> = {
+  edit: "编辑正文",
+  rules: "规则确认",
+  versions: "版本",
+  evaluations: "评估",
+};
+
+function withParents(title: string, parents: Crumb[], current: string): PageMeta {
+  return { title, breadcrumb: [ROOT_CRUMB, ...parents, { label: current }] };
+}
+
+/** 由路径推导页面标题/完整面包屑；面包屑层级即路由层级。 */
 export function pageMeta(pathname: string): PageMeta {
-  if (STATIC_PAGES[pathname]) return STATIC_PAGES[pathname];
-  if (pathname.startsWith("/rounds/")) {
-    return { title: "回合详情", breadcrumb: ["分析", "回合", "详情"] };
+  const top = TOP_LEVEL_PAGES[pathname];
+  if (top) return withParents(top, [], top);
+
+  const second = SECOND_LEVEL_PAGES[pathname];
+  if (second) {
+    const parentLabel = TOP_LEVEL_PAGES[second.parent] ?? second.parent;
+    return withParents(second.label, [{ label: parentLabel, to: second.parent }], second.label);
   }
-  if (pathname.startsWith("/metrics/")) {
-    return { title: "指标详情", breadcrumb: ["分析", "指标", "详情"] };
+
+  const parts = pathname.split("/").filter(Boolean);
+  if (parts[0] === "rounds" && parts.length === 2) {
+    return withParents("回合详情", [{ label: "回合", to: "/rounds" }], "详情");
   }
-  return { title: "交易复盘", breadcrumb: ["交易复盘"] };
+  if (parts[0] === "metrics" && parts.length === 2) {
+    return withParents("指标详情", [{ label: "指标", to: "/metrics" }], "详情");
+  }
+  if (parts[0] === "strategies" && parts.length >= 2) {
+    const base = `/strategies/${parts[1]}`;
+    const parents: Crumb[] = [
+      { label: "认知策略", to: "/strategies" },
+      { label: "策略详情", to: base },
+    ];
+    if (parts.length === 2) return withParents("认知策略", [parents[0]], "策略详情");
+    if (parts[2] === "evaluations" && parts.length === 4) {
+      const evaluationCrumb: Crumb = { label: "评估", to: `${base}/evaluations` };
+      return withParents("评估报告", [...parents, evaluationCrumb], "报告");
+    }
+    const tab = STRATEGY_TAB_LABELS[parts[2]] ?? "详情";
+    return withParents(tab, parents, tab);
+  }
+
+  // 未登记深层路径：只保留根，避免拼出错误层级。
+  return { title: "交易复盘", breadcrumb: [ROOT_CRUMB] };
+}
+
+/** 返回按钮目标：最近的可点击上级；一级页（无上级）返回 null。 */
+export function parentLink(pathname: string): Crumb | null {
+  const crumbs = pageMeta(pathname).breadcrumb;
+  for (let index = crumbs.length - 2; index >= 0; index -= 1) {
+    const crumb = crumbs[index];
+    if (crumb.to) return crumb;
+  }
+  return null;
 }
