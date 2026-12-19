@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
@@ -70,9 +71,24 @@ class _LlmResult:
 class _FakeQueue:
     def __init__(self) -> None:
         self.finished: list[tuple[str, dict[str, Any]]] = []
+        self.progresses: list[dict[str, Any]] = []
 
     async def finish(self, session: Any, job_id: str, **kwargs: Any) -> None:
         self.finished.append((job_id, kwargs))
+
+    async def progress_committed(
+        self,
+        user_id: uuid.UUID,
+        job_id: str,
+        *,
+        percent: int,
+        stage: str,
+        message: str | None = None,
+    ) -> bool:
+        self.progresses.append(
+            {"user_id": user_id, "job_id": job_id, "percent": percent, "stage": stage, "message": message}
+        )
+        return True
 
 
 class _FakeRepo:
@@ -137,6 +153,24 @@ def _services(settings: Settings, llm: Any) -> WorkerServices:
     )
 
 
+async def test_progress_ticker_emits_llm_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue, _state = _install(monkeypatch)
+    task = asyncio.create_task(
+        app_rules._extraction_progress_ticker(
+            cast(Any, queue), _USER_ID, "job-strategy-extract", interval=0.01
+        )
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    stages = [item["stage"] for item in queue.progresses]
+    assert stages and set(stages) == {"llm"}
+    assert all(15 <= item["percent"] <= 70 for item in queue.progresses)
+    assert "已等待" in (queue.progresses[-1]["message"] or "")
+
+
 async def test_worker_llm_disabled_marks_version_and_job_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -176,6 +210,11 @@ async def test_worker_fake_llm_success_persists_draft(
     assert insert["source_quote"] == _CONTENT
     update = state["updates"][-1]
     assert update["status"] == "succeeded"
+    assert [item["stage"] for item in queue.progresses] == [
+        "preparing",
+        "validating",
+        "persisting",
+    ]
     job_id, finished = queue.finished[-1]
     assert job_id == "job-strategy-extract"
     assert finished["status"].value == "succeeded"
