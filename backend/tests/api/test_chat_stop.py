@@ -366,11 +366,6 @@ async def test_clarify_interrupt_then_resume(
                                 "options": ["本月", "今年"],
                             }
                         ],
-                        "plan": {
-                            "action": "clarify",
-                            "clarification": "你问的是哪个时间范围？",
-                            "reason": "缺时间范围",
-                        },
                     }
                 ),
                 json.dumps(
@@ -383,17 +378,6 @@ async def test_clarify_interrupt_then_resume(
                         "needs_clarification": False,
                         "constraints": {},
                         "capability_hints": [],
-                        "plan": {
-                            "action": "call",
-                            "tool_calls": [
-                                {"tool_id": "builtin.assets_query", "args": {"period": "2026-11"}},
-                                {"tool_id": "builtin.portfolio_snapshot", "args": {}},
-                            ],
-                            "answer": None,
-                            "needs_clarification": False,
-                            "clarification": None,
-                            "reason": "资产与概览",
-                        },
                     }
                 ),
                 json.dumps(
@@ -455,11 +439,6 @@ async def test_new_message_aborts_awaiting_input_turn(
                         "clarification": "你问的是哪个时间范围？",
                         "constraints": {},
                         "capability_hints": [],
-                        "plan": {
-                            "action": "clarify",
-                            "clarification": "你问的是哪个时间范围？",
-                            "reason": "缺时间范围",
-                        },
                     }
                 )
             ]

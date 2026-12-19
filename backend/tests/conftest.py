@@ -81,6 +81,21 @@ _REVIEW_TABLES = (
     "report_schedule_event",
     # 2026-12-18：报告分享（能力表，无 RLS；仍需逐用例清空）
     "report_share",
+    # 2026-12-18：认知策略 P0（迁移 0033/0034）
+    "holding_daily",
+    "portfolio_exposure_daily",
+    "trade_position_snapshot",
+    "trade_context",
+    # 2026-12-18：认知策略 P1（迁移 0035）
+    "strategy_document",
+    "strategy_document_version",
+    "strategy_rule",
+    # 2026-12-19：认知策略 P1 评估（迁移 0036）
+    "strategy_eval_run",
+    "strategy_eval_result",
+    "strategy_eval_evidence",
+    # 2026-12-19：认知策略 P1 画像（迁移 0037）
+    "persona_snapshot",
 )
 # market schema（迁移 0005）是公共行情缓存：跨用例共享、跨全量测试保留，
 # 避免重复拉取。测试缓存本身的用例（unit/platform/test_market_cache.py）自清理。
@@ -125,8 +140,8 @@ def _assert_docker_test_db(settings: Settings) -> None:
 def settings() -> Settings:
     """读取根 .env 的真实配置（库名/角色/密码），并强制 `MARKET_MODE=replay`。
 
-    每个用例返回独立副本：单元用例会就地改写 `llm_provider` 等字段，会话级共享
-    会把状态泄漏到后续 API 用例（已知测试隔离坑）。
+    每个用例返回独立副本：单元用例会就地改写 `llm_provider/tool_platform_enabled`
+    等字段，会话级共享会把状态泄漏到后续 API 用例（已知测试隔离坑）。
 
     `.env` 被手工改成 live（端到端验证）时，测试套件必须仍然走确定性回放，否则
     全量 API 测试会触发外网取数。联网用例（`@pytest.mark.live`）自己构造 live Settings。

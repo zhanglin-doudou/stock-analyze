@@ -6,12 +6,8 @@ from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
-from stock_review.insights.service import (
-    SECURITY_TYPES,
-    _position_states,
-    _security_type,
-    _trade_order_key,
-)
+from stock_review.application.replay import position_states, trade_order_key
+from stock_review.insights.service import SECURITY_TYPES, _security_type
 
 
 def _trade(
@@ -131,14 +127,14 @@ def test_position_states_same_day_sells_before_buy_marks_no_addon() -> None:
     ]
     reopening = trades[-1]
     # 稳定序必须把 1712 的买入排到 1709/1711 的卖出之后。
-    assert [trade.line_no for trade in sorted(trades, key=_trade_order_key)] == [
+    assert [trade.line_no for trade in sorted(trades, key=trade_order_key)] == [
         1696,
         1702,
         1709,
         1711,
         1712,
     ]
-    state = _position_states(trades)[reopening.id]
+    state = position_states(trades)[reopening.id]
     assert state.qty_before == 0
     assert state.avg_cost_before is None
 
@@ -166,7 +162,7 @@ def test_position_states_keeps_addon_when_position_really_held() -> None:
         ),
         addon,
     ]
-    state = _position_states(trades)[addon.id]
+    state = position_states(trades)[addon.id]
     assert state.qty_before == 20_000_000
     assert state.avg_cost_before == 20_512_705  # 4102541×1e8//20000000，price 1e-6 标度
 
@@ -195,5 +191,5 @@ def test_position_states_counts_fee_once() -> None:
         price_units=10_100_000,
         amount_units=100_990,
     )
-    state = _position_states([buy, sell])[sell.id]
+    state = position_states([buy, sell])[sell.id]
     assert state.avg_cost_before == 10_005_000

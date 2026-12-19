@@ -1781,7 +1781,14 @@ async def test_build_assets_job_result_keys_and_progress(
         "status",
         "assumption",
         "data_as_of",
+        "holdings",
+        "exposure",
+        "snapshot",
+        "sector_as_of",
     }
+    assert set(payload["holdings"]) == {"rows_written", "status"}
+    assert set(payload["exposure"]) == {"rows_written", "status"}
+    assert set(payload["snapshot"]) == {"rows_written", "status"}
     assert payload["mode"] == "full"
     assert payload["built_through"] == "2026-06-30"
     assert result["job_id"] == "job_assets_1"
@@ -1805,3 +1812,228 @@ async def test_build_assets_job_cancel_before_write(
     assert status is JobStatus.CANCELLED
     assert payload == {"cancelled": True}
     assert await _rows(app_db, user_id) == []
+
+
+# ── 认知策略 P0（T-CS-03/04）：四表同事务、A1 金额一致、orphan 与 advisory lock ──
+
+
+async def test_holdings_exposure_snapshot_written_with_asset_consistency(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any
+) -> None:
+    """一次重放写出 holding/exposure/snapshot；A1 金额与 asset_daily 逐分相等。"""
+    user_id = await _insert_user(owner_engine)
+    ids = await _seed_baseline(owner_engine, user_id)
+
+    async with app_db.tenant_tx(user_id) as session:
+        summary = await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+    assert summary.holding_rows_written > 0
+    assert summary.exposure_rows_written > 0
+    assert summary.snapshot_rows_written > 0
+    assert summary.holdings_status in {"ok", "degraded"}
+    assert summary.sector_as_of is None  # 集成库未同步板块 → fail-open
+
+    async with owner_engine.begin() as conn:
+        exposure_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "select * from review.portfolio_exposure_daily "
+                        "where user_id = :u order by trade_date"
+                    ),
+                    {"u": user_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        asset_rows = (
+            (
+                await conn.execute(
+                    text("select * from review.asset_daily where user_id = :u order by trade_date"),
+                    {"u": user_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert len(exposure_rows) == len(asset_rows)
+        assets_by_id = {row["id"]: row for row in asset_rows}
+        for row in exposure_rows:
+            asset = assets_by_id[row["asset_daily_id"]]
+            assert row["cash_units"] == asset["cash_units"]
+            assert row["holding_market_value_units"] == asset["market_value_units"]
+            assert row["total_assets_units"] == asset["total_assets_units"]
+            assert row["holding_cost_units"] == asset["holding_cost_units"]
+            assert row["unrealized_pnl_units"] == asset["unrealized_pnl_units"]
+
+        holding = (
+            (
+                await conn.execute(
+                    text(
+                        "select * from review.holding_daily "
+                        "where user_id = :u and security_code = '600519' "
+                        "order by trade_date desc limit 1"
+                    ),
+                    {"u": user_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        assert holding["quantity_units"] == shares("100")
+        assert holding["asset_class"] == "stock"
+        assert holding["industry_status"] == "missing"
+        assert holding["weight_mv_total_units"] is not None
+        assert holding["weight_mv_equity_units"] is not None
+        assert holding["weight_industry_units"] is None
+
+        snapshot = (
+            (
+                await conn.execute(
+                    text(
+                        "select * from review.trade_position_snapshot "
+                        "where user_id = :u and trade_id = :t"
+                    ),
+                    {"u": user_id, "t": ids["buy"]},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        assert snapshot["status"] == "ok"
+        assert snapshot["side"] == "buy"
+        assert snapshot["quantity_after_units"] == shares("100")
+        assert snapshot["weight_mv_total_after_units"] is not None
+
+        state = (
+            (
+                await conn.execute(
+                    text(
+                        "select holdings_status, holdings_built_through, holding_rows_count, "
+                        "exposure_rows_count, snapshot_rows_count, holdings_definition_version "
+                        "from review.asset_build_state where user_id = :u"
+                    ),
+                    {"u": user_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        assert state["holdings_built_through"] == date(2026, 6, 30)
+        assert state["holdings_definition_version"].startswith("1.0|")
+        expected_holding_rows = len(
+            [
+                row
+                for row in exposure_rows
+                if row["status"] != "blocked" and row["trade_date"] >= date(2026, 3, 2)
+            ]
+        )
+        assert state["holding_rows_count"] == expected_holding_rows
+        assert state["exposure_rows_count"] == len(exposure_rows)
+        assert state["snapshot_rows_count"] >= 1
+
+
+async def test_soft_deleted_trade_snapshot_marked_orphan_then_restored(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any
+) -> None:
+    """M-B：软删流水不参与重放，快照保留并置 orphan；恢复后重算翻回 ok。"""
+    user_id = await _insert_user(owner_engine)
+    ids = await _seed_baseline(owner_engine, user_id)
+
+    async with app_db.tenant_tx(user_id) as session:
+        await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+    async with owner_engine.begin() as conn:
+        before = (
+            await conn.execute(
+                text(
+                    "select status from review.trade_position_snapshot "
+                    "where user_id = :u and trade_id = :t"
+                ),
+                {"u": user_id, "t": ids["buy"]},
+            )
+        ).scalar_one()
+    assert before == "ok"
+
+    await _soft_delete(owner_engine, ids["buy"])
+    async with app_db.tenant_tx(user_id) as session:
+        await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+    async with owner_engine.begin() as conn:
+        orphan = (
+            await conn.execute(
+                text(
+                    "select status from review.trade_position_snapshot "
+                    "where user_id = :u and trade_id = :t"
+                ),
+                {"u": user_id, "t": ids["buy"]},
+            )
+        ).scalar_one()
+    assert orphan == "orphan"
+
+    await _restore(owner_engine, ids["buy"])
+    async with app_db.tenant_tx(user_id) as session:
+        await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+    async with owner_engine.begin() as conn:
+        restored = (
+            await conn.execute(
+                text(
+                    "select status from review.trade_position_snapshot "
+                    "where user_id = :u and trade_id = :t"
+                ),
+                {"u": user_id, "t": ids["buy"]},
+            )
+        ).scalar_one()
+    assert restored == "ok"
+
+
+async def test_assets_build_conflict_raises_retryable_job_already_running(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any
+) -> None:
+    """跨 kind 运行期冲突：拿不到 `{user}:assets` advisory lock → 可重试失败。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_baseline(owner_engine, user_id)
+
+    async with app_db.tenant_tx(user_id) as holder:
+        await holder.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": f"{user_id}:assets"},
+        )
+        async with app_db.tenant_tx(user_id) as session:
+            with pytest.raises(ApiError) as excinfo:
+                await build_assets(
+                    session,
+                    user_id=user_id,
+                    clock=CLOCK,
+                    market_data=replay_market,
+                    mode="auto",
+                )
+    assert excinfo.value.code is ErrorCode.JOB_ALREADY_RUNNING
+
+
+async def test_job_queue_has_active_build_assets(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """API-083 入队前检查复用：活跃 build_assets 可被查询到。"""
+    from stock_platform.jobs import JobQueue
+
+    user_id = await _insert_user(owner_engine)
+    queue = JobQueue(app_db, CLOCK)
+    async with app_db.tenant_tx(user_id) as session:
+        assert not await queue.has_active(
+            session, kind="build_assets", scope_key=f"{user_id}:assets"
+        )
+        await queue.enqueue(
+            session,
+            kind="build_assets",
+            user_id=user_id,
+            scope_key=f"{user_id}:assets",
+            params={"mode": "auto"},
+        )
+        assert await queue.has_active(session, kind="build_assets", scope_key=f"{user_id}:assets")

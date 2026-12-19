@@ -40,10 +40,7 @@ _DOTTED_IDENTIFIER_RE = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+\b")
 _SNAKE_IDENTIFIER_RE = re.compile(r"\b[a-z]+_[a-z0-9_]+\b")
 
 #: 首屏四段（固定顺序）；正文标题不必带序号。
-_FIRST_SCREEN_HEADINGS = ("## 一句话结论", "## 做得好与要改进")
-#: 首屏动作段的措辞随报告类型（月报「下月动作」、年报写全年所以是「未来动作」）。
-#: 2026-12-19 起首屏为**固定三段**（去掉「核心指标」段），段序不变。
-_ACTION_HEADING = {"monthly": "## 下月动作", "annual": "## 未来动作"}
+_FIRST_SCREEN_HEADINGS = ("## 一句话结论", "## 核心指标", "## 做得好与要改进", "## 下月动作")
 _APPENDIX_HEADING = "## 附录：数据来源与口径"
 
 
@@ -63,10 +60,7 @@ def _split_sections(content: str) -> tuple[str, str]:
 
 
 def _split_body_and_appendix(write: str) -> tuple[str, str]:
-    """写作区再拆「正文（首屏+正文小节）」与「附录」：截断/缺失与口径细节只进附录。
-
-    2026-12-19：默认模板不再示例「字段路径」（period_summary.* 等内部标识不进模板），
-    正文仍严禁出现；字段路径约束保留为写作规范 §三 的禁止项。"""
+    """写作区再拆「正文（首屏+正文小节）」与「附录」：附录是字段路径/截断的唯一落点。"""
     assert write.count(_APPENDIX_HEADING) == 1, "附录标题缺失或重复"
     index = write.index(_APPENDIX_HEADING)
     return write[:index], write[index:]
@@ -119,34 +113,41 @@ def test_body_examples_have_no_internal_identifiers() -> None:
         assert "历史口径" in write
 
 
-def test_first_screen_has_three_sections_in_order() -> None:
-    """首屏固定三段（2026-12-19 去掉「核心指标」）且顺序不可变，位于收益/回合等正文之前。"""
+def test_first_screen_has_four_sections_in_order() -> None:
+    """首屏固定四段且顺序不可变，位于收益/回合等正文之前。"""
     for report_type, template in load_default_templates(_default_dir()).items():
         _, write = _split_sections(template.content)
         body, _ = _split_body_and_appendix(write)
-        headings = (*_FIRST_SCREEN_HEADINGS, _ACTION_HEADING[report_type])
-        positions = [body.find(heading) for heading in headings]
+        positions = [body.find(heading) for heading in _FIRST_SCREEN_HEADINGS]
         assert all(index >= 0 for index in positions), f"{report_type} 首屏缺段：{positions}"
         assert positions == sorted(positions), f"{report_type} 首屏顺序不对：{positions}"
         assert body.find("## 收益表现") > positions[-1], f"{report_type} 正文早于首屏"
-        # 结论字数、2 好 2 改与动作条数要求都在首屏内（指标数值归「收益表现」等正文段）。
+        # 四个 KPI 与动作要求都在首屏内。
+        assert "净收益" in body
+        assert "区间 TWR" in body
+        assert "本期最大回撤" in body
+        assert "期末仓位" in body
         assert "做得好：2 条" in body
         assert "要改进：2 条" in body
         assert "3 条可执行动作" in body
         assert "不超过 60 字" in body
 
 
-def test_appendix_collects_sources_and_truncation() -> None:
-    """附录集中放数据来源、截断/缺失与口径细节（2026-12-19 起模板不再示例字段路径）。"""
+def test_appendix_collects_sources_paths_and_truncation() -> None:
+    """附录集中放数据来源、字段路径、截断/缺失与口径细节。"""
     for report_type, template in load_default_templates(_default_dir()).items():
         _, write = _split_sections(template.content)
         _, appendix = _split_body_and_appendix(write)
-        for phrase in ("数据来源", "截断", "缺失", "口径细节", "数据截止日期"):
+        for phrase in ("数据来源", "字段路径", "截断", "缺失", "口径细节", "数据截止日期"):
             assert phrase in appendix, f"{report_type} 附录缺少：{phrase}"
-        # 字段路径（内部标识）不进默认模板：正文与附录都不出现。
+        for field_path in (
+            "period_summary.net_transfer",
+            "period_summary.pnl",
+            "nav_summary.summary.pnl",
+        ):
+            assert field_path in appendix, f"{report_type} 附录缺字段路径：{field_path}"
+        # 字段路径只能出现在附录。
         body, _ = _split_body_and_appendix(write)
-        assert "period_summary." not in appendix
-        assert "nav_summary." not in appendix
         assert "period_summary." not in body
         assert "nav_summary." not in body
 

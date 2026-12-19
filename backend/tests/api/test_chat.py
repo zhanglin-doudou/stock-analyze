@@ -97,8 +97,7 @@ async def test_chat_llm_path_with_fake_provider(client: httpx.AsyncClient, user,
     from stock_delivery.chat.provider import FakeProvider
 
     app.state.sa.settings.llm_provider = "auto"
-    # 本用例只验证理解 → 规则规划 → answer；合并调用（chat.interpret.v2）下 rules 模式
-    # 不校验 plan 段，规划由 RulePlanner 兜底。
+    # 本用例只验证 understanding → answer，避免 auto LLM Planner 额外消费 FakeProvider 响应。
     app.state.sa.settings.chat_planner_mode = "rules"
     app.state.sa.llm = FakeProvider(
         [
@@ -194,15 +193,14 @@ async def test_chat_stream_sse(client: httpx.AsyncClient, user, app) -> None:
 async def test_chat_needs_clarification_persists(client: httpx.AsyncClient, user, app) -> None:
     """状态 `needs_clarification` 必须能写入 32 宽的状态列（0021 回归）。
 
-    关闭 checkpointer 走一次性澄清路径：澄清不 interrupt，compose 直接产出
+    关闭 checkpointer 走 legacy 路径：澄清不 interrupt，composer 直接产出
     `needs_clarification`（当前最长状态串，19 字符）并落库；若列宽回退到 16 会 500。
     checkpointer 默认开启时澄清挂起为 `awaiting_input`，该口径由 test_chat_stop 覆盖。
-    2026-12-18 合并调用：规划级澄清（plan.action=clarify）同样落 needs_clarification。
     """
     from stock_delivery.chat.provider import FakeProvider
 
     app.state.sa.settings.llm_provider = "auto"
-    app.state.sa.chat_checkpointer = None  # 一次性澄清路径：触发 needs_clarification 落库
+    app.state.sa.chat_checkpointer = None  # legacy 路径：触发 needs_clarification 落库
     app.state.sa.llm = FakeProvider(
         [
             json.dumps(
@@ -214,11 +212,6 @@ async def test_chat_needs_clarification_persists(client: httpx.AsyncClient, user
                     "resolved_query": "它怎么了",
                     "needs_clarification": True,
                     "clarification": "你指的是哪只证券？",
-                    "plan": {
-                        "action": "clarify",
-                        "clarification": "你指的是哪只证券？",
-                        "reason": "指代不清",
-                    },
                 }
             )
         ]
