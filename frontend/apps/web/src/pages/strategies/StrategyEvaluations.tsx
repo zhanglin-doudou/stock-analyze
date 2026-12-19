@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isApiProblemError, newIdempotencyKey } from "@sa/api-client";
 import type { StrategyEvalRun } from "@sa/api-client";
 import { api } from "../../client";
+import { FromNow } from "../../components/FromNow";
 import { queryKeys } from "../../data/queryClient";
 import { currentDate, currentYearToken } from "../../lib/date";
 import { ProblemView } from "../../ui/Problem";
@@ -161,7 +162,7 @@ export function StrategyEvaluations(): ReactElement {
               </td>
               <td>{summaryNumber(run, "rule_coverage") ?? "—"}%</td>
               <td>{summaryNumber(run, "data_coverage") ?? "—"}%</td>
-              <td>{run.created_at}</td>
+              <td><FromNow value={run.created_at} /></td>
               <td>
                 <Link className="btn-text" to={`/strategies/${strategyId}/evaluations/${run.run_id}`}>
                   报告

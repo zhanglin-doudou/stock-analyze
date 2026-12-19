@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { newIdempotencyKey } from "@sa/api-client";
 import type { StrategyRuleStatus } from "@sa/api-client";
 import { api } from "../../client";
+import { FromNow } from "../../components/FromNow";
 import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
@@ -112,7 +113,7 @@ export function StrategyOverview(): ReactElement {
               </div>
               <div>
                 <dt>更新时间</dt>
-                <dd>{current.created_at}</dd>
+                <dd><FromNow value={current.created_at} /></dd>
               </div>
               {current.change_note ? (
                 <div>

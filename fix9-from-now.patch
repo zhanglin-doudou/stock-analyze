@@ -1,0 +1,417 @@
+diff --git a/frontend/apps/web/src/assistant/AssistantRuntime.tsx b/frontend/apps/web/src/assistant/AssistantRuntime.tsx
+index 3be575e..59b303d 100644
+--- a/frontend/apps/web/src/assistant/AssistantRuntime.tsx
++++ b/frontend/apps/web/src/assistant/AssistantRuntime.tsx
+@@ -33,7 +33,7 @@ import {
+   type ChatTimelineEventOut,
+ } from "@sa/api-client";
+ import { api } from "../client";
+-import { formatChatTime } from "../lib/datetime";
++import { FromNow } from "../components/FromNow";
+ import { LoadingState } from "../components/ui/spinner";
+ import { parseSse } from "./sse";
+ import { ExecutionTimeline } from "./timeline";
+@@ -311,7 +311,7 @@ function LoadEarlier({ initialCursor }: { initialCursor: string | null }) {
+ 
+ function MessageTimestamp() {
+   const createdAt = useAuiState((state) => state.message.createdAt);
+-  return <time className="sa-message-time">{formatChatTime(createdAt)}</time>;
++  return <FromNow value={createdAt} className="sa-message-time" />;
+ }
+ 
+ function MessageStoppedBadge() {
+diff --git a/frontend/apps/web/src/components/FromNow.test.tsx b/frontend/apps/web/src/components/FromNow.test.tsx
+new file mode 100644
+index 0000000..4e7ef4d
+--- /dev/null
++++ b/frontend/apps/web/src/components/FromNow.test.tsx
+@@ -0,0 +1,73 @@
++import { act, cleanup, render, screen } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { FromNow } from "./FromNow";
++
++afterEach(() => {
++  cleanup();
++  vi.useRealTimers();
++});
++
++describe("FromNow 相对时间", () => {
++  it("显示相对时间、time[dateTime]，并按分钟自动刷新", () => {
++    vi.useFakeTimers();
++    vi.setSystemTime(new Date("2026-12-20T10:00:00"));
++
++    const { container } = render(<FromNow value="2026-12-20T09:57:00" />);
++    expect(screen.getByText("3 分钟前")).toBeTruthy();
++
++    const time = container.querySelector("time");
++    expect(time?.getAttribute("datetime")).toBe(new Date("2026-12-20T09:57:00").toISOString());
++
++    act(() => {
++      vi.advanceTimersByTime(60_000);
++    });
++    expect(screen.getByText("4 分钟前")).toBeTruthy();
++  });
++
++  it("未来时间按 locale 显示「…内」", () => {
++    vi.useFakeTimers();
++    vi.setSystemTime(new Date("2026-12-20T10:00:00"));
++
++    render(<FromNow value="2026-12-20T10:05:00" />);
++    expect(screen.getByText("5 分钟内")).toBeTruthy();
++  });
++});
++
++describe("FromNow 空值与无效值", () => {
++  it.each([null, undefined, ""])("空值 %s 显示「—」且不渲染 time", (value) => {
++    const { container } = render(<FromNow value={value} />);
++    expect(screen.getByText("—")).toBeTruthy();
++    expect(container.querySelector("time")).toBeNull();
++  });
++
++  it("无效时间字符串显示「—」而不是 Invalid Date", () => {
++    const { container } = render(<FromNow value="not-a-date" />);
++    expect(screen.getByText("—")).toBeTruthy();
++    expect(container.querySelector("time")).toBeNull();
++  });
++});
++
++describe("FromNow 完整时间 tooltip", () => {
++  it("hover 显示 YYYY-MM-DD HH:mm:ss", async () => {
++    const user = userEvent.setup();
++    const { container } = render(<FromNow value="2026-12-20T09:57:05" />);
++
++    const time = container.querySelector("time");
++    if (!time) throw new Error("缺少 time 元素");
++    await user.hover(time);
++
++    const tooltip = await screen.findByRole("tooltip");
++    expect(tooltip.textContent).toBe("2026-12-20 09:57:05");
++  });
++
++  it("键盘 Tab 聚焦也能打开同格式 tooltip", async () => {
++    const user = userEvent.setup();
++    render(<FromNow value="2026-12-20T09:57:05" />);
++
++    await user.tab();
++    expect(document.activeElement?.tagName).toBe("SPAN");
++    const tooltip = await screen.findByRole("tooltip");
++    expect(tooltip.textContent).toBe("2026-12-20 09:57:05");
++  });
++});
+diff --git a/frontend/apps/web/src/components/FromNow.tsx b/frontend/apps/web/src/components/FromNow.tsx
+new file mode 100644
+index 0000000..f2c98f7
+--- /dev/null
++++ b/frontend/apps/web/src/components/FromNow.tsx
+@@ -0,0 +1,46 @@
++import { useEffect, useState, type ReactElement } from "react";
++import { HintTooltip } from "@/components/ui/tooltip";
++import { cn } from "@/lib/utils";
++import { formatChatDateTime, formatFromNow, parseTime } from "../lib/datetime";
++
++export interface FromNowProps {
++  /** 后端 `created_at` / `updated_at` 时间戳；空值或无效值显示「—」。 */
++  value: string | Date | null | undefined;
++  /** 额外类名，用于调用方控制排版（如聊天消息时间）。 */
++  className?: string;
++}
++
++const REFRESH_MS = 60_000;
++
++/**
++ * 通用相对时间展示：显示「3 分钟前」「2 天前」。
++ *
++ * - hover/focus 用 Radix Tooltip 给出完整时间 `YYYY-MM-DD HH:mm:ss`；
++ * - 触发区由 `HintTooltip` 提供可聚焦 `<span>`，键盘 Tab 与移动端点按都能打开；
++ * - 每 60 秒刷新一次；空值/无效值显示「—」且不挂 tooltip；
++ * - `<time dateTime>` 保留机器可读时间，排序/筛选仍由调用方使用原始字段。
++ */
++export function FromNow({ value, className }: FromNowProps): ReactElement {
++  const [now, setNow] = useState(() => Date.now());
++
++  useEffect(() => {
++    const timer = window.setInterval(() => setNow(Date.now()), REFRESH_MS);
++    return () => window.clearInterval(timer);
++  }, []);
++
++  const time = parseTime(value);
++  if (!time) {
++    return <span className={cn("tw-text-faint", className)}>—</span>;
++  }
++
++  return (
++    <HintTooltip content={formatChatDateTime(time.toDate())} className="tw-align-middle">
++      <time
++        className={cn("tw-whitespace-nowrap tw-tabular-nums", className)}
++        dateTime={time.toISOString()}
++      >
++        {formatFromNow(time.toDate(), now)}
++      </time>
++    </HintTooltip>
++  );
++}
+diff --git a/frontend/apps/web/src/lib/datetime.ts b/frontend/apps/web/src/lib/datetime.ts
+index e49f7d1..3467520 100644
+--- a/frontend/apps/web/src/lib/datetime.ts
++++ b/frontend/apps/web/src/lib/datetime.ts
+@@ -1,17 +1,25 @@
+ import dayjs from "dayjs";
++import type { Dayjs } from "dayjs";import relativeTime from "dayjs/plugin/relativeTime";
+ import "dayjs/locale/zh-cn";
+ 
++dayjs.extend(relativeTime);
+ dayjs.locale("zh-cn");
+ 
+-/** 对话/历史统一时间格式：同一天只显示时分，跨年显示完整日期。 */
+-export function formatChatTime(value: string | number | Date): string {
++/** 解析后端时间戳；空值/无效值返回 null（不抛错、不回退到当前时间）。 */
++export function parseTime(value: string | Date | null | undefined): Dayjs | null {
++  if (value === null || value === undefined || value === "") return null;
+   const time = dayjs(value);
+-  if (!time.isValid()) return String(value);
+-  if (time.isSame(dayjs(), "day")) return time.format("HH:mm");
+-  if (time.isSame(dayjs(), "year")) return time.format("MM-DD HH:mm");
+-  return time.format("YYYY-MM-DD HH:mm");
++  return time.isValid() ? time : null;
+ }
+ 
++/** 相对时间（如「3 分钟前」）；`now` 可注入，便于测试每分钟刷新。 */
++export function formatFromNow(value: string | number | Date, now: number = Date.now()): string {
++  const time = dayjs(value);
++  if (!time.isValid()) return "—";
++  return time.from(dayjs(now));
++}
++
++/** 详情/tooltip 统一完整时间：YYYY-MM-DD HH:mm:ss（浏览器本地时区）。 */
+ export function formatChatDateTime(value: string | number | Date): string {
+   const time = dayjs(value);
+   return time.isValid() ? time.format("YYYY-MM-DD HH:mm:ss") : String(value);
+diff --git a/frontend/apps/web/src/pages/ChatHistory.tsx b/frontend/apps/web/src/pages/ChatHistory.tsx
+index 4bfcdc1..b4d836e 100644
+--- a/frontend/apps/web/src/pages/ChatHistory.tsx
++++ b/frontend/apps/web/src/pages/ChatHistory.tsx
+@@ -19,7 +19,7 @@ import {
+ } from "@/components/ui/alert-dialog";
+ import { Button } from "@/components/ui/button";
+ import { JsonPre } from "@/components/ui/json-pre";
+-import { formatChatTime } from "../lib/datetime";
++import { FromNow } from "../components/FromNow";
+ import { LoadingState } from "../components/ui/spinner";
+ import { ProblemView } from "../ui/Problem";
+ import { TraceDetailTimeline } from "../assistant/timeline";import "./chat-history.css";
+@@ -351,21 +351,25 @@ export function ChatHistory() {
+           <aside className="chat-history-card chat-history-list" aria-label="问答轮次">
+             <div className="chat-history-list-head">共 {turns.length} 轮 · 最新在前</div>
+             {turns.map((turn) => (
+-              <button
++              <div
+                 key={turn.turnId}
+-                type="button"
+-                className={`chat-turn-button${turn.turnId === selectedTurn ? " is-active" : ""}`}
+-                onClick={() => setSelectedTurn(turn.turnId)}
++                className={`chat-turn${turn.turnId === selectedTurn ? " is-active" : ""}`}
+               >
+-                <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
+-                <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
++                <button
++                  type="button"
++                  className="chat-turn-button"
++                  onClick={() => setSelectedTurn(turn.turnId)}
++                >
++                  <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
++                  <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
++                </button>
+                 <div className="chat-turn-meta">
+                   <span className={`chat-history-status ${statusClass(turn.status)}`}>
+                     {statusLabel(turn.status)}
+                   </span>
+-                  <span>{formatChatTime(turn.createdAt)}</span>
++                  <FromNow value={turn.createdAt} />
+                 </div>
+-              </button>
++              </div>
+             ))}
+           </aside>
+ 
+diff --git a/frontend/apps/web/src/pages/Imports.tsx b/frontend/apps/web/src/pages/Imports.tsx
+index 847611b..ea1ae33 100644
+--- a/frontend/apps/web/src/pages/Imports.tsx
++++ b/frontend/apps/web/src/pages/Imports.tsx
+@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
+ import { useSearchParams } from "react-router-dom";
+ import type { BatchList, ImportBatch, ImportBatchStatus, RevokeResult } from "@sa/api-client";
+ import { api } from "../client";
++import { FromNow } from "../components/FromNow";
+ import { Cursor } from "../ui/Cursor";
+ import { ProblemView } from "../ui/Problem";
+ import { QuarantineList } from "../ui/QuarantineList";
+@@ -117,11 +118,7 @@ export function Imports() {
+       align: "right",
+       render: (row) => countSummary(row),
+     },
+-    { key: "created", header: "创建时间", priority: 2, render: (row) => {
+-      const date = new Date(row.created_at);
+-      return date.toLocaleDateString() + ' ' + date.toLocaleTimeString()
+-      } 
+-    },
++    { key: "created", header: "创建时间", priority: 2, render: (row) => <FromNow value={row.created_at} /> },
+     {
+       key: "actions",
+       header: "操作",
+@@ -184,7 +181,7 @@ export function Imports() {
+               </p>
+               <p>{countSummary(detail)}</p>
+               <p className="muted">
+-                创建 {detail.created_at}
++                创建 <FromNow value={detail.created_at} />
+                 {detail.finished_at ? ` · 完成 ${detail.finished_at}` : ""}
+                 {detail.revoked_at ? ` · 撤销 ${detail.revoked_at}` : ""}
+               </p>
+diff --git a/frontend/apps/web/src/pages/Reports.test.tsx b/frontend/apps/web/src/pages/Reports.test.tsx
+index 2a08adc..2cdce61 100644
+--- a/frontend/apps/web/src/pages/Reports.test.tsx
++++ b/frontend/apps/web/src/pages/Reports.test.tsx
+@@ -735,7 +735,11 @@ describe("Reports 分享卡", () => {
+     await openShareCard();
+ 
+     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
+-    expect(screen.getByText(/创建于 2026-06-01/)).toBeTruthy();
++    // 创建时间改为相对时间，完整时间保留在 time[datetime] 与 tooltip 里。
++    const createdAt = screen.getByText(/创建于/);
++    expect(createdAt.querySelector("time")?.getAttribute("datetime")).toBe(
++      new Date(SHARE.created_at).toISOString(),
++    );
+     expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
+     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
+   });
+diff --git a/frontend/apps/web/src/pages/chat-history.css b/frontend/apps/web/src/pages/chat-history.css
+index 6a1f57d..08eb6ee 100644
+--- a/frontend/apps/web/src/pages/chat-history.css
++++ b/frontend/apps/web/src/pages/chat-history.css
+@@ -7,12 +7,14 @@
+ .chat-history-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-raised); box-shadow: var(--shadow-1); overflow: hidden; }
+ .chat-history-list { max-height: calc(100dvh - 220px); overflow-y: auto; }
+ .chat-history-list-head { padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+-.chat-turn-button { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); padding: 12px 14px; text-align: left; cursor: pointer; }
+-.chat-turn-button:hover { background: var(--surface); }
+-.chat-turn-button.is-active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
++.chat-turn { border-bottom: 1px solid var(--line); }
++.chat-turn:hover { background: var(--surface); }
++.chat-turn.is-active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
++.chat-turn-button { display: block; width: 100%; border: 0; background: transparent; color: var(--text); padding: 12px 14px 0; text-align: left; cursor: pointer; }
++.chat-turn-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+ .chat-turn-question { font-size: 13px; font-weight: 600; line-height: 1.45; }
+ .chat-turn-preview { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+-.chat-turn-meta { margin-top: 6px; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 10.5px; }
++.chat-turn-meta { margin-top: 6px; padding: 0 14px 12px; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 10.5px; }
+ .chat-history-detail { padding: 18px; }
+ .chat-detail-question { font-size: 18px; line-height: 1.5; margin: 0 0 8px; }
+ .chat-detail-answer { white-space: pre-wrap; font-size: 13px; line-height: 1.7; color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; }
+diff --git a/frontend/apps/web/src/pages/reports/ShareCard.tsx b/frontend/apps/web/src/pages/reports/ShareCard.tsx
+index a3d0461..0502670 100644
+--- a/frontend/apps/web/src/pages/reports/ShareCard.tsx
++++ b/frontend/apps/web/src/pages/reports/ShareCard.tsx
+@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
+ import type { ReportDetailOut, ReportShareOut } from "@sa/api-client";
+ import { newIdempotencyKey } from "@sa/api-client";
+ import { api } from "../../client";
++import { FromNow } from "../../components/FromNow";
+ import { formatChatDateTime } from "../../lib/datetime";
+ import { useCopy } from "../../lib/useCopy";
+ import { toProblem } from "../../ui/Problem";
+@@ -190,7 +191,9 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
+ 
+             {!loadingShare && !loadError && share ? (
+               <>
+-                <p className="muted">创建于 {formatChatDateTime(share.created_at)}</p>
++                <p className="muted">
++                  创建于 <FromNow value={share.created_at} />
++                </p>
+                 <p className="muted">
+                   {share.expires_at
+                     ? `有效期至 ${formatChatDateTime(share.expires_at)}`
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyCenter.tsx b/frontend/apps/web/src/pages/strategies/StrategyCenter.tsx
+index 4defd99..705a6f8 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyCenter.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyCenter.tsx
+@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { newIdempotencyKey } from "@sa/api-client";
+ import type { StrategySummary } from "@sa/api-client";
+ import { api } from "../../client";
++import { FromNow } from "../../components/FromNow";
+ import { queryKeys } from "../../data/queryClient";
+ import { ProblemView } from "../../ui/Problem";
+ import { toast } from "../../ui/Toast";
+@@ -281,7 +282,7 @@ export function StrategyCenter(): ReactElement {
+                     {item.title}
+                   </Link>
+                   <p className="muted">
+-                    v{item.current_version_no} · 更新于 {item.updated_at}
++                    v{item.current_version_no} · 更新于 <FromNow value={item.updated_at} />
+                   </p>
+                 </div>
+                 <div className="strategy-list-meta">
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyEvaluations.tsx b/frontend/apps/web/src/pages/strategies/StrategyEvaluations.tsx
+index bdf48cd..f84c92f 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyEvaluations.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyEvaluations.tsx
+@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { isApiProblemError, newIdempotencyKey } from "@sa/api-client";
+ import type { StrategyEvalRun } from "@sa/api-client";
+ import { api } from "../../client";
++import { FromNow } from "../../components/FromNow";
+ import { queryKeys } from "../../data/queryClient";
+ import { currentDate, currentYearToken } from "../../lib/date";
+ import { ProblemView } from "../../ui/Problem";
+@@ -161,7 +162,7 @@ export function StrategyEvaluations(): ReactElement {
+               </td>
+               <td>{summaryNumber(run, "rule_coverage") ?? "—"}%</td>
+               <td>{summaryNumber(run, "data_coverage") ?? "—"}%</td>
+-              <td>{run.created_at}</td>
++              <td><FromNow value={run.created_at} /></td>
+               <td>
+                 <Link className="btn-text" to={`/strategies/${strategyId}/evaluations/${run.run_id}`}>
+                   报告
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyOverview.tsx b/frontend/apps/web/src/pages/strategies/StrategyOverview.tsx
+index 329c508..87b5eaf 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyOverview.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyOverview.tsx
+@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
+ import { newIdempotencyKey } from "@sa/api-client";
+ import type { StrategyRuleStatus } from "@sa/api-client";
+ import { api } from "../../client";
++import { FromNow } from "../../components/FromNow";
+ import { queryKeys } from "../../data/queryClient";
+ import { JobProgress } from "../../ui/JobProgress";
+ import { toast } from "../../ui/Toast";
+@@ -112,7 +113,7 @@ export function StrategyOverview(): ReactElement {
+               </div>
+               <div>
+                 <dt>更新时间</dt>
+-                <dd>{current.created_at}</dd>
++                <dd><FromNow value={current.created_at} /></dd>
+               </div>
+               {current.change_note ? (
+                 <div>
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyVersions.tsx b/frontend/apps/web/src/pages/strategies/StrategyVersions.tsx
+index 9e66dae..644e55a 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyVersions.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyVersions.tsx
+@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactElement } from "react";
+ import { useOutletContext } from "react-router-dom";
+ import { useQuery } from "@tanstack/react-query";
+ import { api } from "../../client";
++import { FromNow } from "../../components/FromNow";
+ import { queryKeys } from "../../data/queryClient";
+ import { ProblemView } from "../../ui/Problem";
+ import { DIFF_MAX_LINES, diffRows, lineNumbers } from "./diff";
+@@ -66,7 +67,7 @@ export function StrategyVersions(): ReactElement {
+           {versions.map((version) => (
+             <tr key={version.version_id} className={version.version_no === detail.current_version_no ? "is-current" : ""}>
+               <th scope="row">v{version.version_no}</th>
+-              <td>{version.created_at}</td>
++              <td><FromNow value={version.created_at} /></td>
+               <td>
+                 <ToneTag tone={version.extraction_status === "failed" ? "danger" : version.extraction_status === "succeeded" ? "ok" : "muted"}>
+                   {extractionStatusLabel(version.extraction_status)}

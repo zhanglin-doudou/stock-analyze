@@ -33,7 +33,7 @@ import {
   type ChatTimelineEventOut,
 } from "@sa/api-client";
 import { api } from "../client";
-import { formatChatTime } from "../lib/datetime";
+import { FromNow } from "../components/FromNow";
 import { LoadingState } from "../components/ui/spinner";
 import { parseSse } from "./sse";
 import { ExecutionTimeline } from "./timeline";
@@ -311,7 +311,7 @@ function LoadEarlier({ initialCursor }: { initialCursor: string | null }) {
 
 function MessageTimestamp() {
   const createdAt = useAuiState((state) => state.message.createdAt);
-  return <time className="sa-message-time">{formatChatTime(createdAt)}</time>;
+  return <FromNow value={createdAt} className="sa-message-time" />;
 }
 
 function MessageStoppedBadge() {

@@ -1,17 +1,25 @@
 import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";import relativeTime from "dayjs/plugin/relativeTime";
 import "dayjs/locale/zh-cn";
 
+dayjs.extend(relativeTime);
 dayjs.locale("zh-cn");
 
-/** 对话/历史统一时间格式：同一天只显示时分，跨年显示完整日期。 */
-export function formatChatTime(value: string | number | Date): string {
+/** 解析后端时间戳；空值/无效值返回 null（不抛错、不回退到当前时间）。 */
+export function parseTime(value: string | Date | null | undefined): Dayjs | null {
+  if (value === null || value === undefined || value === "") return null;
   const time = dayjs(value);
-  if (!time.isValid()) return String(value);
-  if (time.isSame(dayjs(), "day")) return time.format("HH:mm");
-  if (time.isSame(dayjs(), "year")) return time.format("MM-DD HH:mm");
-  return time.format("YYYY-MM-DD HH:mm");
+  return time.isValid() ? time : null;
 }
 
+/** 相对时间（如「3 分钟前」）；`now` 可注入，便于测试每分钟刷新。 */
+export function formatFromNow(value: string | number | Date, now: number = Date.now()): string {
+  const time = dayjs(value);
+  if (!time.isValid()) return "—";
+  return time.from(dayjs(now));
+}
+
+/** 详情/tooltip 统一完整时间：YYYY-MM-DD HH:mm:ss（浏览器本地时区）。 */
 export function formatChatDateTime(value: string | number | Date): string {
   const time = dayjs(value);
   return time.isValid() ? time.format("YYYY-MM-DD HH:mm:ss") : String(value);

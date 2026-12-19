@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { ReportDetailOut, ReportShareOut } from "@sa/api-client";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../../client";
+import { FromNow } from "../../components/FromNow";
 import { formatChatDateTime } from "../../lib/datetime";
 import { useCopy } from "../../lib/useCopy";
 import { toProblem } from "../../ui/Problem";
@@ -190,7 +191,9 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
 
             {!loadingShare && !loadError && share ? (
               <>
-                <p className="muted">创建于 {formatChatDateTime(share.created_at)}</p>
+                <p className="muted">
+                  创建于 <FromNow value={share.created_at} />
+                </p>
                 <p className="muted">
                   {share.expires_at
                     ? `有效期至 ${formatChatDateTime(share.expires_at)}`

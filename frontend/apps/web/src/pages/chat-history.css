@@ -7,12 +7,14 @@
 .chat-history-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-raised); box-shadow: var(--shadow-1); overflow: hidden; }
 .chat-history-list { max-height: calc(100dvh - 220px); overflow-y: auto; }
 .chat-history-list-head { padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
-.chat-turn-button { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); padding: 12px 14px; text-align: left; cursor: pointer; }
-.chat-turn-button:hover { background: var(--surface); }
-.chat-turn-button.is-active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.chat-turn { border-bottom: 1px solid var(--line); }
+.chat-turn:hover { background: var(--surface); }
+.chat-turn.is-active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.chat-turn-button { display: block; width: 100%; border: 0; background: transparent; color: var(--text); padding: 12px 14px 0; text-align: left; cursor: pointer; }
+.chat-turn-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .chat-turn-question { font-size: 13px; font-weight: 600; line-height: 1.45; }
 .chat-turn-preview { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.chat-turn-meta { margin-top: 6px; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 10.5px; }
+.chat-turn-meta { margin-top: 6px; padding: 0 14px 12px; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 10.5px; }
 .chat-history-detail { padding: 18px; }
 .chat-detail-question { font-size: 18px; line-height: 1.5; margin: 0 0 8px; }
 .chat-detail-answer { white-space: pre-wrap; font-size: 13px; line-height: 1.7; color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; }

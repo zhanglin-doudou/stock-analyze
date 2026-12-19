@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { JsonPre } from "@/components/ui/json-pre";
-import { formatChatTime } from "../lib/datetime";
+import { FromNow } from "../components/FromNow";
 import { LoadingState } from "../components/ui/spinner";
 import { ProblemView } from "../ui/Problem";
 import { TraceDetailTimeline } from "../assistant/timeline";import "./chat-history.css";
@@ -351,21 +351,25 @@ export function ChatHistory() {
           <aside className="chat-history-card chat-history-list" aria-label="问答轮次">
             <div className="chat-history-list-head">共 {turns.length} 轮 · 最新在前</div>
             {turns.map((turn) => (
-              <button
+              <div
                 key={turn.turnId}
-                type="button"
-                className={`chat-turn-button${turn.turnId === selectedTurn ? " is-active" : ""}`}
-                onClick={() => setSelectedTurn(turn.turnId)}
+                className={`chat-turn${turn.turnId === selectedTurn ? " is-active" : ""}`}
               >
-                <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
-                <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
+                <button
+                  type="button"
+                  className="chat-turn-button"
+                  onClick={() => setSelectedTurn(turn.turnId)}
+                >
+                  <div className="chat-turn-question">{turn.question || "（无问题）"}</div>
+                  <div className="chat-turn-preview">{answerPreview(turn.answer, turn.citations)}</div>
+                </button>
                 <div className="chat-turn-meta">
                   <span className={`chat-history-status ${statusClass(turn.status)}`}>
                     {statusLabel(turn.status)}
                   </span>
-                  <span>{formatChatTime(turn.createdAt)}</span>
+                  <FromNow value={turn.createdAt} />
                 </div>
-              </button>
+              </div>
             ))}
           </aside>
 

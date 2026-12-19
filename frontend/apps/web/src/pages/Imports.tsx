@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { BatchList, ImportBatch, ImportBatchStatus, RevokeResult } from "@sa/api-client";
 import { api } from "../client";
+import { FromNow } from "../components/FromNow";
 import { Cursor } from "../ui/Cursor";
 import { ProblemView } from "../ui/Problem";
 import { QuarantineList } from "../ui/QuarantineList";
@@ -117,11 +118,7 @@ export function Imports() {
       align: "right",
       render: (row) => countSummary(row),
     },
-    { key: "created", header: "创建时间", priority: 2, render: (row) => {
-      const date = new Date(row.created_at);
-      return date.toLocaleDateString() + ' ' + date.toLocaleTimeString()
-      } 
-    },
+    { key: "created", header: "创建时间", priority: 2, render: (row) => <FromNow value={row.created_at} /> },
     {
       key: "actions",
       header: "操作",
@@ -184,7 +181,7 @@ export function Imports() {
               </p>
               <p>{countSummary(detail)}</p>
               <p className="muted">
-                创建 {detail.created_at}
+                创建 <FromNow value={detail.created_at} />
                 {detail.finished_at ? ` · 完成 ${detail.finished_at}` : ""}
                 {detail.revoked_at ? ` · 撤销 ${detail.revoked_at}` : ""}
               </p>
