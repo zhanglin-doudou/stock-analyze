@@ -24,6 +24,7 @@ from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.features import FEATURE_VERSION
 from stock_contracts.strategy import (
+    EXTRACTION_ERROR_BAD_RESPONSE,
     EXTRACTION_ERROR_INVALID_SCHEMA,
     EXTRACTION_ERROR_VERSION_MISSING,
     EXTRACTION_QUOTE_MAX_CODEPOINTS,
@@ -45,10 +46,13 @@ from stock_core.strategy_extract import (
 )
 from stock_platform.audit import record
 from stock_platform.jobs import JobQueue
+from stock_platform.obs import get_logger
 
 from stock_review.repositories.strategy import StrategyRepository
 
 RULE_STATUSES: tuple[str, ...] = ("draft", "confirmed", "rejected", "superseded")
+
+log = get_logger("stock_review.strategy_rules")
 
 
 # ── 边界辅助 ──────────────────────────────────────────────
@@ -322,6 +326,20 @@ async def run_extraction_job(
             clock=clock,
             error_code=EXTRACTION_ERROR_INVALID_SCHEMA,
             message=str(exc),
+        )
+    except Exception as exc:  # 端口实现缺陷等未知异常：也必须收口版本，禁止停在 pending
+        log.exception("strategy.extract_crashed", version_id=str(version_id), error=str(exc))
+        return await _fail_extraction(
+            queue,
+            session,
+            repo,
+            job_id=job_id,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            version_id=version_id,
+            clock=clock,
+            error_code=EXTRACTION_ERROR_BAD_RESPONSE,
+            message=str(exc)[:300] or "strategy_extract 未知异常",
         )
 
     summary = dict(parsed.summary)
