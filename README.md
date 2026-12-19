@@ -345,7 +345,7 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 - [用户偏好配置设计（Period2-19，已交付）](docs/architecture/2026-11-11-user-preferences.md)
 - [导入映射重构（Period2-20，已交付）](docs/architecture/2026-11-13-import-mapping-refactor.md) · [交叉评审](docs/reviews/2026-11-13-DevDesign-Review-import-mapping-refactor.md)
 - [前端 UI 全局化决议（2026-11-19，已实施）](docs/architecture/2026-11-19-frontend-ui-globalization.md)
-- [账单导入功能说明（2026-11-18，现行口径）](docs/help/2026-11-18-bill-import-guide.md)
+- [账单导入用户指南（2026-11-18，现行口径）](docs/user-guide/2026-11-18-bill-import-guide.md)
 - [LLM 可定制报告设计（Period2-09/13，已交付 2026-12-13）](docs/architecture/2026-12-13-llm-skill-md-reports.md) · [旧月度报告设计（superseded）](docs/architecture/2026-10-28-monthly-report.md)
 - [审计读取设计（API-065/066）](docs/architecture/2026-12-17-audit-log-read-design.md) · [实施任务拆分](docs/tasks/2026-12-17-audit-log-read-tasks.md)
 - [S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)

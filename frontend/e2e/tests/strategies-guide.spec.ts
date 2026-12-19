@@ -44,19 +44,33 @@ test("指南：默认折叠、展开/收起与文档结构", async ({ page, requ
 
   const guide = page.locator(".strategy-guide");
   await expect(guide).toBeVisible({ timeout: 20_000 });
-  const toggle = guide.locator(".strategy-guide-toggle");
+  const toggle = guide.locator(".page-guide-toggle");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(guide.locator(".strategy-guide-action")).toHaveText("展开");
-  await expect(page.locator("#strategy-guide-body")).toHaveCount(0);
+  await expect(guide.locator(".page-guide-action")).toHaveText("展开");
+  await expect(page.locator(".page-guide-body")).toHaveCount(0);
 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(guide.locator(".strategy-guide-action")).toHaveText("收起");
-  const body = page.locator("#strategy-guide-body");
+  await expect(guide.locator(".page-guide-action")).toHaveText("收起");
+  const body = page.locator(".page-guide-body");
   await expect(body).toBeVisible();
 
   await expect(body.locator("h2")).toHaveCount(17);
-  await expect(body.locator(".strategy-guide-table")).toHaveCount(12);
+  await expect(body.locator('h2[id="8-nm-与覆盖率"]')).toHaveCount(1);
+
+  // 目录锚点：16 条目录链接都能命中实际标题 id，点击后 URL 带 hash
+  const badAnchors = await body.locator('a[href^="#"]').evaluateAll((nodes) =>
+    nodes
+      .map((node) => (node.getAttribute("href") ?? "").slice(1))
+      .map((raw) => decodeURIComponent(raw))
+      .filter((id) => id.length === 0 || document.getElementById(id) === null),
+  );
+  expect(badAnchors).toEqual([]);
+  const firstAnchor = body.locator('a[href^="#"]').first();
+  const firstHash = await firstAnchor.getAttribute("href");
+  await firstAnchor.click();
+  await expect(page).toHaveURL(new RegExp(`${firstHash}$`));
+  await expect(body.locator(".page-guide-table")).toHaveCount(12);
   await expect(body.locator("a[href]")).toHaveCount(16);
   await expect(body.locator('[target="_blank"]')).toHaveCount(0);
 
@@ -66,14 +80,14 @@ test("指南：默认折叠、展开/收起与文档结构", async ({ page, requ
   expect(overflow).toBeLessThanOrEqual(1);
 
   // 表格容器具备横向滚动能力（宽表不撑破页面；390px 下会实际溢出，见下一条）
-  const containersScrollable = await body.locator(".strategy-guide-table").evaluateAll((nodes) =>
+  const containersScrollable = await body.locator(".page-guide-table").evaluateAll((nodes) =>
     nodes.every((node) => ["auto", "scroll"].includes(getComputedStyle(node).overflowX)),
   );
   expect(containersScrollable).toBe(true);
 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator("#strategy-guide-body")).toHaveCount(0);
+  await expect(page.locator(".page-guide-body")).toHaveCount(0);
 });
 
 test("指南：390px 无横向溢出且表格容器可滚", async ({ page, request }) => {
@@ -81,10 +95,10 @@ test("指南：390px 无横向溢出且表格容器可滚", async ({ page, reque
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAsSeed(page);
   await page.goto(`/strategies/${strategyId}`);
-  const toggle = page.locator(".strategy-guide-toggle");
+  const toggle = page.locator(".page-guide-toggle");
   await expect(toggle).toBeVisible({ timeout: 20_000 });
   await toggle.click();
-  const body = page.locator("#strategy-guide-body");
+  const body = page.locator(".page-guide-body");
   await expect(body).toBeVisible();
 
   const overflow = await page.evaluate(
@@ -92,7 +106,7 @@ test("指南：390px 无横向溢出且表格容器可滚", async ({ page, reque
   );
   expect(overflow).toBeLessThanOrEqual(1);
 
-  const scrollable = await body.locator(".strategy-guide-table").evaluateAll((nodes) =>
+  const scrollable = await body.locator(".page-guide-table").evaluateAll((nodes) =>
     nodes.some((node) => node.scrollWidth > node.clientWidth),
   );
   expect(scrollable).toBe(true);

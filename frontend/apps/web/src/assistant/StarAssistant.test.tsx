@@ -297,9 +297,28 @@ describe("StarAssistant", () => {
     await user.click(screen.getByRole("button", { name: "主区操作" }));
     expect(screen.getByRole("dialog", { name: "星星助手" })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "关闭星星助手" }));
+    await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(screen.queryByRole("dialog", { name: "星星助手" })).toBeNull();
     expect(screen.getByRole("button", { name: "打开星星助手" })).toBeTruthy();
+  });
+
+  it("悬浮入口含「页面对话」次级按钮，指向 /chat", () => {
+    renderWithShell();
+    const link = screen.getByRole("link", { name: "页面对话" });
+    expect(link.getAttribute("href")).toBe("/chat");
+    // 主按钮仍是打开弹窗，不是跳转。
+    expect(screen.getByRole("button", { name: "打开星星助手" })).toBeTruthy();
+  });
+
+  it("头部「问答助手」图标与关闭按钮可访问，关闭带提示语", async () => {
+    const user = userEvent.setup();
+    renderWithShell();
+    await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+    expect(await screen.findByRole("dialog", { name: "星星助手" })).toBeTruthy();
+    // 弹窗外壳仍保留自己的紧凑 header（页面 /chat 已改为独立顶部栏）；Portal 在 body 下。
+    expect(document.querySelector(".sa-assistant-header")).toBeTruthy();
+    expect(screen.getByLabelText("问答助手")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "关闭" })).toBeTruthy();
   });
 
   it("Esc 关闭悬浮窗", async () => {
@@ -341,7 +360,7 @@ describe("StarAssistant", () => {
     await user.click(screen.getByRole("button", { name: "固定到右侧" }));
     expect(screen.queryByRole("dialog", { name: "星星助手" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "关闭星星助手" }));
+    await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(screen.getByRole("button", { name: "打开星星助手" })).toBeTruthy();
     expect(screen.queryByRole("complementary", { name: "星星助手" })).toBeNull();
 
