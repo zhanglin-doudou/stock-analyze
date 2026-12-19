@@ -3,12 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
-import { ProblemView } from "../../ui/Problem";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { missingCodeLabel, personaSampleRows } from "./format";
+import { missingCodeLabel, personaFactRows, personaSampleRows } from "./format";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
@@ -95,11 +94,12 @@ export function StrategyPersona(): ReactElement {
         </Button>
       </div>
 
-      <ProblemView error={error} />
+      <StrategyProblemView error={error} />
       <StrategyProblemView error={personaQuery.error} onRetry={() => void personaQuery.refetch()} />
       {jobId ? (
         <JobProgress
           jobId={jobId}
+          scope="persona"
           onDone={(status) => {
             if (status === "succeeded") {
               toast.success("画像已重建");
@@ -114,7 +114,7 @@ export function StrategyPersona(): ReactElement {
 
       {personaQuery.isLoading ? <p className="muted">加载画像…</p> : null}
 
-      {!personaQuery.isLoading && !snapshot ? (
+      {!personaQuery.isLoading && !personaQuery.isError && !snapshot ? (
         <section className="strategy-empty" aria-label="画像空态">
           <h2>还没有可展示的画像</h2>
           <p>
@@ -192,16 +192,10 @@ export function StrategyPersona(): ReactElement {
                       <code>{dimension.dimension}</code>
                     </dd>
                   </div>
-                  {Object.entries(dimension.sample).map(([key, value]) => (
-                    <div key={key}>
-                      <dt>{key}</dt>
-                      <dd>{String(value)}</dd>
-                    </div>
-                  ))}
-                  {Object.entries(dimension.evidence).map(([key, value]) => (
-                    <div key={`e-${key}`}>
-                      <dt>{key}</dt>
-                      <dd>{String(value)}</dd>
+                  {personaFactRows(dimension.sample, dimension.evidence).map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -216,7 +210,7 @@ export function StrategyPersona(): ReactElement {
           <h3>画像历史</h3>
           <span className="muted">按计算时间倒序（最近 10 条）</span>
         </div>
-        <ProblemView error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
+        <StrategyProblemView error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
         {historyQuery.data && (historyQuery.data.items ?? []).length === 0 ? (
           <p className="muted">还没有历史快照。</p>
         ) : (

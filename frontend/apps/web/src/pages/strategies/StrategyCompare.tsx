@@ -48,7 +48,10 @@ function SideCell({ side }: { side: ComparisonSide }): ReactElement {
         ) : null}
       </p>
       <p className="muted">
-        样本 {side.sample_n ?? "—"} / {side.applicable_n ?? "—"} · 数据覆盖 {side.data_coverage ?? "—"}%
+        样本 {side.sample_n ?? "—"} / {side.applicable_n ?? "—"} · 数据覆盖{" "}
+        {side.data_coverage === null || side.data_coverage === undefined
+          ? "—"
+          : `${side.data_coverage}%`}
       </p>
       {side.rule_params ? (
         <p className="muted">
@@ -57,6 +60,14 @@ function SideCell({ side }: { side: ComparisonSide }): ReactElement {
       ) : null}
     </div>
   );
+}
+
+/** 版本号必须是正整数；空白/0/小数/非数字视为未选择，避免 `+""` 退化成 0。 */
+function parseVersionNo(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = +trimmed;
+  return value >= 1 ? value : null;
 }
 
 /** 对比（/strategies/compare）：声明 vs 实际、期间 A/B、版本 A/B。 */
@@ -72,17 +83,23 @@ export function StrategyCompare(): ReactElement {
   const [periodBEnd, setPeriodBEnd] = useState("");
   const [periodStart, setPeriodStart] = useState(`${currentYearToken()}-01-01`);
   const [periodEnd, setPeriodEnd] = useState(currentDate());
-  const [versionA, setVersionA] = useState("1");
-  const [versionB, setVersionB] = useState("1");
+  const [versionA, setVersionA] = useState("");
+  const [versionB, setVersionB] = useState("");
   const [params, setParams] = useState<ComparisonParams | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  /** 任一条件变化都清掉旧结果与旧校验错误，避免新表单下残留上一次对比。 */
+  function resetResult(): void {
+    setParams(null);
+    setFormError(null);
+  }
+
   const strategiesQuery = useQuery({
-    queryKey: queryKeys.strategies("", ""),
+    queryKey: queryKeys.strategies("", "", 100),
     queryFn: () => api.strategies.list({ limit: 100 }),
   });
   const runsQuery = useQuery({
-    queryKey: queryKeys.strategyEvaluations(strategyId),
+    queryKey: queryKeys.strategyEvaluations(strategyId, 50),
     queryFn: () => api.strategyEvaluations.list({ strategy_id: strategyId, limit: 50 }),
     enabled: Boolean(strategyId),
   });
@@ -104,6 +121,8 @@ export function StrategyCompare(): ReactElement {
   );
 
   function submit(): void {
+    // 校验前先清旧结果：校验失败时不能继续展示上一次的对比。
+    setParams(null);
     setFormError(null);
     if (!strategyId) {
       setFormError("请选择策略");
@@ -132,6 +151,12 @@ export function StrategyCompare(): ReactElement {
       });
       return;
     }
+    const versionNoA = parseVersionNo(versionA);
+    const versionNoB = parseVersionNo(versionB);
+    if (versionNoA === null || versionNoB === null) {
+      setFormError("版本 A/B 需要选择正整数版本号");
+      return;
+    }
     if (!periodStart || !periodEnd) {
       setFormError("版本对比需要公共期间");
       return;
@@ -139,8 +164,8 @@ export function StrategyCompare(): ReactElement {
     setParams({
       strategy_id: strategyId,
       mode,
-      version_a: +versionA,
-      version_b: +versionB,
+      version_a: versionNoA,
+      version_b: versionNoB,
       period_start: periodStart,
       period_end: periodEnd,
     });
@@ -171,7 +196,9 @@ export function StrategyCompare(): ReactElement {
               onChange={(event) => {
                 setStrategyId(event.target.value);
                 setRunId("");
-                setParams(null);
+                setVersionA("");
+                setVersionB("");
+                resetResult();
               }}
             >
               <option value="">请选择</option>
@@ -190,7 +217,7 @@ export function StrategyCompare(): ReactElement {
               value={mode}
               onChange={(event) => {
                 setMode(event.target.value as "declared" | "period" | "version");
-                setParams(null);
+                resetResult();
               }}
             >
               <option value="declared">声明 vs 实际</option>
@@ -203,7 +230,15 @@ export function StrategyCompare(): ReactElement {
         {mode === "declared" ? (
           <label className="strategy-field">
             <span>评估（已完成）</span>
-            <select className="strategy-select" aria-label="评估" value={runId} onChange={(event) => setRunId(event.target.value)}>
+            <select
+              className="strategy-select"
+              aria-label="评估"
+              value={runId}
+              onChange={(event) => {
+                setRunId(event.target.value);
+                resetResult();
+              }}
+            >
               <option value="">请选择</option>
               {succeededRuns.map((run) => (
                 <option key={run.run_id} value={run.run_id}>
@@ -218,19 +253,51 @@ export function StrategyCompare(): ReactElement {
           <div className="strategy-form-row">
             <label className="strategy-field">
               <span>期间 A 开始</span>
-              <Input aria-label="期间 A 开始" type="date" value={periodAStart} onChange={(e) => setPeriodAStart(e.target.value)} />
+              <Input
+                aria-label="期间 A 开始"
+                type="date"
+                value={periodAStart}
+                onChange={(e) => {
+                  setPeriodAStart(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
             <label className="strategy-field">
               <span>期间 A 结束</span>
-              <Input aria-label="期间 A 结束" type="date" value={periodAEnd} onChange={(e) => setPeriodAEnd(e.target.value)} />
+              <Input
+                aria-label="期间 A 结束"
+                type="date"
+                value={periodAEnd}
+                onChange={(e) => {
+                  setPeriodAEnd(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
             <label className="strategy-field">
               <span>期间 B 开始</span>
-              <Input aria-label="期间 B 开始" type="date" value={periodBStart} onChange={(e) => setPeriodBStart(e.target.value)} />
+              <Input
+                aria-label="期间 B 开始"
+                type="date"
+                value={periodBStart}
+                onChange={(e) => {
+                  setPeriodBStart(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
             <label className="strategy-field">
               <span>期间 B 结束</span>
-              <Input aria-label="期间 B 结束" type="date" value={periodBEnd} onChange={(e) => setPeriodBEnd(e.target.value)} />
+              <Input
+                aria-label="期间 B 结束"
+                type="date"
+                value={periodBEnd}
+                onChange={(e) => {
+                  setPeriodBEnd(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
           </div>
         ) : null}
@@ -239,7 +306,16 @@ export function StrategyCompare(): ReactElement {
           <div className="strategy-form-row">
             <label className="strategy-field">
               <span>版本 A</span>
-              <select className="strategy-select" aria-label="版本 A" value={versionA} onChange={(e) => setVersionA(e.target.value)}>
+              <select
+                className="strategy-select"
+                aria-label="版本 A"
+                value={versionA}
+                onChange={(e) => {
+                  setVersionA(e.target.value);
+                  resetResult();
+                }}
+              >
+                <option value="">请选择</option>
                 {(versionsQuery.data?.items ?? []).map((version) => (
                   <option key={version.version_id} value={version.version_no}>
                     v{version.version_no}
@@ -249,7 +325,16 @@ export function StrategyCompare(): ReactElement {
             </label>
             <label className="strategy-field">
               <span>版本 B</span>
-              <select className="strategy-select" aria-label="版本 B" value={versionB} onChange={(e) => setVersionB(e.target.value)}>
+              <select
+                className="strategy-select"
+                aria-label="版本 B"
+                value={versionB}
+                onChange={(e) => {
+                  setVersionB(e.target.value);
+                  resetResult();
+                }}
+              >
+                <option value="">请选择</option>
                 {(versionsQuery.data?.items ?? []).map((version) => (
                   <option key={version.version_id} value={version.version_no}>
                     v{version.version_no}
@@ -259,11 +344,27 @@ export function StrategyCompare(): ReactElement {
             </label>
             <label className="strategy-field">
               <span>期间开始</span>
-              <Input aria-label="期间开始" type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
+              <Input
+                aria-label="期间开始"
+                type="date"
+                value={periodStart}
+                onChange={(e) => {
+                  setPeriodStart(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
             <label className="strategy-field">
               <span>期间结束</span>
-              <Input aria-label="期间结束" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+              <Input
+                aria-label="期间结束"
+                type="date"
+                value={periodEnd}
+                onChange={(e) => {
+                  setPeriodEnd(e.target.value);
+                  resetResult();
+                }}
+              />
             </label>
           </div>
         ) : null}
@@ -274,6 +375,15 @@ export function StrategyCompare(): ReactElement {
         </Button>
       </section>
 
+      <StrategyProblemView
+        error={strategiesQuery.error}
+        onRetry={() => void strategiesQuery.refetch()}
+      />
+      <StrategyProblemView error={runsQuery.error} onRetry={() => void runsQuery.refetch()} />
+      <StrategyProblemView
+        error={versionsQuery.error}
+        onRetry={() => void versionsQuery.refetch()}
+      />
       <StrategyProblemView error={comparisonQuery.error} onRetry={() => void comparisonQuery.refetch()} />
 
       {result ? (

@@ -152,6 +152,28 @@ describe("createChatAdapter SSE", () => {
     expect(turnIdRef.current).toBe("trn_meta");
   });
 
+  it("引用条目缺失时移除标记，不泄漏 citation_id", async () => {
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([
+        `event: done\ndata: ${JSON.stringify({
+          message: { ...message, answer: "最终回答[[c_missing]]。" },
+        })}\n\n`,
+      ]),
+    );
+    const adapter = createChatAdapter("cnv_1");
+    const chunks: string[] = [];
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    } as never) as AsyncIterable<{ content: Array<{ type: string; text: string }> }>;
+    for await (const result of generator) {
+      const part = result.content[0];
+      if (part && part.type === "text") chunks.push(part.text);
+    }
+    const last = chunks.at(-1) ?? "";
+    expect(last).not.toContain("c_missing");
+    expect(last.startsWith("最终回答。")).toBe(true);
+  });
+
   it("abort 时保留已收分片、输出停止说明并标记 incomplete/cancelled", async () => {
     const encoder = new TextEncoder();
     mocks.streamMessage.mockResolvedValue(

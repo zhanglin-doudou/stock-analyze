@@ -126,6 +126,62 @@ describe("ChatHistory", () => {
     expect(mocks.replay).toHaveBeenCalledWith("trn_test", "deterministic");
   });
 
+  it("详情恢复引用上标与来源块，列表预览不出现原始 [[n]]", async () => {
+    const user = userEvent.setup();
+    mocks.getConversation.mockResolvedValue({
+      conversation_id: "cnv_test",
+      messages: [
+        {
+          message_id: "msg_u",
+          conversation_id: "cnv_test",
+          turn_id: "trn_test",
+          role: "user",
+          content: "本月赚了多少？",
+          status: "ok",
+          created_at: "2026-11-20T10:00:00Z",
+        },
+        {
+          message_id: "msg_a",
+          conversation_id: "cnv_test",
+          turn_id: "trn_test",
+          role: "assistant",
+          content: "本月收益[[c1_1]]为正。",
+          status: "ok",
+          created_at: "2026-11-20T10:00:01Z",
+          content_json: {
+            citations: [
+              {
+                number: 1,
+                citation_id: "c1_1",
+                label: "本月收益",
+                value: "1.00",
+                source_endpoint: "GET /api/v1/dashboard",
+                data_as_of: "2026-11-20",
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <ChatHistory />
+      </MemoryRouter>,
+    );
+
+    const questions = await screen.findAllByText("本月赚了多少？");
+    // 列表预览：标记换成 [1]，不留 [[c1_1]]。
+    expect(screen.getByText("本月收益[1]为正。")).toBeTruthy();
+    expect(screen.queryByText(/\[\[/)).toBeNull();
+
+    await user.click(questions[0]);
+    expect(document.querySelector(".chat-cite-marker")?.textContent).toBe("[1]");
+    expect(screen.queryByText(/\[\[/)).toBeNull();
+    expect(await screen.findByText("数据来源（1）")).toBeTruthy();
+    expect(screen.getByText(/本月收益：1.00/)).toBeTruthy();
+  });
+
   it("清空问答历史需要二次确认", async () => {
     const user = userEvent.setup();
     render(

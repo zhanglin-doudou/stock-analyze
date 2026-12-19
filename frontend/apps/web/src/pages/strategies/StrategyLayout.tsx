@@ -63,7 +63,9 @@ export function StrategyLayout(): ReactElement {
     } catch (err) {
       setActionError(err);
       if (isApiProblemError(err) && err.code === "VERSION_CONFLICT") {
-        toast.error("版本已变化，请刷新后重试");
+        // 冲突后必须回读最新文档版本；否则重试仍带旧的 If-Match，必然再次冲突。
+        await queryClient.invalidateQueries({ queryKey: queryKeys.strategy(strategyId) });
+        toast.error("版本已变化，已刷新最新版本，请重试");
       } else if (isApiProblemError(err) && err.status === 422) {
         toast.error("还没有已确认的规则，无法激活");
       }
@@ -82,6 +84,10 @@ export function StrategyLayout(): ReactElement {
       await refresh();
     } catch (err) {
       setActionError(err);
+      if (isApiProblemError(err) && err.code === "VERSION_CONFLICT") {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.strategy(strategyId) });
+        toast.error("版本已变化，已刷新最新版本，请重试");
+      }
     } finally {
       setBusy(false);
     }
@@ -180,7 +186,8 @@ export function StrategyLayout(): ReactElement {
         <NavLink to={`/strategies/${strategyId}/versions`}>版本</NavLink>
       </nav>
 
-      <Outlet context={context} />
+      {/* key 跟随策略：切换策略时卸载子路由，清掉上一策略的版本号/编辑草稿/冲突状态。 */}
+      <Outlet key={strategyId} context={context} />
     </div>
   );
 }

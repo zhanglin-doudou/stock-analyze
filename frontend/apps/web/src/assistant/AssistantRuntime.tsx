@@ -91,11 +91,26 @@ export function toInitialMessages(conversation: ChatConversationOut): ThreadMess
 
 function renderAnswer(data: ChatMessageOut): string {
   const citations = data.citations ?? [];
-  const numbers = new Map(citations.map((item) => [item.citation_id, item.number]));
+  // 标记可能写 citation_id，也可能写编号（历史/降级数据）：两种键都能定位引用。
+  const numbers = new Map<string, number>();
+  for (const item of citations) {
+    if (item.citation_id) numbers.set(item.citation_id, item.number);
+    if (typeof item.number === "number") numbers.set(String(item.number), item.number);
+  }
+  let removedMarker = false;
   let text = data.answer.replace(/\[\[([^\]]+)\]\]/g, (_, id: string) => {
     const number = numbers.get(id);
-    return number === undefined ? `[${id}]` : `[${number}]`;
+    if (number === undefined) {
+      // 引用条目缺失：直接移除标记，避免把内部 citation_id 暴露到回答里。
+      removedMarker = true;
+      return "";
+    }
+    return `[${number}]`;
   });
+  if (removedMarker) {
+    // 标记移除后收敛标点前多余空白（不做数字整形）。
+    text = text.replace(/\s+([，。、；：！？）】》])/g, "$1");
+  }
 
   // 暂停/已停止：不叠加降级提示与数据来源；暂停保留可继续语义。
   if (isStoppedStatus(data.status)) {
