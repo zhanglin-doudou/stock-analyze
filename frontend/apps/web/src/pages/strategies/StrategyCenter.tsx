@@ -18,6 +18,7 @@ import {
 } from "./format";
 import { StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
+import { StrategyGuide } from './StrategyGuide';
 
 /** 空白新建的最小正文：后端要求 content_md 非空，这里只给标题骨架，规则需用户自己写/抽取。 */
 const BLANK_CONTENT_MD = "# 我的策略\n\n- ";
@@ -367,6 +368,7 @@ export function StrategyCenter(): ReactElement {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <StrategyGuide />
     </div>
   );
 }

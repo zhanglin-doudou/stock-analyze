@@ -86,7 +86,7 @@
   flex: 1;
   flex-direction: column;
   width: 100%;
-  max-width: 960px;
+  max-width: 1440px;
   min-height: 0;
   margin: 0 auto;
   overflow: hidden;
@@ -103,7 +103,7 @@
   justify-content: space-between;
   gap: var(--s4);
   flex-wrap: wrap;
-  padding: var(--s5) var(--s6);
+  padding: var(--s4) var(--s6);
   border-bottom: 1px solid var(--line-strong);
 }
 .sa-chat-head-text { min-width: 0; }

@@ -120,9 +120,6 @@ export function StrategyLayout(): ReactElement {
     <div className="strategy-page">
       <header className="strategy-head">
         <div>
-          <p className="muted">
-            <Link to="/strategies">认知策略</Link> / {detail.title}
-          </p>
           <h1>{detail.title}</h1>
           <p className="muted">
             当前版本 v{detail.current_version_no} · 文档版本 {detail.version}

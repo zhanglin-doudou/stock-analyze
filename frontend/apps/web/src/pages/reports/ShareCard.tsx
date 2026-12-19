@@ -130,10 +130,9 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
         }}
       >
         <PopoverTrigger asChild>
-          <button
+          {shareable && <button
             type="button"
             className="reports-share-trigger"
-            disabled={!shareable}
             aria-busy={loadingShare || undefined}
           >
             <span className="reports-share-title">
@@ -141,9 +140,9 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
               <span>分享</span>
             </span>
             <span className="reports-share-state">
-              {loadingShare ? "读取中…" : share ? "已生成链接" : shareable ? "未生成链接" : "暂不可用"}
+              {loadingShare ? "读取中…" : share ? "已生成链接" : "未生成链接"}
             </span>
-          </button>
+          </button>}
         </PopoverTrigger>
         <PopoverContent
           className="reports-share-popover"

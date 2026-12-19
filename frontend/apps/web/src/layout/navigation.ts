@@ -29,8 +29,11 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: "core",
     items: [
       { to: "/dashboard", label: "看板", icon: "grid" },
+      { to: "/strategies", label: "认知策略", icon: "strategies" },
       { to: "/rounds-insights", label: "回合洞察", icon: "insights" },
       { to: "/attribution", label: "归因", icon: "attribution" },
+      { to: "/reports", label: "报告", icon: "report" },
+      { to: "/chat", label: "星星助手", icon: "star", },
     ],
   },
   {
@@ -38,11 +41,11 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "分析",
     icon: "pulse",
     items: [
+      { to: "/assets", label: "资产", icon: "assets" },
       { to: "/rounds", label: "回合", icon: "rounds" },
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
-      { to: "/strategies", label: "认知策略", icon: "strategies" },
     ],
   },
   {
@@ -50,13 +53,10 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "数据",
     icon: "database",
     items: [
-      { to: "/assets", label: "资产", icon: "assets" },
       { to: "/trades", label: "交易流水", icon: "trades" },
       { to: "/import", label: "导入账单", icon: "import" },
       { to: "/imports", label: "导入记录", icon: "history" },
-      { to: "/chat", label: "星星助手", icon: "star" },
       { to: "/chat/history", label: "问答历史", icon: "chat" },
-      { to: "/reports", label: "报告", icon: "report" },
       { to: "/audit", label: "本人审计", icon: "audit" },
       // { to: "/exports", label: "导出", icon: "export", placeholder: true },
     ],
