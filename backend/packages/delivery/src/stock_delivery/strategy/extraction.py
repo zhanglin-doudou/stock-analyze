@@ -67,7 +67,8 @@ def build_messages(content_md: str) -> tuple[str, str]:
         f"- {spec.rule_type}（{spec.rule_id}，{spec.unit}/scale={spec.scale}，{spec.scope}）：{spec.label}"
         for spec in RULE_TYPES
     )
-    return _SYSTEM_PROMPT.format(rule_types=catalog), content_md
+    # 提示词正文含字面 JSON 大括号，不能用 str.format（会把 `{` 当占位符）。
+    return _SYSTEM_PROMPT.replace("{rule_types}", catalog), content_md
 
 
 def _parse_payload(content: str) -> Mapping[str, Any]:

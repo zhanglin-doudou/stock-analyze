@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from stock_contracts.strategy_rules import RULE_TYPES
+from stock_contracts.strategy_templates import TEMPLATE_BY_CODE
 from stock_core.strategy_extract import (
     REJECT_DUPLICATE_CLAUSE_KEY,
     REJECT_INVALID_RULE_PARAMS,
@@ -359,3 +361,134 @@ def test_rule_params_decimal_edge_cases() -> None:
             "stop_loss_execution",
             {"stop_pct": 1.5, "target_pct": "20", "horizon_bars": 60},
         )
+
+
+# (needle, rule_type, value, scale, threshold_max, rule_params)
+_TemplateSpec = tuple[str, str, str, int, tuple[str, int] | None, dict[str, object] | None]
+
+_TEMPLATE_SPECS: dict[str, tuple[_TemplateSpec, ...]] = {
+    "balanced_v1": (
+        ("单票权重", "max_single_position_weight", "0.15", 2, None, None),
+        ("行业权重", "max_industry_weight", "0.35", 2, None, None),
+        ("现金比例", "min_cash_ratio", "0.10", 2, None, None),
+        ("仓位比例", "position_ratio_range", "0.50", 2, ("0.80", 2), None),
+        ("买入前 20 日涨幅", "max_pre_entry_return_20d", "0.10", 2, None, None),
+        ("连涨天数", "max_consecutive_up_days", "3", 0, None, None),
+        ("相对前 20 日最高收盘", "max_distance_from_high_20d", "0.05", 2, None, None),
+        ("买入理由完整度", "buy_reason_completeness", "0.80", 2, None, None),
+        (
+            "止损触达后",
+            "stop_loss_execution",
+            "1",
+            0,
+            None,
+            {"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60},
+        ),
+        ("最大 MAE", "max_mae", "-0.10", 2, None, None),
+        ("最短持有", "min_holding_period", "5", 0, None, None),
+        ("每月买入", "max_trades_per_month", "10", 0, None, None),
+    ),
+    "trend_following_v1": (
+        ("单票权重", "max_single_position_weight", "0.20", 2, None, None),
+        ("行业权重", "max_industry_weight", "0.40", 2, None, None),
+        ("现金比例", "min_cash_ratio", "0.05", 2, None, None),
+        ("仓位比例", "position_ratio_range", "0.60", 2, ("0.90", 2), None),
+        ("买入前 20 日涨幅", "max_pre_entry_return_20d", "0.12", 2, None, None),
+        ("连涨天数", "max_consecutive_up_days", "4", 0, None, None),
+        ("相对前 20 日最高收盘", "max_distance_from_high_20d", "0.08", 2, None, None),
+        ("买入理由完整度", "buy_reason_completeness", "0.80", 2, None, None),
+        (
+            "止损触达后",
+            "stop_loss_execution",
+            "1",
+            0,
+            None,
+            {"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60},
+        ),
+        ("最大 MAE", "max_mae", "-0.12", 2, None, None),
+        ("最短持有", "min_holding_period", "5", 0, None, None),
+        ("每月买入", "max_trades_per_month", "10", 0, None, None),
+    ),
+    "low_frequency_v1": (
+        ("单票权重", "max_single_position_weight", "0.25", 2, None, None),
+        ("行业权重", "max_industry_weight", "0.50", 2, None, None),
+        ("现金比例", "min_cash_ratio", "0.05", 2, None, None),
+        ("仓位比例", "position_ratio_range", "0.40", 2, ("0.80", 2), None),
+        ("买入前 20 日涨幅", "max_pre_entry_return_20d", "0.15", 2, None, None),
+        ("连涨天数", "max_consecutive_up_days", "5", 0, None, None),
+        ("相对前 20 日最高收盘", "max_distance_from_high_20d", "0.10", 2, None, None),
+        ("买入理由完整度", "buy_reason_completeness", "0.90", 2, None, None),
+        (
+            "止损触达后",
+            "stop_loss_execution",
+            "2",
+            0,
+            None,
+            {"stop_pct": "-10", "target_pct": "30", "horizon_bars": 120},
+        ),
+        ("最大 MAE", "max_mae", "-0.15", 2, None, None),
+        ("最短持有", "min_holding_period", "20", 0, None, None),
+        ("每月买入", "max_trades_per_month", "3", 0, None, None),
+    ),
+}
+
+
+def _template_payload(code: str) -> tuple[str, dict[str, object]]:
+    text = normalize_nfc(TEMPLATE_BY_CODE[code].content_md)
+    clauses: list[dict[str, object]] = []
+    for index, (needle, rule_type, value, scale, max_value, params) in enumerate(
+        _TEMPLATE_SPECS[code], start=1
+    ):
+        line = next(item for item in text.splitlines() if item.startswith("- ") and needle in item)
+        start = text.index(line)
+        clauses.append(
+            {
+                "clause_key": f"c{index:02d}",
+                "span": {"start": start, "end": start + len(line), "quote": line},
+                "confidence_ppm": 900000,
+                "rule_type": rule_type,
+                "threshold": {"value": value, "scale": scale},
+                "threshold_max": (
+                    {"value": max_value[0], "scale": max_value[1]}
+                    if max_value is not None
+                    else None
+                ),
+                "sample_min": 6,
+                "rule_params": params,
+                "explanation": rule_type,
+            }
+        )
+    return text, {
+        "schema_version": "strategy_extract.v1",
+        "clauses": clauses,
+        "ambiguities": [],
+    }
+
+
+@pytest.mark.parametrize("code", sorted(_TEMPLATE_SPECS))
+def test_templates_all_12_rule_types_accepted(code: str) -> None:
+    """3 份内置模板正文的 12 类规则都能通过 span/阈值/rule_params/去重校验。"""
+    text, payload = _template_payload(code)
+
+    parsed = parse_extraction(payload, content_md=text)
+
+    assert parsed.rejected == ()
+    assert parsed.summary["accepted"] == 12
+    assert {clause.rule_type for clause in parsed.clauses} == {
+        spec.rule_type for spec in RULE_TYPES
+    }
+
+
+def test_trend_template_r08_rule_params() -> None:
+    text, payload = _template_payload("trend_following_v1")
+
+    parsed = parse_extraction(payload, content_md=text)
+    r08 = next(clause for clause in parsed.clauses if clause.rule_type == "stop_loss_execution")
+
+    assert (r08.threshold_units, r08.threshold_scale) == (1, 0)
+    assert r08.rule_params == {
+        "stop_pct": "-8",
+        "target_pct": "20",
+        "horizon_bars": 60,
+    }
+    assert text[r08.span.start : r08.span.end] == r08.span.quote
