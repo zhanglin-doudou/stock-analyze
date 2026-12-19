@@ -40,6 +40,7 @@ from stock_review.application.money_fund import (
     money_fund_value_units,
 )
 from stock_review.application.rebuild import rights_resolution, trades_to_events
+from stock_review.application.replay import stable_order
 from stock_review.application.valuation import (
     CASHFLOW_CATEGORIES as _CASHFLOW_CATEGORIES,
 )
@@ -187,6 +188,8 @@ async def compute_nav_points(
     """
     # 1. 期初现金锚点：区间前余额行直取（statement）或区间首条余额行反推（back_solved）；
     #    全历史无余额行 → 全局阻断。
+    # holdings/成本域统一稳定序（与资产表同日买卖顺序一致）。
+    trades = stable_order(trades)
     initial = _initial_cash(trades, period_start)
     if initial is None:
         return [], [], ["无现金余额锚点（无 cash_balance 行）"], False, {}, None, None, {}

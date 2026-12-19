@@ -41,97 +41,33 @@ class ToolExecutor:
     ) -> list[ToolResult]:
         results: list[ToolResult] = []
         seen: dict[tuple[str, str], ToolResult] = {}
-        per_tool_used: dict[str, int] = {}
-
-        async def _record(result: ToolResult, *, with_started: bool = False) -> None:
-            """所有终态（含前置校验失败/缓存命中）都要留痕：trace 页面必须能看到报错。
-
-            2026-12-18 实测排障：`TOOL_ARGUMENT_INVALID` 等前置失败曾走 `continue` 跳过
-            `record_tool_call`，导致 `chat_tool_call` 0 行、时间线无 tool.call 事件，
-            用户只能从回答正文里读到报错。
-            """
-            if trace is None:
-                return
-            if with_started:
-                await trace.emit(
-                    {
-                        "kind": "tool.call.started",
-                        "call_id": call.call_id,
-                        "tool_id": call.tool_id,
-                        "tool": result.tool,
-                        "title": result.title,
-                        "source": result.source.value,
-                    }
-                )
-            await trace.emit(
-                {
-                    "kind": (
-                        "tool.call.succeeded"
-                        if result.status is not ChatStatus.ERROR
-                        else "tool.call.failed"
-                    ),
-                    "call_id": call.call_id,
-                    "tool_id": call.tool_id,
-                    "tool": result.tool,
-                    "title": result.title,
-                    "source": result.source.value,
-                    "status": result.status.value,
-                    "row_count": result.row_count,
-                    "latency_ms": result.latency_ms,
-                    "error_code": result.error_code,
-                    "cache_hit": result.cache_hit,
-                }
-            )
-            await trace.record_tool_call(call, result, ctx)
-
         for index, call in enumerate(calls):
             if index >= self.max_calls_per_turn:
                 budget_tool = catalog.get(call.tool_id)
-                result = _error(
-                    budget_tool.spec if budget_tool else None,
-                    call,
-                    "TURN_BUDGET_EXCEEDED",
-                    f"单轮工具调用超过 {self.max_calls_per_turn} 次",
+                results.append(
+                    _error(
+                        budget_tool.spec if budget_tool else None,
+                        call,
+                        "TURN_BUDGET_EXCEEDED",
+                        f"单轮工具调用超过 {self.max_calls_per_turn} 次",
+                    )
                 )
-                results.append(result)
-                await _record(result, with_started=True)
                 continue
             key = (call.tool_id, _canonical(call.args))
             if key in seen:
-                result = replace(seen[key], cache_hit=True)
-                results.append(result)
-                await _record(result, with_started=True)
+                results.append(replace(seen[key], cache_hit=True))
                 continue
             registered = catalog.get(call.tool_id)
             if registered is None:
-                result = _error(None, call, "TOOL_NOT_ALLOWED", "工具不在本轮目录中")
-                results.append(result)
-                await _record(result, with_started=True)
+                results.append(_error(None, call, "TOOL_NOT_ALLOWED", "工具不在本轮目录中"))
                 continue
             spec = registered.spec
-            # 同一工具单轮调用上限（ToolSpec.max_calls_per_turn，2026-12-18 起 3 次并在此拦截）。
-            used = per_tool_used.get(spec.id, 0)
-            if used >= max(1, spec.max_calls_per_turn):
-                result = _error(
-                    spec,
-                    call,
-                    "TOOL_CALL_LIMIT",
-                    f"同一工具单轮最多调用 {spec.max_calls_per_turn} 次",
-                )
-                results.append(result)
-                await _record(result, with_started=True)
-                continue
-            per_tool_used[spec.id] = used + 1
             errors = validate_args(spec.input_schema, call.args)
             if errors:
-                result = _error(spec, call, "TOOL_ARGUMENT_INVALID", "; ".join(errors[:5]))
-                results.append(result)
-                await _record(result, with_started=True)
+                results.append(_error(spec, call, "TOOL_ARGUMENT_INVALID", "; ".join(errors[:5])))
                 continue
             if spec.side_effect != "read":
-                result = _error(spec, call, "TOOL_NOT_ALLOWED", "只允许只读工具")
-                results.append(result)
-                await _record(result, with_started=True)
+                results.append(_error(spec, call, "TOOL_NOT_ALLOWED", "只允许只读工具"))
                 continue
             if trace is not None:
                 await trace.emit(
@@ -175,7 +111,26 @@ class ToolExecutor:
                 )
             seen[key] = result
             results.append(result)
-            await _record(result)
+            if trace is not None:
+                await trace.emit(
+                    {
+                        "kind": (
+                            "tool.call.succeeded"
+                            if result.status is not ChatStatus.ERROR
+                            else "tool.call.failed"
+                        ),
+                        "call_id": call.call_id,
+                        "tool_id": spec.id,
+                        "tool": spec.name,
+                        "title": spec.title,
+                        "source": spec.source.value,
+                        "status": result.status.value,
+                        "row_count": result.row_count,
+                        "latency_ms": latency,
+                        "error_code": result.error_code,
+                    }
+                )
+                await trace.record_tool_call(call, result, ctx)
         return results
 
 

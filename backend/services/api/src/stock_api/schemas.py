@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import uuid
 from datetime import date, datetime
 from typing import Any, Literal
@@ -1059,6 +1060,247 @@ class AssetBuildFailed(StrictModel):
     status: Literal["failed"] = "failed"
     message: str
     missing: list[AssetBuildMissingOut]
+
+
+# ── 认知策略 P0（API-131/132/134/135/136）────────────────────
+class HoldingsMissingOut(StrictModel):
+    """持仓/上下文缺失项（`code` 是响应字段，不是 ErrorCode）。"""
+
+    field: str
+    code: str
+
+
+class HoldingBuildStateOut(StrictModel):
+    """API-131/132 全局 build 块（逐日状态只在 day/item 上）。"""
+
+    state: Literal["missing", "current", "stale", "blocked"]
+    holdings_status: Literal["missing", "ok", "degraded", "blocked"] | None = None
+    holdings_status_reason: str | None = None
+    sector_as_of: date | None = None
+    holdings_built_through: date | None = None
+    last_built_at: datetime | None = None
+    last_built_through: date | None = None
+    definition_version: str
+    holding_definition_version: str | None = None
+    holding_rows_count: int = 0
+    exposure_rows_count: int = 0
+    snapshot_rows_count: int = 0
+
+
+class HoldingDayOut(StrictModel):
+    """API-131 `days[]`：每个资产日一行（blocked 日金额 null + missing）。"""
+
+    date: date
+    exposure_status: Literal["ok", "degraded", "blocked"]
+    total_assets: str | None = None
+    cash: str | None = None
+    holding_market_value: str | None = None
+    position_ratio: str | None = None
+    position_ratio_pct: str | None = None
+    cash_ratio: str | None = None
+    cash_ratio_pct: str | None = None
+    holding_count: int = 0
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class HoldingItemOut(StrictModel):
+    """API-131 `items[]`：真实持仓行（数量/成本/市值/权重/行业）。"""
+
+    # 字段名 `date` 会遮蔽 `datetime.date`，同类的日期注解统一用模块别名。
+    date: _dt.date
+    security_code: str
+    security_name: str
+    asset_class: Literal["stock", "fund", "bond", "other"]
+    quantity: str
+    cost: str
+    avg_cost: str
+    close_price: str | None = None
+    market_value: str
+    unrealized_pnl: str
+    weight_mv_total: str | None = None
+    weight_mv_total_pct: str | None = None
+    weight_cost_total: str | None = None
+    weight_cost_total_pct: str | None = None
+    weight_mv_equity: str | None = None
+    weight_mv_equity_pct: str | None = None
+    weight_cost_equity: str | None = None
+    weight_cost_equity_pct: str | None = None
+    weight_industry: str | None = None
+    weight_industry_pct: str | None = None
+    industry_code: str | None = None
+    industry_name: str | None = None
+    industry_status: Literal["pit", "not_covered", "missing", "not_applicable"]
+    industry_effective_from: _dt.date | None = None
+    classification_version: str | None = None
+    sector_as_of: _dt.date | None = None
+    valuation_basis: Literal["market", "cost", "new_stock_cost"]
+    status: Literal["ok", "degraded"]
+    status_reason: str | None = None
+
+
+class HoldingDailyPageOut(StrictModel):
+    """API-131：按日分页（`days[]` + `items[]`；不返回 count）。"""
+
+    days: list[HoldingDayOut]
+    items: list[HoldingItemOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    build: HoldingBuildStateOut
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class ExposurePointOut(StrictModel):
+    """API-132：组合暴露日行（金额为 asset_daily 同事务副本）。"""
+
+    # 字段名 `date` 会遮蔽 `datetime.date`，同类的日期注解统一用模块别名。
+    date: _dt.date
+    status: Literal["ok", "degraded", "blocked"]
+    status_reason: str | None = None
+    cash: str | None = None
+    holding_market_value: str | None = None
+    total_assets: str | None = None
+    holding_cost: str | None = None
+    unrealized_pnl: str | None = None
+    equity_market_value: str | None = None
+    equity_cost: str | None = None
+    non_stock_market_value: str | None = None
+    mapped_market_value: str | None = None
+    unclassified_market_value: str | None = None
+    coverage: str | None = None
+    coverage_pct: str | None = None
+    equity_ratio: str | None = None
+    equity_ratio_pct: str | None = None
+    position_ratio: str | None = None
+    position_ratio_pct: str | None = None
+    cash_ratio: str | None = None
+    cash_ratio_pct: str | None = None
+    holding_count: int = 0
+    equity_holding_count: int = 0
+    classified_holding_count: int = 0
+    top1_mv_total: str | None = None
+    top3_mv_total: str | None = None
+    top1_mv_equity: str | None = None
+    top3_mv_equity: str | None = None
+    hhi_total: str | None = None
+    hhi_equity: str | None = None
+    industry_count: int = 0
+    industry_top1: str | None = None
+    industry_top1_pct: str | None = None
+    industry_hhi: str | None = None
+    data_as_of: _dt.date | None = None
+    sector_as_of: _dt.date | None = None
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class ExposurePageOut(StrictModel):
+    """API-132：组合暴露分页（1 行/日，不返回 count）。"""
+
+    items: list[ExposurePointOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+    build: HoldingBuildStateOut
+    definition_version: str
+    data_as_of: date | None = None
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+
+
+class HoldingRebuildIn(StrictModel):
+    """API-134：仅允许 `scope=sector`（全量回填走 API-082 mode=full）。"""
+
+    scope: Literal["sector"] = "sector"
+
+
+class HoldingRebuildAccepted(StrictModel):
+    """API-134：202 专用响应（同参复用返回同一 job）。"""
+
+    job_id: str
+    type: Literal["build_assets"] = "build_assets"
+    status: Literal["pending"] = "pending"
+    links: JobLinks
+
+
+class TradeContextScenarioOut(StrictModel):
+    """API-135：场景参数（stop/target 为 bps，horizon 为 bar 数）。"""
+
+    code: str
+    source: Literal["default", "user"]
+    scenario_hash: str
+    stop_pct_bps: int
+    target_pct_bps: int
+    horizon_bars: int
+
+
+class TradeContextOut(StrictModel):
+    """API-135：单笔上下文（金额/价格/比率一律定点字符串；缺失显式 null）。"""
+
+    context_id: str | None = None
+    trade_id: str
+    trade_version: int
+    trade_date: date
+    side: Literal["buy", "sell"]
+    security_code: str
+    security_name: str
+    definition_version: str
+    asset_definition_version: str | None = None
+    status: Literal["ok", "degraded", "insufficient", "blocked", "orphan", "missing"]
+    scenario: TradeContextScenarioOut
+    measure_start_date: date | None = None
+    measure_end_date: date | None = None
+    entry_net_price: str | None = None
+    avg_cost_before: str | None = None
+    position_before: str | None = None
+    position_after: str | None = None
+    weight_mv_total_before: str | None = None
+    weight_mv_total_after: str | None = None
+    weight_cost_total_before: str | None = None
+    weight_cost_total_after: str | None = None
+    weight_mv_equity_before: str | None = None
+    weight_mv_equity_after: str | None = None
+    weight_cost_equity_before: str | None = None
+    weight_cost_equity_after: str | None = None
+    industry_weight_before: str | None = None
+    industry_weight_after: str | None = None
+    industry_status_before: Literal["pit", "not_covered", "missing", "not_applicable"]
+    industry_status_after: Literal["pit", "not_covered", "missing", "not_applicable"]
+    ret_5d_pre: str | None = None
+    ret_20d_pre: str | None = None
+    up_streak_pre: int | None = None
+    dist_high_20: str | None = None
+    dist_high_60: str | None = None
+    fee_bps: str | None = None
+    ret_vs_cost: str | None = None
+    holding_trading_days: int | None = None
+    mfe_pct: str | None = None
+    mae_pct: str | None = None
+    mfe_day_index: int | None = None
+    mae_day_index: int | None = None
+    days_to_stop: int | None = None
+    days_to_target: int | None = None
+    first_hit: Literal["stop", "target", "both_same_day", "pending", "neither"] | None = None
+    post_buy_5: str | None = None
+    post_buy_10: str | None = None
+    post_buy_20: str | None = None
+    post_sell_5: str | None = None
+    post_sell_10: str | None = None
+    post_sell_20: str | None = None
+    max_close_20: str | None = None
+    forward_status: dict[str, Any] = Field(default_factory=dict)
+    feature_status: dict[str, Any] = Field(default_factory=dict)
+    missing: list[HoldingsMissingOut] = Field(default_factory=list)
+    bars_fingerprint: str | None = None
+    holding_definition_version: str | None = None
+    holdings_built_through: date | None = None
+    data_as_of: date | None = None
+    sector_as_of: date | None = None
+    computed_at: datetime | None = None
+
+
+class TradeContextPageOut(StrictModel):
+    """API-136：上下文列表（默认排除 orphan；游标分页）。"""
+
+    items: list[TradeContextOut]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class AssetChartPointOut(StrictModel):
@@ -2900,3 +3142,403 @@ class AdminAuditPage(BaseModel):
     summary: AdminAuditSummaryOut
     next_cursor: str | None = None
     has_more: bool = False
+
+
+# ── 认知策略 P1（API-137~145、151，2026-12-18 设计 §10）────────
+
+
+class ScaledOut(StrictModel):
+    """标度整数边界表示：`value` 是 `*_units` 的十进制字符串，`scale` 为小数位。"""
+
+    value: str
+    scale: int
+
+
+class FeatureOut(StrictModel):
+    feature_key: str
+    label: str
+    scope: str
+    unit: str
+    scale: int
+    source: str
+    available_at: str
+    lookahead: bool
+    version: str
+
+
+class RuleTypeOut(StrictModel):
+    rule_id: str
+    rule_type: str
+    feature_key: str
+    operator: Literal["<=", ">=", "between"]
+    scope: str
+    unit: str
+    scale: int
+    label: str
+    threshold_max_required: bool
+    requires_rule_params: bool
+
+
+class FeatureCatalogOut(StrictModel):
+    """API-137：特征目录 + 12 类规则元数据（同一 `features_version`）。"""
+
+    feature_version: str
+    rule_catalog_version: str
+    features: list[FeatureOut]
+    rule_types: list[RuleTypeOut]
+
+
+class StrategyCreateIn(StrictModel):
+    title: str = Field(min_length=1, max_length=120)
+    template_code: str | None = Field(default=None, max_length=32)
+    content_md: str | None = None
+
+
+class StrategyUpdateIn(StrictModel):
+    content_md: str
+    change_note: str | None = Field(default=None, max_length=500)
+
+
+class StrategyVersionOut(StrictModel):
+    version_id: uuid.UUID
+    strategy_id: uuid.UUID
+    version_no: int
+    content_sha256: str
+    content_bytes: int
+    change_note: str | None
+    extraction_status: Literal["none", "pending", "succeeded", "failed"]
+    created_at: datetime
+
+
+class StrategyVersionDetailOut(StrategyVersionOut):
+    content_md: str
+
+
+class StrategySummaryOut(StrictModel):
+    strategy_id: uuid.UUID
+    title: str
+    template_code: str | None
+    status: Literal["draft", "active", "archived"]
+    current_version_no: int
+    current_version_id: uuid.UUID | None
+    content_sha256: str | None
+    archived_at: datetime | None
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class SourceSpanOut(StrictModel):
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
+class StrategyRuleOut(StrictModel):
+    rule_id: uuid.UUID
+    rule_key: str
+    rule_version: int
+    rule_type: str
+    clause_key: str
+    status: Literal["draft", "confirmed", "rejected", "superseded"]
+    threshold: ScaledOut
+    threshold_max: ScaledOut | None
+    unit: str
+    sample_min: int
+    rule_params: dict[str, Any] | None
+    source_version_id: uuid.UUID
+    source_span: SourceSpanOut | None
+    source_quote: str | None
+    confidence_ppm: int | None
+    manual_edited: bool
+    reconfirm_required: bool
+    confirmed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class StrategyDetailOut(StrategySummaryOut):
+    current_version: StrategyVersionDetailOut | None
+    rule_counts: dict[str, int]
+    rules: list[StrategyRuleOut]
+
+
+class StrategyPageOut(StrictModel):
+    items: list[StrategySummaryOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyVersionPageOut(StrictModel):
+    items: list[StrategyVersionOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyTemplateOut(StrictModel):
+    code: str
+    name: str
+    description: str
+    applicable: str
+    rule_count_min: int
+    rule_count_max: int
+    content_sha256: str
+    content_md: str
+    is_default: bool
+
+
+class StrategyTemplatePageOut(StrictModel):
+    items: list[StrategyTemplateOut] = Field(default_factory=list)
+
+
+# ── 认知策略 P1 抽取与规则（API-146~150、162，T-CS-16b）────────
+
+
+class ScaledIn(StrictModel):
+    """标度整数输入：`value` 十进制字符串、`scale` 小数位（0~8）。"""
+
+    value: str = Field(min_length=1, max_length=32)
+    scale: int = Field(ge=0, le=8)
+
+
+class StrategyExtractIn(StrictModel):
+    version_id: uuid.UUID
+
+
+class StrategyExtractAccepted(StrictModel):
+    """API-146：202 抽取任务（`Location: /jobs/{id}`）。"""
+
+    job_id: str
+    type: Literal["strategy_extract"] = "strategy_extract"
+    status: Literal["pending"] = "pending"
+    version_id: uuid.UUID
+    links: JobLinks
+
+
+class StrategyRulePatchIn(StrictModel):
+    """API-148：所有字段可选；未出现的字段保持原值（`model_fields_set` 区分）。"""
+
+    threshold: ScaledIn | None = None
+    threshold_max: ScaledIn | None = None
+    sample_min: int | None = Field(default=None, ge=1, le=1000)
+    explanation: str | None = Field(default=None, max_length=1000)
+    rule_params: dict[str, Any] | None = None
+
+
+class StrategyRuleCreateIn(StrictModel):
+    """API-162：手工规则；`rule_type` 决定 feature/operator/scope（服务端固定映射）。"""
+
+    rule_type: str = Field(min_length=1, max_length=64)
+    threshold: ScaledIn
+    threshold_max: ScaledIn | None = None
+    sample_min: int = Field(ge=1, le=1000)
+    explanation: str | None = Field(default=None, max_length=1000)
+    rule_params: dict[str, Any] | None = None
+
+
+class StrategyRulePageOut(StrictModel):
+    items: list[StrategyRuleOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+# ── 认知策略 P1 评估（API-152~157，T-CS-16c）────────────────────
+
+
+class StrategyEvalCreateIn(StrictModel):
+    """API-152：同一 `inputs_hash` 已成功且 `force=false` 时复用旧 run。"""
+
+    strategy_id: uuid.UUID
+    period_start: date
+    period_end: date
+    force: bool = False
+
+
+class StrategyEvalRunOut(StrictModel):
+    run_id: uuid.UUID
+    strategy_id: uuid.UUID
+    strategy_version_id: uuid.UUID
+    period_start: date
+    period_end: date
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    engine_version: str
+    features_version: str
+    rule_catalog_version: str
+    rules_hash: str
+    inputs_hash: str
+    force: bool
+    data_as_of: date | None
+    holdings_built_through: date | None
+    sector_as_of: date | None
+    summary: dict[str, Any]
+    error_code: str | None
+    error_detail: str | None
+    job_id: str | None
+    cancel_requested: bool
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class StrategyEvalAcceptedOut(StrictModel):
+    """API-152：202 新 run / 200 复用（`reused=true`），带任务链接。"""
+
+    run_id: uuid.UUID
+    status: Literal["queued", "running", "succeeded", "failed", "cancelled"]
+    reused: bool
+    force: bool
+    inputs_hash: str
+    links: JobLinks
+
+
+class StrategyEvalPageOut(StrictModel):
+    items: list[StrategyEvalRunOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyEvalResultOut(StrictModel):
+    result_id: uuid.UUID
+    run_id: uuid.UUID
+    rule_id: uuid.UUID
+    verdict: Literal["pass", "violation", "insufficient", "not_applicable"]
+    measured: ScaledOut | None
+    threshold: ScaledOut
+    threshold_max: ScaledOut | None
+    sample_n: int
+    applicable_n: int
+    sample_min: int
+    evidence_summary: dict[str, Any]
+    missing: list[dict[str, Any]]
+    explanation_md: str | None
+    computed_at: datetime
+
+
+class StrategyEvalResultPageOut(StrictModel):
+    items: list[StrategyEvalResultOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class StrategyEvalEvidenceOut(StrictModel):
+    evidence_id: uuid.UUID
+    run_id: uuid.UUID
+    result_id: uuid.UUID
+    rank: int
+    evidence_type: str
+    source_id: str
+    evidence_date: date | None
+    label: str
+    value: ScaledOut | None
+    unit: str | None
+    value_display: str | None
+    status: str
+    api_path: str
+    definition_version: str
+    data_as_of: date | None
+
+
+class StrategyEvalEvidencePageOut(StrictModel):
+    items: list[StrategyEvalEvidenceOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+# ── 认知策略 P1 画像与对比（API-158~161，T-CS-17a/17b）────────────
+
+
+class PersonaTagOut(StrictModel):
+    code: str
+    dimension: str
+    label: str
+    definition: str
+
+
+class PersonaDimensionOut(StrictModel):
+    dimension: str
+    label: str
+    status: Literal["ok", "insufficient"]
+    sample: dict[str, Any]
+    main_tag: PersonaTagOut | None
+    aux_tags: list[PersonaTagOut] = Field(default_factory=list)
+    evidence: dict[str, Any]
+
+
+class PersonaMissingOut(StrictModel):
+    code: str
+    dimension: str | None = None
+
+
+class PersonaSampleOut(StrictModel):
+    period_kind: str
+    days: int
+    entries: int
+    exits: int
+    rounds: int
+    flags: int
+    rule_measurable: int
+    rule_data_coverage: int
+
+
+class PersonaSummaryOut(StrictModel):
+    persona_id: uuid.UUID
+    period_start: date
+    period_end: date
+    status: Literal["ok", "partial", "insufficient"]
+    engine_version: str
+    features_version: str
+    inputs_hash: str
+    sample: PersonaSampleOut
+    dimensions: list[PersonaDimensionOut]
+    tags: list[PersonaTagOut]
+    missing: list[PersonaMissingOut]
+    computed_at: datetime
+
+
+class PersonaOut(StrictModel):
+    snapshot: PersonaSummaryOut | None
+    missing: list[PersonaMissingOut] = Field(default_factory=list)
+
+
+class PersonaPageOut(StrictModel):
+    items: list[PersonaSummaryOut] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class PersonaRebuildIn(StrictModel):
+    period_start: date
+    period_end: date
+
+
+class PersonaRebuildAccepted(StrictModel):
+    job_id: str
+    type: Literal["persona_build"] = "persona_build"
+    status: Literal["pending"] = "pending"
+    period_start: date
+    period_end: date
+    links: JobLinks
+
+
+class ComparisonSideOut(StrictModel):
+    verdict: str | None
+    measured: ScaledOut | None
+    threshold: ScaledOut | None
+    threshold_max: ScaledOut | None
+    sample_n: int | None
+    applicable_n: int | None
+    data_coverage: int | None
+    rule_params: dict[str, Any] | None
+    status: Literal["ok", "insufficient"]
+
+
+class ComparisonItemOut(StrictModel):
+    key: str
+    label: str
+    unit: str
+    a: ComparisonSideOut
+    b: ComparisonSideOut
+    delta: ScaledOut | None
+    status: Literal["ok", "insufficient"]
+    note: str | None
+
+
+class StrategyComparisonOut(StrictModel):
+    mode: Literal["declared", "period", "version"]
+    strategy_id: uuid.UUID
+    caliber_diff: list[str] = Field(default_factory=list)
+    items: list[ComparisonItemOut] = Field(default_factory=list)
+    conclusion: str | None
+    summary: dict[str, Any]

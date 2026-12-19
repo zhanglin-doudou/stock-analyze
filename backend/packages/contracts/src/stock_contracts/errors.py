@@ -64,6 +64,13 @@ class ErrorCode(StrEnum):
     # ── 报告 / 导出 / 分享 ────────────────────────────────
     REPORT_NOT_READY = "REPORT_NOT_READY"
     REPORT_TEMPLATE_CONFLICT = "REPORT_TEMPLATE_CONFLICT"
+    # 认知策略 P0（API-134）：持仓/暴露基线尚未构建，不能只刷行业列
+    HOLDINGS_BASE_NOT_READY = "HOLDINGS_BASE_NOT_READY"
+    # 认知策略 P1（2026-12-18 设计 §10.6）：只新增 4 个，其余复用
+    STRATEGY_DOC_ARCHIVED = "STRATEGY_DOC_ARCHIVED"
+    STRATEGY_DOC_TOO_LARGE = "STRATEGY_DOC_TOO_LARGE"
+    STRATEGY_EVAL_NOT_READY = "STRATEGY_EVAL_NOT_READY"
+    STRATEGY_EVAL_IN_PROGRESS = "STRATEGY_EVAL_IN_PROGRESS"
     EXPORT_EMPTY = "EXPORT_EMPTY"
     EXPORT_EXPIRED = "EXPORT_EXPIRED"
     SHARE_EXPIRED = "SHARE_EXPIRED"
@@ -260,11 +267,46 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.IMPORT_PREVIEW_NOT_FOUND, 404, "找不到这次预览。", "重新上传并预览。", False),
         _p(ErrorCode.REPORT_NOT_READY, 409, "报告还在生成中。", "稍后重试或订阅任务事件。", True),
         _p(
+            ErrorCode.HOLDINGS_BASE_NOT_READY,
+            409,
+            "持仓数据还没构建好。",
+            "先执行完整资产构建（POST /assets/build，mode=full）再刷新行业。",
+            True,
+        ),
+        _p(
             ErrorCode.REPORT_TEMPLATE_CONFLICT,
             412,
             "报告模板刚被改过。",
             "重新获取最新模板后再保存。",
             False,
+        ),
+        _p(
+            ErrorCode.STRATEGY_DOC_ARCHIVED,
+            409,
+            "策略文档已归档，只能只读查看。",
+            "新建或启用其他策略文档后再操作。",
+            False,
+        ),
+        _p(
+            ErrorCode.STRATEGY_DOC_TOO_LARGE,
+            413,
+            "策略正文太长了。",
+            "精简到 64 KiB 以内后再保存。",
+            False,
+        ),
+        _p(
+            ErrorCode.STRATEGY_EVAL_NOT_READY,
+            409,
+            "还没有可评估的规则或数据。",
+            "先确认至少一条规则并构建好持仓/暴露基线。",
+            True,
+        ),
+        _p(
+            ErrorCode.STRATEGY_EVAL_IN_PROGRESS,
+            409,
+            "这个策略已有评估在跑。",
+            "等待当前评估结束，或取消后再发起。",
+            True,
         ),
         _p(ErrorCode.EXPORT_EMPTY, 422, "当前没有可导出的数据。", "先导入交易记录。", False),
         _p(ErrorCode.EXPORT_EXPIRED, 410, "下载链接已过期。", "重新创建导出任务。", True),
@@ -473,7 +515,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 67
+SEED_ERROR_COUNT = 71
 
 
 def problem_catalog() -> list[Problem]:

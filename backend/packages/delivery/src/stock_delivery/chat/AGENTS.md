@@ -59,10 +59,9 @@ fallback → persist → END
   `answer_attempts`，`>= 2` 时 `route_after_validate` 强制 `fallback`（2026-12-17 死循环修复）。
 - `validate` 通过时必须回写 `validation_errors: []`：残留错误会让路由永远判定「仍需重试」。
 - planner 产出零工具调用（`action=answer/clarify` 或 `calls` 为空）时，`compose` 直接输出：
-  LLM planner 的 `plan.answer`（缺省回落 `plan.reason`），规则 planner 用固定可读提示（其 reason 是
-  内部码，禁止透给用户）；模型 `action=clarify` 产 `needs_clarification` 草稿（文案取
-  `plan.clarification`）。随后走 `compose → persist`（clarify 走 validate → persist），跳过
-  `answer`，不要当成「取数失败」降级。
+  LLM planner 用 `plan.reason`（模型的规划输出），规则 planner 用固定可读提示（其 reason 是
+  内部码，禁止透给用户）；随后走 `compose → persist`，跳过 `answer/validate`，不要当成
+  「取数失败」降级。
 - `build_graph(runtime, checkpointer=None)`：未开 `CHAT_CHECKPOINTER_ENABLED` 时澄清仍走旧的
   `clarify → compose`（一次性回答）；开启后澄清走 `await_clarification` + `interrupt`，
   「停止」= 暂停（`paused`，可 resume 续跑）。checkpointer 由 API 层注入，delivery 不建连接池。
@@ -71,15 +70,15 @@ fallback → persist → END
   `self._xxx`，否则恢复的新实例读不到）。`restore_from_state()` 负责把快照反序列化为 frozen
   dataclass 并回灌实例字段。
 - 新增/删除节点必须同步更新本文件、`graph.py` 与 `test_runtime.py`。
-- **工具链单路径（2026-12-18）**：工具选择与执行统一走 `ToolRegistry → Planner（合并调用产出 / RulePlanner 兜底）→ ToolExecutor`；legacy `runtime._tools_for()` 已删除，`ToolName`/`ChatQueryFacade` 仅作数据端口保留。**不允许 LLM 直接调用任意工具**。
+- `TOOL_PLATFORM_ENABLED=false`（默认）时工具选择由 `runtime._tools_for()` 决定；`true` 时走 `ToolRegistry + RulePlanner + ToolExecutor`。两种路径都**不允许 LLM 直接调用任意工具**。
 
-## 2. 工具白名单与意图（2026-12-18 单路径）
+## 2. 工具白名单与意图（2026-11-21 P0 起双路径）
 
-`execute_tools` 是**纯执行**：消费 `understand` 阶段（合并调用 `chat.interpret.v2`，见 §3a）产出的
-`ToolPlan`，经 `ToolExecutor` 统一做 schema 校验/超时/去重/留痕；LLM 不可用/坏输出时由
-`RulePlanner`（`INTENT_ROUTES` + `_base_args`）兜底产出同一 `ToolPlan`。内置工具元数据在
-`stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS`；`ToolName`/`ChatQueryFacade`
-是数据端口（`BuiltinToolProvider` 也走它），**不再有第二套选工具映射**。
+`TOOL_PLATFORM_ENABLED=true` 时，`execute_tools` 走新工具平台：
+`ToolRegistry.snapshot()` → `RulePlanner.plan()` → `ToolExecutor.execute()`；
+内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS`，
+执行器统一做 schema 校验/超时/去重/留痕。新增工具优先只改 `BUILTIN_SPECS` +
+handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持兼容。
 
 `ToolResult.tool` 是短名字符串（兼容旧值），新代码用 `tool_id`（如
 `builtin.trades_query`）做唯一标识；不要在新代码里假设 `tool` 是 `ToolName`。
@@ -103,25 +102,22 @@ fallback → persist → END
 
 - **下线工具（2026-12-15）**：`attribution_summary` / `sector_exposure` 用 `ToolSpec.enabled=false` +
   `stock_contracts.chat.catalog.DISABLED_TOOL_IDS` 下线；`ToolRegistry.snapshot()`、`render_capability_catalog()`
-  与 `RulePlanner` 均不产出，`INTENT_ROUTES` 不再有对应路由。执行器对残留调用返回 `TOOL_NOT_ALLOWED`；
+  与 `_tools_for()` 均不产出，`INTENT_ROUTES` 不再有对应路由。执行器对残留调用返回 `TOOL_NOT_ALLOWED`；
   实现（review 的 `attribution.py` / `sectors.py`）与数据契约保留，恢复时去掉下线标记即可。
 - **LLM 上下文瘦身**：`_compact_results_for_llm()` 递归剔除值为 `null`/`""` 的字段（`prune_empty_fields`），
   只影响送模型的证据包；落库 `result`、trace API 与前端展示保持原结构。报告 compose 的
   `_compact_results()` 同样在序列化前剔除空字段。
-- **报告优先**：合并调用提示词（`chat.interpret.v2`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
+- **报告优先**：Plan 提示词（`chat.plan.v3`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
   （月报 `last_month`、年报 `prev_year`），再调其他工具。
 
 - “本月赚了多少 / 赚了还是亏了 / 总收益 / 累计盈亏”属于 **`PORTFOLIO`**，读资产表/Dashboard，不读指标；由 `understanding._explicit_intents()` 优先覆盖模型输出。
 - “收益率 / 胜率 / 回撤 / 夏普”才属于 `PERFORMANCE` 指标口径。
-- 每轮最多 3 个工具；同 `tool_id` 不重复（规划校验 + `ToolExecutor` 双重去重）。
-  **同一工具单轮最多调用 3 次**（`ToolSpec.max_calls_per_turn=3`，2026-12-18 起由
-  `ToolExecutor` 拦截，超出记 `TOOL_CALL_LIMIT` 并留痕）。
-- 工具参数来源只有两处：模型 `plan.tool_calls[].args`（过 `input_schema` 校验）或规则链
-  `RulePlanner._base_args/_merge_args`（D-a/D-b 口径见设计 §7.1）：
+- 每轮最多 3 个工具；`_dedupe()` 必须保留。
+- 工具参数唯一生成点是 `runtime._tools_for()`：
   - `period` 只在 `understanding.period.value` 非空时写入 `args`；不要在各工具里另造默认区间。
   - 意图 → 工具、`sort`/`sort_dir` 都在这里集中约束；工具实现只读 `args`。
   - **明细类工具不设 `limit`（2026-12-15）**：`assets_query` / `trades_query` / `rounds_query` 的契约和 input_schema 都不再暴露 `limit`，理解层也不再产出该约束；实现按游标翻页取满内部上限 `MAX_TOOL_ROWS=1000`，避免模型少取数据导致统计口径不全。
-  - **`trades_query.mode`（2026-12-15；2026-12-18 强化引导）**：`summary` 是默认值，只回 `summary` / `category_label_summary` / 旗标汇总，不含逐笔 `items` 与 `citations`——**绝大多数分析 summary 已足够，规划时不显式传 mode**；`full` 保留原逐笔结构，**仅当用户明确要求逐笔明细/单笔核对/逐笔解释时才用**（工具描述、参数说明与规划硬约束三处同口径）。`category_label_summary` 走 SQL 按 category 聚合，计数覆盖全部命中行。报告编排在 `_rewrite_report_args` 中显式注入 `mode=full`（正文依赖逐笔流水），对话默认走 summary；非法 mode 由 schema/handler 按参数错误拒绝。
+  - **`trades_query.mode`（2026-12-15）**：`summary` 是默认值，只回 `summary` / `category_label_summary` / 旗标汇总，不含逐笔 `items` 与 `citations`；`full` 保留原逐笔结构。`category_label_summary` 走 SQL 按 category 聚合，计数覆盖全部命中行。报告编排在 `_rewrite_report_args` 中显式注入 `mode=full`（正文依赖逐笔流水），对话默认走 summary；非法 mode 由 schema/handler 按参数错误拒绝。
   - “操作/交易/买卖/成交”必须归 `TRADES`；“本月/这个月”由 `_rule_period` 或模型 period 归一化保证有 `YYYY-MM`。
 - 工具只能只读；写操作/任务提交不属于聊天工具。
 - 工具返回 `status`、`citations`、`data_as_of`、`missing`、`error_code` 必须原样传递到回答与 trace。
@@ -143,24 +139,6 @@ fallback → persist → END
 - `glm-4-flash` 可能出现 `confidence=0`、`period.value=null`；这是已知模型特性，不是模型不可用。
 - 不要把模型返回的 `needs_clarification` 无条件透传；先跑本模块的确定性修正。
 - 修改意图/轨迹后必须补 `backend/tests/unit/delivery/chat/test_understanding.py`。
-
-## 3a. 理解 + 规划合并调用（`chat.interpret.v2`，2026-12-18）
-
-`interpret.py` 把原「理解调用 + 规划调用」合并为**一次 LLM 调用**（`purpose=understand_plan`）：
-
-- **输入**与原理解调用完全一致（`context.understanding_messages`：`build_interpret_system(catalog)`
-  system + metric catalog（条件）+ 摘要 + focus + 完整 history + 原始问题）；system 由
-  `prompts.build_interpret_system(render_plan_system(catalog))` 拼装（角色/理解规则 + 意图目录 +
-  约束目录 + 工具目录 + 输出 schema，catalog 仍是唯一语义来源）。
-- **输出**一份 JSON：理解字段平铺（含 `confidence/needs_citations/ambiguities`）+ `plan` 子对象
-  （`action=call|answer|clarify`，`tool_calls`/`answer`/`clarification` 互斥，见 `INTERPRET_OUTPUT_SCHEMA`）。
-- **挽救矩阵**（设计 §3.5）：规划段坏 → 修复 1 次（`plan.repair`）→ 规则规划兜底（理解段照用）；
-  理解段低质量/整体坏 JSON → 整体规则兜底（`_fallback` 理解 + `RulePlanner`）；LLM 失败同整体兜底；
-  `CHAT_PLANNER_MODE=llm` 的任何失败 → `plan.action=answer` + `interpret.LLM_MODE_DEGRADE_TEXT`
-  降级文案（**不回落规则**）。兜底必须发 `plan.fallback` / `understanding.fallback` 事件，禁止静默切换。
-- **澄清统一**（设计 §3.4）：理解级与模型规划级 `needs_clarification` 都走澄清路径；规则链的
-  「无匹配能力」是能力外，直答固定文案不进澄清。
-- `Interpreter.run` 的 `llm_succeeded` 决定 `llm_used`；修复重试计入 `CHAT_MAX_LLM_CALLS_PER_TURN`。
 
 ## 4. 上下文与压缩
 
@@ -219,13 +197,7 @@ fallback → persist → END
 `runtime.answer()`：
 
 - 只使用证据包中的数字；`validator.py` 做数字白名单。
-- **citations 口径（`chat.answer.v4` 引入；`chat.answer.v5` 收口 2026-12-19）**：citations 本体只用于**回答后校验**（数字白名单 +
-  `[[n]]` 标注校验）与回放/展示；给模型的只有最小「引用索引」（`number/label/value_display`），
-  `citation_id`/来源端点/`definition_version`/`data_as_of` 不进模型输入。模型必须在**每个取自
-  引用索引的数字之后紧跟 `[[n]]`** 记录 citation number（v5 起缺失按校验错误处理：重试一次 →
-  模板兜底，纯计数问题除外）；`used_citations` 与 `claims[].citation_ids` 由系统按正文 `[[n]]`
-  回填。**展示分工**：聊天界面用正则过滤 `[[...]]` 标记与引用项；问答历史按**原位**展示
-  `[[n]]` 标注（引用位置可见），引用项在详情区默认折叠块列出。
+- 引用标记统一 `[[n]]`，`n` 为 `citations[].number`；不要把 `citation_id` 当正文。
 - 若模型只填 `claims`、`answer_markdown` 为空，允许从有实质内容的 claims 组装答案；不要把用户问题本身当答案。
 - LLM 输出 HTML 必须清洗；禁止外链/图片。
 - 模型失败/坏 JSON/校验失败 → `fallback` 节点；不能让请求 500。
@@ -316,11 +288,8 @@ make sdk
 约定：
 
 - CI 一律用 `FakeProvider`，不调真实 GLM；真实 GLM 只做人工 smoke。
-- 新增内置工具：只补 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler
-  + citations + 单元/API 测试（2026-12-18 起单登记；`ToolName` 是数据端口枚举，新工具加枚举值即可，
-  不再有 `_tools_for()` 映射）。规则链新意图同步 `INTENT_ROUTES` 与金标
-  `test_rule_planner_golden.py`。
-- 改 prompt 必须升 `prompt_version`（`chat.interpret.v2` / `chat.answer.v5`），并跑 golden/validation。
+- 新增内置工具：`TOOL_PLATFORM_ENABLED=true` 时补 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`false` 时补 `ToolName`、`_tools_for()`。两条路径都要补 citations 与单元/API 测试，不能只改一条。
+- 改 prompt 必须升 `prompt_version`（`chat.understand.v1` / `chat.answer.v1`），并跑 golden/validation。
 - 新增/修改 SSE 事件必须同步 API-Catalog、设计文档、前端 parser 与测试。
 
 ## 11. 常见故障定位
@@ -329,7 +298,7 @@ make sdk
 |---|---|
 | `llm_calls` 为空 | 部署 `LLM_PROVIDER` / 目录 `api_key_env` 对应 key 是否注入；改 `.env`/目录后是否重启 |
 | 每个问题都“请补充” | `understanding._normalize()` 的低质量回落；模型是否 `confidence=0` / 空 `resolved_query` |
-| 回答读指标不读资产表 | `_explicit_intents()` 与 `RulePlanner.INTENT_ROUTES` 的意图映射 |
+| 回答读指标不读资产表 | `_explicit_intents()` 与 `_tools_for()` 的意图映射 |
 | `needs_clarification` 写入 500 | `chat_message.status` 宽度（0021）是否已迁移 |
 | 消息顺序错乱 | `list_messages` 是否 `ORDER BY created_at, id`；同一事务时间戳相同 |
 | SSE 看起来不生效 | 请求 `Accept`、响应 `text/event-stream`、API 是否旧进程、delta 是否被缓冲 |
@@ -342,13 +311,12 @@ make sdk
 |---|---|
 | `graph.py` | 固定 LangGraph 拓扑；可选注入 checkpointer，启用时含 `await_clarification` |
 | `state.py` | `ChatState` TypedDict（含事件快照/graph_version/clarify_count） |
-| `runtime.py` | 节点实现、恢复回灌、计划执行、答案/校验/降级/持久化 |
-| `interpret.py` | 理解+规划合并调用（chat.interpret.v2）：解析/修复/挽救矩阵 + 规则链兜底 |
-| `tools/` | `ToolRegistry`/`ToolCatalog`/`ToolExecutor`/`RulePlanner` + 规划段校验（`normalize_plan`） |
+| `runtime.py` | 节点实现、恢复回灌、工具选择、答案/校验/降级/持久化 |
+| `tools/` | `ToolRegistry`/`ToolCatalog`/`ToolExecutor`/`RulePlanner`（P0 工具平台） |
 | `context.py` | 10 轮窗口、800K 压缩、understanding messages |
-| `understanding.py` | 意图/期间/实体/指代/歧义与规则回落 |
+| `understanding.py` | 意图/期间/实体/指代与规则回落 |
 | `provider.py` | OpenAI-compatible/Fake provider、错误映射、动态工厂（2026-11-22） |
 | `composer.py` | 确定性模板答案 + citations/claims |
-| `prompts.py` | interpret/answer/compress 提示词（`chat.interpret.v2` 等） |
+| `prompts.py` | understanding/answer/compress v1 提示词 |
 | `validator.py` | 数字/引用/建议/HTML 校验 |
 | `AGENTS.md` | 本文件 |

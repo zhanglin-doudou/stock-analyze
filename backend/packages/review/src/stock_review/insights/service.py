@@ -42,6 +42,7 @@ from stock_platform.ports import Bar, MarketDataSource
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.symbols import classify_symbol, is_convertible_bond
 from stock_review.application.money_fund import money_fund_codes
+from stock_review.application.replay import PositionState, position_states, trade_order_key
 from stock_review.insights import reasons
 from stock_review.insights.reasons import REASON_LABELS, ReasonDTO
 from stock_review.metrics.context import Period, parse_period_label
@@ -586,56 +587,6 @@ def _compute_trade_forward(
     )
 
 
-@dataclass(slots=True)
-class _PositionState:
-    qty_before: int = 0
-    avg_cost_before: int | None = None
-
-
-def _trade_order_key(trade: Trade) -> tuple[date, int, str, int, int, str]:
-    """与 FIFO 引擎一致的稳定序（PRD 附录 A7）。
-
-    同日多笔必须以**文件行号**破平局：`Trade.id` 是 ULID 随机段，与流水发生顺序无关。
-    只按 `(trade_date, id)` 排序会把同日的「先卖后买」（清仓后重新建仓）误排成
-    「先买后卖」，导致新回合的首笔买入被算成加仓。
-    """
-    return (
-        trade.trade_date,
-        trade.line_no or 0,
-        trade.summary or "",
-        trade.quantity_units,
-        trade.price_units,
-        trade.id,
-    )
-
-
-def _position_states(trades: Sequence[Trade]) -> dict[str, _PositionState]:
-    """按 FIFO 稳定序推演加权平均成本；公司行动（送转）增加份额、不增成本。"""
-    states: dict[str, _PositionState] = {}
-    qty: dict[str, int] = defaultdict(int)
-    cost: dict[str, int] = defaultdict(int)
-    for trade in sorted(trades, key=_trade_order_key):
-        states[trade.id] = _PositionState(
-            qty_before=qty[trade.security_code],
-            avg_cost_before=(cost[trade.security_code] * 10**8 // qty[trade.security_code])
-            if qty[trade.security_code] > 0
-            else None,
-        )
-        if trade.side == "buy" and trade.quantity_units > 0:
-            qty[trade.security_code] += trade.quantity_units
-            # `amount_units` 已是含费净现金流（解析层统一），不能再叠加费用字段。
-            cost[trade.security_code] += abs(trade.amount_units)
-        elif trade.side == "sell" and trade.quantity_units > 0:
-            held = qty[trade.security_code]
-            if held > 0:
-                sold = min(trade.quantity_units, held)
-                cost[trade.security_code] -= cost[trade.security_code] * sold // held
-                qty[trade.security_code] = held - sold
-        elif trade.quantity_units > 0 and trade.amount_units == 0:
-            qty[trade.security_code] += trade.quantity_units
-    return states
-
-
 def _round_buy_trades(
     round_row: Round,
     ordered_trades: Sequence[Trade],
@@ -698,7 +649,7 @@ def _round_security_trades(
 def _trade_flag_statuses(
     trade: Trade,
     *,
-    states: dict[str, _PositionState],
+    states: dict[str, PositionState],
     market: _MarketData,
     config: TradeFlagConfig,
 ) -> dict[str, str]:
@@ -880,7 +831,7 @@ def _round_flags(
     round_row: Round,
     buy: Trade | None,
     sell: Trade | None,
-    states: dict[str, _PositionState],
+    states: dict[str, PositionState],
     ordered_trades: Sequence[Trade],
     order_index: dict[str, int],
     day_index: dict[date, list[tuple[str, str, int]]],
@@ -1061,7 +1012,7 @@ def _build_item(
     forwards: dict[tuple[str, int], TradeForwardReturn],
     market: _MarketData,
     corporate: dict[str, list[date]],
-    states: dict[str, _PositionState],
+    states: dict[str, PositionState],
     ordered_trades: Sequence[Trade],
     order_index: dict[str, int],
     day_index: dict[date, list[tuple[str, str, int]]],
@@ -1464,9 +1415,9 @@ async def get_insights_page(
     fingerprint = _fingerprint(market.calendar, market.bars_version, market.benchmark_id)
     corporate = _corporate_action_dates(trades)
     # 稳定序只排一次：持仓推演、回合内买入归属（加仓判定）、最近买卖价序列共用。
-    ordered_trades = sorted(trades, key=_trade_order_key)
+    ordered_trades = sorted(trades, key=trade_order_key)
     order_index = {trade.id: index for index, trade in enumerate(ordered_trades)}
-    states = _position_states(ordered_trades)
+    states = position_states(ordered_trades)
     day_index = _trade_day_index(ordered_trades)
     effective = await UserSettingRepository(session).get_effective(user_id)
     trade_config = TradeFlagConfig.from_columns(effective.bill_bps)
@@ -1625,9 +1576,9 @@ async def get_round_insight(
     )
     fingerprint = _fingerprint(market.calendar, market.bars_version, market.benchmark_id)
     corporate = _corporate_action_dates(trades)
-    ordered_trades = sorted(trades, key=_trade_order_key)
+    ordered_trades = sorted(trades, key=trade_order_key)
     order_index = {trade.id: index for index, trade in enumerate(ordered_trades)}
-    states = _position_states(ordered_trades)
+    states = position_states(ordered_trades)
     day_index = _trade_day_index(ordered_trades)
     wanted = {trade.dedupe_key for trade in trades}
     effective = await UserSettingRepository(session).get_effective(user_id)

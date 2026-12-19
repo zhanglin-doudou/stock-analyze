@@ -48,8 +48,6 @@ class _UnderstandingIn(BaseModel):
     needs_clarification: bool = False
     clarification: str | None = None
     needs_citations: bool | None = None
-    # 2026-12-18 合并调用（设计 C5）：歧义点随理解产出，进澄清 options。
-    ambiguities: list[dict[str, Any]] = Field(default_factory=list)
 
 
 _FIXED: tuple[tuple[tuple[str, ...], Intent], ...] = (
@@ -180,30 +178,6 @@ def _explicit_intents(question: str) -> tuple[Intent, ...] | None:
     return tuple(intents)
 
 
-def _parse_obj(raw: Mapping[str, Any]) -> _UnderstandingIn:
-    """JSON 对象 → `_UnderstandingIn`；兼容小模型把 intents 给成对象数组的坏输出。"""
-    raw = dict(raw)
-    intents = raw.get("intents")
-    if isinstance(intents, list) and any(not isinstance(item, str) for item in intents):
-        repaired: list[str] = []
-        for item in intents:
-            if isinstance(item, str):
-                repaired.append(item)
-            elif isinstance(item, dict):
-                name = item.get("name") or item.get("intent") or item.get("type")
-                if isinstance(name, str) and name:
-                    repaired.append(name)
-        log.error(
-            "chat.llm.bad_response",
-            purpose="understanding",
-            error="intents 不是字符串数组，已按 name 规范化",
-            recovered=True,
-            raw_intents=intents[:4],
-        )
-        raw = {**raw, "intents": repaired}
-    return _UnderstandingIn.model_validate(raw)
-
-
 class UnderstandingService:
     def __init__(self, llm: LlmProvider, clock: Clock) -> None:
         self.llm = llm
@@ -230,12 +204,6 @@ class UnderstandingService:
     def parse(self, content: str, *, question: str, focus: Mapping[str, Any]) -> Understanding:
         return self._normalize(self._parse(content), question=question, focus=focus)
 
-    def parse_dict(
-        self, raw: Mapping[str, Any], *, question: str, focus: Mapping[str, Any]
-    ) -> Understanding:
-        """从已解析的 JSON 对象构造理解（合并调用的理解段复用同一套归一化）。"""
-        return self._normalize(_parse_obj(dict(raw)), question=question, focus=focus)
-
     def fallback_understanding(self, question: str, focus: Mapping[str, Any]) -> Understanding:
         return self._fallback(question, focus)
 
@@ -246,7 +214,25 @@ class UnderstandingService:
             raw = json.loads(repair_json(content))
         if not isinstance(raw, dict):
             raise ValueError("understanding 不是 JSON object")
-        return _parse_obj(raw)
+        intents = raw.get("intents")
+        if isinstance(intents, list) and any(not isinstance(item, str) for item in intents):
+            repaired: list[str] = []
+            for item in intents:
+                if isinstance(item, str):
+                    repaired.append(item)
+                elif isinstance(item, dict):
+                    name = item.get("name") or item.get("intent") or item.get("type")
+                    if isinstance(name, str) and name:
+                        repaired.append(name)
+            log.error(
+                "chat.llm.bad_response",
+                purpose="understanding",
+                error="intents 不是字符串数组，已按 name 规范化",
+                recovered=True,
+                raw_intents=intents[:4],
+            )
+            raw = {**raw, "intents": repaired}
+        return _UnderstandingIn.model_validate(raw)
 
     def _normalize(
         self, raw: _UnderstandingIn, *, question: str, focus: Mapping[str, Any]
@@ -314,9 +300,6 @@ class UnderstandingService:
             raw=raw.model_dump(),
             constraints=constraints,
             capability_hints=capability_hints,
-            ambiguities=tuple(
-                dict(item) for item in raw.ambiguities[:3] if isinstance(item, Mapping)
-            ),
             needs_citations=needs_citations,
         )
 

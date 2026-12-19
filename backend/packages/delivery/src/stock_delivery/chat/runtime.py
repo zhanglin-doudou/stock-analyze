@@ -13,7 +13,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any, Literal, NoReturn, cast
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from stock_contracts.chat.catalog import MetricCatalogEntry
 from stock_contracts.chat.dto import (
     AnswerDraft,
@@ -42,11 +42,11 @@ from stock_platform.repositories.chat import ChatRepository
 
 from .composer import compose
 from .context import ContextBundle, ContextManager
-from .interpret import Interpreter, build_system, rule_chain
 from .prompts import ANSWER_NO_CITATIONS, ANSWER_SYSTEM, COMPRESS_SYSTEM
 from .provider import LlmError, LlmProvider
 from .state import ChatState
 from .tools import (
+    LlmPlanner,
     RulePlanner,
     ToolCatalog,
     ToolExecutor,
@@ -80,9 +80,7 @@ log = get_logger("stock_delivery.chat.runtime")
 _MAX_ANSWER_ATTEMPTS = 2
 
 #: 规则 planner 的「无匹配能力」reason 是内部码，不能直接透给用户。
-_PLAN_TEXT_FALLBACK = (
-    "这个问题暂时没有可用的查询能力；可以换个问法（如资产概览、期间收益、绩效指标）后重试。"
-)
+_PLAN_TEXT_FALLBACK = "这个问题暂时没有可用的查询能力；可以换个问法（如资产概览、期间收益、绩效指标）后重试。"
 
 
 class TurnCancelledError(Exception):
@@ -269,8 +267,6 @@ def _plan_from_state(state: ChatState) -> ToolPlan | None:
         action=cast(Any, data.get("action") or "answer"),
         calls=calls,
         reason=data.get("reason"),
-        answer=data.get("answer"),
-        clarification=data.get("clarification"),
     )
 
 
@@ -300,8 +296,8 @@ class ChatRuntime:
         turn_id: str,
         question: str,
         user_message_id: str | None = None,
-        tool_registry: ToolRegistry,
-        tool_executor: ToolExecutor,
+        tool_registry: ToolRegistry | None = None,
+        tool_executor: ToolExecutor | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         llm_enabled: bool | None = None,
         metric_catalog: Sequence[MetricCatalogEntry] = (),
@@ -340,9 +336,6 @@ class ChatRuntime:
         self._degrade_reason: DegradeReason | None = None
         self._last_plan: ToolPlan | None = None
         self._last_planner: str | None = None
-        # 单轮工具目录快照与合并调用 system（understand/execute 共用，懒构建）。
-        self._catalog: ToolCatalog | None = None
-        self._interpret_system: str = ""
         self._started = time.monotonic()
         self.assistant_message_id: str | None = None
         self._events: list[dict[str, Any]] = []
@@ -366,9 +359,7 @@ class ChatRuntime:
         deadline = float(self.settings.chat_llm_budget_seconds)
         elapsed = time.monotonic() - self._started
         if deadline > 0 and elapsed > deadline:
-            self._trip_budget(
-                "deadline", purpose, f"本轮耗时 {elapsed:.1f}s 超过预算 {deadline:.0f}s"
-            )
+            self._trip_budget("deadline", purpose, f"本轮耗时 {elapsed:.1f}s 超过预算 {deadline:.0f}s")
 
     def _trip_budget(self, kind: str, purpose: str, detail: str) -> NoReturn:
         CHAT_LLM_BUDGET_EXCEEDED.labels(reason=kind).inc()
@@ -430,30 +421,13 @@ class ChatRuntime:
         return self._event_seq
 
     # ── nodes ──────────────────────────────────────────────
-    async def _snapshot_catalog(self) -> ToolCatalog:
-        """单轮工具目录快照（幂等缓存）；合并调用与执行共用同一份。"""
-        if self._catalog is None:
-            assert self.tool_registry is not None
-            ctx = ToolContext(
-                user_id=self.user_id,
-                request_id=self.turn_id,
-                turn_id=self.turn_id,
-                scopes=frozenset({"read"}),
-                deadline=time.monotonic() + self.settings.chat_turn_deadline_seconds,
-            )
-            self._catalog = await self.tool_registry.snapshot(ctx, include_external=False)
-        return self._catalog
-
     async def load_context(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         self._emit("turn.started", "start", {"question_length": len(self.question)})
-        catalog = await self._snapshot_catalog()
-        self._interpret_system = build_system(catalog)
         bundle = await self.context_manager.build(
             self.user_id,
             self.conversation,
             self.question,
-            system=self._interpret_system,
             compressor=self._compress if self.llm_enabled else None,
             exclude_message_id=self.user_message_id,
         )
@@ -465,96 +439,76 @@ class ChatRuntime:
         }
 
     async def understand(self, state: ChatState) -> dict[str, Any]:
-        """理解 + 规划合并单次调用（chat.interpret.v2，2026-12-18 设计 §3/§3.5）。"""
         self._check_cancel()
         assert self._bundle is not None
         self._emit("understanding.started", "understand", {})
-        catalog = await self._snapshot_catalog()
-        mode = self.settings.chat_planner_mode
-        planner_hint = (
-            "llm" if (mode == "llm" or (mode == "auto" and self.llm_enabled)) else "rules"
-        )
-        self._emit(
-            "plan.started",
-            "plan",
-            {"planner": planner_hint, "mode": mode, "tool_count": len(catalog.tools)},
-        )
-        t0 = time.monotonic()
         if not self.llm_enabled:
-            outcome = rule_chain(
-                self.understanding_service,
-                catalog,
-                self.question,
-                self._bundle.focus,
-                reason="llm_disabled",
+            understanding = self.understanding_service.fallback_understanding(
+                self.question, self._bundle.focus
             )
-        else:
-            messages = self.context_manager.understanding_messages(
-                self._bundle, self.question, system=self._interpret_system
-            )
+            self._understanding = understanding
+            self._emit_understanding_completed(understanding)
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
 
-            def _capture(kind: str, payload: Mapping[str, Any]) -> None:
-                self._emit(kind, "plan", dict(payload))
-
-            interpreter = Interpreter(
-                self._complete_with_retry,
-                max_repair_attempts=self.settings.chat_planner_max_repair,
-            )
-            outcome = await interpreter.run(
+        messages = self.context_manager.understanding_messages(self._bundle, self.question)
+        try:
+            result = await self._complete_with_retry(
+                purpose="understanding",
                 messages=messages,
-                catalog=catalog,
-                question=self.question,
-                focus=self._bundle.focus,
-                understanding_service=self.understanding_service,
-                mode=mode,
                 max_tokens=self.settings.llm_understanding_max_tokens,
-                on_event=_capture,
+                prompt_version="chat.understand.v3",
             )
-        if outcome.llm_succeeded:
             self._llm_used = True
-        if outcome.degrade_reason is not None:
-            self._degrade_reason = outcome.degrade_reason
-        self._understanding = outcome.understanding
-        self._last_plan = outcome.plan
-        self._last_planner = outcome.planner
-        if outcome.understanding_fallback or outcome.understanding.raw.get("fallback"):
-            self._note_understanding_fallback(
-                outcome.understanding, outcome.fallback_reason or "fallback"
+            understanding = self.understanding_service.parse(
+                result.content, question=self.question, focus=self._bundle.focus
             )
-        self._emit_understanding_completed(outcome.understanding)
-        meta = {
-            "repairs": outcome.repairs,
-            "fallback": outcome.fallback,
-            "duration_s": round(time.monotonic() - t0, 4),
-        }
-        self._record_plan_metric(outcome.planner, meta)
-        self._emit(
-            "plan.created",
-            "plan",
-            {
-                "planner": outcome.planner,
-                "action": outcome.plan.action,
-                "reason": outcome.plan.reason,
-                "repairs": outcome.repairs,
-                "fallback": outcome.fallback,
-                "calls": [
-                    {
-                        "tool_id": call.tool_id,
-                        "args_summary": _args_summary(call.args),
-                        "source": "builtin",
-                    }
-                    for call in outcome.plan.calls
-                ],
-            },
-        )
-        return {
-            "understanding": to_jsonable(outcome.understanding),
-            "last_plan": to_jsonable(outcome.plan),
-            "last_planner": outcome.planner,
-            "llm_used": self._llm_used,
-            "llm_logs": list(self._llm_logs),
-            "degrade_reason": self._degrade_reason.value if self._degrade_reason else None,
-        }
+            if understanding.raw.get("fallback"):
+                self._note_understanding_fallback(understanding, "structured_failure")
+            self._understanding = understanding
+            self._emit_understanding_completed(understanding)
+            return {
+                "understanding": to_jsonable(understanding),
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
+        except LlmError as exc:
+            self._degrade_reason = exc.reason
+            understanding = self.understanding_service.fallback_understanding(
+                self.question, self._bundle.focus
+            )
+            self._note_understanding_fallback(understanding, "llm_error")
+            self._understanding = understanding
+            self._emit_understanding_completed(understanding)
+            return {
+                "understanding": to_jsonable(understanding),
+                "degrade_reason": exc.reason.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
+        except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+            log.error(
+                "chat.llm.bad_response",
+                purpose="understanding",
+                model=self.llm.model,
+                error=str(exc)[:300],
+            )
+            self._degrade_reason = DegradeReason.LLM_BAD_RESPONSE
+            understanding = self.understanding_service.fallback_understanding(
+                self.question, self._bundle.focus
+            )
+            self._note_understanding_fallback(understanding, "bad_response")
+            self._understanding = understanding
+            self._emit_understanding_completed(understanding)
+            return {
+                "understanding": to_jsonable(understanding),
+                "degrade_reason": DegradeReason.LLM_BAD_RESPONSE.value,
+                "llm_used": self._llm_used,
+                "llm_logs": list(self._llm_logs),
+            }
 
     def _note_understanding_fallback(self, understanding: Understanding, reason: str) -> None:
         """理解阶段回退规则兜底时留痕：日志 + 时间线事件（原先静默，排查困难）。"""
@@ -572,11 +526,7 @@ class ChatRuntime:
 
     def route_after_understand(self, state: ChatState) -> str:
         understanding = _understanding_payload(state)
-        # 澄清统一（2026-12-18 设计 §3.4）：理解级与模型规划级澄清都进澄清路径；
-        # 规则链的「无匹配能力」（planner=rules）是能力外，走 compose 直答不进澄清。
-        plan = self._last_plan
-        plan_clarify = plan is not None and plan.action == "clarify" and self._last_planner == "llm"
-        if not understanding or understanding.get("needs_clarification") or plan_clarify:
+        if not understanding or understanding.get("needs_clarification"):
             return "clarify"
         return "tools"
 
@@ -614,18 +564,11 @@ class ChatRuntime:
                 "pending_prompt": None,
             }
         understanding = self._understanding
-        # 澄清文案优先取规划级（更具体，如缺哪个槽位），其次理解级。
-        plan = self._last_plan
-        if plan is not None and plan.action == "clarify" and self._last_planner == "llm":
-            question = (plan.clarification or plan.reason or "").strip() or (
-                "请补充更具体的信息（例如时间范围或标的）"
-            )
-        else:
-            question = (
-                understanding.clarification
-                if understanding is not None and understanding.clarification
-                else "请补充更具体的信息（例如时间范围或标的）"
-            )
+        question = (
+            understanding.clarification
+            if understanding is not None and understanding.clarification
+            else "请补充更具体的信息（例如时间范围或标的）"
+        )
         prompt = {
             "turn_id": self.turn_id,
             "question": question,
@@ -663,9 +606,6 @@ class ChatRuntime:
         self.question = merged
         self._understanding = None
         self._template = None
-        # 旧 plan 必须一并作废：补充后重跑合并调用产出新 plan，不能执行旧调用。
-        self._last_plan = None
-        self._last_planner = None
         self._emit("turn.clarification_received", "clarify", {"round": count + 1})
         return {
             "question": merged,
@@ -674,8 +614,6 @@ class ChatRuntime:
             "understanding": {},
             "template": None,
             "answer": {},
-            "last_plan": None,
-            "last_planner": None,
             "status": ChatStatus.OK.value,
             "degrade_reason": None,
             "validation_errors": [],
@@ -683,28 +621,96 @@ class ChatRuntime:
         }
 
     async def execute_tools(self, state: ChatState) -> dict[str, Any]:
-        """执行 understand 阶段产出的 plan（2026-12-18 合并后纯执行，不再规划）。"""
         self._check_cancel()
         assert self._understanding is not None
-        results = await self._execute_plan()
+        if (
+            self.settings.tool_platform_enabled
+            and self.tool_registry is not None
+            and self.tool_executor is not None
+        ):
+            platform_results = await self._execute_via_tool_platform()
+            if platform_results:
+                self._citations = _number_citations(
+                    [citation for result in platform_results for citation in result.citations]
+                )
+                return self._tool_patch(platform_results)
+            # 设计 §5.6：planner 决定不调工具（answer/clarify，或 call 但零调用）时
+            # 不回落 legacy 工具链——此时 compose 直接返回规划输出。
+            if self._last_plan is not None and (
+                self._last_plan.action != "call" or not self._last_plan.calls
+            ):
+                return self._tool_patch([])
+        tools = _tools_for(self._understanding)
+        self._emit(
+            "plan.created",
+            "plan",
+            {
+                "planner": "legacy",
+                "calls": [
+                    {"tool_id": f"builtin.{tool.value}", "tool": tool.value, "source": "builtin"}
+                    for tool, _ in tools
+                ],
+            },
+        )
+        results: list[ToolResult] = []
+        for tool, args in tools:
+            self._check_cancel()
+            self._tool_seq += 1
+            self._emit(
+                "tool.call.started",
+                "execute",
+                {
+                    "call_id": f"call_{self._tool_seq}",
+                    "tool_id": f"builtin.{tool.value}",
+                    "tool": tool.value,
+                    "title": tool.value,
+                    "source": "builtin",
+                },
+            )
+            started = time.monotonic()
+            result = await self.data_port.invoke(tool, args)
+            latency = int((time.monotonic() - started) * 1000)
+            result = ToolResult(
+                tool=result.tool,
+                status=result.status,
+                data=result.data,
+                citations=result.citations,
+                data_as_of=result.data_as_of,
+                definition_version=result.definition_version,
+                missing=result.missing,
+                truncated=result.truncated,
+                row_count=result.row_count,
+                latency_ms=latency,
+                error_code=result.error_code,
+            )
+            self._record_tool(tool, args, result, latency)
+            self._emit(
+                "tool.call.succeeded"
+                if result.status is not ChatStatus.ERROR
+                else "tool.call.failed",
+                "execute",
+                {
+                    "call_id": f"call_{self._tool_seq}",
+                    "tool_id": f"builtin.{tool.value}",
+                    "tool": tool.value,
+                    "title": tool.value,
+                    "source": "builtin",
+                    "status": result.status.value,
+                    "row_count": result.row_count,
+                    "latency_ms": latency,
+                    "error_code": result.error_code,
+                },
+            )
+            results.append(result)
         self._citations = _number_citations(
             [citation for result in results for citation in result.citations]
         )
         return self._tool_patch(results)
 
-    async def _execute_plan(self) -> list[ToolResult]:
+    async def _execute_via_tool_platform(self) -> list[ToolResult]:
         assert self._understanding is not None
+        assert self.tool_registry is not None
         assert self.tool_executor is not None
-        plan = self._last_plan
-        if plan is None:
-            # 防御：恢复/异常丢了 plan 时现场用规则补一次，不静默空跑。
-            catalog = await self._snapshot_catalog()
-            plan = RulePlanner().plan(self._understanding, catalog)
-            self._last_plan = plan
-            self._last_planner = self._last_planner or "rules"
-        if plan.action != "call" or not plan.calls:
-            # planner 决定不调工具（answer/clarify 或零调用）：compose 直答/澄清由上游处理。
-            return []
         ctx = ToolContext(
             user_id=self.user_id,
             request_id=self.turn_id,
@@ -712,9 +718,81 @@ class ChatRuntime:
             scopes=frozenset({"read"}),
             deadline=time.monotonic() + self.settings.chat_turn_deadline_seconds,
         )
-        catalog = await self._snapshot_catalog()
+        catalog = await self.tool_registry.snapshot(ctx, include_external=False)
+        plan, planner_name, meta = await self._select_and_plan(catalog)
+        self._last_plan = plan
+        self._last_planner = planner_name
+        self._record_plan_metric(planner_name, meta)
+        self._emit(
+            "plan.created",
+            "plan",
+            {
+                "planner": planner_name,
+                "action": plan.action,
+                "reason": plan.reason,
+                "repairs": meta.get("repairs", 0),
+                "fallback": meta.get("fallback", False),
+                "calls": [
+                    {
+                        "tool_id": call.tool_id,
+                        "args_summary": _args_summary(call.args),
+                        "source": "builtin",
+                    }
+                    for call in plan.calls
+                ],
+            },
+        )
+        if plan.action != "call" or not plan.calls:
+            return []
         trace = _RuntimeToolTrace(self)
         return await self.tool_executor.execute(plan.calls, catalog, ctx, trace=trace)
+
+    async def _select_and_plan(self, catalog: ToolCatalog) -> tuple[ToolPlan, str, dict[str, Any]]:
+        """按 CHAT_PLANNER_MODE 选择 Planner；LLM 失败时 LlmPlanner 内部回退 RulePlanner。"""
+        assert self._understanding is not None
+        mode = self.settings.chat_planner_mode
+        use_llm = (mode == "llm") or (mode == "auto" and self.llm_enabled)
+        planner_name = "llm" if use_llm else "rules"
+        meta: dict[str, Any] = {"repairs": 0, "fallback": False, "duration_s": 0.0}
+        self._emit(
+            "plan.started",
+            "plan",
+            {"planner": planner_name, "mode": mode, "tool_count": len(catalog.tools)},
+        )
+
+        def _capture(kind: str, payload: Mapping[str, Any]) -> None:
+            if kind == "plan.repair":
+                meta["repairs"] = max(meta["repairs"], int(payload.get("attempt", 0)))
+            elif kind == "plan.fallback":
+                meta["fallback"] = True
+            self._emit(kind, "plan", dict(payload))
+
+        t0 = time.monotonic()
+        try:
+            if use_llm:
+                planner = LlmPlanner(
+                    self._complete_with_retry,
+                    max_tokens=self.settings.chat_planner_llm_max_tokens,
+                    max_repair_attempts=self.settings.chat_planner_max_repair,
+                )
+                plan = await planner.plan(
+                    self._understanding,
+                    catalog,
+                    metric_catalog=self.metric_catalog,
+                    on_event=_capture,
+                )
+                # 设计 §5.6：llm 模式失败不回落 RulePlanner，改为 clarify/降级。
+                if mode == "llm" and meta.get("fallback"):
+                    plan = ToolPlan(
+                        action="clarify",
+                        calls=(),
+                        reason=plan.reason or "规划失败，请补充更具体的信息",
+                    )
+            else:
+                plan = RulePlanner().plan(self._understanding, catalog)
+        finally:
+            meta["duration_s"] = round(time.monotonic() - t0, 4)
+        return plan, planner_name, meta
 
     def _record_plan_metric(self, planner_name: str, meta: dict[str, Any]) -> None:
         if planner_name == "rules":
@@ -728,65 +806,35 @@ class ChatRuntime:
         CHAT_PLANNER_TOTAL.labels(mode=planner_name, result=result).inc()
         CHAT_PLANNER_DURATION.labels(mode=planner_name).observe(float(meta.get("duration_s", 0.0)))
 
-    def _plan_clarify_text(self) -> str | None:
-        """模型规划级澄清：产出 needs_clarification 草稿（澄清语义，不是直答文本）。"""
-        plan = self._last_plan
-        if plan is None or plan.action != "clarify" or self._last_planner != "llm":
-            return None
-        return (
-            plan.clarification or plan.reason or ""
-        ).strip() or "请补充更具体的信息（例如时间范围或标的）"
-
     def _plan_direct_answer(self) -> str | None:
         """planner 没产出工具调用时，直接作为回答的文本；None 表示仍需模板+LLM 作答。
 
-        - LLM planner：`plan.answer`（合并调用的直接回答）优先，其次 `plan.reason`；
-          `action=clarify` 走澄清语义（`_plan_clarify_text`），不算直答。
+        - LLM planner：`action=answer/clarify` 的 `reason` 就是模型的规划输出，直接返回；
         - 规则 planner：`reason` 是内部码（「当前工具目录没有匹配的能力」），
           不能透给用户，换成可读提示。
         """
         plan = self._last_plan
         if plan is None:
             return None
-        if plan.action == "clarify" and self._last_planner == "llm":
-            return None
         if plan.action == "call" and plan.calls:
             return None
+        reason = (plan.reason or "").strip()
         if self._last_planner == "llm":
-            text = (plan.answer or plan.reason or "").strip()
-            return text or _PLAN_TEXT_FALLBACK
+            return reason or _PLAN_TEXT_FALLBACK
         return _PLAN_TEXT_FALLBACK
 
     async def compose(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         assert self._understanding is not None and self._bundle is not None
-        clarify_text = self._plan_clarify_text()
-        if clarify_text is not None:
-            # 规划级澄清（checkpointer 关闭时的一次性澄清）：状态必须落 needs_clarification。
-            draft = AnswerDraft(
-                answer_markdown=clarify_text,
-                status=ChatStatus.NEEDS_CLARIFICATION,
-                fallback=False,
-                llm_used=self._llm_used,
-                context_usage=self._bundle.usage if self._bundle else None,
-            )
-            self._template = draft
-            return {
-                "answer": to_jsonable(draft),
-                "status": draft.status.value,
-                "template": to_jsonable(draft),
-            }
         direct = self._plan_direct_answer()
         if direct is not None:
             # planner 已判定「不取数」：直接返回规划输出，跳过模板与 answer/validate。
             # 避免把无需工具/超纲问题误呈现为「取数失败」并触发无意义的 LLM 重试
-            # （2026-12-17 排障）。LLM 故障的降级文案记 degraded（不是正常回答）。
-            degraded = self._degrade_reason is not None
+            # （2026-12-17 排障）。
             draft = AnswerDraft(
                 answer_markdown=direct,
-                status=ChatStatus.DEGRADED if degraded else ChatStatus.OK,
-                degrade_reason=self._degrade_reason,
-                fallback=degraded,
+                status=ChatStatus.OK,
+                fallback=False,
                 llm_used=self._llm_used,
                 context_usage=self._bundle.usage if self._bundle else None,
             )
@@ -819,8 +867,6 @@ class ChatRuntime:
         understanding = _understanding_payload(state)
         if not self.llm_enabled or not understanding:
             return "validate"
-        if self._plan_clarify_text() is not None:
-            return "validate"
         if understanding.get("needs_clarification"):
             return "validate"
         return "answer"
@@ -840,8 +886,9 @@ class ChatRuntime:
         }
         system_prompt = ANSWER_SYSTEM
         if self._understanding.needs_citations:
-            # 2026-12-18：citations 本体只用于回答后校验；给模型的只有 [[n]] 标注索引。
-            evidence["citations"] = _citations_for_llm(self._citations)
+            citations, sources = _citations_for_llm(self._citations)
+            evidence["citations"] = citations
+            evidence["citation_sources"] = sources
         else:
             # 纯计数/次数类问题：引用对回答无价值，只增加 token 与歧义。
             system_prompt += ANSWER_NO_CITATIONS
@@ -857,16 +904,14 @@ class ChatRuntime:
                     {"role": "user", "content": user},
                 ],
                 max_tokens=self.settings.llm_max_output_tokens,
-                prompt_version="chat.answer.v5",
+                prompt_version="chat.answer.v3",
             )
             parsed = _parse_answer(result.content)
             claims = tuple(
                 Claim(
                     claim_id=str(item.get("claim_id") or f"k{index + 1}"),
                     text=str(item.get("text") or ""),
-                    # 模型不再维护引用 id（chat.answer.v4）：缺省按文本内 [[n]] 标注回填。
-                    citation_ids=tuple(item.get("citation_ids") or ())
-                    or _citations_from_markers(str(item.get("text") or ""), self._citations),
+                    citation_ids=tuple(item.get("citation_ids") or ()),
                 )
                 for index, item in enumerate(parsed.get("claims") or [])
             )
@@ -891,9 +936,7 @@ class ChatRuntime:
             draft = AnswerDraft(
                 answer_markdown=answer_markdown,
                 claims=claims,
-                # used_citations 同样按 [[n]] 回填（模型输出保留兼容，缺省由系统关联）。
-                used_citations=tuple(parsed.get("used_citations") or ())
-                or _citations_from_markers(answer_markdown, self._citations),
+                used_citations=tuple(parsed.get("used_citations") or ()),
                 confidence=cast(
                     Literal["high", "medium", "low"],
                     parsed.get("confidence")
@@ -961,11 +1004,6 @@ class ChatRuntime:
         self._emit("validation.started", "validate", {"retry": int(state.get("retry_count") or 0)})
         answer = state.get("answer") or {}
         text = str(answer.get("answer_markdown") or "")
-        # 澄清草稿是追问问题而不是数据回答：数字（如「第 2 个回合」）不来自工具结果，
-        # 跳过数字白名单与重试（2026-12-18 合并调用后规划级澄清也走 validate）。
-        if str(answer.get("status") or "") == ChatStatus.NEEDS_CLARIFICATION.value:
-            self._emit("validation.passed", "validate", {"retry": 0, "clarification": True})
-            return {"status": ChatStatus.NEEDS_CLARIFICATION.value, "validation_errors": []}
         # 证据包已附带工具入参（条件查询的子集），入参里的数字同样允许出现在回答里。
         args_evidence = [log.get("args") or {} for log in state.get("tool_logs") or []]
         allowed = _allowed_numbers([*(state.get("results") or []), *args_evidence])
@@ -983,29 +1021,10 @@ class ChatRuntime:
         template_text = _template_markdown(state)
         numeric_answer = re.sub(r"\[\[[^\]]+\]\]", "", text)
         warnings = list(result.warnings)
-        errors = list(result.errors)
         if re.search(r"\d", template_text) and not re.search(r"\d", numeric_answer):
             warnings.append("missing_numbers")
-        # 2026-12-19：模型自己写进正文的引用数字必须带 [[n]] 记录 citation number
-        # （历史页按原位展示；聊天界面展示时正则过滤）。只考核 **LLM 输出部分**：
-        # 模板合并进来的数字不是模型写的，不在此列（模板兜底路径不受影响）。
-        # 缺失按错误处理（重试一次 → 模板兜底）；纯计数问题（needs_citations=false）除外。
-        llm_part = (
-            text[len(template_text) :] if template_text and text.startswith(template_text) else text
-        )
-        llm_part_bare = re.sub(r"\[\[[^\]]+\]\]", "", llm_part)
-        if (
-            bool(understanding.get("needs_citations", True))
-            and self._citations
-            and re.search(r"\d", llm_part_bare) is not None
-            and re.search(r"\[\[\d+\]\]", llm_part) is None
-        ):
-            if "missing_inline_citations" in warnings:
-                warnings.remove("missing_inline_citations")
-            errors.append("missing_inline_citations")
-        ok = result.ok and not errors
         retries = int(state.get("retry_count") or 0)
-        if ok:
+        if result.ok:
             if warnings:
                 log.warning(
                     "chat.llm.validation_warning",
@@ -1034,33 +1053,33 @@ class ChatRuntime:
             self._emit(
                 "validation.failed",
                 "validate",
-                {"errors": errors[:8], "retry_count": retries, "will_retry": True},
+                {"errors": result.errors[:8], "retry_count": retries, "will_retry": True},
             )
             log.error(
                 "chat.llm.validation_failed",
                 purpose="answer",
                 model=self.llm.model,
-                errors=errors[:8],
+                errors=result.errors[:8],
                 retry_count=retries,
                 will_retry=True,
             )
-            return {"validation_errors": errors, "retry_count": 1}
+            return {"validation_errors": result.errors, "retry_count": 1}
         self._emit(
             "validation.failed",
             "validate",
-            {"errors": errors[:8], "retry_count": retries, "will_retry": False},
+            {"errors": result.errors[:8], "retry_count": retries, "will_retry": False},
         )
         log.error(
             "chat.llm.validation_failed",
             purpose="answer",
             model=self.llm.model,
-            errors=errors[:8],
+            errors=result.errors[:8],
             warnings=warnings[:8],
             retry_count=retries,
             will_retry=False,
         )
         return {
-            "validation_errors": errors,
+            "validation_errors": result.errors,
             "retry_count": retries + 1,
             "status": ChatStatus.DEGRADED.value,
             # 校验失败≠模型格式异常：单独归因，避免误提示「切换模型」。
@@ -1245,30 +1264,13 @@ class ChatRuntime:
                     phase=event["phase"],
                     payload=event["payload"],
                 )
-        # 引用项随消息落 content_json（问答历史页默认折叠展示；聊天界面不展示，2026-12-18）。
-        # 形状对齐 ChatCitationOut（value = 展示值），前端历史页直接渲染。
-        answer_payload: dict[str, Any] = dict(answer) if isinstance(answer, dict) else {}
-        if self._citations:
-            answer_payload["citations"] = [
-                {
-                    "number": item.number,
-                    "citation_id": item.citation_id,
-                    "label": item.label,
-                    "value": item.value_display,
-                    "source_endpoint": item.source_endpoint,
-                    "source_params": to_jsonable(dict(item.source_params)),
-                    "definition_version": item.definition_version,
-                    "data_as_of": item.data_as_of.isoformat() if item.data_as_of else None,
-                }
-                for item in self._citations
-            ]
         message = await self.repo.append_message(
             user_id=self.user_id,
             conversation_id=str(self.conversation["id"]),
             turn_id=self.turn_id,
             role="assistant",
             content=text,
-            content_json=answer_payload,
+            content_json=answer,
             status=status,
         )
         self.assistant_message_id = str(message["id"])
@@ -1534,7 +1536,7 @@ class ChatRuntime:
         return str(parsed.get("summary") or "")[:2000]
 
     def _record_tool(
-        self, tool: str, args: Mapping[str, Any], result: ToolResult, latency: int
+        self, tool: str | ToolName, args: Mapping[str, Any], result: ToolResult, latency: int
     ) -> None:
         # 先在内存留痕，graph 结束后由 persist 统一短事务落库，避免 LLM 等待期间持有长事务。
         self._tool_logs = getattr(self, "_tool_logs", [])
@@ -1658,6 +1660,84 @@ def _args_summary(args: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in args.items() if key in allowed}
 
 
+def _tools_for(understanding: Understanding) -> list[tuple[ToolName, dict[str, Any]]]:
+    period = (
+        understanding.period.value if understanding.period and understanding.period.value else None
+    )
+    args: dict[str, Any] = {"period": period} if period else {}
+    security = next(
+        (item.resolved_id for item in understanding.entities if item.type == "security"), None
+    )
+    round_id = next(
+        (item.resolved_id for item in understanding.entities if item.type == "round"), None
+    )
+    metric = next(
+        (item.resolved_id for item in understanding.entities if item.type == "metric"), None
+    )
+    if security:
+        args["security"] = security
+    for key in ("side", "category"):
+        value = understanding.constraints.get(key)
+        if isinstance(value, str) and value:
+            args[key] = value
+    flags = understanding.constraints.get("flags")
+    if isinstance(flags, (list, tuple)) and flags:
+        args["flags"] = [str(item) for item in flags]
+    elif isinstance(flags, str) and flags:
+        args["flags"] = [item.strip() for item in flags.split(",") if item.strip()]
+    tools: list[tuple[ToolName, dict[str, Any]]] = []
+    for intent in understanding.intents[:2]:
+        if intent in {Intent.ASSETS, Intent.PORTFOLIO}:
+            tools.append((ToolName.ASSETS_QUERY, {**args}))
+            tools.append((ToolName.PORTFOLIO_SNAPSHOT, {}))
+        elif intent is Intent.PERFORMANCE:
+            tools.append((ToolName.PERFORMANCE_METRICS, {**args}))
+        elif intent in {Intent.ATTRIBUTION, Intent.SECTORS}:
+            # 2026-12-15：归因/板块工具临时下线；与 INTENT_ROUTES 一致，不回落其他工具。
+            continue
+        elif intent is Intent.ROUNDS:
+            round_args: dict[str, Any] = {**args}
+            if any(
+                word in understanding.resolved_query for word in ("亏损最多", "亏得最多", "最亏")
+            ):
+                round_args.update({"sort": "pnl", "sort_dir": "asc"})
+            elif any(
+                word in understanding.resolved_query for word in ("盈利最多", "赚得最多", "最赚")
+            ):
+                round_args.update({"sort": "pnl", "sort_dir": "desc"})
+            tools.append((ToolName.ROUNDS_QUERY, round_args))
+        elif intent is Intent.ROUND_DETAIL:
+            if round_id:
+                tools.append((ToolName.ROUND_DETAIL, {"round_id": round_id}))
+            else:
+                tools.append((ToolName.ROUNDS_QUERY, {**args}))
+        elif intent is Intent.TRADES:
+            tools.append((ToolName.TRADES_QUERY, {**args}))
+        elif intent is Intent.NAV:
+            tools.append((ToolName.NAV_SUMMARY, {**args}))
+        elif intent is Intent.METRIC_EXPLAIN:
+            tools.append((ToolName.METRIC_EXPLAIN, {**args, "metric_id": metric or "win_rate"}))
+        elif intent is Intent.DATA_QUALITY:
+            tools.append((ToolName.DATA_QUALITY, {}))
+        elif intent is Intent.REPORT:
+            tools.append((ToolName.LOAD_REPORT, {"type": "monthly", "period": "last_month"}))
+        else:
+            tools.append((ToolName.DATA_QUALITY, {}))
+            tools.append((ToolName.PORTFOLIO_SNAPSHOT, {}))
+    return _dedupe(tools)[:3]
+
+
+def _dedupe(tools: list[tuple[ToolName, dict[str, Any]]]) -> list[tuple[ToolName, dict[str, Any]]]:
+    seen: set[ToolName] = set()
+    out: list[tuple[ToolName, dict[str, Any]]] = []
+    for tool, args in tools:
+        if tool in seen:
+            continue
+        seen.add(tool)
+        out.append((tool, args))
+    return out
+
+
 def _number_citations(values: Sequence[Citation]) -> list[Citation]:
     return [
         Citation(
@@ -1773,7 +1853,7 @@ def _compact_results_for_llm(
 
     compacted: list[dict[str, Any]] = []
     for result in results:
-        # citations 不进证据包（chat.answer.v4 起只走顶层最小「引用索引」）。
+        # citations 统一走顶层 citations/citation_sources，避免同一批引用重复两遍。
         slim_result = {key: value for key, value in result.items() if key != "citations"}
         queue = pending_args.get(str(result.get("tool") or ""))
         if queue:
@@ -1794,34 +1874,42 @@ def _compact_results_for_llm(
     return [prune_empty_fields(item) for item in compacted]
 
 
-def _citations_for_llm(citations: Sequence[Citation]) -> list[dict[str, Any]]:
-    """给 LLM 的最小「引用索引」：只有 [[n]] 标注所需的 number/label/value。
+def _citations_for_llm(
+    citations: Sequence[Citation],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """引用按 (source_endpoint, source_params) 聚合后再给 LLM。
 
-    2026-12-18 口径（`chat.answer.v4`）：citations 本体只用于**回答后校验**（数字白名单 +
-    标注校验）与回放/展示；`citation_id`、来源端点/参数、`definition_version`、
-    `data_as_of` 等身份/来源字段不再进模型输入，避免模型处理引用记账。
+    citations 每项只保留展示字段；来源放 citation_sources，避免逐条重复
+    endpoint/params。两侧通过 citation_id 关联。
     """
-    return [
-        {
-            "number": citation.number,
-            "label": citation.label,
-            "value_display": citation.value_display,
-        }
-        for citation in citations
-    ]
-
-
-def _citations_from_markers(answer_markdown: str, citations: Sequence[Citation]) -> tuple[str, ...]:
-    """按正文 [[n]] 标注回填引用 id（citations 只用于校验：关联由系统完成）。"""
-    number_of = {
-        str(item.number): item.citation_id for item in citations if item.number is not None
-    }
-    ordered: list[str] = []
-    for marker in re.findall(r"\[\[(\d+)\]\]", answer_markdown):
-        cid = number_of.get(marker)
-        if cid and cid not in ordered:
-            ordered.append(cid)
-    return tuple(ordered)
+    payload: list[dict[str, Any]] = []
+    sources: dict[tuple[str, str], dict[str, Any]] = {}
+    for citation in citations:
+        params = to_jsonable(dict(citation.source_params))
+        key = (
+            citation.source_endpoint,
+            json.dumps(params, ensure_ascii=False, sort_keys=True, default=str),
+        )
+        source = sources.get(key)
+        if source is None:
+            source = {
+                "endpoint": citation.source_endpoint,
+                "params": params,
+                "citation_ids": [],
+            }
+            sources[key] = source
+        source["citation_ids"].append(citation.citation_id)
+        payload.append(
+            {
+                "citation_id": citation.citation_id,
+                "number": citation.number,
+                "label": citation.label,
+                "value_display": citation.value_display,
+                "definition_version": citation.definition_version,
+                "data_as_of": citation.data_as_of.isoformat() if citation.data_as_of else None,
+            }
+        )
+    return payload, list(sources.values())
 
 
 def _allowed_numbers(results: Sequence[Mapping[str, Any]]) -> set[str]:
@@ -1905,7 +1993,6 @@ _NON_RETRYABLE_REASONS: frozenset[DegradeReason] = frozenset(
 def _retryable(reason: DegradeReason) -> bool:
     """是否值得让用户「稍后重试」：只对可恢复的模型/数据故障为 true。"""
     return reason not in _NON_RETRYABLE_REASONS
-
 
 #: 属于「模型调用失败」的降级原因（CONTEXT_OVERFLOW/TOOL_* 不算）。
 _MODEL_FAILURE_REASONS: frozenset[DegradeReason] = frozenset(
