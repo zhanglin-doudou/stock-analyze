@@ -1,6 +1,5 @@
 # LLM Planner 开发设计 v1.1
 
-> **2026-12-18 supersession**：本文 §5.2（`chat.plan.v1` 双调用形态）、§5.5（修复/回退）、§5.6（模式与回退）已由 [工具平台下线 + 理解/规划合并调用](2026-12-18-tool-platform-retirement-unified-interpret.md) §3 接管——理解与规划合并为单次调用 `chat.interpret.v2`（`purpose=understand_plan`），`LlmPlanner` 类与 `render_plan_user` 已删除，规划段校验/修复在 `chat/interpret.py` + `tools/planner.normalize_plan`；§5.6 的 `CHAT_PLANNER_MODE` 三模式语义保留。其余章节（Intent/Capability/Constraints/Tool Data Contract）仍有效。
 > 状态：**已实现（P1 与 P2 均于 2026-11-29 交付）**；设计评审修订稿 v1.1，落地范围与代码清单一节见 §10。
 > **2026-12-15 变更**：`assets_query` / `trades_query` / `rounds_query` 取消 `limit` 参数（契约、input_schema、Constraints 白名单同步移除），避免模型少取数据导致分析口径不全；工具内部按游标翻页取满 `MAX_TOOL_ROWS=1000`。本文 §3、§7 工具参数表、§14 示例中的 `limit` 均为历史记录，现状以下文注记与 [chat/AGENTS.md](../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md) §2 为准。
 > 关联：[工具平台重构设计](2026-11-21-tool-platform-refactor.md)（§7 Planner 骨架）、[智能分析助手](2026-11-20-intelligent-assistant-design.md)、[模型供应商切换](2026-11-22-llm-provider-switching.md)。

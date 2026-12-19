@@ -119,7 +119,7 @@
 - **Description**:
   - 在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` 注册 `load_report`（`side_effect="read"`，参数 type/period，period 支持 `YYYY-MM`/`YYYY`/`latest`/`last_month`/`prev_year`）。
   - handler：显式 `user_id`，调 report 仓储取该 period 最新成功报告的 `turn_id` → 读该 turn 的 assistant `chat_message` 拿 `content`，返回结构化结果（content/period/generated_at/skill_hash/turn_id）；无报告 → `not_found`（不抛异常）；relative 解析用注入 Clock。
-  - ~~`TOOL_PLATFORM_ENABLED=false` 的 legacy 路径（`ToolName`/`_tools_for`）同步补登记~~（2026-12-18：双路径已下线，legacy 登记不再需要）；新增 Intent（如 `REPORT`）+ `chat/tools/planner.py INTENT_ROUTES` 映射 + `stock_contracts/chat/catalog.py` capability，保证规则兜底（LLM 不可用）也能选到该工具（AC-8）。
+  - `TOOL_PLATFORM_ENABLED=false` 的 legacy 路径（`ToolName`/`_tools_for`）同步补登记；新增 Intent（如 `REPORT`）+ `chat/tools/planner.py INTENT_ROUTES` 映射 + `stock_contracts/chat/catalog.py` capability，保证规则兜底（LLM 不可用）也能选到该工具（AC-8）。
   - 补 citations / trace 留痕。
 - **Acceptance Criteria Addressed**: AC-7, AC-8
 - **Test Requirements**:

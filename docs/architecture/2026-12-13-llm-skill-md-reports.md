@@ -177,7 +177,7 @@ LLM/规则 → ToolExecutor.invoke(load_report)
   → {found:true, period, generated_at, skill_hash, content} | {found:false, reason:"not_found"}
 ```
 
-聊天可见：`BUILTIN_SPECS` + `TOOL_CONTRACTS['load_report']` + `INTENT_ROUTES[Intent.REPORT]` 三处同时登记，保证合并调用（`chat.interpret.v2`）与 LLM 不可用兜底（规则链）都能选中。（2026-12-18：`TOOL_PLATFORM_ENABLED` 双路径已下线，登记点收敛为 `BUILTIN_SPECS` + `INTENT_ROUTES` 两处，见 [合并调用设计](2026-12-18-tool-platform-retirement-unified-interpret.md)。）
+聊天可见：`BUILTIN_SPECS` + `TOOL_CONTRACTS['load_report']` + `INTENT_ROUTES[Intent.REPORT]` 三处同时登记，保证 `TOOL_PLATFORM_ENABLED` true/false 与 LLM 不可用兜底都能选中。
 
 ---
 
@@ -386,7 +386,7 @@ CI 一律 `FakeProvider`，不调真实 GLM；真实模型仅手工 smoke。
 ### 9.2 兼容
 
 - `chat_conversation.kind` 有默认 `'chat'`，存量行为不变；聊天查询加 `kind='chat'` 对存量等价。
-- `load_report` 登记：`BUILTIN_SPECS` + `INTENT_ROUTES[Intent.REPORT]`（2026-12-18 起 `TOOL_PLATFORM_ENABLED` 双路径已下线，不再需要 legacy `ToolName` 同步登记）。
+- `load_report` 双路径：`TOOL_PLATFORM_ENABLED` true（工具平台）/false（legacy `ToolName`）同步登记，避免开关导致功能缺失。
 - API-042 从未实现，无外部消费者，直接移除不构成破坏（按 review 判定“公共契约可保持且测试充分→直接演进”）。
 
 ### 9.3 回滚
@@ -606,8 +606,6 @@ pnl = 期末总资产 − 期初总资产 − 银证净转入 − 其他外部�
 1. 首屏四段（顺序不可变）：`一句话结论`（≤60 字：赚/亏多少、主要来自哪里、最大隐患）→
    `核心指标`（净收益、区间 TWR、本期最大回撤、期末仓位 4 个 KPI，缺数据「—」并说明）→
    `做得好与要改进`（2 条做得好 + 2 条要改，每条带数字或回合名）→ `下月动作`（3 条，带阈值/条件）；
-   **（2026-12-19 变更：去掉「核心指标」段，首屏改为固定三段「一句话结论 / 做得好与要改进 / 动作」；
-   指标数值由「收益表现」等正文段承载。）**
 2. 正文：收益表现、交易回合、行为特征、与上期/上年对比、总结；
 3. `附录：数据来源与口径`：数据来源、字段路径、截断/缺失、口径细节（含桥接公式与 TWR 口径差异）
    全部收进附录，正文与用户口径说明保持中文、无内部标识。
