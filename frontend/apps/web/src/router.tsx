@@ -63,8 +63,8 @@ const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m
 const ChatHistory = lazy(() =>
   import("./pages/ChatHistory").then((m) => ({ default: m.ChatHistory })),
 );
-const ChatReserved = lazy(() =>
-  import("./pages/ChatReserved").then((m) => ({ default: m.ChatReserved })),
+const ChatPage = lazy(() =>
+  import("./pages/ChatPage").then((m) => ({ default: m.ChatPage })),
 );
 const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit })));
 const SharedReport = lazy(() =>
@@ -160,7 +160,7 @@ export const appRoutes: RouteObject[] = [
       { path: "metrics/:metricId", element: <MetricDetail /> },
       { path: "import", element: <Import /> },
       { path: "imports", element: <Imports /> },
-      { path: "chat", element: <ChatReserved /> },
+      { path: "chat", element: <ChatPage /> },
       { path: "chat/history", element: <ChatHistory /> },
       { path: "reports", element: <Reports /> },
       { path: "audit", element: <Audit /> },

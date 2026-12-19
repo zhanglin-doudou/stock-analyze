@@ -477,7 +477,8 @@ export function AppShell() {
         </main>
       </div>
       <Suspense fallback={null}>
-        <StarAssistant />
+        {/* /chat 已复用同一对话组件，全页对话时不再显示右下角悬浮入口。 */}
+        {location.pathname === "/chat" ? null : <StarAssistant />}
       </Suspense>
     </div>
   );
