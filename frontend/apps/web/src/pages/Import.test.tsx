@@ -129,6 +129,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Import 导入页结果区", () => {
+  it("底部挂载账单导入指南，默认折叠且不影响上传区", () => {
+    renderPage();
+    const toggle = screen.getByRole("button", { name: /账单导入指南/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("table")).toBeNull();
+    // 上传步骤仍在，指南只挂载在页面主体之后。
+    expect(screen.getByText("1 · 上传")).toBeTruthy();
+  });
+
   it("任务成功后展示批次号/插入行数/隔离数，并提供「查看批次」「撤销本次导入」入口", async () => {
     renderPage();
     await uploadAndCommit();

@@ -1,0 +1,155 @@
+/* 通用页面使用指南：策略页与导入页共用，样式跟随 tokens.css。 */
+.page-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 10px);
+  background: var(--surface);
+}
+
+.page-guide-heading {
+  margin: 0;
+  font: inherit;
+}
+
+.page-guide-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.page-guide-action {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  transition: color 0.18s var(--ease, ease);
+}
+
+.page-guide-toggle:hover .page-guide-action,
+.page-guide-toggle:focus-visible .page-guide-action {
+  color: var(--text);
+}
+
+.page-guide-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: var(--r-sm, 6px);
+}
+
+.page-guide-body {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.page-guide-body h1,
+.page-guide-body h2,
+.page-guide-body h3,
+.page-guide-body h4 {
+  color: var(--text);
+  line-height: 1.35;
+  margin: 1.1em 0 0.45em;
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+
+.page-guide-body h1 {
+  font-size: 21px;
+}
+
+.page-guide-body h2 {
+  font-size: 17px;
+}
+
+.page-guide-body h3,
+.page-guide-body h4 {
+  font-size: 14.5px;
+}
+
+.page-guide-body p {
+  margin: 0.55em 0;
+}
+
+.page-guide-body ul,
+.page-guide-body ol {
+  margin: 0.55em 0;
+  padding-left: 1.4em;
+}
+
+.page-guide-body li {
+  margin: 0.25em 0;
+}
+
+.page-guide-body a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.page-guide-body code {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.page-guide-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+
+.page-guide-body pre code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.page-guide-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.page-guide-body table {
+  border-collapse: collapse;
+  min-width: 520px;
+  margin: 0.8em 0;
+  font-size: 12.5px;
+}
+
+.page-guide-body th,
+.page-guide-body td {
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  text-align: left;
+}
+
+.page-guide-body th {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.page-guide-body blockquote {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--line);
+  padding: 4px 12px;
+  color: var(--muted);
+}
