@@ -27,7 +27,7 @@ const FEATURES = {
 };
 
 const RULES = [
-  { rule_id: "r1", rule_key: "R01-1", rule_version: 1, rule_type: "max_single_position_weight", clause_key: "clause-1", status: "confirmed", threshold: { value: "15000000", scale: 8 }, threshold_max: null, unit: "ratio", sample_min: 3, rule_params: null, manual_edited: false, reconfirm_required: false, confirmed_at: "2026-12-10T00:00:00Z", created_at: NOW, updated_at: NOW },
+  { rule_id: "r1", rule_key: "R01-1", rule_version: 1, rule_type: "max_single_position_weight", clause_key: "clause-1", status: "confirmed", threshold: { value: "15000000", scale: 8 }, threshold_max: null, unit: "ratio", sample_min: 3, rule_params: null, manual_edited: false, reconfirm_required: false, confirmed_at: "2026-12-10T00:00:00Z", source_version_id: "v3", source_quote: "单票不超过 15%", source_span: { start: 10, end: 19 }, confidence_ppm: 920000, created_at: NOW, updated_at: NOW },
   { rule_id: "r2", rule_key: "R02-1", rule_version: 1, rule_type: "max_industry_weight", clause_key: "clause-2", status: "confirmed", threshold: { value: "30000000", scale: 8 }, threshold_max: null, unit: "ratio", sample_min: 3, rule_params: null, manual_edited: false, reconfirm_required: false, confirmed_at: "2026-12-10T00:00:00Z", created_at: NOW, updated_at: NOW },
   { rule_id: "r3", rule_key: "R08-1", rule_version: 2, rule_type: "stop_loss_execution", clause_key: "clause-3", status: "draft", threshold: { value: "1", scale: 0 }, threshold_max: null, unit: "days", sample_min: 3, rule_params: { stop_pct: "-8", target_pct: "20", horizon_bars: "60" }, manual_edited: true, reconfirm_required: true, confirmed_at: null, created_at: NOW, updated_at: NOW },
 ];
@@ -96,6 +96,7 @@ const RUN = {
   sector_as_of: "2026-04-01",
   holdings_built_through: "2026-03-31",
   force: false,
+  cancel_requested: true,
   job_id: null,
   error_code: null,
   error_detail: null,
@@ -142,7 +143,7 @@ const PERSONA = {
 };
 
 const TEMPLATES = [
-  { code: "balanced_v1", name: "均衡配置", description: "分散持仓 + 现金缓冲，适合长期复盘。", applicable: "账户有 3 个以上行业、月交易 4~12 笔", rule_count_min: 8, rule_count_max: 12, content_sha256: "a1b2c3d4e5f6a7b8", is_default: true },
+  { code: "balanced_v1", name: "均衡配置", description: "分散持仓 + 现金缓冲，适合长期复盘。", applicable: "账户有 3 个以上行业、月交易 4~12 笔", rule_count_min: 8, rule_count_max: 12, content_sha256: "a1b2c3d4e5f6a7b8", content_md: "# 均衡配置\n\n- 单票不超过 15%\n", is_default: true },
   { code: "trend_following_v1", name: "趋势跟随", description: "以入场动量和止损执行为核心。", applicable: "中低频、愿意记录买入理由", rule_count_min: 8, rule_count_max: 12, content_sha256: "b1c2d3e4f5a6b7c8", is_default: false },
   { code: "low_frequency_v1", name: "低频持有", description: "少交易、长持有、重退出纪律。", applicable: "季度调仓、持仓集中", rule_count_min: 8, rule_count_max: 12, content_sha256: "c1d2e3f4a5b6c7d8", is_default: false },
 ];

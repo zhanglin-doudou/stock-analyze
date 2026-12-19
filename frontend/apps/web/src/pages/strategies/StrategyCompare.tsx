@@ -5,11 +5,10 @@ import type { ComparisonSide } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { currentDate, currentYearToken } from "../../lib/date";
-import { ProblemView } from "../../ui/Problem";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { sideStatusLabel } from "./format";
-import { ScaledText, StrategyDisclaimer, ToneTag, VerdictTag } from "./shared";
+import { ScaledText, StrategyDisclaimer, StrategyProblemView, ToneTag, VerdictTag } from "./shared";
 import "./strategies.css";
 
 type ComparisonParams = {
@@ -275,7 +274,7 @@ export function StrategyCompare(): ReactElement {
         </Button>
       </section>
 
-      <ProblemView error={comparisonQuery.error} onRetry={() => void comparisonQuery.refetch()} />
+      <StrategyProblemView error={comparisonQuery.error} onRetry={() => void comparisonQuery.refetch()} />
 
       {result ? (
         <>

@@ -15,7 +15,7 @@ import {
   evalStatusLabel,
   summaryNumber,
 } from "./format";
-import { StrategyDisclaimer, ToneTag } from "./shared";
+import { StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
 /** 空白新建的最小正文：后端要求 content_md 非空，这里只给标题骨架，规则需用户自己写/抽取。 */
@@ -118,7 +118,7 @@ export function StrategyCenter(): ReactElement {
 
       <StrategyDisclaimer />
 
-      <ProblemView error={listQuery.error} onRetry={() => void listQuery.refetch()} />
+      <StrategyProblemView error={listQuery.error} onRetry={() => void listQuery.refetch()} />
 
       {!listQuery.isLoading && items.length === 0 ? (
         <section className="strategy-empty" aria-label="空策略">

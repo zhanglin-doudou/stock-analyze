@@ -9,6 +9,7 @@ import type {
   StrategyRuleStatus,
   StrategyVerdict,
 } from "@sa/api-client";
+import { isApiProblemError } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { Tag } from "@/components/ui/tag";
@@ -20,7 +21,45 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ProblemView } from "../../ui/Problem";
-import { formatScaled, unitLabel, verdictLabel, verdictTone } from "./format";
+import {
+  ADMIN_STRATEGY_FORBIDDEN_ACTION,
+  ADMIN_STRATEGY_FORBIDDEN_COPY,
+  formatScaled,
+  unitLabel,
+  verdictLabel,
+  verdictTone,
+} from "./format";
+
+/**
+ * 策略域错误展示：admin 读用户策略的 403 统一换成 PRD v2.4 §11.6 文案，
+ * 其余错误（含跨用户 404）原样交给 RFC 7807 渲染。
+ */
+export function StrategyProblemView({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+}): ReactElement | null {
+  if (isApiProblemError(error) && error.status === 403) {
+    return (
+      <ProblemView
+        error={{
+          type: error.problem.type || "about:blank",
+          title: error.problem.title,
+          status: 403,
+          detail: error.problem.detail,
+          code: error.problem.code,
+          user_message: ADMIN_STRATEGY_FORBIDDEN_COPY,
+          what_to_do: ADMIN_STRATEGY_FORBIDDEN_ACTION,
+          retryable: false,
+          request_id: error.problem.request_id,
+        }}
+      />
+    );
+  }
+  return <ProblemView error={error} onRetry={onRetry} />;
+}
 
 /** 中性标签：颜色只表达语义，文案由调用方给（状态不只靠颜色）。 */
 export function ToneTag({

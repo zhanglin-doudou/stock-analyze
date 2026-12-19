@@ -777,6 +777,10 @@ export type AssertStrategyDetailFields = Assert<
     | "archived_at"
   >
 >;
+/** API-151：模板正文（v2.4 起返回 `content_md`，前端不硬编码）。 */
+export type AssertStrategyTemplateFields = Assert<
+  FieldsPresent<StrategyTemplate, "code" | "name" | "content_md" | "content_sha256" | "is_default">
+>;
 /** API-147/148/149：规则审核页渲染/回传的字段。 */
 export type AssertStrategyRuleFields = Assert<
   FieldsPresent<
@@ -795,6 +799,10 @@ export type AssertStrategyRuleFields = Assert<
     | "manual_edited"
     | "reconfirm_required"
     | "confirmed_at"
+    | "source_version_id"
+    | "source_quote"
+    | "source_span"
+    | "confidence_ppm"
   >
 >;
 /** API-152/154/156：报告页读取的 run 与结果字段。 */
@@ -811,6 +819,7 @@ export type AssertStrategyEvalRunFields = Assert<
     | "error_detail"
     | "engine_version"
     | "features_version"
+    | "cancel_requested"
   >
 >;
 export type AssertStrategyEvalResultFields = Assert<
@@ -829,8 +838,7 @@ export type AssertStrategyEvalResultFields = Assert<
     | "explanation_md"
   >
 >;
-/** API-157：证据卡片/深链读取的字段。 */
-export type AssertStrategyEvidenceFields = Assert<
+/** API-157：证据卡片/深链读取的字段。 */export type AssertStrategyEvidenceFields = Assert<
   FieldsPresent<
     StrategyEvalEvidence,
     "evidence_id" | "evidence_type" | "source_id" | "label" | "value_display" | "unit" | "status" | "api_path"

@@ -8,13 +8,17 @@ import type {
   StrategyEvalRun,
   StrategyRule,
 } from "@sa/api-client";
+import { ApiProblemError } from "@sa/api-client";
 import { createQueryClient } from "../../data/queryClient";
 import { StrategyCenter } from "./StrategyCenter";
 import { StrategyRules } from "./StrategyRules";
 import { StrategyOverview } from "./StrategyOverview";
 import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
 import { StrategyPersona } from "./StrategyPersona";
+import { StrategyTemplates } from "./StrategyTemplates";
+import { diffRows } from "./diff";
 import { formatScaled } from "./format";
+import { StrategyProblemView } from "./shared";
 import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import { api } from "../../client";
@@ -26,6 +30,8 @@ vi.mock("../../client", () => ({
       create: vi.fn(),
       get: vi.fn(),
       rules: vi.fn(),
+      versions: vi.fn(),
+      version: vi.fn(),
       confirmRule: vi.fn(),
       rejectRule: vi.fn(),
       updateRule: vi.fn(),
@@ -200,6 +206,10 @@ describe("规则审核", () => {
     manual_edited: false,
     reconfirm_required: false,
     confirmed_at: null,
+    source_version_id: "v1",
+    source_quote: null,
+    source_span: null,
+    confidence_ppm: null,
     created_at: "2026-12-19T00:00:00Z",
     updated_at: "2026-12-19T00:00:00Z",
   };
@@ -380,6 +390,7 @@ describe("评估报告", () => {
       holdings_built_through: null,
       force: false,
       job_id: null,
+      cancel_requested: false,
       error_code: null,
       error_detail: null,
       started_at: null,
@@ -426,6 +437,10 @@ describe("评估报告", () => {
           manual_edited: false,
           reconfirm_required: false,
           confirmed_at: null,
+          source_version_id: "v1",
+          source_quote: "单票不超过 15%",
+          source_span: { start: 4, end: 12 },
+          confidence_ppm: 920000,
           created_at: "2026-12-19T00:00:00Z",
           updated_at: "2026-12-19T00:00:00Z",
         },
@@ -453,6 +468,198 @@ describe("评估报告", () => {
     expect(await screen.findByText(/暂不出总体符合度/)).toBeTruthy();
     expect(screen.getAllByText("违背").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/R01 · 单票权重上限/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("版本前端 diff", () => {
+  it("标记删除/新增/相同行，超长返回 null", () => {
+    const rows = diffRows("a\nb\nc", "a\nx\nc");
+    expect(rows?.map((row) => row.kind)).toEqual(["equal", "remove", "add", "equal"]);
+    expect(rows?.[1]).toEqual({ kind: "remove", left: "b", right: null });
+    expect(rows?.[2]).toEqual({ kind: "add", left: null, right: "x" });
+    expect(diffRows("same", "same")?.every((row) => row.kind === "equal")).toBe(true);
+    expect(diffRows(Array.from({ length: 1501 }, () => "x").join("\n"), "y")).toBeNull();
+  });
+});
+
+describe("模板正文", () => {
+  it("展示后端 content_md 并可复制；新建仍走 template_code", async () => {
+    templates.list.mockResolvedValue({
+      items: [
+        {
+          code: "balanced_v1",
+          name: "均衡配置",
+          description: "分散持仓",
+          applicable: "多行业",
+          rule_count_min: 8,
+          rule_count_max: 12,
+          content_sha256: "a1b2c3d4e5f6",
+          content_md: "单票不超过 15%",
+          is_default: true,
+        },
+      ],
+    });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyTemplates />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看正文" }));
+    expect(await screen.findByText("单票不超过 15%")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制正文" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "用这个模板新建" })).toBeTruthy();
+  });
+});
+
+describe("规则来源与置信度", () => {
+  it("展示 source_quote、span 高亮与置信度分档", async () => {
+    strategies.rules.mockResolvedValue({
+      items: [
+        {
+          rule_id: "r1",
+          rule_key: "R01-1",
+          rule_version: 1,
+          rule_type: "max_single_position_weight",
+          clause_key: "c1",
+          status: "draft",
+          threshold: { value: "15000000", scale: 8 },
+          threshold_max: null,
+          unit: "ratio",
+          sample_min: 3,
+          rule_params: null,
+          manual_edited: false,
+          reconfirm_required: false,
+          confirmed_at: null,
+          source_version_id: "v1",
+          source_quote: "单票不超过15%",
+          source_span: { start: 0, end: 8 },
+          confidence_ppm: 920000,
+          created_at: "2026-12-19T00:00:00Z",
+          updated_at: "2026-12-19T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+    strategies.versions.mockResolvedValue({
+      items: [
+        {
+          version_id: "v1",
+          strategy_id: "s1",
+          version_no: 1,
+          content_sha256: "sha",
+          content_bytes: 20,
+          change_note: null,
+          extraction_status: "succeeded",
+          created_at: "2026-12-19T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+    strategies.version.mockResolvedValue({
+      version_id: "v1",
+      strategy_id: "s1",
+      version_no: 1,
+      content_sha256: "sha",
+      content_bytes: 20,
+      change_note: null,
+      extraction_status: "succeeded",
+      created_at: "2026-12-19T00:00:00Z",
+      content_md: "单票不超过15%",
+    });
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [{ path: "rules", element: <StrategyRules /> }],
+        },
+      ],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    expect(await screen.findByText("置信度 高 · 920000 ppm")).toBeTruthy();
+    expect(await screen.findByText("单票不超过15%")).toBeTruthy();
+    expect(await screen.findByLabelText("原文高亮")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("mark")?.textContent).toBe("单票不超过15%"));
+  });
+});
+
+describe("取消中", () => {
+  it("cancel_requested=true 显示 PRD 文案并禁用取消", async () => {
+    const run: StrategyEvalRun = {
+      run_id: "run1",
+      strategy_id: "s1",
+      strategy_version_id: "v1",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      status: "running",
+      engine_version: "e",
+      features_version: "f",
+      inputs_hash: "h",
+      rules_hash: "r",
+      rule_catalog_version: "rules@1.0",
+      data_as_of: null,
+      sector_as_of: null,
+      holdings_built_through: null,
+      force: false,
+      job_id: null,
+      cancel_requested: true,
+      error_code: null,
+      error_detail: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-04-01T00:00:00Z",
+      summary: {},
+    };
+    evaluations.get.mockResolvedValue(run);
+    evaluations.results.mockResolvedValue({ items: [], next_cursor: null });
+    strategies.rules.mockResolvedValue({ items: [], next_cursor: null });
+
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={outletContext()} />,
+          children: [
+            { path: "strategies/:strategyId/evaluations/:runId", element: <StrategyEvaluationReport /> },
+          ],
+        },
+      ],
+      "/strategies/s1/evaluations/run1",
+      <StrategyEvaluationReport />,
+    );
+
+    expect(
+      await screen.findByText("取消请求已提交，任务将在安全点停止；已提交结果不会回滚。"),
+    ).toBeTruthy();
+    const button = screen.getByRole("button", { name: "已提交取消请求" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("admin 403", () => {
+  it("策略域 403 使用 PRD v2.4 文案", () => {
+    const error = new ApiProblemError({
+      type: "about:blank",
+      title: "ADMIN_CANNOT_READ_TRADES",
+      status: 403,
+      detail: "admin 不能读交易数据",
+      code: "ADMIN_CANNOT_READ_TRADES",
+      user_message: "管理员账号不能查看交易明细。",
+      what_to_do: "用数据所有者账号访问。",
+      retryable: false,
+      request_id: "req",
+    });
+    render(<StrategyProblemView error={error} />);
+    expect(screen.getByText("管理员账号不能查看该策略数据。")).toBeTruthy();
+    expect(screen.getByText("用数据所有者账号访问。")).toBeTruthy();
+    expect(screen.queryByText("管理员账号不能查看交易明细。")).toBeNull();
   });
 });
 

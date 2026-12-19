@@ -19,6 +19,46 @@ import type {
  * 展示时按字符串插入小数点（不做数值解析）。
  */
 
+/** PRD v2.4 §11.6：取消请求已提交但任务未停时的固定文案。 */
+export const CANCEL_REQUESTED_COPY =
+  "取消请求已提交，任务将在安全点停止；已提交结果不会回滚。";
+
+/** PRD v2.4 §11.6：admin 读取用户策略的 403 文案（不沿用「交易明细」文案）。 */
+export const ADMIN_STRATEGY_FORBIDDEN_COPY = "管理员账号不能查看该策略数据。";
+export const ADMIN_STRATEGY_FORBIDDEN_ACTION = "用数据所有者账号访问。";
+
+/**
+ * 置信度分档（设计 §6.2：`confidence_ppm < 850000` 只进人工复核）。
+ * 这里只做阈值比较与文案映射，ppm 原值照常展示，不换算百分比。
+ */
+export function confidenceTier(ppm: number): { label: "高" | "中" | "低"; tone: "ok" | "warn" | "danger" } {
+  if (ppm >= 850_000) return { label: "高", tone: "ok" };
+  if (ppm >= 700_000) return { label: "中", tone: "warn" };
+  return { label: "低", tone: "danger" };
+}
+
+/**
+ * 按后端 code point 偏移截取原文片段（span 高亮只用后端 offset，不前端重算）。
+ * 只带少量上下文，避免把整篇正文塞进规则卡。
+ */
+export function spanExcerpt(
+  text: string,
+  start: number,
+  end: number,
+  context = 60,
+): { before: string; hit: string; after: string } | null {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return null;
+  const points = Array.from(text);
+  if (end > points.length) return null;
+  const from = Math.max(0, start - context);
+  const to = Math.min(points.length, end + context);
+  return {
+    before: points.slice(from, start).join(""),
+    hit: points.slice(start, end).join(""),
+    after: points.slice(end, to).join(""),
+  };
+}
+
 /** 标度整数 → 十进制字符串（如 `value="15000000", scale=8` → `0.15`）。 */
 export function formatScaled(scaled: ScaledValue | null | undefined): string {
   if (!scaled) return "—";

@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { docStatusLabel } from "./format";
-import { ToneTag } from "./shared";
+import { StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
 export interface StrategyOutletContext {
@@ -94,7 +94,7 @@ export function StrategyLayout(): ReactElement {
   if (!detail) {
     return (
       <div className="strategy-page">
-        <ProblemView error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
+        <StrategyProblemView error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
         <p>
           <Link to="/strategies">返回策略中心</Link>
         </p>

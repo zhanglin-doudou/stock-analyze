@@ -7,10 +7,11 @@ import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
+import { useCopy } from "../../lib/useCopy";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { StrategyDisclaimer, ToneTag } from "./shared";
+import { StrategyDisclaimer, StrategyMarkdown, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
 /** 模板库（/strategies/templates）：3 个内置模板；复制后规则全部为待确认。 */
@@ -18,9 +19,11 @@ export function StrategyTemplates(): ReactElement {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<StrategyTemplate | null>(null);
+  const [preview, setPreview] = useState<StrategyTemplate | null>(null);
   const [title, setTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const copy = useCopy();
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.strategyTemplates(),
@@ -69,7 +72,7 @@ export function StrategyTemplates(): ReactElement {
       </header>
       <StrategyDisclaimer />
 
-      <ProblemView error={templatesQuery.error} onRetry={() => void templatesQuery.refetch()} />
+      <StrategyProblemView error={templatesQuery.error} onRetry={() => void templatesQuery.refetch()} />
       {templatesQuery.isLoading ? <p className="muted">加载模板…</p> : null}
 
       <div className="strategy-entry-grid">
@@ -105,18 +108,55 @@ export function StrategyTemplates(): ReactElement {
               </div>
             </dl>
             <div className="strategy-actions">
+              <Button type="button" variant="secondary" onClick={() => setPreview(template)}>
+                查看正文
+              </Button>
               <Button type="button" onClick={() => startCopy(template)}>
                 复制并新建
               </Button>
-              <span className="muted">正文在复制后的文档中查看</span>
             </div>
           </article>
         ))}
       </div>
 
       <p className="strategy-note">
-        说明：API-151 只返回模板元数据（名称/描述/适用范围/规则数量/正文哈希），不含正文；复制创建文档后才能读取正文。
+        正文由后端模板接口返回（API-151 `content_md`），前端不硬编码；复制只改副本，模板本身不会被修改，规则仍需逐条确认。
       </p>
+
+      <Dialog open={preview != null} onOpenChange={(open) => (open ? null : setPreview(null))}>
+        <DialogContent className="tw-max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>模板正文：{preview?.name}</DialogTitle>
+            <DialogDescription>
+              只读预览；复制后会生成 v1 文档（规则全部为待确认）。正文哈希{" "}
+              <code>{preview?.content_sha256.slice(0, 12)}…</code>
+            </DialogDescription>
+          </DialogHeader>
+          <div className="strategy-preview strategy-preview-scroll">
+            <StrategyMarkdown content={preview?.content_md} />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                if (preview) void copy.copy(preview.content_md);
+              }}
+            >
+              {copy.status === "copied" ? "已复制" : copy.status === "failed" ? "复制失败" : "复制正文"}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                if (preview) startCopy(preview);
+                setPreview(null);
+              }}
+            >
+              用这个模板新建
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={selected != null} onOpenChange={(open) => (open ? null : setSelected(null))}>
         <DialogContent>
