@@ -12,6 +12,8 @@ import {
   type RevokeResult,
 } from "@sa/api-client";
 import { api } from "../client";
+import billImportGuide from "../../../../../docs/user-guide/2026-11-18-bill-import-guide.md?raw";
+import { PageGuide } from "../components/PageGuide";
 import { JobProgress } from "../ui/JobProgress";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
@@ -1323,6 +1325,9 @@ export function Import() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 导入流程之后的模块指南：默认折叠，不影响上传/映射/确认操作。 */}
+      <PageGuide title="账单导入指南" content={billImportGuide} />
     </div>
   );
 }
