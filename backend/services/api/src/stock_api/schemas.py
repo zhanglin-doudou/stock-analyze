@@ -3228,6 +3228,11 @@ class StrategySummaryOut(StrictModel):
     updated_at: datetime
 
 
+class SourceSpanOut(StrictModel):
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
 class StrategyRuleOut(StrictModel):
     rule_id: uuid.UUID
     rule_key: str
@@ -3240,6 +3245,10 @@ class StrategyRuleOut(StrictModel):
     unit: str
     sample_min: int
     rule_params: dict[str, Any] | None
+    source_version_id: uuid.UUID
+    source_span: SourceSpanOut | None
+    source_quote: str | None
+    confidence_ppm: int | None
     manual_edited: bool
     reconfirm_required: bool
     confirmed_at: datetime | None
@@ -3271,6 +3280,7 @@ class StrategyTemplateOut(StrictModel):
     rule_count_min: int
     rule_count_max: int
     content_sha256: str
+    content_md: str
     is_default: bool
 
 
@@ -3360,6 +3370,7 @@ class StrategyEvalRunOut(StrictModel):
     error_code: str | None
     error_detail: str | None
     job_id: str | None
+    cancel_requested: bool
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime

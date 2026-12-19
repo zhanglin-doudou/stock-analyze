@@ -8,6 +8,7 @@ import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import {
+  CANCEL_REQUESTED_COPY,
   evalStatusLabel,
   evidenceLink,
   missingCodeLabel,
@@ -132,8 +133,14 @@ export function StrategyEvaluationReport(): ReactElement {
             {evalStatusLabel(run.status)}
           </ToneTag>
           {run.status === "queued" || run.status === "running" ? (
-            <Button type="button" variant="secondary" loading={cancelling} onClick={() => void cancel()}>
-              取消评估
+            <Button
+              type="button"
+              variant="secondary"
+              loading={cancelling}
+              disabled={run.cancel_requested}
+              onClick={() => void cancel()}
+            >
+              {run.cancel_requested ? "已提交取消请求" : "取消评估"}
             </Button>
           ) : null}
           <Link className="btn btn-ghost" to={`/strategies/${strategyId}/evaluations`}>
@@ -144,6 +151,10 @@ export function StrategyEvaluationReport(): ReactElement {
 
       <ProblemView error={error} />
       <ProblemView error={runQuery.error} onRetry={() => void runQuery.refetch()} />
+
+      {run.cancel_requested && run.status !== "succeeded" && run.status !== "failed" && run.status !== "cancelled" ? (
+        <p className="strategy-note">{CANCEL_REQUESTED_COPY}</p>
+      ) : null}
 
       {run.status === "failed" ? (
         <section className="strategy-card" aria-label="失败原因">

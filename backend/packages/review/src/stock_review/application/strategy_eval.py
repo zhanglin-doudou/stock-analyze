@@ -373,6 +373,7 @@ async def cancel_evaluation(
         status = await queue.request_cancel(session, str(job_id))
         if status is not None and status.value == "running":
             # worker 正在执行：只置 cancel_requested，由 worker 回滚并写 cancelled。
+            run["cancel_requested"] = True
             return run, True
     await repo.update_run(
         user_id,

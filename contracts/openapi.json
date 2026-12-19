@@ -14852,6 +14852,27 @@
         "title": "SharedReportOut",
         "type": "object"
       },
+      "SourceSpanOut": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "minimum": 0.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "SourceSpanOut",
+        "type": "object"
+      },
       "StrategyComparisonOut": {
         "additionalProperties": false,
         "properties": {
@@ -15470,6 +15491,10 @@
       "StrategyEvalRunOut": {
         "additionalProperties": false,
         "properties": {
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -15654,6 +15679,7 @@
           "error_code",
           "error_detail",
           "job_id",
+          "cancel_requested",
           "started_at",
           "finished_at",
           "created_at"
@@ -15807,6 +15833,17 @@
             "title": "Clause Key",
             "type": "string"
           },
+          "confidence_ppm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Ppm"
+          },
           "confirmed_at": {
             "anyOf": [
               {
@@ -15865,6 +15902,32 @@
             "title": "Sample Min",
             "type": "integer"
           },
+          "source_quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Quote"
+          },
+          "source_span": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceSpanOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_version_id": {
+            "format": "uuid",
+            "title": "Source Version Id",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "draft",
@@ -15910,6 +15973,10 @@
           "unit",
           "sample_min",
           "rule_params",
+          "source_version_id",
+          "source_span",
+          "source_quote",
+          "confidence_ppm",
           "manual_edited",
           "reconfirm_required",
           "confirmed_at",
@@ -16122,6 +16189,10 @@
             "title": "Code",
             "type": "string"
           },
+          "content_md": {
+            "title": "Content Md",
+            "type": "string"
+          },
           "content_sha256": {
             "title": "Content Sha256",
             "type": "string"
@@ -16155,6 +16226,7 @@
           "rule_count_min",
           "rule_count_max",
           "content_sha256",
+          "content_md",
           "is_default"
         ],
         "title": "StrategyTemplateOut",
@@ -40023,6 +40095,7 @@
                   "rules": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -40033,6 +40106,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -40273,6 +40352,7 @@
                   "rules": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -40283,6 +40363,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -40524,6 +40610,7 @@
                   "rules": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -40534,6 +40621,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -40828,6 +40921,7 @@
                   "rules": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -40838,6 +40932,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -41112,6 +41212,7 @@
                   "rules": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -41122,6 +41223,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -41662,6 +41769,7 @@
                   "items": [
                     {
                       "clause_key": "示例",
+                      "confidence_ppm": 1,
                       "confirmed_at": "2026-09-30T09:30:00Z",
                       "created_at": "2026-09-30T09:30:00Z",
                       "manual_edited": false,
@@ -41672,6 +41780,12 @@
                       "rule_type": "示例",
                       "rule_version": 1,
                       "sample_min": 1,
+                      "source_quote": "示例",
+                      "source_span": {
+                        "end": 1,
+                        "start": 1
+                      },
+                      "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                       "status": "draft",
                       "threshold": {
                         "scale": 1,
@@ -41909,6 +42023,7 @@
               "application/json": {
                 "example": {
                   "clause_key": "示例",
+                  "confidence_ppm": 1,
                   "confirmed_at": "2026-09-30T09:30:00Z",
                   "created_at": "2026-09-30T09:30:00Z",
                   "manual_edited": false,
@@ -41919,6 +42034,12 @@
                   "rule_type": "示例",
                   "rule_version": 1,
                   "sample_min": 1,
+                  "source_quote": "示例",
+                  "source_span": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "status": "draft",
                   "threshold": {
                     "scale": 1,
@@ -42168,6 +42289,7 @@
               "application/json": {
                 "example": {
                   "clause_key": "示例",
+                  "confidence_ppm": 1,
                   "confirmed_at": "2026-09-30T09:30:00Z",
                   "created_at": "2026-09-30T09:30:00Z",
                   "manual_edited": false,
@@ -42178,6 +42300,12 @@
                   "rule_type": "示例",
                   "rule_version": 1,
                   "sample_min": 1,
+                  "source_quote": "示例",
+                  "source_span": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "status": "draft",
                   "threshold": {
                     "scale": 1,
@@ -42431,6 +42559,7 @@
               "application/json": {
                 "example": {
                   "clause_key": "示例",
+                  "confidence_ppm": 1,
                   "confirmed_at": "2026-09-30T09:30:00Z",
                   "created_at": "2026-09-30T09:30:00Z",
                   "manual_edited": false,
@@ -42441,6 +42570,12 @@
                   "rule_type": "示例",
                   "rule_version": 1,
                   "sample_min": 1,
+                  "source_quote": "示例",
+                  "source_span": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "status": "draft",
                   "threshold": {
                     "scale": 1,
@@ -42696,6 +42831,7 @@
               "application/json": {
                 "example": {
                   "clause_key": "示例",
+                  "confidence_ppm": 1,
                   "confirmed_at": "2026-09-30T09:30:00Z",
                   "created_at": "2026-09-30T09:30:00Z",
                   "manual_edited": false,
@@ -42706,6 +42842,12 @@
                   "rule_type": "示例",
                   "rule_version": 1,
                   "sample_min": 1,
+                  "source_quote": "示例",
+                  "source_span": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "source_version_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f",
                   "status": "draft",
                   "threshold": {
                     "scale": 1,
@@ -43807,6 +43949,7 @@
                 "example": {
                   "items": [
                     {
+                      "cancel_requested": false,
                       "created_at": "2026-09-30T09:30:00Z",
                       "data_as_of": "2026-09-30",
                       "engine_version": "示例",
@@ -44277,6 +44420,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "cancel_requested": false,
                   "created_at": "2026-09-30T09:30:00Z",
                   "data_as_of": "2026-09-30",
                   "engine_version": "示例",
@@ -44491,6 +44635,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "cancel_requested": false,
                   "created_at": "2026-09-30T09:30:00Z",
                   "data_as_of": "2026-09-30",
                   "engine_version": "示例",
@@ -44525,6 +44670,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "cancel_requested": false,
                   "created_at": "2026-09-30T09:30:00Z",
                   "data_as_of": "2026-09-30",
                   "engine_version": "示例",
@@ -45278,6 +45424,7 @@
                     {
                       "applicable": "示例",
                       "code": "MISSING_CASH_BALANCE",
+                      "content_md": "示例",
                       "content_sha256": "示例",
                       "description": "示例",
                       "is_default": false,

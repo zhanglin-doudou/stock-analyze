@@ -59,6 +59,7 @@ from stock_api.schemas import (
     PersonaTagOut,
     RuleTypeOut,
     ScaledOut,
+    SourceSpanOut,
     StrategyComparisonOut,
     StrategyCreateIn,
     StrategyDetailOut,
@@ -266,6 +267,12 @@ def _version_detail_out(row: dict[str, Any]) -> StrategyVersionDetailOut:
     return StrategyVersionDetailOut(**{**payload, "content_md": row["content_md"]})
 
 
+def _source_span(raw: Any) -> SourceSpanOut | None:
+    if not isinstance(raw, dict) or raw.get("start") is None or raw.get("end") is None:
+        return None
+    return SourceSpanOut(start=int(raw["start"]), end=int(raw["end"]))
+
+
 def _rule_out(row: dict[str, Any]) -> StrategyRuleOut:
     threshold_max = None
     if row["threshold_max_units"] is not None and row["threshold_max_scale"] is not None:
@@ -284,6 +291,10 @@ def _rule_out(row: dict[str, Any]) -> StrategyRuleOut:
         unit=row["unit"],
         sample_min=int(row["sample_min"]),
         rule_params=row["rule_params"] or None,
+        source_version_id=row["source_version_id"],
+        source_span=_source_span(row.get("source_span")),
+        source_quote=row.get("source_quote"),
+        confidence_ppm=row.get("confidence_ppm"),
         manual_edited=bool(row["manual_edited"]),
         reconfirm_required=bool(row["reconfirm_required"]),
         confirmed_at=row["confirmed_at"],
@@ -312,6 +323,7 @@ def _template_out(template: Any) -> StrategyTemplateOut:
         rule_count_min=template.rule_count_min,
         rule_count_max=template.rule_count_max,
         content_sha256=sha,
+        content_md=template.content_md,
         is_default=template.is_default,
     )
 
@@ -338,6 +350,7 @@ def _run_out(row: dict[str, Any]) -> StrategyEvalRunOut:
         error_code=row["error_code"],
         error_detail=row["error_detail"],
         job_id=row["job_id"],
+        cancel_requested=bool(row.get("cancel_requested", False)),
         started_at=row["started_at"],
         finished_at=row["finished_at"],
         created_at=row["created_at"],
@@ -445,9 +458,7 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
         dimensions=dimensions,
         tags=[PersonaTagOut(**tag) for tag in row["tags"] or []],
         missing=[
-            PersonaMissingOut(
-                code=item["code"], dimension=item.get("dimension")
-            )
+            PersonaMissingOut(code=item["code"], dimension=item.get("dimension"))
             for item in row["missing"] or []
         ],
         computed_at=row["computed_at"],
@@ -1522,9 +1533,7 @@ async def get_persona_endpoint(
             period_end=period_end,
         )
     if snapshot is None:
-        return PersonaOut(
-            snapshot=None, missing=[PersonaMissingOut(code=MISSING_NO_EVAL_RUN)]
-        )
+        return PersonaOut(snapshot=None, missing=[PersonaMissingOut(code=MISSING_NO_EVAL_RUN)])
     return PersonaOut(snapshot=_persona_summary_out(snapshot))
 
 

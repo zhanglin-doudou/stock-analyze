@@ -9,7 +9,7 @@ import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { missingCodeLabel, personaSampleRows } from "./format";
-import { PersonaTagChip, StrategyDisclaimer, ToneTag } from "./shared";
+import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 
 function formatLocalDate(date: Date): string {
@@ -96,7 +96,7 @@ export function StrategyPersona(): ReactElement {
       </div>
 
       <ProblemView error={error} />
-      <ProblemView error={personaQuery.error} onRetry={() => void personaQuery.refetch()} />
+      <StrategyProblemView error={personaQuery.error} onRetry={() => void personaQuery.refetch()} />
       {jobId ? (
         <JobProgress
           jobId={jobId}

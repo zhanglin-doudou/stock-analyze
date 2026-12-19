@@ -10,7 +10,7 @@ import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { evalStatusLabel, summaryNumber } from "./format";
+import { CANCEL_REQUESTED_COPY, evalStatusLabel, summaryNumber } from "./format";
 import { ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
@@ -152,6 +152,9 @@ export function StrategyEvaluations(): ReactElement {
                 >
                   {evalStatusLabel(run.status)}
                 </ToneTag>
+                {run.cancel_requested && !TERMINAL.has(run.status) ? (
+                  <span className="muted">取消中：{CANCEL_REQUESTED_COPY}</span>
+                ) : null}
               </td>
               <td>
                 {summaryNumber(run, "N") ?? "—"} / {summaryNumber(run, "M") ?? "—"}
@@ -168,9 +171,10 @@ export function StrategyEvaluations(): ReactElement {
                     type="button"
                     variant="secondary"
                     loading={cancelling === run.run_id}
+                    disabled={run.cancel_requested}
                     onClick={() => void cancel(run)}
                   >
-                    取消
+                    {run.cancel_requested ? "已提交取消请求" : "取消"}
                   </Button>
                 ) : null}
               </td>

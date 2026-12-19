@@ -42,7 +42,9 @@ def _key(suffix: str = "0001") -> str:
     return f"idem-strategy-rules-{suffix}"
 
 
-def _headers(account: Any, *, key: str | None = None, if_match: str | None = None) -> dict[str, str]:
+def _headers(
+    account: Any, *, key: str | None = None, if_match: str | None = None
+) -> dict[str, str]:
     headers = dict(account.headers)
     if key is not None:
         headers["Idempotency-Key"] = key
@@ -51,7 +53,9 @@ def _headers(account: Any, *, key: str | None = None, if_match: str | None = Non
     return headers
 
 
-async def _create(client: httpx.AsyncClient, account: Any, *, template_code: str = "balanced_v1") -> dict[str, Any]:
+async def _create(
+    client: httpx.AsyncClient, account: Any, *, template_code: str = "balanced_v1"
+) -> dict[str, Any]:
     response = await client.post(
         f"{_API}/strategies",
         json={"title": "规则验收策略", "template_code": template_code},
@@ -80,9 +84,7 @@ def _manual_body(
 
 
 # ── API-146 抽取 ─────────────────────────────────────────
-async def test_api_146_accepted_pending_and_replay(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_146_accepted_pending_and_replay(client: httpx.AsyncClient, user: Any) -> None:
     doc = await _create(client, user)
     version_id = doc["current_version"]["version_id"]
     body = {"version_id": version_id}
@@ -152,9 +154,7 @@ async def test_api_146_archived_and_cross_account(
 
 
 # ── API-162 手工规则 ─────────────────────────────────────
-async def test_api_162_manual_rule_only_r08_params(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_162_manual_rule_only_r08_params(client: httpx.AsyncClient, user: Any) -> None:
     doc = await _create(client, user)
     created = await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules",
@@ -195,9 +195,7 @@ async def test_api_162_manual_rule_only_r08_params(
 
     other_with_params = await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules",
-        json=_manual_body(
-            rule_params={"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60}
-        ),
+        json=_manual_body(rule_params={"stop_pct": "-8", "target_pct": "20", "horizon_bars": 60}),
         headers=_headers(user, key=_key("rule-other-params")),
     )
     assert other_with_params.status_code == 422
@@ -296,9 +294,7 @@ async def test_api_149_150_confirm_and_reject_idempotent(
 
 
 # ── API-147 列表 ─────────────────────────────────────────
-async def test_api_147_list_filters_and_cursor(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_147_list_filters_and_cursor(client: httpx.AsyncClient, user: Any) -> None:
     doc = await _create(client, user)
     await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules",
@@ -422,6 +418,10 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
     assert len(rules) == 1
     rule_v1 = rules[0]
     assert rule_v1["status"] == "draft" and rule_v1["rule_version"] == 1
+    assert rule_v1["source_version_id"] == doc["current_version"]["version_id"]
+    assert rule_v1["source_span"] == {"start": 0, "end": 8}
+    assert rule_v1["source_quote"] == text_md[0:8]
+    assert rule_v1["confidence_ppm"] == 900000
 
     confirmed = await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules/{rule_v1['rule_id']}/confirm",
@@ -450,10 +450,7 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
 
     async with owner_engine.connect() as conn:
         span = await conn.scalar(
-            text(
-                "select source_span from review.strategy_rule "
-                "where id = :rid and user_id = :uid"
-            ),
+            text("select source_span from review.strategy_rule where id = :rid and user_id = :uid"),
             {"rid": uuid.UUID(versions[-1]["rule_id"]), "uid": user.user_id},
         )
     assert span and span.get("source_missing") is True
@@ -464,18 +461,14 @@ class _FailingPort:
     """模拟适配器重试耗尽：抛 `StrategyExtractionError`，由 job 收口。"""
 
     async def extract(self, *, content_md: str) -> ExtractionResponse:
-        raise StrategyExtractionError(
-            EXTRACTION_ERROR_LLM_UNAVAILABLE, "upstream boom"
-        )
+        raise StrategyExtractionError(EXTRACTION_ERROR_LLM_UNAVAILABLE, "upstream boom")
 
 
 async def test_extraction_adapter_failure_marks_job_and_version_failed(
     client: httpx.AsyncClient, user: Any, settings: Settings
 ) -> None:
     doc = await _create(client, user)
-    result = await _run_extract(
-        settings, user, doc, {}, port=_FailingPort()
-    )
+    result = await _run_extract(settings, user, doc, {}, port=_FailingPort())
     assert result["status"] == "failed"
     assert result["error_code"] == EXTRACTION_ERROR_LLM_UNAVAILABLE
 

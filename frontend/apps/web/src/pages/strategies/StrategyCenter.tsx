@@ -15,8 +15,11 @@ import {
   evalStatusLabel,
   summaryNumber,
 } from "./format";
-import { StrategyDisclaimer, ToneTag } from "./shared";
+import { StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
+
+/** 空白新建的最小正文：后端要求 content_md 非空，这里只给标题骨架，规则需用户自己写/抽取。 */
+const BLANK_CONTENT_MD = "# 我的策略\n\n- ";
 
 /** 策略中心（/strategies）：当前策略、最新评估、待确认规则、画像/对比入口、新建/模板。 */
 export function StrategyCenter(): ReactElement {
@@ -69,6 +72,8 @@ export function StrategyCenter(): ReactElement {
       const created = await api.strategies.create(
         {
           title: title.trim(),
+          // 后端要求 content_md 与 template_code 至少一个非空：空白新建给最小骨架。
+          content_md: templateCode ? null : BLANK_CONTENT_MD,
           template_code: templateCode || null,
         },
         newIdempotencyKey(),
@@ -113,7 +118,7 @@ export function StrategyCenter(): ReactElement {
 
       <StrategyDisclaimer />
 
-      <ProblemView error={listQuery.error} onRetry={() => void listQuery.refetch()} />
+      <StrategyProblemView error={listQuery.error} onRetry={() => void listQuery.refetch()} />
 
       {!listQuery.isLoading && items.length === 0 ? (
         <section className="strategy-empty" aria-label="空策略">
@@ -152,10 +157,10 @@ export function StrategyCenter(): ReactElement {
 
           <div className="strategy-kpis">
             <div className="strategy-kpi">
-              <span className="strategy-kpi-label">已确认规则</span>
+              <span className="strategy-kpi-label">已确认规则（全部版本）</span>
               <strong>{ruleCounts["confirmed"] ?? 0}</strong>
               <span className="muted">
-                待确认 {draftCount ?? 0} · 已拒绝 {ruleCounts["rejected"] ?? 0}
+                跨版本合计 · 待确认 {draftCount ?? 0} · 已拒绝 {ruleCounts["rejected"] ?? 0}
               </span>
             </div>
             <div className="strategy-kpi">
@@ -188,8 +193,9 @@ export function StrategyCenter(): ReactElement {
 
           {draftCount ? (
             <p className="strategy-note">
-              有 <strong>{draftCount}</strong> 条待确认规则；未确认的规则不会进入评估。
-              <Link to={`/strategies/${current.strategy_id}/rules`}>去审核</Link>
+              全部版本有 <strong>{draftCount}</strong> 条待确认规则；当前版本的规则口径请见概览，
+              未确认的规则不会进入评估。
+              <Link to={`/strategies/${current.strategy_id}/rules`}>去审核当前版本</Link>
             </p>
           ) : null}
 
@@ -293,7 +299,7 @@ export function StrategyCenter(): ReactElement {
           <DialogHeader>
             <DialogTitle>新建策略</DialogTitle>
             <DialogDescription>
-              选择模板会复制模板正文（规则仍是待确认）；空白文档会带默认模板正文，可直接编辑。
+              选择模板会复制模板正文（规则仍是待确认）；空白文档会带一行标题骨架，创建后直接在编辑器里写正文。
             </DialogDescription>
           </DialogHeader>
           <label className="strategy-field">
@@ -314,7 +320,7 @@ export function StrategyCenter(): ReactElement {
               value={templateCode}
               onChange={(event) => setTemplateCode(event.target.value)}
             >
-              <option value="">空白文档（使用默认模板）</option>
+              <option value="">空白文档（带一行标题骨架）</option>
               {(templatesQuery.data?.items ?? []).map((template) => (
                 <option key={template.code} value={template.code}>
                   {template.name}（规则 {template.rule_count_min}~{template.rule_count_max} 条）

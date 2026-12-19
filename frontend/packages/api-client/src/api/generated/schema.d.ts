@@ -7913,6 +7913,13 @@ export interface components {
             expires_at?: string | null;
             report: components["schemas"]["SharedReportMetaOut"];
         };
+        /** SourceSpanOut */
+        SourceSpanOut: {
+            /** End */
+            end: number;
+            /** Start */
+            start: number;
+        };
         /** StrategyComparisonOut */
         StrategyComparisonOut: {
             /** Caliber Diff */
@@ -8149,6 +8156,8 @@ export interface components {
         };
         /** StrategyEvalRunOut */
         StrategyEvalRunOut: {
+            /** Cancel Requested */
+            cancel_requested: boolean;
             /**
              * Created At
              * Format: date-time
@@ -8280,6 +8289,8 @@ export interface components {
         StrategyRuleOut: {
             /** Clause Key */
             clause_key: string;
+            /** Confidence Ppm */
+            confidence_ppm: number | null;
             /** Confirmed At */
             confirmed_at: string | null;
             /**
@@ -8308,6 +8319,14 @@ export interface components {
             rule_version: number;
             /** Sample Min */
             sample_min: number;
+            /** Source Quote */
+            source_quote: string | null;
+            source_span: components["schemas"]["SourceSpanOut"] | null;
+            /**
+             * Source Version Id
+             * Format: uuid
+             */
+            source_version_id: string;
             /**
              * Status
              * @enum {string}
@@ -8389,6 +8408,8 @@ export interface components {
             applicable: string;
             /** Code */
             code: string;
+            /** Content Md */
+            content_md: string;
             /** Content Sha256 */
             content_sha256: string;
             /** Description */

@@ -16,13 +16,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import {
+  confidenceTier,
   formatScaled,
   formatThreshold,
   ruleParamsRows,
   scopeLabel,
+  spanExcerpt,
   unitLabel,
 } from "./format";
-import { RuleStatusTag, RuleTypeLabel, ruleTypeMeta } from "./shared";
+import { RuleStatusTag, RuleTypeLabel, ruleTypeMeta, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
 
@@ -67,12 +69,27 @@ export function StrategyRules(): ReactElement {
     staleTime: 10 * 60_000,
   });
   const rulesQuery = useQuery({
-    queryKey: queryKeys.strategyRules(strategyId, status),
-    queryFn: () => api.strategies.rules(strategyId, { status: status || undefined, limit: 200 }),
+    queryKey: queryKeys.strategyRules(strategyId, status, detail.current_version_id ?? ""),
+    queryFn: () =>
+      api.strategies.rules(strategyId, {
+        status: status || undefined,
+        // 只取当前版本：跨版本同名规则会重复，历史版本可在「版本」页查看。
+        version_id: detail.current_version_id ?? undefined,
+        limit: 200,
+      }),
   });
 
   const catalog: FeatureCatalog | undefined = featuresQuery.data;
   const rules = rulesQuery.data?.items ?? [];
+
+  // span 需要原文：用版本列表把 source_version_id 映射到 version_no，再按需拉正文（同一版本只请求一次）。
+  const versionsQuery = useQuery({
+    queryKey: queryKeys.strategyVersions(strategyId, ""),
+    queryFn: () => api.strategies.versions(strategyId, { limit: 200 }),
+  });
+  const versionNoById = new Map(
+    (versionsQuery.data?.items ?? []).map((version) => [version.version_id, version.version_no]),
+  );
 
   async function afterMutation(message: string): Promise<void> {
     toast.success(message);
@@ -125,6 +142,7 @@ export function StrategyRules(): ReactElement {
       <div className="strategy-section-head">
         <h2>规则审核</h2>
         <div className="strategy-actions">
+          <span className="muted">仅当前版本 v{detail.current_version_no}</span>
           {!archived ? (
             <Button type="button" onClick={() => setCreating(true)}>
               手工创建规则
@@ -174,6 +192,7 @@ export function StrategyRules(): ReactElement {
           const meta = ruleTypeMeta(catalog, rule.rule_type);
           const params = ruleParamsRows(rule);
           const busy = busyId === rule.rule_id;
+          const tier = rule.confidence_ppm == null ? null : confidenceTier(rule.confidence_ppm);
           return (
             <li key={rule.rule_id} className="strategy-rule-card">
               <div className="strategy-card-head">
@@ -189,6 +208,13 @@ export function StrategyRules(): ReactElement {
                 </div>
                 <div className="strategy-actions">
                   <RuleStatusTag status={rule.status} />
+                  {tier ? (
+                    <ToneTag tone={tier.tone}>
+                      置信度 {tier.label} · {rule.confidence_ppm} ppm
+                    </ToneTag>
+                  ) : (
+                    <span className="muted">无置信度（手工/旧数据）</span>
+                  )}
                   {rule.reconfirm_required ? <span className="strategy-flag">需重新确认</span> : null}
                 </div>
               </div>
@@ -222,7 +248,17 @@ export function StrategyRules(): ReactElement {
                 </div>
               </dl>
 
-              {!archived ? (
+              <RuleSource
+                strategyId={strategyId}
+                rule={rule}
+                versionNo={versionNoById.get(rule.source_version_id) ?? null}
+              />
+
+              {rule.status === "superseded" ? (
+                <p className="muted">该规则已被同版本重抽取替代，只读；请审核当前有效规则。</p>
+              ) : null}
+
+              {!archived && rule.status !== "superseded" ? (
                 <div className="strategy-actions">
                   {rule.status === "confirmed" ? null : (
                     <Button type="button" loading={busy} onClick={() => void confirmRule(rule)}>
@@ -280,6 +316,58 @@ export function StrategyRules(): ReactElement {
             await afterMutation("已创建手工规则（待确认）");
           }}
         />
+      ) : null}
+    </div>
+  );
+}
+
+/** 规则来源：quote 原样展示；有 span 时按后端 offset 高亮，缺失时降级为仅引用。 */
+function RuleSource({
+  strategyId,
+  rule,
+  versionNo,
+}: {
+  strategyId: string;
+  rule: StrategyRule;
+  versionNo: number | null;
+}): ReactElement {
+  const hasSpan = rule.source_span != null;
+  const contentQuery = useQuery({
+    queryKey: queryKeys.strategyVersion(strategyId, versionNo ?? 0),
+    queryFn: () => api.strategies.version(strategyId, versionNo as number),
+    enabled: hasSpan && versionNo != null,
+  });
+  const excerpt =
+    contentQuery.data && rule.source_span
+      ? spanExcerpt(contentQuery.data.content_md, rule.source_span.start, rule.source_span.end)
+      : null;
+
+  if (!rule.source_quote && !hasSpan) {
+    return <p className="muted">手工创建或旧数据：没有抽取原文与定位。</p>;
+  }
+
+  return (
+    <div className="strategy-source">
+      <div className="strategy-actions">
+        <strong>抽取原文</strong>
+        <span className="muted">
+          {versionNo != null ? `来源版本 v${versionNo}` : "来源版本未知"}
+          {rule.source_span ? ` · span ${rule.source_span.start}-${rule.source_span.end}` : " · 无 span"}
+        </span>
+      </div>
+      {rule.source_quote ? <blockquote className="strategy-quote">{rule.source_quote}</blockquote> : null}
+      {excerpt ? (
+        <p className="strategy-quote" aria-label="原文高亮">
+          {excerpt.before}
+          <mark>{excerpt.hit}</mark>
+          {excerpt.after}
+        </p>
+      ) : hasSpan ? (
+        <p className="muted">
+          {contentQuery.isLoading
+            ? "加载原文…"
+            : "原文定位不可用（版本正文缺失或 offset 越界），已降级为仅展示引用。"}
+        </p>
       ) : null}
     </div>
   );

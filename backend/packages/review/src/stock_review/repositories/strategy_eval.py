@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_platform.models import Job
 
 from stock_review.models import (
     MetricResult,
@@ -26,7 +27,7 @@ from stock_review.models import (
 )
 
 
-def _run_dict(row: StrategyEvalRun) -> dict[str, Any]:
+def _run_dict(row: StrategyEvalRun, *, cancel_requested: bool = False) -> dict[str, Any]:
     return {
         "run_id": row.id,
         "strategy_id": row.strategy_id,
@@ -47,6 +48,7 @@ def _run_dict(row: StrategyEvalRun) -> dict[str, Any]:
         "error_code": row.error_code,
         "error_detail": row.error_detail,
         "job_id": row.job_id,
+        "cancel_requested": cancel_requested,
         "started_at": row.started_at,
         "finished_at": row.finished_at,
         "created_at": row.created_at,
@@ -116,7 +118,26 @@ class StrategyEvalRepository:
                 StrategyEvalRun.user_id == user_id,
             )
         )
-        return _run_dict(row) if row is not None else None
+        if row is None:
+            return None
+        payload = _run_dict(row)
+        if row.job_id:
+            flags = await self._cancel_flags(user_id, [str(row.job_id)])
+            payload["cancel_requested"] = flags.get(str(row.job_id), False)
+        return payload
+
+    async def _cancel_flags(self, user_id: uuid.UUID, job_ids: list[str]) -> dict[str, bool]:
+        """`platform.job.cancel_requested` 只读映射（不改 run 状态枚举）。"""
+        if not job_ids:
+            return {}
+        rows = (
+            await self.session.execute(
+                select(Job.id, Job.cancel_requested).where(
+                    Job.user_id == user_id, Job.id.in_(job_ids)
+                )
+            )
+        ).all()
+        return {str(job_id): bool(flag) for job_id, flag in rows}
 
     async def find_succeeded_by_inputs(
         self, user_id: uuid.UUID, inputs_hash: str
@@ -263,7 +284,12 @@ class StrategyEvalRepository:
             limit + 1
         )
         rows = (await self.session.scalars(stmt)).all()
-        return [_run_dict(row) for row in rows]
+        payloads = [_run_dict(row) for row in rows]
+        flags = await self._cancel_flags(user_id, [str(row.job_id) for row in rows if row.job_id])
+        for payload in payloads:
+            job_id = payload["job_id"]
+            payload["cancel_requested"] = flags.get(str(job_id), False) if job_id else False
+        return payloads
 
     # ── result / evidence ──────────────────────────────────
     async def insert_result(self, **fields: Any) -> dict[str, Any]:

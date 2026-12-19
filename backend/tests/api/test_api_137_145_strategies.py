@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any
 
@@ -30,7 +31,11 @@ def _headers(account: Any, key: str | None = None) -> dict[str, str]:
 
 
 async def _create(
-    client: httpx.AsyncClient, account: Any, *, title: str = "我的策略", template_code: str | None = "balanced_v1"
+    client: httpx.AsyncClient,
+    account: Any,
+    *,
+    title: str = "我的策略",
+    template_code: str | None = "balanced_v1",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"title": title}
     if template_code is not None:
@@ -75,6 +80,11 @@ async def test_api_151_lists_three_templates(client: httpx.AsyncClient, user: An
     assert {item["code"] for item in items} == _TEMPLATE_CODES
     assert sum(1 for item in items if item["is_default"]) == 1
     assert all(item["content_sha256"] for item in items)
+    assert all(item["content_md"].strip() for item in items)
+    assert all(
+        hashlib.sha256(item["content_md"].encode("utf-8")).hexdigest() == item["content_sha256"]
+        for item in items
+    )
 
 
 async def test_api_151_admin_forbidden(client: httpx.AsyncClient, admin: Any) -> None:
@@ -84,9 +94,7 @@ async def test_api_151_admin_forbidden(client: httpx.AsyncClient, admin: Any) ->
 
 
 # ── API-139 新建 / 模板复制隔离 ──────────────────────────
-async def test_api_139_create_from_template(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_139_create_from_template(client: httpx.AsyncClient, user: Any) -> None:
     body = await _create(client, user)
     assert body["status"] == "draft"
     assert body["template_code"] == "balanced_v1"
@@ -99,9 +107,7 @@ async def test_api_139_create_from_template(
     assert first.json() == second.json()
 
 
-async def test_api_139_idempotent_replay_and_conflict(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_139_idempotent_replay_and_conflict(client: httpx.AsyncClient, user: Any) -> None:
     body = await _create(client, user)
     replay = await client.post(
         f"{_API}/strategies",
@@ -163,9 +169,7 @@ async def test_api_137_features_catalog(client: httpx.AsyncClient, user: Any) ->
     rule_feature_keys = {item["feature_key"] for item in body["rule_types"]}
     # 默认过滤 lookahead（如 R09 exit.mae_pct）；显式 include_lookahead 后全量可校验。
     assert "exit.mae_pct" not in feature_keys
-    full = await client.get(
-        f"{_API}/features?include_lookahead=true", headers=user.headers
-    )
+    full = await client.get(f"{_API}/features?include_lookahead=true", headers=user.headers)
     assert full.status_code == 200
     full_keys = {item["feature_key"] for item in full.json()["features"]}
     assert rule_feature_keys <= full_keys
@@ -225,9 +229,7 @@ async def test_api_140_detail_cross_account_404(
 ) -> None:
     body = await _create(client, user)
     other = await account_factory()
-    response = await client.get(
-        f"{_API}/strategies/{body['strategy_id']}", headers=other.headers
-    )
+    response = await client.get(f"{_API}/strategies/{body['strategy_id']}", headers=other.headers)
     assert response.status_code == 404
     assert response.json()["code"] == "NOT_FOUND"
 
@@ -257,9 +259,7 @@ async def test_api_141_new_version_and_history_readonly(
     assert v1.status_code == 200
     assert "均衡配置" in v1.json()["content_md"]
 
-    versions = await client.get(
-        f"{_API}/strategies/{strategy_id}/versions", headers=user.headers
-    )
+    versions = await client.get(f"{_API}/strategies/{strategy_id}/versions", headers=user.headers)
     assert versions.status_code == 200
     assert [item["version_no"] for item in versions.json()["items"]] == [2, 1]
     assert "content_md" not in versions.json()["items"][0]
@@ -281,9 +281,7 @@ async def test_api_141_new_version_and_history_readonly(
     assert missing.json()["code"] == "VALIDATION_ERROR"
 
 
-async def test_api_141_same_content_keeps_version(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_141_same_content_keeps_version(client: httpx.AsyncClient, user: Any) -> None:
     body = await _create(client, user)
     strategy_id = body["strategy_id"]
     current = await client.get(f"{_API}/strategies/{strategy_id}", headers=user.headers)
@@ -414,9 +412,7 @@ async def test_api_145_version_not_found(client: httpx.AsyncClient, user: Any) -
 
 
 # ── AC-01：激活/归档的 If-Match 与跨账号 404 ──────────────
-async def test_api_142_143_if_match_missing_and_stale(
-    client: httpx.AsyncClient, user: Any
-) -> None:
+async def test_api_142_143_if_match_missing_and_stale(client: httpx.AsyncClient, user: Any) -> None:
     """AC-01：激活/归档缺 If-Match → 422；旧版本 If-Match → 409。"""
     body = await _create(client, user)
     strategy_id = body["strategy_id"]

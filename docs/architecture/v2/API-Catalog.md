@@ -194,14 +194,14 @@
 | API-144 | GET | `/strategies/{strategy_id}/versions` | 版本列表（不含正文） | R1 | read | — | 同步 | P1 | 200 |
 | API-145 | GET | `/strategies/{strategy_id}/versions/{version_no}` | 单版本正文（历史只读） | R1 | read | — | 同步 | P1 | 200 |
 | API-146 | POST | `/strategies/{strategy_id}/extract` | 入队规则抽取（`version_id`） | R1 | write | 必需 | 异步 | P1 | 202 |
-| API-147 | GET | `/strategies/{strategy_id}/rules` | 规则列表（`status/version_id/limit/cursor`，含 `rule_params`） | R1 | read | — | 同步 | P1 | 200 |
+| API-147 | GET | `/strategies/{strategy_id}/rules` | 规则列表（`status/version_id/limit/cursor`，含 `rule_params`、来源 `source_version_id/source_span/source_quote/confidence_ppm`） | R1 | read | — | 同步 | P1 | 200 |
 | API-148 | PATCH | `/strategies/{strategy_id}/rules/{rule_id}` | 编辑规则阈值/样本/解释/`rule_params`（`If-Match`） | R1 | write | — | 同步 | P1 | 200 |
 | API-149 | POST | `/strategies/{strategy_id}/rules/{rule_id}/confirm` | 确认规则（`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-150 | POST | `/strategies/{strategy_id}/rules/{rule_id}/reject` | 拒绝规则（`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
-| API-151 | GET | `/strategy-templates` | 3 个内置模板元数据（代码常量） | R1 | read | — | 同步 | P1 | 200 |
+| API-151 | GET | `/strategy-templates` | 3 个内置模板元数据与 `content_md`（代码常量） | R1 | read | — | 同步 | P1 | 200 |
 | API-152 | POST | `/strategy-evaluations` | 创建策略评估（同 `inputs_hash` 复用 200 / force 202） | R1 | write | 必需 | 异步 | P1 | 202 |
 | API-153 | GET | `/strategy-evaluations` | 评估列表（`strategy_id/status/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
-| API-154 | GET | `/strategy-evaluations/{run_id}` | 评估详情（run + summary） | R1 | read | — | 同步 | P1 | 200 |
+| API-154 | GET | `/strategy-evaluations/{run_id}` | 评估详情（run + summary + `cancel_requested`） | R1 | read | — | 同步 | P1 | 200 |
 | API-155 | POST | `/strategy-evaluations/{run_id}/cancel` | 取消评估（queued/running → cancelled） | R1 | write | 必需 | 同步 | P1 | 202 |
 | API-156 | GET | `/strategy-evaluations/{run_id}/results` | 规则结果列表（`verdict/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-157 | GET | `/strategy-evaluations/{run_id}/evidence` | 证据列表（`result_id/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
@@ -1109,15 +1109,15 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-144 | strategy_versions_list | 200 版本倒序不含正文；游标损坏 400；跨账号 404 | fx_strategy | P1 |
 | API-145 | strategy_version_detail | 200 历史正文只读；不存在/跨账号 404 | fx_strategy | P1 |
 | API-146 | strategy_extract | 202 + Location；缺幂等键 422；归档 409 STRATEGY_DOC_ARCHIVED；版本不属于文档/跨账号 404；在途 409 JOB_ALREADY_RUNNING；失败 job failed + 版本 extraction_status=failed | fx_strategy | P1 |
-| API-147 | strategy_rules_list | 200 `status/version_id` 过滤；含 `rule_params`；游标损坏 400；跨账号 404；admin 403 | fx_strategy | P1 |
+| API-147 | strategy_rules_list | 200 `status/version_id` 过滤；含 `rule_params` 与 `source_version_id/source_span{start,end}/source_quote/confidence_ppm(ppm)`；游标损坏 400；跨账号 404；admin 403 | fx_strategy | P1 |
 | API-148 | strategy_rule_update | 阈值/样本/解释/`rule_params` 编辑出 draft 版本；缺头 422；旧版本 409；非 R08 带 rule_params 422；跨账号 404 | fx_strategy | P1 |
 | API-149 | strategy_rule_confirm | 校验通过置 confirmed；已 confirmed 重放 200；缺头 422；旧版本 409；非法 rule_params 422 | fx_strategy | P1 |
 | API-150 | strategy_rule_reject | 置 rejected 保留 span；已 rejected 重放 200；旧版本 409 | fx_strategy | P1 |
-| API-151 | strategy_templates_list | 200 三个模板元数据；只读常量；admin 403 | fx_strategy | P1 |
+| API-151 | strategy_templates_list | 200 三个模板元数据 + `content_md`；只读常量；admin 403 | fx_strategy | P1 |
 | API-152 | strategy_eval_create | 202 + Location；同 inputs_hash 已成功且 force=false → 200 reused=true；force=true → 202；在途 409 STRATEGY_EVAL_IN_PROGRESS；未激活/未构建/无 confirmed 409 STRATEGY_EVAL_NOT_READY；归档 409；跨账号 404 | fx_strategy | P1 |
 | API-153 | strategy_eval_list | 200 按 strategy_id/status 过滤；游标损坏 400；admin 403 | fx_strategy | P1 |
-| API-154 | strategy_eval_detail | 200 run+summary；不存在/跨账号 404 | fx_strategy | P1 |
-| API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 cancel_requested 由 worker 收口；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |
+| API-154 | strategy_eval_detail | 200 run+summary + `cancel_requested`（读 job 标记，不改状态枚举）；不存在/跨账号 404 | fx_strategy | P1 |
+| API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 `cancel_requested=true` 由 worker 收口（响应回显）；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |
 | API-156 | strategy_eval_results | 200 verdict 过滤 + 游标；跨账号 404；admin 403 | fx_strategy | P1 |
 | API-157 | strategy_eval_evidence | 200 result_id 过滤 + 游标；证据 rank 日期倒序；跨账号 404、admin 403 | fx_strategy | P1 |
 | API-158 | persona_get | 200 快照/空态；覆盖期间取最新 succeeded run；无 run/规则 → insufficient；部分维度样本不足 → partial；本人百分位不展示 | fx_strategy | P1 |

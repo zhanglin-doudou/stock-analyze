@@ -90,9 +90,7 @@ async def _confirm(
 ) -> None:
     response = await client.post(
         f"{_API}/strategies/{strategy_id}/rules/{rule_id}/confirm",
-        headers=_headers(
-            account, key=f"eval-confirm-{uuid.uuid4().hex[:8]}", if_match=if_match
-        ),
+        headers=_headers(account, key=f"eval-confirm-{uuid.uuid4().hex[:8]}", if_match=if_match),
     )
     assert response.status_code == 200, response.text
 
@@ -525,9 +523,7 @@ async def _seed_sell_context(
         await session.commit()
 
 
-async def _seed_bars(
-    engine: AsyncEngine, symbol: str, bars: list[tuple[date, int]]
-) -> None:
+async def _seed_bars(engine: AsyncEngine, symbol: str, bars: list[tuple[date, int]]) -> None:
     """`market.daily_bar` 是跨用例共享的公共缓存（无 RLS），用 upsert 避免键冲突。"""
     async with engine.begin() as conn:
         for day, close in bars:
@@ -651,12 +647,16 @@ async def test_api_155_cancel_before_worker_commit_writes_no_result(
             text("update platform.job set status = 'running' where id = :jid"), {"jid": job_id}
         )
 
+    before = await client.get(f"{_API}/strategy-evaluations/{run['run_id']}", headers=user.headers)
+    assert before.json()["cancel_requested"] is False
+
     cancelled = await client.post(
         f"{_API}/strategy-evaluations/{run['run_id']}/cancel",
         headers=_headers(user, key="eval-cancel-early-1"),
     )
     assert cancelled.status_code == 202, cancelled.text
     assert cancelled.json()["status"] == "queued"
+    assert cancelled.json()["cancel_requested"] is True
 
     outcome = await _run_eval_job(settings, user, run)
     assert outcome["status"] == "cancelled"
@@ -669,6 +669,7 @@ async def test_api_155_cancel_before_worker_commit_writes_no_result(
 
     detail = await client.get(f"{_API}/strategy-evaluations/{run['run_id']}", headers=user.headers)
     assert detail.json()["status"] == "cancelled"
+    assert detail.json()["cancel_requested"] is True
 
 
 async def test_ac08_rule_params_change_verdict_and_evidence(
@@ -893,11 +894,8 @@ async def test_api_162_concurrent_manual_rule_one_created_one_conflict(
             headers=_headers(user, key=key),
         )
 
-    responses = await asyncio.gather(
-        create("concurrent-rule-a"), create("concurrent-rule-b")
-    )
+    responses = await asyncio.gather(create("concurrent-rule-a"), create("concurrent-rule-b"))
     statuses = sorted(response.status_code for response in responses)
     assert statuses == [201, 409], [response.text for response in responses]
     conflict = next(response for response in responses if response.status_code == 409)
     assert conflict.json()["code"] == "VERSION_CONFLICT"
-
