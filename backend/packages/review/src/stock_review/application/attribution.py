@@ -60,9 +60,9 @@ from stock_review.application.assets import (
     latest_workday,
     valuation_end,
 )
+from stock_review.application.benchmark import resolve_benchmark
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.bridge import bridge_for_period
-from stock_review.application.metrics import KNOWN_BENCHMARKS
 from stock_review.application.money_fund import money_fund_codes
 from stock_review.application.rebuild import rights_resolution, trades_to_events
 from stock_review.application.rights import RightsResolution
@@ -932,9 +932,10 @@ async def build_attribution(
             ErrorCode.MODEL_NOT_AVAILABLE,
             detail="classification_lookahead 需要部署开启 SECTOR_LOOKAHEAD_ENABLED",
         )
-    if benchmark is not None and benchmark not in KNOWN_BENCHMARKS:
+    ref = await resolve_benchmark(session, user_id, benchmark)
+    if ref.status == "not_found":
         raise ApiError(ErrorCode.UNKNOWN_BENCHMARK, detail=f"未知 benchmark: {benchmark}")
-    benchmark_id = benchmark or "hs300_tr"
+    benchmark_id = ref.benchmark_id
 
     # ── 2. 区间解析（复用 metrics.context）────────────────────────
     resolved = resolve_period(

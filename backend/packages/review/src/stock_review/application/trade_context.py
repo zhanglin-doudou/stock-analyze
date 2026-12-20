@@ -1076,7 +1076,9 @@ async def build_trade_context(
     start = min(snapshot.trade_date for snapshot in snapshots) - timedelta(days=200)
     end = max(clock.today(), max(snapshot.trade_date for snapshot in snapshots))
     symbols = sorted({snapshot.security_code for snapshot in snapshots})
-    insight_market = await _load_market(market_data, symbols, start=start, end=end)
+    insight_market = await _load_market(
+        session, user_id, market_data, symbols, start=start, end=end
+    )
     corporate_dates = _corporate_action_dates(live)
     market = _ContextMarket(
         calendar=insight_market.calendar,

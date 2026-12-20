@@ -237,9 +237,21 @@ export type AssetBuildAccepted = ApiSchemas["AssetBuildAccepted"];
 // 200-失败（缺行情，未入队）：沿用 job 失败状态 + missing[] 提示
 export type AssetBuildMissingOut = ApiSchemas["AssetBuildMissingOut"];
 export type AssetBuildFailed = ApiSchemas["AssetBuildFailed"];
-// 2026-10-28：资产日线 chart-ready 视图（API-085）
+// 2026-10-28：资产日线 chart-ready 视图（API-085）；2026-12-20 三线扩展
 export type AssetChartPointOut = ApiSchemas["AssetChartPointOut"];
 export type AssetChartOut = ApiSchemas["AssetChartOut"];
+export type AssetChartBenchmarkOut = ApiSchemas["ChartBenchmarkOut"];
+export type AssetChartDegradedReasonOut = ApiSchemas["ChartDegradedReasonOut"];
+export type AssetChartBlockedRowOut = ApiSchemas["ChartBlockedRowOut"];
+export type AssetChartMissingOut = ApiSchemas["ChartMissingOut"];
+export type AssetChartWarningOut = ApiSchemas["ChartWarningOut"];
+export type AssetChartPointMissingOut = ApiSchemas["ChartPointMissingOut"];
+
+// 2026-12-20：用户收益基准（API-055 扩展 / API-056 / API-163）
+export type BenchmarkOut = ApiSchemas["BenchmarkOut"];
+export type BenchmarkSettingsIn = ApiSchemas["BenchmarkSettingsIn"];
+export type BenchmarkOptionOut = ApiSchemas["BenchmarkOptionOut"];
+export type BenchmarkSearchOut = ApiSchemas["BenchmarkSearchOut"];
 
 // Period2-12：Dashboard 两板块聚合（API-084）
 export type DashboardOut = ApiSchemas["DashboardOut"];

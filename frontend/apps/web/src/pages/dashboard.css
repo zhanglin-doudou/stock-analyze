@@ -894,6 +894,161 @@
   position: relative;
 }
 
+.dash-trend-banners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: 0 4px var(--s2);
+}
+
+.dash-trend-banner {
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--chart-3);
+  border-radius: var(--r-sm);
+  padding: 6px 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.dash-trend-banner strong {
+  color: var(--text);
+}
+
+.dash-trend-banner a {
+  margin-left: 6px;
+  color: var(--accent);
+}
+
+.dash-trend-missing-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.dash-trend-warning {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+}
+
+.dash-trend-caption {
+  margin: 0;
+  padding: 0 4px var(--s2);
+  color: var(--faint);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+}
+
+.dash-trend-legend-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+}
+
+.dash-legend-line {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px solid var(--chart-1);
+}
+
+.dash-legend-line.is-cum {
+  border-top: 2.4px solid var(--chart-3);
+}
+
+.dash-legend-line.is-bench {
+  border-top: 2px dashed var(--chart-4);
+}
+
+.dash-chart-table-wrap {
+  overflow-x: auto;
+}
+
+.dash-chart-data tr.is-blocked td {
+  color: var(--danger, #b4453a);
+}
+
+.dash-chart-data tr.is-pre-base td {
+  color: var(--faint);
+}
+
+.dash-chart-data td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 原始值三列按产品要求居中（保留 tabular-nums 等宽数字） */
+.dash-chart-data th.is-center,
+.dash-chart-data td.is-center {
+  text-align: center;
+}
+
+.dash-trend-missing {
+  cursor: help;
+}
+
+.dash-chart-window {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--s3);
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+
+.dash-chart-window select {
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-micro);
+}
+
+@media (max-width: 767px) {
+  .dash-chart-panel .dash-panel-head {
+    flex-wrap: wrap;
+    gap: var(--s1) var(--s2);
+    align-items: center;
+  }
+
+  .dash-chart-panel .dash-panel-head h2 {
+    flex: 1 0 100%;
+  }
+
+  .dash-chart-panel .dash-panel-meta {
+    flex: 0 0 auto;
+  }
+
+  .dash-chart-panel .dash-chart-window {
+    margin-left: 0;
+  }
+
+  .dash-chart-panel .dash-grow {
+    display: none;
+  }
+
+  .dash-chart-panel .dash-link {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+
+  .dash-trend-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dash-trend-hint {
+    display: none;
+  }
+}
+
 .dash-trend-top {
   display: flex;
   align-items: center;
@@ -966,6 +1121,30 @@
   stroke-width: 3;
 }
 
+/* 三线极值/末点标记：空心（描边分线配色），上三角=最高点、下三角=最低点、五角星=最新点 */
+.dash-trend-extreme {
+  fill: var(--surface);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.dash-trend-extreme.is-total {
+  stroke: var(--chart-1);
+}
+
+.dash-trend-extreme.is-cum {
+  stroke: var(--chart-3);
+}
+
+.dash-trend-extreme.is-bench {
+  stroke: var(--chart-4);
+}
+
+.dash-trend-extreme.is-active {
+  stroke-width: 2.6;
+}
+
 .dash-trend-marker-layer {
   position: absolute;
   inset: 0;
@@ -1033,6 +1212,18 @@
 
 .dash-trend-tooltip-row.is-out strong {
   color: var(--down);
+}
+
+.dash-trend-tooltip-row.is-total strong {
+  color: var(--chart-1);
+}
+
+.dash-trend-tooltip-row.is-cum strong {
+  color: var(--chart-3);
+}
+
+.dash-trend-tooltip-row.is-bench strong {
+  color: var(--chart-4);
 }
 
 @media (max-width: 767px) {

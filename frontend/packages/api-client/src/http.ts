@@ -13,6 +13,8 @@ import type {
   AuthTokens,
   Attribution,
   BatchList,
+  BenchmarkSearchOut,
+  BenchmarkSettingsIn,
   BillDataResetOut,
   ChatCapabilitiesOut,
   ChatConversationOut,
@@ -758,6 +760,24 @@ export function createClient(options: ClientOptions) {
       });
       return { settings: r.data, etag: r.headers.get("ETag") };
     },
+    /** API-056：设置用户收益基准（CAS + 幂等；null 恢复默认由调用方传默认 id）。 */
+    async putBenchmark(
+      body: BenchmarkSettingsIn,
+      opts: { version: number; idempotencyKey?: string },
+    ) {
+      const r = await send<SettingsOut>({
+        path: "/settings/benchmark",
+        method: "PUT",
+        body,
+        ifMatch: `W/"${opts.version}"`,
+        idempotencyKey: opts.idempotencyKey,
+      });
+      return {
+        settings: r.data,
+        etag: r.headers.get("ETag"),
+        changed: r.headers.get("X-Settings-Changed") === "true",
+      };
+    },
     /** API-111：账单旗标是否需要重建 + 库内旗标统计（纯读）。 */
     tradeFlagRebuildStatus() {
       return send<TradeFlagRebuildStatusOut>({
@@ -779,6 +799,16 @@ export function createClient(options: ClientOptions) {
         path: "/settings/reset-bill-data",
         method: "POST",
         idempotencyKey,
+      }).then((r) => r.data);
+    },
+  };
+
+  const benchmarks = {
+    /** API-163：按代码/名称搜索可作基准的目录项（只读本地目录，含降级状态）。 */
+    search(params: { q: string; limit?: number; kinds?: string; window?: number }) {
+      return send<BenchmarkSearchOut>({
+        path: "/benchmarks/search",
+        query: params,
       }).then((r) => r.data);
     },
   };
@@ -1717,6 +1747,7 @@ export function createClient(options: ClientOptions) {
     session,
     tokens,
     settings,
+    benchmarks,
     imports,
     jobs,
     trades,

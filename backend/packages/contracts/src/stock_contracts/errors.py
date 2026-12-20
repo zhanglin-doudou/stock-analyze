@@ -79,6 +79,9 @@ class ErrorCode(StrEnum):
     VALIDATION_ERROR = "VALIDATION_ERROR"
     INVALID_PERIOD = "INVALID_PERIOD"
     UNKNOWN_BENCHMARK = "UNKNOWN_BENCHMARK"
+    # 基准写入校验：目录有但暂无可用行情 / 有效可绘制点不足（2026-12-20 基准设计 §5.3）。
+    BENCHMARK_DATA_UNAVAILABLE = "BENCHMARK_DATA_UNAVAILABLE"
+    BENCHMARK_L3_INSUFFICIENT_HISTORY = "BENCHMARK_L3_INSUFFICIENT_HISTORY"
     MODEL_NOT_AVAILABLE = "MODEL_NOT_AVAILABLE"
     INVALID_GRANULARITY = "INVALID_GRANULARITY"
     MESSAGE_TOO_LONG = "MESSAGE_TOO_LONG"
@@ -336,7 +339,21 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             ErrorCode.UNKNOWN_BENCHMARK,
             422,
             "不支持这个基准。",
-            "使用 hs300_tr 或目录内基准。",
+            "使用目录内基准或用户设置；历史别名 hs300_tr 等仍可解析。",
+            False,
+        ),
+        _p(
+            ErrorCode.BENCHMARK_DATA_UNAVAILABLE,
+            422,
+            "该基准暂无可用行情。",
+            "换一个基准或联系管理员同步行情。",
+            False,
+        ),
+        _p(
+            ErrorCode.BENCHMARK_L3_INSUFFICIENT_HISTORY,
+            422,
+            "账户或基准的历史数据不足，暂不能设为基准。",
+            "等账户积累更多交易日或换一个基准。",
             False,
         ),
         _p(ErrorCode.MODEL_NOT_AVAILABLE, 422, "该归因模型暂未开放。", "使用 five_factor。", False),

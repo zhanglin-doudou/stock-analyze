@@ -87,6 +87,11 @@ class StubMarketDataSource:
             for symbol, bar in sorted(last.items())
         )
 
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        return await self.get_daily_bars(bar_symbols, start, end)
+
 
 def _bars(symbol: str, *pairs: tuple[date, int]) -> list[Bar]:
     return [

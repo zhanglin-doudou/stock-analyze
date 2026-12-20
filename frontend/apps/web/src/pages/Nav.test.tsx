@@ -19,6 +19,8 @@ function makeNav(overrides: Partial<NavResult> = {}): NavResult {
   return {
     period: "2026-06",
     benchmark_id: "hs300_tr",
+    benchmark_name: "沪深300（全收益代理）",
+    benchmark_status: "ok",
     definition_version: "1.0",
     data_as_of: "2026-07-01T00:00:00Z",
     status: "ok",
@@ -99,6 +101,9 @@ describe("Nav 净值与收益页", () => {
 
     expect(await screen.findByTestId("nav-result")).toBeTruthy();
     expect(screen.getByText(/已构建 2026-06 的净值与收益/)).toBeTruthy();
+    // 基准回显：名称来自后端，不写死 hs300_tr；状态正常时不追加降级文案。
+    expect(screen.getByTestId("nav-result").textContent).toContain("沪深300（全收益代理）");
+    expect(screen.getByTestId("nav-result").textContent).not.toContain("目录中不存在");
     // 汇总区（twr 与 mwr 同值，故用 getAllByText）
     expect(screen.getByTestId("nav-summary")).toBeTruthy();
     expect(screen.getAllByText("0.10000000").length).toBeGreaterThanOrEqual(2);

@@ -12,10 +12,15 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.benchmark import (
+    DEFAULT_USER_BENCHMARK_ID,
+    L3_WINDOW_DEFAULT,
+    L3_WINDOW_MAX,
+)
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_core.preferences import (
     PreferenceValidationError,
@@ -43,6 +48,10 @@ from stock_platform.models import UserSetting
 from stock_platform.obs import current_request_id
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.tenant import TenantContext
+from stock_review.application.benchmark import (
+    assert_benchmark_writable,
+    resolve_benchmark,
+)
 from stock_review.models import (
     AssetBuildState,
     AssetDaily,
@@ -62,6 +71,8 @@ from stock_api.deps import get_market_data, get_state, get_tenant
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
     AppearancePrefsOut,
+    BenchmarkOut,
+    BenchmarkSettingsIn,
     BillDataResetOut,
     BillFlagsPrefsOut,
     ConceptExcludedOut,
@@ -83,6 +94,7 @@ from stock_api.schemas import (
 router = APIRouter(tags=["settings"], route_class=StrictQueryRoute)
 
 _ENDPOINT_PATCH = "settings.patch"
+_ENDPOINT_BENCHMARK = "PUT /settings/benchmark"
 _ENDPOINT_REBUILD = "POST /settings/trade-flags/rebuild"
 _ENDPOINT_RESET = "POST /settings/reset-bill-data"
 _JOBS_PREFIX = "/api/v1/jobs"
@@ -214,12 +226,28 @@ def _validate_llm_patch(patch: Mapping[str, Any], registry: LlmRegistry) -> None
 
 
 async def _settings_out(
-    session: AsyncSession, setting: UserSetting | None, registry: LlmRegistry, *, enabled: bool
+    session: AsyncSession,
+    setting: UserSetting | None,
+    registry: LlmRegistry,
+    *,
+    enabled: bool,
+    user_id: Any,
+    benchmark_window: int = L3_WINDOW_DEFAULT,
+    market_data: Any = None,
+    clock: Any = None,
 ) -> SettingsOut:
     stored = _stored_of(setting)
     effective = resolve(stored)
     excluded = effective.concept_filters["excluded"]
     resolved = await _resolved_codes(session, [str(item["code"]) for item in excluded])
+    benchmark = await resolve_benchmark(
+        session,
+        user_id,
+        window=benchmark_window,
+        market_data=market_data,
+        clock=clock,
+        with_coverage=market_data is not None,
+    )
     return SettingsOut(
         version=setting.version if setting is not None else 1,
         updated_at=setting.updated_at if setting is not None else None,
@@ -239,7 +267,19 @@ async def _settings_out(
         ),
         llm=_llm_out(stored, registry, enabled=enabled),
         report_auto=ReportAutoPrefsOut(**effective.report_auto),
-        benchmark_id=setting.benchmark_id if setting is not None else "hs300_tr",
+        benchmark=BenchmarkOut(
+            benchmark_id=benchmark.benchmark_id,
+            display_name=benchmark.display_name,
+            kind=benchmark.kind,
+            return_basis=benchmark.return_basis,
+            price_precision=benchmark.price_precision,
+            status=benchmark.status,
+            source=benchmark.source,
+            last_available_date=benchmark.last_available_date,
+            unavailable_reason=benchmark.unavailable_reason,
+            coverage_pct=benchmark.coverage_pct,
+            window=benchmark.window,
+        ),
         privacy_flags=setting.privacy_flags if setting is not None else {},
     )
 
@@ -250,6 +290,7 @@ async def get_settings(
     response: Response,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
     if_none_match: Annotated[str | None, Header(alias="If-None-Match")] = None,
+    benchmark_window: Annotated[int, Query(ge=20, le=L3_WINDOW_MAX)] = L3_WINDOW_DEFAULT,
 ) -> SettingsOut | Response:
     """API-055：四组偏好生效值 + 只读回显 + `version`/ETag；无行返回默认视图。"""
     user_id = ctx.require_user()
@@ -267,6 +308,10 @@ async def get_settings(
             setting,
             state.llm_registry,
             enabled=state.settings.llm_enabled,
+            user_id=user_id,
+            benchmark_window=benchmark_window,
+            market_data=state.market_data,
+            clock=state.clock,
         )
     response.headers["ETag"] = etag
     response.headers["Cache-Control"] = "no-store"
@@ -287,7 +332,10 @@ async def patch_settings(
     state = get_state(request)
     expected_version = _parse_if_match(if_match)
     patch = payload.model_dump(exclude_unset=True)
-    if not patch:
+    # 基准改走 PUT /settings/benchmark；PATCH 携带 benchmark_id 只做兼容忽略。
+    benchmark_id_given = "benchmark_id" in payload.model_fields_set
+    patch.pop("benchmark_id", None)
+    if not patch and not benchmark_id_given:
         raise ApiError(
             ErrorCode.VALIDATION_ERROR,
             detail="没有可修改的字段",
@@ -335,22 +383,29 @@ async def patch_settings(
         repo = UserSettingRepository(session)
         setting = await repo.get_for_read(user_id)
         _validate_llm_patch(patch, state.llm_registry)
-        try:
-            result = apply_patch(_stored_of(setting), patch)
-        except PreferenceValidationError as exc:
-            raise ApiError(
-                ErrorCode.VALIDATION_ERROR,
-                detail=exc.message,
-                errors=[FieldError(exc.field, "invalid", exc.message)],
-            ) from exc
-
-        changed = bool(result.changed)
+        updated_columns: dict[str, object] = {}
+        changed_fields: list[str] = []
+        changed = False
+        if patch:
+            try:
+                result = apply_patch(_stored_of(setting), patch)
+            except PreferenceValidationError as exc:
+                raise ApiError(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail=exc.message,
+                    errors=[FieldError(exc.field, "invalid", exc.message)],
+                ) from exc
+            updated_columns = dict(result.columns)
+            changed_fields = list(result.changed)
+            changed = bool(changed_fields)
         if not changed:
             out = await _settings_out(
                 session,
                 setting,
                 state.llm_registry,
                 enabled=state.settings.llm_enabled,
+                user_id=user_id,
+                clock=state.clock,
             )
             body = out.model_dump(mode="json")
             if idempotency_key is not None:
@@ -365,7 +420,7 @@ async def patch_settings(
             version = setting.version if setting is not None else 1
         else:
             updated = await repo.update_patch(
-                user_id, columns=result.columns, expected_version=expected_version
+                user_id, columns=updated_columns, expected_version=expected_version
             )
             if updated is None:
                 raise ApiError(
@@ -379,7 +434,7 @@ async def patch_settings(
                 target_type="user_setting",
                 target_id=str(user_id),
                 meta={
-                    "changed": result.changed,
+                    "changed": changed_fields,
                     "from_version": expected_version,
                     "to_version": updated.version,
                 },
@@ -391,6 +446,8 @@ async def patch_settings(
                 updated,
                 state.llm_registry,
                 enabled=state.settings.llm_enabled,
+                user_id=user_id,
+                clock=state.clock,
             )
             body = out.model_dump(mode="json")
             if idempotency_key is not None:
@@ -406,6 +463,150 @@ async def patch_settings(
 
     response.headers["ETag"] = _etag(version)
     response.headers["X-Settings-Changed"] = str(changed).lower()
+    return out
+
+
+@router.put(
+    "/settings/benchmark",
+    response_model=SettingsOut,
+    operation_id="putBenchmarkSetting",
+)
+async def put_benchmark_setting(
+    payload: BenchmarkSettingsIn,
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> SettingsOut | JSONResponse:
+    """API-056：设置用户收益基准（CAS + 幂等 + 审计 + 重算指标 job）。"""
+    user_id = ctx.require_write()
+    state = get_state(request)
+    expected_version = _parse_if_match(if_match)
+    if idempotency_key is not None and not 16 <= len(idempotency_key) <= 128:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            errors=[FieldError("Idempotency-Key", "invalid", "幂等键长度必须为 16~128")],
+        )
+    request_hash = hashlib.sha256(
+        canonical_json(
+            {
+                "method": "PUT",
+                "path": "/settings/benchmark",
+                "if_match": if_match,
+                "body": payload.model_dump(mode="json"),
+            }
+        ).encode("utf-8")
+    ).hexdigest()
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        if idempotency_key is not None:
+            record = await state.idempotency.begin(
+                session,
+                user_id=user_id,
+                endpoint=_ENDPOINT_BENCHMARK,
+                key=idempotency_key,
+                request_hash=request_hash,
+            )
+            if record is not None:
+                replayed = IdempotencyStore.payload_of(record) or {}
+                replay_version = int(replayed.get("version", expected_version))
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={
+                        "ETag": _etag(replay_version),
+                        "Idempotency-Replayed": "true",
+                        "X-Settings-Changed": str(replay_version > expected_version).lower(),
+                    },
+                )
+
+        if payload.benchmark_id is None:
+            # AC-18：恢复系统默认（保留 CAS/审计/幂等/409）。
+            target_id = DEFAULT_USER_BENCHMARK_ID
+            columns: dict[str, object] = {
+                "benchmark_id": target_id,
+                "benchmark_source": "default",
+                "benchmark_set_at": None,
+            }
+            action = "settings.benchmark.reset"
+        else:
+            ref = await resolve_benchmark(
+                session,
+                user_id,
+                payload.benchmark_id,
+                window=payload.window,
+                market_data=state.market_data,
+                clock=state.clock,
+                with_coverage=True,
+            )
+            assert_benchmark_writable(ref)
+            target_id = payload.benchmark_id
+            columns = {
+                "benchmark_id": target_id,
+                "benchmark_source": "user",
+                "benchmark_set_at": state.clock.now(),
+            }
+            action = "settings.benchmark.set"
+        savepoint = await session.begin_nested()
+        repo = UserSettingRepository(session)
+        updated = await repo.update_patch(
+            user_id,
+            columns=columns,
+            expected_version=expected_version,
+        )
+        if updated is None:
+            await savepoint.rollback()
+            raise ApiError(
+                ErrorCode.VERSION_CONFLICT,
+                detail=f"设置版本冲突：提交 {expected_version}",
+            )
+        await savepoint.commit()
+        await audit.record(
+            session,
+            action=action,
+            actor_id=user_id,
+            target_type="user_setting",
+            target_id=str(user_id),
+            meta={
+                "benchmark_id": target_id,
+                "from_version": expected_version,
+                "to_version": updated.version,
+            },
+            request_id=current_request_id(),
+            source="api",
+        )
+        await state.queue.enqueue(
+            session,
+            kind="refresh_round_insights",
+            user_id=user_id,
+            scope_key="benchmark-change",
+            params={"scope": "all", "reason": "benchmark_change"},
+        )
+        out = await _settings_out(
+            session,
+            updated,
+            state.llm_registry,
+            enabled=state.settings.llm_enabled,
+            user_id=user_id,
+            benchmark_window=payload.window,
+            market_data=state.market_data,
+            clock=state.clock,
+        )
+        body = out.model_dump(mode="json")
+        if idempotency_key is not None:
+            await state.idempotency.complete(
+                session,
+                user_id=user_id,
+                endpoint=_ENDPOINT_BENCHMARK,
+                key=idempotency_key,
+                status_code=200,
+                body=body,
+            )
+        version = updated.version
+
+    response.headers["ETag"] = _etag(version)
+    response.headers["X-Settings-Changed"] = "true"
     return out
 
 

@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.benchmark import bar_symbol_for
 from stock_contracts.clock import Clock
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_platform.ports import MarketDataSource
@@ -89,12 +90,7 @@ def out_of_range_rows(
 
 
 # live 模式下总收益指数暂以对应 ETF 作为代理（akshare 无 hs300_tr 全收益序列）；
-# replay 模式保留原 symbol，避免破坏回放夹具。接入正式全收益指数后删除本表。
-_BENCHMARK_LIVE_PROXY: dict[str, str] = {
-    "hs300_tr": "510300",
-    "zz500_tr": "510500",
-    "csi1000_tr": "512100",
-}
+# 映射收敛到 `stock_contracts.benchmark.bar_symbol_for`（别名→代理），此处不再维护副本。
 
 
 def _iso(value: Any) -> str | None:
@@ -278,10 +274,14 @@ def bars_window(period_end: date, today: date) -> tuple[date, date]:
 
 
 def benchmark_fetch_symbol(benchmark: str, market_data: MarketDataSource) -> str:
-    """live 模式下用 ETF 代理总收益指数；replay 模式保留夹具 symbol。"""
+    """日历/描述性基准的行情键（replay 夹具按原 symbol，live 用 ETF 代理）。
+
+    收益基准（指标/归因/净值）走 `bar_symbol_for` + `get_benchmark_bars`，
+    不复用本函数的 replay 保留逻辑。
+    """
     if market_data.capabilities.mode == "replay":
         return benchmark
-    return _BENCHMARK_LIVE_PROXY.get(benchmark, benchmark)
+    return bar_symbol_for(benchmark)
 
 
 def metric_symbols(rounds_raw: list[Round], trades_raw: list[Any]) -> tuple[str, ...]:
@@ -368,10 +368,11 @@ async def load_viewset(
     benchmark_missing = False
     benchmark_fetch = None
     if benchmark:
-        benchmark_fetch = benchmark_fetch_symbol(benchmark, market_data)
-        raw_benchmark, benchmark_missing, _ = await _bars_for_symbols(
-            market_data, (benchmark_fetch,), bar_from, bar_to
+        benchmark_fetch = bar_symbol_for(benchmark)
+        raw_benchmark = tuple(
+            await market_data.get_benchmark_bars((benchmark_fetch,), bar_from, bar_to)
         )
+        benchmark_missing = not raw_benchmark
         provenance = market_data.provenance if not benchmark_missing else ""
         benchmark_series = tuple(
             BenchmarkView(

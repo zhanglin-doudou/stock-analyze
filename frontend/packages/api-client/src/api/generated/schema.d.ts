@@ -143,7 +143,7 @@ export interface paths {
         };
         /**
          * Get Assets Chart Endpoint
-         * @description API-085：资产日线 chart-ready 视图（只读；blocked 行不进入序列）。
+         * @description API-085：资产三线（总资产/累积收益/基准）+ 原始表；缺失显式降级（HTTP 200）。
          */
         get: operations["getAssetsChart"];
         put?: never;
@@ -341,6 +341,26 @@ export interface paths {
          * @description 公开只读策略：注册是否要求验证码、是否开放找回密码。
          */
         get: operations["getVerificationPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/benchmarks/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Benchmarks
+         * @description API-163：按代码/名称搜索可作基准的目录项（含覆盖与降级状态）。
+         */
+        get: operations["searchBenchmarks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1632,6 +1652,26 @@ export interface paths {
         patch: operations["patchSettings"];
         trace?: never;
     };
+    "/api/v1/settings/benchmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Benchmark Setting
+         * @description API-056：设置用户收益基准（CAS + 幂等 + 审计 + 重算指标 job）。
+         */
+        put: operations["putBenchmarkSetting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/reset-bill-data": {
         parameters: {
             query?: never;
@@ -2694,40 +2734,71 @@ export interface components {
         };
         /**
          * AssetChartOut
-         * @description API-085：资产日线 chart-ready 视图（只读；前端零解析）。
+         * @description API-085：资产三线 chart-ready 视图（status=ok/degraded/empty，HTTP 200）。
          */
         AssetChartOut: {
+            /** Base Date */
+            base_date?: string | null;
+            /** Base Label */
+            base_label?: string | null;
+            benchmark: components["schemas"]["ChartBenchmarkOut"];
+            /** Blocked */
+            blocked?: components["schemas"]["ChartBlockedRowOut"][];
             /**
              * Build State
              * @enum {string}
              */
             build_state: "missing" | "current" | "stale" | "blocked";
+            /** Chart Definition Version */
+            chart_definition_version: string;
             /** Data As Of */
             data_as_of?: string | null;
             /** Definition Version */
             definition_version: string;
+            /** Degraded Reasons */
+            degraded_reasons?: components["schemas"]["ChartDegradedReasonOut"][];
+            /** Missing */
+            missing?: components["schemas"]["ChartMissingOut"][];
             /** N Points */
             n_points: number;
             /** Points */
             points: components["schemas"]["AssetChartPointOut"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "empty";
+            /** Table Row Count */
+            table_row_count: number;
+            /** Warnings */
+            warnings?: components["schemas"]["ChartWarningOut"][];
         };
         /**
          * AssetChartPointOut
-         * @description API-085：图表点（v 为后端归一化无量纲字符串，前端只做几何投影）。
-         *
-         *     cashflow 为当日资金划转净额（定点字符串，正数=净转入、负数=净转出）；
-         *     cashflow_direction 是后端判定的展示方向，前端不解析符号、不做金额运算。
+         * @description API-085 图表点（块状/节假日/基期前均保留，字段可空）。
          */
         AssetChartPointOut: {
             /** Amount Label */
-            amount_label: string;
+            amount_label?: string | null;
+            /** Benchmark Index */
+            benchmark_index?: string | null;
+            /** Benchmark Value Label */
+            benchmark_value_label?: string | null;
+            /** Blocked */
+            blocked: boolean;
             /** Cashflow */
-            cashflow: string;
+            cashflow?: string | null;
             /**
              * Cashflow Direction
              * @enum {string}
              */
-            cashflow_direction: "in" | "out" | "none";
+            cashflow_direction: "in" | "out" | "none" | "blocked";
+            /** Cum Return Amount Label */
+            cum_return_amount_label?: string | null;
+            /** Cum Return Index */
+            cum_return_index?: string | null;
+            /** Cum Return Label */
+            cum_return_label?: string | null;
             /**
              * Date
              * Format: date
@@ -2735,8 +2806,21 @@ export interface components {
             date: string;
             /** Label */
             label: string;
+            /** Missing */
+            missing?: components["schemas"]["ChartPointMissingOut"][];
+            /** On Axis */
+            on_axis: boolean;
+            /** Pre Base */
+            pre_base: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "blocked" | "pre_base";
+            /** Total Index */
+            total_index?: string | null;
             /** V */
-            v: string;
+            v?: string | null;
         };
         /**
          * AssetPageOut
@@ -3299,6 +3383,88 @@ export interface components {
             total_estimate?: number | null;
         };
         /**
+         * BenchmarkOptionOut
+         * @description 搜索候选（API-163 单项）。
+         */
+        BenchmarkOptionOut: {
+            /** Coverage Pct */
+            coverage_pct?: number | null;
+            /** Display Name */
+            display_name: string;
+            /** Instrument Id */
+            instrument_id: string;
+            /** Kind */
+            kind: string;
+            /** Price Precision */
+            price_precision: number;
+            /** Return Basis */
+            return_basis: string;
+            /** Status */
+            status: string;
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
+        /**
+         * BenchmarkOut
+         * @description 生效基准（API-055 设置页 / 净值 / 看板共用；设计 v1.3 §8.1）。
+         */
+        BenchmarkOut: {
+            /** Benchmark Id */
+            benchmark_id: string;
+            /** Coverage Pct */
+            coverage_pct?: number | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Last Available Date */
+            last_available_date?: string | null;
+            /** Price Precision */
+            price_precision?: number | null;
+            /** Return Basis */
+            return_basis?: string | null;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+            /** Window */
+            window: number;
+        };
+        /**
+         * BenchmarkSearchOut
+         * @description 基准搜索（API-163）：`status`/`degraded` 与设置页同源。
+         */
+        BenchmarkSearchOut: {
+            /** Catalog As Of */
+            catalog_as_of?: string | null;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Items */
+            items?: components["schemas"]["BenchmarkOptionOut"][];
+            /** Status */
+            status: string;
+        };
+        /**
+         * BenchmarkSettingsIn
+         * @description PUT /settings/benchmark：`benchmark_id=null` 表示恢复系统默认。
+         *
+         *     非空时解析目录内 id（历史别名兼容）；`null`/缺省 → 默认基准 + `source=default`。
+         */
+        BenchmarkSettingsIn: {
+            /** Benchmark Id */
+            benchmark_id?: string | null;
+            /**
+             * Window
+             * @default 200
+             */
+            window: number;
+        };
+        /**
          * BillDataResetOut
          * @description API-110：重置账单数据的删除计数（只列实际删除行数 > 0 的表）。
          */
@@ -3400,6 +3566,87 @@ export interface components {
             realized_pnl: string;
             /** Residual */
             residual: string;
+        };
+        /** ChartBenchmarkOut */
+        ChartBenchmarkOut: {
+            /** Code */
+            code?: string | null;
+            /** Coverage Pct */
+            coverage_pct?: number | null;
+            /** Instrument Id */
+            instrument_id: string;
+            /** Is Proxy */
+            is_proxy: boolean;
+            /** Kind */
+            kind?: string | null;
+            /** Last Bar Date */
+            last_bar_date?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Price Precision */
+            price_precision?: number | null;
+            /** Return Basis */
+            return_basis?: string | null;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Status Reason */
+            status_reason?: string | null;
+        };
+        /** ChartBlockedRowOut */
+        ChartBlockedRowOut: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Label */
+            label: string;
+            /** Reason */
+            reason: string;
+        };
+        /** ChartDegradedReasonOut */
+        ChartDegradedReasonOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "row" | "point" | "series";
+        };
+        /** ChartMissingOut */
+        ChartMissingOut: {
+            /** Code */
+            code: string;
+            /** Field */
+            field: string;
+            /** Reason */
+            reason: string;
+            /**
+             * What To Do
+             * @default
+             */
+            what_to_do: string;
+        };
+        /** ChartPointMissingOut */
+        ChartPointMissingOut: {
+            /** Code */
+            code: string;
+            /** Field */
+            field: string;
+            /** Reason */
+            reason: string;
+        };
+        /** ChartWarningOut */
+        ChartWarningOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /** ChatCapabilitiesOut */
         ChatCapabilitiesOut: {
@@ -5912,11 +6159,15 @@ export interface components {
         };
         /** NavOut */
         NavOut: {
-            /**
-             * Benchmark Id
-             * @default hs300_tr
-             */
+            /** Benchmark Id */
             benchmark_id: string;
+            /** Benchmark Name */
+            benchmark_name?: string | null;
+            /**
+             * Benchmark Status
+             * @default ok
+             */
+            benchmark_status: string;
             /**
              * Blocked Ranges
              * @default []
@@ -7854,8 +8105,7 @@ export interface components {
         /** SettingsOut */
         SettingsOut: {
             appearance: components["schemas"]["AppearancePrefsOut"];
-            /** Benchmark Id */
-            benchmark_id: string;
+            benchmark: components["schemas"]["BenchmarkOut"];
             bill_flags: components["schemas"]["BillFlagsPrefsOut"];
             concept_filters: components["schemas"]["ConceptFiltersPrefsOut"];
             llm: components["schemas"]["LlmPrefsOut"];
@@ -7873,9 +8123,14 @@ export interface components {
         /**
          * SettingsPatchIn
          * @description 顶层组 `null` = 整组重置默认；`{}` = 该组无变更。
+         *
+         *     `benchmark_id` 为**兼容占位**：PATCH 不再修改基准（改走 PUT /settings/benchmark），
+         *     携带该键不会 4xx，但会被忽略（设计 v1.3 §5.2）。
          */
         SettingsPatchIn: {
             appearance?: components["schemas"]["AppearancePatch"] | null;
+            /** Benchmark Id */
+            benchmark_id?: string | null;
             bill_flags?: components["schemas"]["BillFlagsPatch"] | null;
             concept_filters?: components["schemas"]["ConceptFiltersPatch"] | null;
             llm?: components["schemas"]["LlmPatch"] | null;
@@ -9815,7 +10070,7 @@ export interface operations {
     getAssetsChart: {
         parameters: {
             query?: {
-                /** @description 最近 N 个资产日（1~500） */
+                /** @description 可绘制点数（1~500） */
                 limit?: number;
             };
             header?: {
@@ -10431,6 +10686,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    searchBenchmarks: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                kinds?: string | null;
+                window?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkSearchOut"];
+                };
+            };
+            /** @description 请求参数错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };
@@ -13166,8 +13486,8 @@ export interface operations {
                 period?: string | null;
                 from?: string | null;
                 to?: string | null;
-                /** @description 基准代码（本期暂不计算对比） */
-                benchmark?: string;
+                /** @description 基准（缺省跟随用户设置） */
+                benchmark?: string | null;
                 /** @description daily|weekly（本期仅 daily） */
                 granularity?: string;
             };
@@ -14782,7 +15102,9 @@ export interface operations {
     };
     getSettings: {
         parameters: {
-            query?: never;
+            query?: {
+                benchmark_window?: number;
+            };
             header?: {
                 "If-None-Match"?: string | null;
                 authorization?: string | null;
@@ -14847,6 +15169,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SettingsPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 资源状态冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putBenchmarkSetting: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BenchmarkSettingsIn"];
             };
         };
         responses: {

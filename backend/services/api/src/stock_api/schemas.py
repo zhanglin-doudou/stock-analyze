@@ -895,7 +895,10 @@ class NavOut(BaseModel):
     summary: NavSummaryOut
     status: Literal["ok", "blocked", "degraded"]
     blocked_ranges: list[dict[str, str]] = []
-    benchmark_id: str = "hs300_tr"
+    # 生效基准（用户设置或显式请求）；绝不静默回退。
+    benchmark_id: str
+    benchmark_name: str | None = None
+    benchmark_status: str = "ok"
     data_as_of: datetime
     definition_version: str = "1.0"
 
@@ -1303,28 +1306,90 @@ class TradeContextPageOut(StrictModel):
     has_more: bool = False
 
 
-class AssetChartPointOut(StrictModel):
-    """API-085：图表点（v 为后端归一化无量纲字符串，前端只做几何投影）。
+class ChartPointMissingOut(StrictModel):
+    field: str
+    code: str
+    reason: str
 
-    cashflow 为当日资金划转净额（定点字符串，正数=净转入、负数=净转出）；
-    cashflow_direction 是后端判定的展示方向，前端不解析符号、不做金额运算。
-    """
+
+class AssetChartPointOut(StrictModel):
+    """API-085 图表点（块状/节假日/基期前均保留，字段可空）。"""
 
     date: date
-    # 归一化 [0,1]，4 位定点字符串（如 "0.4000"）；不是金额/业务比率。
-    v: str
     label: str
-    amount_label: str
-    # 当日净资金划转（分→元定点字符串）；无划转为 "0.00"。
-    cashflow: str
-    cashflow_direction: Literal["in", "out", "none"]
+    on_axis: bool
+    # v 为 deprecated（旧前端 min-max），新窗口可能为 null。
+    v: str | None = None
+    amount_label: str | None = None
+    cum_return_label: str | None = None
+    cum_return_index: str | None = None
+    # 全历史累积收益额（金额；已剔除资金划转，不随图窗基期重置）
+    cum_return_amount_label: str | None = None
+    benchmark_value_label: str | None = None
+    benchmark_index: str | None = None
+    total_index: str | None = None
+    cashflow: str | None = None
+    cashflow_direction: Literal["in", "out", "none", "blocked"]
+    pre_base: bool
+    blocked: bool
+    status: Literal["ok", "blocked", "pre_base"]
+    missing: list[ChartPointMissingOut] = Field(default_factory=list)
+
+
+class ChartDegradedReasonOut(StrictModel):
+    code: str
+    scope: Literal["row", "point", "series"]
+    message: str
+
+
+class ChartBlockedRowOut(StrictModel):
+    date: date
+    label: str
+    reason: str
+
+
+class ChartMissingOut(StrictModel):
+    field: str
+    code: str
+    reason: str
+    what_to_do: str = ""
+
+
+class ChartWarningOut(StrictModel):
+    code: str
+    message: str
+
+
+class ChartBenchmarkOut(StrictModel):
+    instrument_id: str
+    code: str | None = None
+    name: str | None = None
+    kind: str | None = None
+    return_basis: str | None = None
+    price_precision: int | None = None
+    source: str
+    status: str
+    status_reason: str | None = None
+    is_proxy: bool
+    last_bar_date: date | None = None
+    coverage_pct: int | None = None
 
 
 class AssetChartOut(StrictModel):
-    """API-085：资产日线 chart-ready 视图（只读；前端零解析）。"""
+    """API-085：资产三线 chart-ready 视图（status=ok/degraded/empty，HTTP 200）。"""
 
+    status: Literal["ok", "degraded", "empty"]
+    degraded_reasons: list[ChartDegradedReasonOut] = Field(default_factory=list)
+    blocked: list[ChartBlockedRowOut] = Field(default_factory=list)
+    missing: list[ChartMissingOut] = Field(default_factory=list)
+    warnings: list[ChartWarningOut] = Field(default_factory=list)
     points: list[AssetChartPointOut]
     n_points: int
+    table_row_count: int
+    base_date: date | None = None
+    base_label: str | None = None
+    benchmark: ChartBenchmarkOut
+    chart_definition_version: str
     build_state: Literal["missing", "current", "stale", "blocked"]
     definition_version: str
     data_as_of: date | None = None
@@ -2608,6 +2673,54 @@ class ReportAutoPrefsOut(BaseModel):
     annual_enabled: bool
 
 
+class BenchmarkOut(BaseModel):
+    """生效基准（API-055 设置页 / 净值 / 看板共用；设计 v1.3 §8.1）。"""
+
+    benchmark_id: str
+    display_name: str | None = None
+    kind: str | None = None
+    return_basis: str | None = None
+    price_precision: int | None = None
+    status: str
+    source: str
+    last_available_date: date | None = None
+    unavailable_reason: str | None = None
+    coverage_pct: int | None = None
+    window: int
+
+
+class BenchmarkOptionOut(BaseModel):
+    """搜索候选（API-163 单项）。"""
+
+    instrument_id: str
+    display_name: str
+    kind: str
+    return_basis: str
+    price_precision: int
+    status: str
+    coverage_pct: int | None = None
+    unavailable_reason: str | None = None
+
+
+class BenchmarkSearchOut(BaseModel):
+    """基准搜索（API-163）：`status`/`degraded` 与设置页同源。"""
+
+    items: list[BenchmarkOptionOut] = Field(default_factory=list)
+    status: str
+    degraded: bool = False
+    catalog_as_of: date | None = None
+
+
+class BenchmarkSettingsIn(StrictModel):
+    """PUT /settings/benchmark：`benchmark_id=null` 表示恢复系统默认。
+
+    非空时解析目录内 id（历史别名兼容）；`null`/缺省 → 默认基准 + `source=default`。
+    """
+
+    benchmark_id: str | None = Field(default=None, min_length=1, max_length=32)
+    window: int = Field(default=200, ge=20, le=500)
+
+
 class SettingsOut(BaseModel):
     version: int
     updated_at: datetime | None = None
@@ -2617,7 +2730,7 @@ class SettingsOut(BaseModel):
     concept_filters: ConceptFiltersPrefsOut
     llm: LlmPrefsOut
     report_auto: ReportAutoPrefsOut
-    benchmark_id: str
+    benchmark: BenchmarkOut
     privacy_flags: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -2671,7 +2784,11 @@ class ReportAutoPatch(StrictModel):
 
 
 class SettingsPatchIn(StrictModel):
-    """顶层组 `null` = 整组重置默认；`{}` = 该组无变更。"""
+    """顶层组 `null` = 整组重置默认；`{}` = 该组无变更。
+
+    `benchmark_id` 为**兼容占位**：PATCH 不再修改基准（改走 PUT /settings/benchmark），
+    携带该键不会 4xx，但会被忽略（设计 v1.3 §5.2）。
+    """
 
     appearance: AppearancePatch | None = None
     bill_flags: BillFlagsPatch | None = None
@@ -2679,6 +2796,7 @@ class SettingsPatchIn(StrictModel):
     concept_filters: ConceptFiltersPatch | None = None
     llm: LlmPatch | None = None
     report_auto: ReportAutoPatch | None = None
+    benchmark_id: str | None = None
 
 
 # ── 智能分析助手（API-077/078/112~115）──────────────────────

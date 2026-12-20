@@ -108,7 +108,7 @@ async def get_nav(
     period: Annotated[str | None, Query(description="YYYY-MM")] = None,
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
-    benchmark: Annotated[str, Query(description="基准代码（本期暂不计算对比）")] = "hs300_tr",
+    benchmark: Annotated[str | None, Query(description="基准（缺省跟随用户设置）")] = None,
     granularity: Annotated[str, Query(description="daily|weekly（本期仅 daily）")] = "daily",
 ) -> NavOut:
     """API-032：区间单位净值序列 + TWR/MWR 汇总。
@@ -124,9 +124,19 @@ async def get_nav(
     market_data = get_market_data(request)
     start, end, label = _resolve_range(period, date_from, date_to)
 
+    from stock_review.application.benchmark import resolve_benchmark
     from stock_review.application.nav import compute_and_store_nav
 
     async with state.db.session(user_id=user_id, begin=True) as session:
+        bench_ref = await resolve_benchmark(
+            session,
+            user_id,
+            benchmark,
+            market_data=market_data,
+            clock=state.clock,
+        )
+        if benchmark is not None and bench_ref.status == "not_found":
+            raise ApiError(ErrorCode.UNKNOWN_BENCHMARK, detail=f"未知 benchmark: {benchmark}")
         result = await compute_and_store_nav(
             session,
             user_id=user_id,
@@ -221,6 +231,8 @@ async def get_nav(
 
     if result.blocked_reasons:
         overall_status = "blocked"
+    if bench_ref.status != "ok" and overall_status != "blocked":
+        overall_status = "degraded"
 
     # MWR 与 TWR 都是年化口径（XIRR 用 ACT/365），差额才能对齐比较（PRD 附录 A6）
     annualized_twr_units = result.series.annualized_twr_units if result.series else 0
@@ -242,7 +254,9 @@ async def get_nav(
         summary=summary,
         status=cast(Literal["ok", "blocked", "degraded"], overall_status),
         blocked_ranges=blocked_ranges,
-        benchmark_id=benchmark,
+        benchmark_id=bench_ref.benchmark_id,
+        benchmark_name=bench_ref.display_name,
+        benchmark_status=bench_ref.status,
         data_as_of=state.clock.now(),
         definition_version=_DEFINITION_VERSION,
     )

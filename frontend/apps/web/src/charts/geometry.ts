@@ -29,6 +29,41 @@ export interface ChartPadding {
   left: number;
 }
 
+export type MarkerShape = "up" | "down" | "star";
+
+/**
+ * 极值/末点标记的顶点：上/下等边三角形或五角星（外接圆心 = 数据点）。
+ * 只做像素几何投影，不读取、不计算任何业务数值。
+ */
+export function markerPolygon(
+  center: ChartPoint,
+  shape: MarkerShape,
+  radius = 5.5,
+): ChartPoint[] {
+  if (shape === "star") {
+    const outer = radius + 1.5;
+    const inner = outer * 0.42;
+    const vertices: ChartPoint[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const r = index % 2 === 0 ? outer : inner;
+      const angle = ((-90 + index * 36) * Math.PI) / 180;
+      vertices.push({
+        x: round1(center.x + r * Math.cos(angle)),
+        y: round1(center.y + r * Math.sin(angle)),
+      });
+    }
+    return vertices;
+  }
+  const start = shape === "up" ? -90 : 90;
+  return [0, 120, 240].map((offset) => {
+    const angle = ((start + offset) * Math.PI) / 180;
+    return {
+      x: round1(center.x + radius * Math.cos(angle)),
+      y: round1(center.y + radius * Math.sin(angle)),
+    };
+  });
+}
+
 export interface NavChartGeometry {
   width: number;
   height: number;
@@ -188,6 +223,97 @@ export function buildNavChart(
     min: domainMin,
     max: domainMax,
     yFor,
+  };
+}
+
+export interface IndexSeriesRow {
+  /** x 轴展示标签，如 "06-29" */
+  label: string;
+  /** 各序列同一行的后端定点串（null = 缺失/阻断，线在此断开） */
+  values: readonly (string | null | undefined)[];
+}
+
+export interface IndexLineGeometry {
+  /** 逐行的 y 坐标（null = 该行该序列不可绘制） */
+  pointsByRow: (ChartPoint | null)[];
+  /** 连续非空段（用于分段画线，缺失处不插值） */
+  segments: ChartPoint[][];
+  /** 分段 path d；无有效点时 "" */
+  line: string;
+}
+
+export interface IndexChartGeometry {
+  width: number;
+  height: number;
+  padding: ChartPadding;
+  /** 逐行 x 坐标（与输入行等长） */
+  xs: number[];
+  yFor: (value: number) => number;
+  min: number;
+  max: number;
+  series: IndexLineGeometry[];
+}
+
+/**
+ * 多序列指数曲线 → SVG 几何（三线基期=100）。
+ * - x 按行等距；y 取全部序列的公共 domain（含 100 基线），便于直观比较。
+ * - 空值处断线，不插值、不前值填充；只做 domain → pixel 投影。
+ */
+export function buildIndexChart(
+  rows: readonly IndexSeriesRow[],
+  options: NavChartOptions,
+): IndexChartGeometry {
+  const padding: ChartPadding = { ...DEFAULT_PADDING, ...options.padding };
+  const { width, height } = options;
+  const columnCount = rows.reduce((count, row) => Math.max(count, row.values.length), 0);
+  const numbers: number[] = [100];
+  for (const row of rows) {
+    for (const value of row.values) {
+      const parsed = toNumber(value);
+      if (parsed != null) numbers.push(parsed);
+    }
+  }
+  const plotLeft = padding.left;
+  const plotRight = width - padding.right;
+  const plotTop = padding.top;
+  const plotBottom = height - padding.bottom;
+  const [domainMin, domainMax] = options.domain ?? [Math.min(...numbers), Math.max(...numbers)];
+  const step = rows.length > 1 ? (plotRight - plotLeft) / (rows.length - 1) : 0;
+  const yFor = scaleLinear(domainMin, domainMax, plotBottom, plotTop);
+  const xs = rows.map((_, index) => round1(plotLeft + step * index));
+  const series: IndexLineGeometry[] = [];
+  for (let column = 0; column < columnCount; column += 1) {
+    const pointsByRow: (ChartPoint | null)[] = [];
+    const segments: ChartPoint[][] = [];
+    let current: ChartPoint[] = [];
+    rows.forEach((row, index) => {
+      const value = toNumber(row.values[column]);
+      if (value == null) {
+        if (current.length > 1) segments.push(current);
+        current = [];
+        pointsByRow.push(null);
+        return;
+      }
+      const point = { x: xs[index], y: round1(yFor(value)) };
+      pointsByRow.push(point);
+      current.push(point);
+    });
+    if (current.length > 1) segments.push(current);
+    series.push({
+      pointsByRow,
+      segments,
+      line: segments.map((segment) => smoothPath(segment)).join(" "),
+    });
+  }
+  return {
+    width,
+    height,
+    padding,
+    xs,
+    yFor,
+    min: domainMin,
+    max: domainMax,
+    series,
   };
 }
 

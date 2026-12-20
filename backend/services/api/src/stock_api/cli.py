@@ -4,9 +4,9 @@
 （`argparse` + `asyncio`），不引入 `click`/`typer` 等三方 CLI 依赖。
 
 子命令一览：seed-tenants / seed-demo / seed-full / seed-reset / seed-rebuild /
-sync-market / sync-sectors / sync-sector-bars / api-check / api-snapshot / sdk /
-api-coverage / verify-p1 / demo-p1 / db-truncate / chat-events-cleanup / purge-email-codes /
-purge-audit。
+sync-market / sync-instruments / sync-benchmark / sync-sectors / sync-sector-bars /
+api-check / api-snapshot / sdk / api-coverage / verify-p1 / demo-p1 / db-truncate /
+chat-events-cleanup / purge-email-codes / purge-audit。
 """
 
 from __future__ import annotations
@@ -817,7 +817,7 @@ async def _seed_tenants() -> int:
 # ── seed-full / seed-reset / seed-rebuild（E2E / Playwright）──────────
 def _seed_full_plan() -> list[str]:
     return [
-        "1. 清空本地业务数据（保留表结构与 platform.schema_version）",
+        "1. 清空本地业务数据（保留表结构、platform.schema_version、market.instrument 别名）",
         "2. 写确定性夹具：12 个月 E2E 账单 + 5 只证券/基准行情 + 板块",
         "3. 写入系统分类规则、4 个账号（1234@dev.com / A / B / admin）",
         "4. 导入 12 个月账单（5 只证券买卖配对、不超卖），每账号 60 个已平仓回合 + 1 个持仓",
@@ -1353,7 +1353,10 @@ async def _seed_full() -> int:
     settings = get_settings()
     clock = FrozenClock(DEMO_CLOCK)
     host = await _reset_business_data()
-    emit(f"1) 已清空 {host} 的业务数据（保留表结构与 platform.schema_version={SCHEMA_VERSION}）")
+    emit(
+        f"1) 已清空 {host} 的业务数据（保留表结构、platform.schema_version={SCHEMA_VERSION}、"
+        "market.instrument 别名）"
+    )
     fixtures = write_market_fixtures()
     e2e_path = _write_e2e_bill()
     emit("2) 确定性夹具：")
@@ -1804,6 +1807,202 @@ async def _build_trade_flags(*, month: str, email: str | None, dry_run: bool) ->
         await db.dispose()
 
 
+# ── 证券目录 / 基准行情同步（2026-12-20 基准设计 §4.2/§10.3）──────
+_CATALOG_DATASETS: dict[str, str] = {
+    "index": "catalog_index",
+    "etf": "catalog_etf",
+    "stock": "catalog_stock",
+}
+
+
+def _market_suffix(code: str) -> str:
+    if code.startswith(("6", "9")):
+        return "SH"
+    if code.startswith(("0", "2", "3")):
+        return "SZ"
+    return "BJ"
+
+
+def _fetch_catalog_rows(dataset_key: str) -> list[Any]:
+    """在线抓取目录（仅在非 dry-run 时调用；akshare 缺失/网络失败 → 抛错）。"""
+    import akshare as ak  # 延迟 import：dry-run 不要求安装/联网
+    from stock_platform.benchmark_catalog import InstrumentSnapshotRow
+
+    rows: list[InstrumentSnapshotRow] = []
+    if dataset_key == "catalog_index":
+        frame = ak.index_stock_info()
+        for item in frame.to_dict("records"):
+            code = str(item.get("指数代码") or item.get("code") or "").strip()
+            name = str(item.get("指数简称") or item.get("name") or "").strip()
+            if not code.isdigit() or not name:
+                continue
+            exchange = "SZ" if code.startswith("399") else "SH"
+            rows.append(
+                InstrumentSnapshotRow(
+                    instrument_id=f"idx:{code}",
+                    kind="index",
+                    code=code,
+                    exchange=exchange,
+                    name=name,
+                    return_basis="price",
+                    price_precision=2,
+                    bar_symbol=f"idx:{code}",
+                    vendor_api="akshare_index",
+                    vendor_symbol=code,
+                )
+            )
+    elif dataset_key == "catalog_etf":
+        frame = ak.fund_etf_spot_em()
+        for item in frame.to_dict("records"):
+            code = str(item.get("代码") or "").strip()
+            name = str(item.get("名称") or "").strip()
+            if not code.isdigit() or not name:
+                continue
+            rows.append(
+                InstrumentSnapshotRow(
+                    instrument_id=f"etf:{code}",
+                    kind="etf",
+                    code=code,
+                    exchange=_market_suffix(code),
+                    name=name,
+                    return_basis="price",
+                    price_precision=3,
+                    bar_symbol=code,
+                    vendor_api="eastmoney",
+                    vendor_symbol=code,
+                )
+            )
+    elif dataset_key == "catalog_stock":
+        frame = ak.stock_info_a_code_name()
+        for item in frame.to_dict("records"):
+            code = str(item.get("code") or "").strip()
+            name = str(item.get("name") or "").strip()
+            if not code.isdigit() or not name:
+                continue
+            rows.append(
+                InstrumentSnapshotRow(
+                    instrument_id=f"stock:{code}",
+                    kind="stock",
+                    code=code,
+                    exchange=_market_suffix(code),
+                    name=name,
+                    return_basis="price",
+                    price_precision=2,
+                    bar_symbol=code,
+                    vendor_api="eastmoney",
+                    vendor_symbol=code,
+                )
+            )
+    return rows
+
+
+async def _sync_instruments(
+    *,
+    datasets: tuple[str, ...] | None = None,
+    dry_run: bool = False,
+    guard_override: bool = False,
+    guard_override_reason: str | None = None,
+) -> int:
+    """同步 `market.instrument` 目录（upsert + tombstone + 完整性守卫）。"""
+    settings = get_settings()
+    clock = SystemClock()
+    wanted = datasets or ("index", "etf", "stock")
+    unknown = [item for item in wanted if item not in _CATALOG_DATASETS]
+    if unknown:
+        return fail(f"未知目录：{unknown}；仅支持 index/etf/stock")
+    db = Database(settings, role="owner")
+    if dry_run:
+        emit("== sync-instruments（--dry-run：仅打印计划）==")
+        for kind in wanted:
+            emit(f"  {kind} → {_CATALOG_DATASETS[kind]}")
+        if guard_override and not guard_override_reason:
+            return fail("--override 必须同时提供 --reason")
+        return 0
+    if guard_override and not guard_override_reason:
+        return fail("--override 必须同时提供 --reason")
+    # dry-run 不建连、不联网；仅真实同步前才做代理探测/UA 治理。
+    _prepare_sync_network()
+    from stock_platform.benchmark_catalog import apply_catalog_snapshot
+
+    for kind in wanted:
+        dataset_key = _CATALOG_DATASETS[kind]
+        try:
+            rows = await asyncio.to_thread(_fetch_catalog_rows, dataset_key)
+        except Exception as exc:  # CLI 汇总失败原因
+            emit(f"⚠️  {dataset_key} 抓取失败：{exc}")
+            continue
+        async with db.session(begin=True) as session:
+            result = await apply_catalog_snapshot(
+                session,
+                dataset_key=dataset_key,
+                rows=rows,
+                now=clock.now(),
+                guard_override=guard_override,
+                guard_override_reason=guard_override_reason,
+            )
+        emit(
+            f"✅ {dataset_key}: status={result.status} 实体={result.entity_count} "
+            f"墓碑={result.tombstone_count} guard={result.guard_status}"
+            + (f"（{result.guard_reason}）" if result.guard_reason else "")
+        )
+    return 0
+
+
+async def _sync_benchmark(*, start: date | None = None, dry_run: bool = False) -> int:
+    """同步「默认 + 用户在用的基准 + 历史别名」日线（`index_v1` 独立覆盖）。
+
+    历史别名/默认永不 `not_found` 跳过（H-r3-01）：目录行缺失时回退内置代理行情键。
+    """
+    from stock_contracts.benchmark import (
+        DEFAULT_USER_BENCHMARK_ID,
+        LEGACY_BENCHMARK_BAR_SYMBOLS,
+        LEGACY_BENCHMARK_IDS,
+    )
+    from stock_platform.repositories.instruments import InstrumentRepository
+
+    settings = get_settings()
+    clock = SystemClock()
+    db = Database(settings, role="owner")
+    market = create_market_source(settings, session_factory=db.session, clock=clock)
+    async with db.session(begin=True) as session:
+        user_ids = await InstrumentRepository(session).distinct_user_benchmark_ids()
+        targets = sorted({DEFAULT_USER_BENCHMARK_ID, *LEGACY_BENCHMARK_IDS, *user_ids})
+        repo = InstrumentRepository(session)
+        symbols: list[str] = []
+        not_found: list[str] = []
+        for instrument_id in targets:
+            instrument = await repo.get(instrument_id)
+            if instrument is not None:
+                symbols.append(instrument.bar_symbol)
+            elif instrument_id in LEGACY_BENCHMARK_BAR_SYMBOLS:
+                # 默认/历史别名永不跳过：目录行缺失也回退内置代理，避免误判 not_found。
+                symbols.append(LEGACY_BENCHMARK_BAR_SYMBOLS[instrument_id])
+            else:
+                not_found.append(instrument_id)
+    symbols = sorted(set(symbols))
+    sync_start = start or (clock.today() - timedelta(days=365))
+    if dry_run:
+        emit("== sync-benchmark（--dry-run：仅打印计划）==")
+        emit(f"  区间：{sync_start} ~ {clock.today()}")
+        emit(f"  行情键：{', '.join(symbols) if symbols else '(无)'}")
+        if not_found:
+            emit(f"  ⚠️ 目录缺失（仅用户自选，跳过）：{', '.join(not_found)}")
+        return 0
+    if not hasattr(market, "sync_benchmark_bars"):
+        return fail("当前 MARKET_MODE 不是 live+缓存；replay 模式无需同步")
+    # dry-run 不建连、不联网；仅真实同步前才做代理探测/UA 治理。
+    _prepare_sync_network()
+    bars, failed = await market.sync_benchmark_bars(
+        symbols, sync_start, clock.today(), skip_up_to_date=start is None
+    )
+    emit(f"✅ 基准行情同步完成：{bars} 根 bar，{len(symbols)} 个行情键")
+    if not_found:
+        emit(f"ℹ️ 夜间跳过 not_found 用户基准：{', '.join(not_found)}")
+    if failed:
+        emit(f"⚠️ 失败 {len(failed)} 个：{', '.join(failed)}")
+    return 0
+
+
 # ── 板块同步（公共参考数据，仅 live）───────────────────────────
 _SYNC_BROWSER_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -1812,15 +2011,20 @@ _SYNC_BROWSER_UA = (
 
 
 def _proxy_reachable(proxy_url: str, *, timeout: float = 1.5) -> bool:
-    """探测代理端口是否可用（仅 TCP 建连，不发数据）。"""
+    """探测代理端口是否可用（仅 TCP 建连，不发数据；非法 URL 视为不可达）。"""
     import socket
     from urllib.parse import urlparse
 
-    host = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
-    if not host.hostname:
+    try:
+        host = urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+        hostname = host.hostname
+        port = host.port or 80  # 非法端口（如 no_proxy 里的 `::1`）此处抛 ValueError
+    except ValueError:
+        return False
+    if not hostname:
         return False
     try:
-        with socket.create_connection((host.hostname, host.port or 80), timeout=timeout):
+        with socket.create_connection((hostname, port), timeout=timeout):
             return True
     except OSError:
         return False
@@ -1841,7 +2045,9 @@ def _prepare_sync_network() -> None:
     """
     from urllib.request import getproxies
 
-    proxies = {url for url in getproxies().values() if url}
+    # 只探测真实代理 URL：`no_proxy` 是逗号分隔的绕过清单（含 `::1`），不是代理，
+    # 误当 URL 解析会抛 ValueError（曾导致 sync-instruments 随机崩溃）。
+    proxies = {url for scheme, url in getproxies().items() if scheme != "no" and url}
     if proxies and not any(_proxy_reachable(url) for url in proxies):
         os.environ.setdefault("NO_PROXY", "*")
     try:
@@ -1947,9 +2153,16 @@ async def _sync_sector_bars(*, start: date | None = None, dry_run: bool = False)
 
 
 # ── db-truncate（本机 db-reset 路径）────────────────────────────
-# 清空这 4 个 schema 的全部数据表；`platform.schema_version` 是启动校验依赖，永不清空。
+# 清空这 4 个 schema 的全部数据表；以下表**永不清空**：
+# - `platform.schema_version`：API 启动校验依赖；
+# - `market.instrument` / `market.instrument_sync_state`：迁移 0038 seed 的基准目录
+#   不可再生（Alembic 不重跑），清空会让默认/legacy 别名永久丢失、`verify-p2` 非幂等。
 _RESET_SCHEMAS = ("platform", "ledger", "review", "market")
-_RESET_EXCLUDE = {("platform", "schema_version")}
+_RESET_EXCLUDE = {
+    ("platform", "schema_version"),
+    ("market", "instrument"),
+    ("market", "instrument_sync_state"),
+}
 _RESET_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -1990,7 +2203,7 @@ async def _db_truncate() -> int:
         await engine.dispose()
     emit(
         f"✅ 已清空 {url.host}:{url.port}/{url.database} 的 {len(targets)} 张数据表"
-        "（platform.schema_version 保留）"
+        "（platform.schema_version、market.instrument 别名保留）"
     )
     emit("  下一步：make migrate 校验迁移版本；make seed-tenants / seed-demo 重新造数")
     return 0
@@ -2183,6 +2396,22 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--start", type=date.fromisoformat, default=None, help="起始日 YYYY-MM-DD")
     sync.add_argument("--symbols", default=None, help="逗号分隔代码（默认全库持仓 + 基准代理）")
     sync.add_argument("--dry-run", action="store_true", help="只打印计划")
+    instruments = subparsers.add_parser(
+        "sync-instruments", help="同步证券目录 market.instrument（指数/ETF/个股，含墓碑守卫）"
+    )
+    instruments.add_argument(
+        "--datasets", default=None, help="逗号分隔：index,etf,stock（默认全部）"
+    )
+    instruments.add_argument("--dry-run", action="store_true", help="只打印计划")
+    instruments.add_argument("--override", action="store_true", help="人工覆盖完整性守卫")
+    instruments.add_argument("--reason", default=None, help="覆盖守卫的原因（--override 必填）")
+    benchmark_sync = subparsers.add_parser(
+        "sync-benchmark", help="同步默认/用户在用/历史别名基准日线（index_v1 独立覆盖）"
+    )
+    benchmark_sync.add_argument(
+        "--start", type=date.fromisoformat, default=None, help="起始日 YYYY-MM-DD"
+    )
+    benchmark_sync.add_argument("--dry-run", action="store_true", help="只打印计划")
     sectors = subparsers.add_parser(
         "sync-sectors", help="同步板块公共数据到 market.* 缓存（仅 SECTOR_MODE=live）"
     )
@@ -2292,6 +2521,20 @@ async def _dispatch(args: argparse.Namespace) -> int:
         symbols = args.symbols
         explicit = tuple(validate_symbols(symbols.split(","))) if symbols else None
         return await _sync_market(start=args.start, symbols=explicit, dry_run=args.dry_run)
+    if command == "sync-instruments":
+        wanted = (
+            tuple(item.strip() for item in args.datasets.split(",") if item.strip())
+            if args.datasets
+            else None
+        )
+        return await _sync_instruments(
+            datasets=wanted,
+            dry_run=args.dry_run,
+            guard_override=args.override,
+            guard_override_reason=args.reason,
+        )
+    if command == "sync-benchmark":
+        return await _sync_benchmark(start=args.start, dry_run=args.dry_run)
     if command == "sync-sectors":
         wanted = (
             tuple(item.strip() for item in args.taxonomies.split(",") if item.strip())
@@ -2346,6 +2589,8 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Coroutine[Any, Any, int]]] = 
         "seed-reset",
         "seed-rebuild",
         "sync-market",
+        "sync-instruments",
+        "sync-benchmark",
         "sync-sectors",
         "sync-sector-industry",
         "sync-sector-concept",

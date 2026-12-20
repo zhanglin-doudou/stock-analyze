@@ -2270,6 +2270,39 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "INSUFFICIENT_SCOPE",
         ],
     },
+    "putBenchmarkSetting": {
+        "api_id": "API-056",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "UNKNOWN_BENCHMARK",
+            "BENCHMARK_DATA_UNAVAILABLE",
+            "BENCHMARK_L3_INSUFFICIENT_HISTORY",
+            "VERSION_CONFLICT",
+            "VALIDATION_ERROR",
+            "IDEMPOTENCY_KEY_REUSED",
+            "IDEMPOTENCY_IN_PROGRESS",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+        ],
+    },
+    "searchBenchmarks": {
+        "api_id": "API-163",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "VALIDATION_ERROR",
+            "UNKNOWN_QUERY_PARAM",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+        ],
+    },
     "getReportTemplate": {
         "api_id": "API-125",
         "scope": "read",
@@ -2628,7 +2661,19 @@ def _settings_example() -> dict[str, Any]:
             "timezone": "Asia/Shanghai",
         },
         "concept_filters": {"mode": "off", "excluded": []},
-        "benchmark_id": "hs300_tr",
+        "benchmark": {
+            "benchmark_id": "hs300_tr",
+            "display_name": "沪深300（全收益代理）",
+            "kind": "index",
+            "return_basis": "price_proxy",
+            "price_precision": 2,
+            "status": "ok",
+            "source": "default",
+            "last_available_date": _DATE,
+            "unavailable_reason": None,
+            "coverage_pct": 100,
+            "window": 200,
+        },
         "privacy_flags": {},
     }
 
@@ -2777,6 +2822,26 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
     # Period2-19：用户偏好（默认阈值下 flags_hash 固定，窗口也为字符串）。
     "getSettings": {"200": _settings_example()},
     "patchSettings": {"200": _settings_example()},
+    "putBenchmarkSetting": {"200": _settings_example()},
+    "searchBenchmarks": {
+        "200": {
+            "items": [
+                {
+                    "instrument_id": "etf:510300",
+                    "display_name": "沪深300ETF",
+                    "kind": "etf",
+                    "return_basis": "price",
+                    "price_precision": 3,
+                    "status": "ok",
+                    "coverage_pct": 100,
+                    "unavailable_reason": None,
+                }
+            ],
+            "status": "ok",
+            "degraded": False,
+            "catalog_as_of": _DATE,
+        }
+    },
     # Period2-16（API-081）：资产表列表（blocked 行的数值字段是显式 null，示例给正常行）。
     "listAssets": {
         "200": {

@@ -21,8 +21,12 @@ vi.mock("../client", () => ({
     settings: {
       get: vi.fn(),
       patch: vi.fn(),
+      putBenchmark: vi.fn(),
       rebuildTradeFlags: vi.fn(),
       resetBillData: vi.fn(),
+    },
+    benchmarks: {
+      search: vi.fn(),
     },
     jobs: {
       get: vi.fn(),
@@ -41,6 +45,8 @@ const getSettings = vi.mocked(api.settings.get);
 const patchSettings = vi.mocked(api.settings.patch);
 const rebuildTradeFlags = vi.mocked(api.settings.rebuildTradeFlags);
 const resetBillData = vi.mocked(api.settings.resetBillData);
+const putBenchmark = vi.mocked(api.settings.putBenchmark);
+const searchBenchmarks = vi.mocked(api.benchmarks.search);
 const getJob = vi.mocked(api.jobs.get);
 const listSectors = vi.mocked(api.sectors.list);
 
@@ -98,7 +104,19 @@ function makeSettings(overrides: DeepPartial<SettingsOut> = {}): SettingsOut {
         },
       ],
     },
-    benchmark_id: "hs300_tr",
+    benchmark: {
+      benchmark_id: "hs300_tr",
+      display_name: "沪深300（全收益代理）",
+      kind: "index",
+      return_basis: "price_proxy",
+      price_precision: 2,
+      status: "ok",
+      source: "default",
+      last_available_date: "2026-09-30",
+      unavailable_reason: null,
+      coverage_pct: 100,
+      window: 200,
+    },
     privacy_flags: {},
   };
   return {
@@ -110,6 +128,7 @@ function makeSettings(overrides: DeepPartial<SettingsOut> = {}): SettingsOut {
     appearance: { ...base.appearance, ...overrides.appearance },
     report_auto: { ...base.report_auto, ...overrides.report_auto },
     llm: { ...base.llm, ...overrides.llm },
+    benchmark: { ...base.benchmark, ...overrides.benchmark },
   };
 }
 
@@ -283,7 +302,7 @@ describe("Settings（偏好四组，API-055/096）", () => {
     render(<Settings />);
 
     expect(await screen.findByRole("heading", { name: "账单旗标阈值" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "行情时段" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /行情时段/ })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "概念板块过滤" })).toBeTruthy();
     expect((screen.getByLabelText("追高阈值") as HTMLInputElement).value).toBe("1.00%");
     expect((screen.getByLabelText("取窗交易日数") as HTMLSelectElement).value).toBe("5");
@@ -357,7 +376,7 @@ describe("Settings（偏好四组，API-055/096）", () => {
     } as never);
 
     render(<Settings />);
-    await screen.findByRole("heading", { name: "行情时段" });
+    await screen.findByRole("heading", { name: /行情时段/ });
 
     fireEvent.change(screen.getByLabelText("盘后就绪时间"), { target: { value: "09:00" } });
     expect(screen.getByText("盘后就绪时间不能早于收盘时间")).toBeTruthy();
@@ -648,6 +667,232 @@ describe("Settings（助手模型，2026-11-22）", () => {
     expect(patchSettings).toHaveBeenCalledWith(
       { llm: { provider: null, model: null } },
       expect.objectContaining({ version: 2 }),
+    );
+  });
+});
+
+describe("Settings（行情时段与基准，API-163 / API-056）", () => {
+  beforeEach(() => {
+    saveTokens({ access_token: "access-token" });
+    getSettings.mockResolvedValue({
+      settings: makeSettings(),
+      etag: 'W/"2"',
+      notModified: false,
+    } as never);
+  });
+
+  it("搜索结果显示 idx:/etf: 类型与名称；只有可用标的能设为基准", async () => {
+    searchBenchmarks.mockResolvedValue({
+      status: "ok",
+      degraded: false,
+      catalog_as_of: "2026-12-19",
+      items: [
+        {
+          instrument_id: "idx:000300",
+          display_name: "沪深300",
+          kind: "index",
+          return_basis: "price",
+          price_precision: 2,
+          status: "ok",
+          coverage_pct: 100,
+          unavailable_reason: null,
+        },
+        {
+          instrument_id: "etf:510300",
+          display_name: "沪深300ETF",
+          kind: "etf",
+          return_basis: "price",
+          price_precision: 3,
+          status: "unavailable",
+          coverage_pct: 40,
+          unavailable_reason: "insufficient_history",
+        },
+      ],
+    });
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: /行情时段/ });
+    fireEvent.change(screen.getByLabelText("搜索基准标的"), {
+      target: { value: "沪深300" },
+    });
+
+    const results = await screen.findByTestId("settings-benchmark-results");
+    expect(results.textContent).toContain("idx:");
+    expect(results.textContent).toContain("etf:");
+    expect(results.textContent).toContain("沪深300");
+    expect(results.textContent).toContain("指数");
+    expect(results.textContent).toContain("ETF");
+
+    const buttons = within(results).getAllByRole("button", { name: "设为基准" });
+    expect((buttons[0] as HTMLButtonElement).disabled).toBe(false);
+    expect((buttons[1] as HTMLButtonElement).disabled).toBe(true);
+    expect(results.textContent).toContain("数据不可用");
+  });
+
+  it("保存基准使用 If-Match 版本；成功后回填并失效相关缓存", async () => {
+    searchBenchmarks.mockResolvedValue({
+      status: "ok",
+      degraded: false,
+      catalog_as_of: "2026-12-19",
+      items: [
+        {
+          instrument_id: "idx:000300",
+          display_name: "沪深300",
+          kind: "index",
+          return_basis: "price",
+          price_precision: 2,
+          status: "ok",
+          coverage_pct: 100,
+          unavailable_reason: null,
+        },
+      ],
+    });
+    putBenchmark.mockResolvedValue({
+      settings: makeSettings({
+        version: 3,
+        benchmark: {
+          benchmark_id: "idx:000300",
+          display_name: "沪深300",
+          kind: "index",
+          return_basis: "price",
+          price_precision: 2,
+          status: "ok",
+          source: "user",
+          last_available_date: "2026-12-19",
+          unavailable_reason: null,
+          coverage_pct: 100,
+          window: 200,
+        },
+      }),
+      etag: 'W/"3"',
+      changed: true,
+    } as never);
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: /行情时段/ });
+    fireEvent.change(screen.getByLabelText("搜索基准标的"), {
+      target: { value: "000300" },
+    });
+    const results = await screen.findByTestId("settings-benchmark-results");
+    fireEvent.click(within(results).getByRole("button", { name: "设为基准" }));
+    fireEvent.click(screen.getByTestId("settings-benchmark-confirm"));
+
+    await waitFor(() =>
+      expect(putBenchmark).toHaveBeenCalledWith(
+        { benchmark_id: "idx:000300", window: 200 },
+        expect.objectContaining({ version: 2 }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-benchmark").textContent).toContain("我的设置"),
+    );
+  });
+
+  it("恢复系统默认发送 benchmark_id=null，并展示 source=default", async () => {
+    putBenchmark.mockResolvedValue({
+      settings: makeSettings({
+        version: 3,
+        benchmark: {
+          benchmark_id: "hs300_tr",
+          display_name: "沪深300（默认）",
+          source: "default",
+          status: "ok",
+        },
+      }),
+      etag: 'W/"3"',
+      changed: true,
+    } as never);
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: /行情时段/ });
+    fireEvent.click(screen.getByTestId("settings-benchmark-reset"));
+    fireEvent.click(screen.getByTestId("settings-benchmark-confirm"));
+
+    await waitFor(() =>
+      expect(putBenchmark).toHaveBeenCalledWith(
+        { benchmark_id: null, window: 200 },
+        expect.objectContaining({ version: 2 }),
+      ),
+    );
+    await waitFor(() => {
+      const text = screen.getByTestId("settings-benchmark").textContent ?? "";
+      expect(text).toContain("系统默认");
+      expect(text).toContain("沪深300（默认）");
+    });
+  });
+
+  it("409 版本冲突展示冲突提示并刷新设置", async () => {
+    const { ApiProblemError } = await import("@sa/api-client");
+    searchBenchmarks.mockResolvedValue({
+      status: "ok",
+      degraded: false,
+      catalog_as_of: "2026-12-19",
+      items: [
+        {
+          instrument_id: "idx:000300",
+          display_name: "沪深300",
+          kind: "index",
+          return_basis: "price",
+          price_precision: 2,
+          status: "ok",
+          coverage_pct: 100,
+          unavailable_reason: null,
+        },
+      ],
+    });
+    putBenchmark.mockRejectedValueOnce(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        detail: "",
+        code: "VERSION_CONFLICT",
+        user_message: "这条数据刚被改过。",
+        what_to_do: "重新获取最新版本后再提交。",
+        retryable: false,
+        request_id: "",
+      }),
+    );
+    getSettings.mockResolvedValue({
+      settings: makeSettings({ version: 7 }),
+      etag: 'W/"7"',
+      notModified: false,
+    } as never);
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: /行情时段/ });
+    fireEvent.change(screen.getByLabelText("搜索基准标的"), {
+      target: { value: "000300" },
+    });
+    const results = await screen.findByTestId("settings-benchmark-results");
+    fireEvent.click(within(results).getByRole("button", { name: "设为基准" }));
+    fireEvent.click(screen.getByTestId("settings-benchmark-confirm"));
+
+    const error = await screen.findByTestId("settings-benchmark-error");
+    expect(error.textContent).toContain("版本冲突");
+    expect(error.textContent).toContain("这条数据刚被改过。");
+    await waitFor(() => expect(getSettings.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("目录未同步时给出目录状态提示，不误报“全部不存在”", async () => {
+    searchBenchmarks.mockResolvedValue({
+      status: "catalog_missing",
+      degraded: true,
+      catalog_as_of: null,
+      items: [],
+    });
+
+    render(<Settings />);
+    await screen.findByRole("heading", { name: /行情时段/ });
+    fireEvent.change(screen.getByLabelText("搜索基准标的"), {
+      target: { value: "沪深300" },
+    });
+
+    expect((await screen.findByTestId("settings-benchmark-catalog")).textContent).toContain(
+      "证券目录未同步",
+    );
+    expect((await screen.findByTestId("settings-benchmark-empty")).textContent).toContain(
+      "未找到匹配",
     );
   });
 });
