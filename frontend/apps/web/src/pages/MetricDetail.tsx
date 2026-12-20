@@ -98,9 +98,6 @@ export function MetricDetail() {
   return (
     <div className="detail-page">
       <header className="detail-head">
-        <Link className="detail-back" to={`/metrics?period=${period}`}>
-          ← 返回指标列表
-        </Link>
         <div className="detail-eyebrow">
           {explain ? `${domainLabel(explain.domain)} · ` : ""}期间 {period}
         </div>

@@ -132,6 +132,7 @@
   margin-bottom: var(--s3);
   font-size: var(--fs-body);
   color: var(--text);
+  flex: 1;
 }
 
 .settings-field input {
