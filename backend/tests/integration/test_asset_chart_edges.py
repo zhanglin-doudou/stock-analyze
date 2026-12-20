@@ -2,7 +2,8 @@
 
 覆盖无法用 replay 夹具稳定构造的降级码：
 * ``BENCHMARK_NO_OVERLAP``：基准行情与资产窗口零交集；
-* ``BENCHMARK_BAR_MISSING``：窗口内部分交易日基准无行情。
+* ``BENCHMARK_BAR_MISSING``：窗口内部分交易日基准无行情；
+* 非交易日（节假日/周末，全市场无 bar）剔除：不进原始表/轴、不计 missing、不触发 degraded。
 """
 
 from __future__ import annotations
@@ -34,6 +35,21 @@ class _StubMarket:
         for symbol in bar_symbols:
             out.extend(self._bars.get(symbol, []))
         return out
+
+
+async def _set_benchmark(engine: AsyncEngine, *, user_id: uuid.UUID, benchmark_id: str) -> None:
+    """把用户收益基准设为指定 id（calendar 与 benchmark 用不同标的时区分缺口）。"""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into platform.user_setting "
+                "(user_id, benchmark_id, benchmark_source, privacy_flags, display_prefs, version) "
+                "values (:uid, :bid, 'user', '{}'::jsonb, '{}'::jsonb, 1) "
+                "on conflict (user_id) do update set "
+                "benchmark_id = excluded.benchmark_id, benchmark_source = 'user'"
+            ),
+            {"uid": user_id, "bid": benchmark_id},
+        )
 
 
 async def _insert_assets(
@@ -123,6 +139,9 @@ async def test_benchmark_bar_missing_marks_point(
     owner_engine: AsyncEngine, account_factory: Any
 ) -> None:
     acc = await account_factory()
+    # 用户收益基准设为中证500（510500），与交易日历（510300）不同标的：
+    # 日历在 06-30 有 bar（是交易日），而用户基准 510500 缺 06-30 → 该点 BAR_MISSING。
+    await _set_benchmark(owner_engine, user_id=acc.user_id, benchmark_id="zz500_tr")
     await _insert_assets(
         owner_engine,
         user_id=acc.user_id,
@@ -131,9 +150,9 @@ async def test_benchmark_bar_missing_marks_point(
             (date(2026, 6, 30), 101_000_000, 1_000_000),
         ],
     )
-    # 基准只有 06-29，06-30 缺 bar → 该点 BENCHMARK_BAR_MISSING，顶层 degraded。
     market = _StubMarket(
         {
+            # 交易日历：06-29、06-30 均为交易日。
             "510300": [
                 Bar(
                     symbol="510300",
@@ -141,7 +160,22 @@ async def test_benchmark_bar_missing_marks_point(
                     close_units=4_000_000,
                     return_units=0,
                 ),
-            ]
+                Bar(
+                    symbol="510300",
+                    trade_date=date(2026, 6, 30),
+                    close_units=4_010_000,
+                    return_units=0,
+                ),
+            ],
+            # 用户基准：缺 06-30。
+            "510500": [
+                Bar(
+                    symbol="510500",
+                    trade_date=date(2026, 6, 29),
+                    close_units=6_000_000,
+                    return_units=0,
+                ),
+            ],
         }
     )
     view = await _build(
@@ -151,3 +185,62 @@ async def test_benchmark_bar_missing_marks_point(
     assert any(item.code == "BENCHMARK_BAR_MISSING" for item in view.missing)
     last = next(point for point in view.points if point.date == date(2026, 6, 30))
     assert any(item.code == "BENCHMARK_BAR_MISSING" for item in last.missing)
+
+
+async def test_non_trading_days_excluded_not_degraded(
+    owner_engine: AsyncEngine, account_factory: Any
+) -> None:
+    """节假日/周末（全市场无 bar 的日历日）不进原始表/轴，不计 missing、不触发 degraded。"""
+    acc = await account_factory()
+    # 2026 春节：02-16(周一)~02-20(周五)、02-23(周一) 休市；02-12/13、02-24/25 为交易日。
+    trading = [date(2026, 2, 12), date(2026, 2, 13), date(2026, 2, 24), date(2026, 2, 25)]
+    holidays = [
+        date(2026, 2, 16),
+        date(2026, 2, 17),
+        date(2026, 2, 18),
+        date(2026, 2, 19),
+        date(2026, 2, 20),
+        date(2026, 2, 23),
+    ]
+    # 资产表含节假日行（构建器只跳周末、不跳工作日节假日）。
+    rows = [
+        (day, 100_000_000 + index * 1_000_000, 0 if day in holidays else 500_000)
+        for index, day in enumerate(sorted(trading + holidays))
+    ]
+    await _insert_assets(owner_engine, user_id=acc.user_id, rows=rows)
+    # 交易日历：仅交易日有 bar（节假日全市场无 bar）。
+    market = _StubMarket(
+        {
+            "510300": [
+                Bar(
+                    symbol="510300",
+                    trade_date=day,
+                    close_units=4_000_000 + index * 10_000,
+                    return_units=0,
+                )
+                for index, day in enumerate(trading)
+            ]
+        }
+    )
+    view = await _build(
+        owner_engine, user_id=acc.user_id, market=market, today="2026-02-25T18:00:00+08:00"
+    )
+    # 原始表与轴只含交易日；节假日 6 行全部剔除。
+    assert [point.date for point in view.points] == trading
+    assert view.n_points == len(trading)
+    assert all(point.on_axis for point in view.points)
+    # 节假日不产生 missing、不触发 degraded（基准在交易日均有 bar）。
+    assert not any(item.code == "BENCHMARK_BAR_MISSING" for item in view.missing)
+    assert not any(item.code == "ASSET_BLOCKED" for item in view.degraded_reasons)
+    assert view.status == "ok", view.degraded_reasons
+
+    # limit 按交易日/可绘制点数计：limit=2 → 仅最近 2 个交易日。
+    limited = await _build(
+        owner_engine,
+        user_id=acc.user_id,
+        market=market,
+        today="2026-02-25T18:00:00+08:00",
+        limit=2,
+    )
+    assert [point.date for point in limited.points] == [date(2026, 2, 24), date(2026, 2, 25)]
+    assert limited.n_points == 2

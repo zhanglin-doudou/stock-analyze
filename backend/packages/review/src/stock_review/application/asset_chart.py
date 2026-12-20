@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -188,10 +189,13 @@ async def build_asset_chart(
     bench_bars = await market_data.get_benchmark_bars([benchmark.bar_symbol], start, today)
     bench_map = {bar.trade_date: bar.close_units for bar in bench_bars}
     row_dates = {row.trade_date for row in rows}
-    # 日历可用：以日历交易日为轴；日历与资产窗口无交集（replay/同步缺口）时退化为
-    # “所有资产行都是工作日”，避免整条线被错误清空（blocked 行仍保留）。
-    calendar_known = bool(calendar_dates & row_dates)
-    on_axis = calendar_dates
+    # 交易日轴 = 交易日历（基准日历 bar）∪ 用户基准有 bar 的日。两者都无 bar 的日历日
+    # （节假日/周末）视为非交易日：不进原始表/轴、不计 missing、不触发 degraded。
+    # 不硬编码节假日列表——完全以「是否有行情 bar」判定（全市场无 bar 即非交易日）。
+    on_axis = calendar_dates | set(bench_map)
+    # 日历可用：轴与资产窗口有交集；否则退化「所有资产行都是工作日」（replay/同步缺口），
+    # 避免整条线被错误清空（blocked 行仍保留）。
+    calendar_known = bool(on_axis & row_dates)
 
     def _is_axis(day: date) -> bool:
         if calendar_known:
@@ -199,7 +203,7 @@ async def build_asset_chart(
         return day.weekday() < 5
 
     window = _select_window(rows, limit, on_axis, calendar_known)
-    base_date, base_total, base_bench = _pick_base(window, bench_map)
+    base_date, base_total, base_bench = _pick_base(window, bench_map, _is_axis)
     returns = [row.daily_return_units for row in window]
     base_pos = next((i for i, row in enumerate(window) if row.trade_date == base_date), None)
     cum = compound_returns(returns, base_pos) if base_pos is not None else [None] * len(window)
@@ -214,6 +218,10 @@ async def build_asset_chart(
     for idx, row in enumerate(window):
         is_blocked = row.status == "blocked"
         day = row.trade_date
+        # 非交易日（节假日/周末）不进入原始表与轴；也不计 missing、不触发 degraded。
+        # `cum[idx]` 仍按完整 window（含非交易日）复利，保证累积收益链正确。
+        if not _is_axis(day):
+            continue
         pre_base = base_date is not None and day < base_date
         bench_units = bench_map.get(day)
         bench_value = _price_label(bench_units, benchmark.price_precision)
@@ -366,11 +374,14 @@ async def build_asset_chart(
 
 
 def _pick_base(
-    window: list[AssetDaily], bench_map: dict[date, int]
+    window: list[AssetDaily], bench_map: dict[date, int], is_axis: Callable[[date], bool]
 ) -> tuple[date | None, int | None, int | None]:
     asset_only: AssetDaily | None = None
     for row in window:
         if row.status == "blocked" or row.total_assets_units <= 0:
+            continue
+        # 基期必须是交易日（非交易日的资产行不参与基期与归一）。
+        if not is_axis(row.trade_date):
             continue
         if asset_only is None:
             asset_only = row
