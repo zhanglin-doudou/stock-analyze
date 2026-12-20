@@ -110,20 +110,16 @@ async def test_api_085_happy_returns_normalized_ascending_points(
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    # 06-28 为周日：行保留在 points（on_axis=false），但不计入可绘制点。
+    # 06-28 为周日（非交易日）：原始表与轴均剔除，不再随资产行返回。
     assert body["n_points"] == 2
-    assert body["table_row_count"] == 3
+    assert body["table_row_count"] == 2
     assert body["data_as_of"] == "2026-06-30"
     assert body["definition_version"] == _ASSET_DEFINITION_VERSION
     assert body["build_state"] in {"current", "stale"}
-    assert [p["date"] for p in body["points"]] == [
-        "2026-06-28",
-        "2026-06-29",
-        "2026-06-30",
-    ]
-    assert [p["on_axis"] for p in body["points"]] == [False, True, True]
-    assert [p["v"] for p in body["points"]] == ["0.0000", "0.4000", "1.0000"]
-    assert body["points"][0]["label"] == "06-28"
+    assert [p["date"] for p in body["points"]] == ["2026-06-29", "2026-06-30"]
+    assert [p["on_axis"] for p in body["points"]] == [True, True]
+    assert [p["v"] for p in body["points"]] == ["0.0000", "1.0000"]
+    assert body["points"][0]["label"] == "06-29"
     assert _MONEY_RE.match(body["points"][0]["amount_label"])
     assert body["points"][-1]["amount_label"] == "105000.00"
     for point in body["points"]:
@@ -140,25 +136,25 @@ async def test_api_085_cashflow_direction_and_display(
 ) -> None:
     """净转入/净转出由后端给方向 + 定点字符串，前端不解析符号。"""
     points = [
-        (date(2026, 6, 28), 10_000_000, "ok", 0),
-        (date(2026, 6, 29), 10_200_000, "ok", 1_000_000),
-        (date(2026, 6, 30), 10_500_000, "ok", -500_000),
+        (date(2026, 6, 29), 10_000_000, "ok", 0),
+        (date(2026, 6, 30), 10_200_000, "ok", 1_000_000),
+        (date(2026, 7, 1), 10_500_000, "ok", -500_000),
     ]
     await _insert_asset_points(owner_engine, user_id=user.user_id, points=points)
     await _insert_build_state(
-        owner_engine, user_id=user.user_id, data_as_of=date(2026, 6, 30), rows_count=3
+        owner_engine, user_id=user.user_id, data_as_of=date(2026, 7, 1), rows_count=3
     )
 
     resp = await client.get(f"{API_PREFIX}/assets/chart", headers=user.headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     by_date = {point["date"]: point for point in body["points"]}
-    assert by_date["2026-06-28"]["cashflow"] == "0.00"
-    assert by_date["2026-06-28"]["cashflow_direction"] == "none"
-    assert by_date["2026-06-29"]["cashflow"] == "10000.00"
-    assert by_date["2026-06-29"]["cashflow_direction"] == "in"
-    assert by_date["2026-06-30"]["cashflow"] == "-5000.00"
-    assert by_date["2026-06-30"]["cashflow_direction"] == "out"
+    assert by_date["2026-06-29"]["cashflow"] == "0.00"
+    assert by_date["2026-06-29"]["cashflow_direction"] == "none"
+    assert by_date["2026-06-30"]["cashflow"] == "10000.00"
+    assert by_date["2026-06-30"]["cashflow_direction"] == "in"
+    assert by_date["2026-07-01"]["cashflow"] == "-5000.00"
+    assert by_date["2026-07-01"]["cashflow_direction"] == "out"
 
 
 @pytest.mark.asyncio
@@ -180,9 +176,9 @@ async def test_api_085_blocked_rows_are_retained_but_not_drawable(
     resp = await client.get(f"{API_PREFIX}/assets/chart", headers=user.headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    # blocked 行保留可见但不计入可绘制点（06-28 周日、06-29 blocked）。
+    # 06-28 周日剔除；06-29 为交易日 blocked 行，保留可见但不计入可绘制点。
     assert body["n_points"] == 1
-    assert [p["date"] for p in body["points"]] == ["2026-06-28", "2026-06-29", "2026-06-30"]
+    assert [p["date"] for p in body["points"]] == ["2026-06-29", "2026-06-30"]
     blocked_point = next(p for p in body["points"] if p["date"] == "2026-06-29")
     assert blocked_point["blocked"] is True
     assert blocked_point["status"] == "blocked"
@@ -430,41 +426,40 @@ async def test_api_085_limit_caps_drawable_points(
     )
     assert wide.status_code == 200, wide.text
     assert wide.json()["n_points"] == 4
-    assert len(wide.json()["points"]) == 5  # 含周六行
+    assert len(wide.json()["points"]) == 4  # 周六为非交易日，已剔除
 
 
 @pytest.mark.asyncio
-async def test_api_085_blocked_holiday_row_visible_and_degraded(
+async def test_api_085_blocked_trading_day_visible_and_degraded(
     client: httpx.AsyncClient,
     user: Any,
     owner_engine: AsyncEngine,
 ) -> None:
-    """节假日的 blocked 行保留可见（on_axis=false）、不进轴、走 degraded；数值列 null。"""
+    """交易日的 blocked 行保留可见（on_axis=true）、走 degraded、数值列 null（断线）。"""
     await _insert_asset_points(
         owner_engine,
         user_id=user.user_id,
         points=[
-            (date(2026, 6, 27), 9_000_000, "blocked", 1_000_000),  # 周六阻断 + 资金划转
-            (date(2026, 6, 29), 10_000_000, "ok"),
+            (date(2026, 6, 29), 0, "blocked", 1_000_000),  # 交易日阻断 + 资金划转
             (date(2026, 6, 30), 10_100_000, "ok"),
         ],
     )
     await _insert_build_state(
-        owner_engine, user_id=user.user_id, data_as_of=date(2026, 6, 30), rows_count=3
+        owner_engine, user_id=user.user_id, data_as_of=date(2026, 6, 30), rows_count=2
     )
     resp = await client.get(f"{API_PREFIX}/assets/chart", headers=user.headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["status"] == "degraded"
-    assert any(item["date"] == "2026-06-27" for item in body["blocked"])
+    assert any(item["date"] == "2026-06-29" for item in body["blocked"])
     assert any(item["code"] == "ASSET_BLOCKED" for item in body["degraded_reasons"])
-    blocked_point = next(p for p in body["points"] if p["date"] == "2026-06-27")
-    assert blocked_point["on_axis"] is False
+    blocked_point = next(p for p in body["points"] if p["date"] == "2026-06-29")
+    assert blocked_point["on_axis"] is True
     assert blocked_point["blocked"] is True
     assert blocked_point["cashflow"] is None
     assert blocked_point["cashflow_direction"] == "blocked"
     assert blocked_point["status"] == "blocked"
-    assert body["n_points"] == 2
+    assert body["n_points"] == 1
 
 
 @pytest.mark.asyncio
