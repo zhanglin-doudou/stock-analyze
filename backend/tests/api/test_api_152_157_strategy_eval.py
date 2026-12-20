@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -26,6 +27,23 @@ from stock_review.application.strategy_eval import run_evaluation_job
 from stock_review.models import TradeContext, TradePositionSnapshot
 
 pytestmark = pytest.mark.api
+
+
+@pytest.fixture(autouse=True)
+async def _purge_seeded_market_bars(owner_engine: AsyncEngine) -> AsyncIterator[None]:
+    """清理本模块写入的 `market.daily_bar` 缓存行。
+
+    `market.daily_bar` 是无 RLS 的跨用例公共缓存，不在 `_clean_db` 的 TRUNCATE
+    范围内；本模块为策略评测显式种入 600519/000001 的日线，若不清除会污染后续
+    集成用例（如 test_assets_incremental 的行情缺失/陈旧判定），导致 verify-p2
+    二次运行不幂等。
+    """
+    yield
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("delete from market.daily_bar where symbol in ('600519', '000001')")
+        )
+
 
 _API = "/api/v1"
 _NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)

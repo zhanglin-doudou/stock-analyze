@@ -161,6 +161,16 @@ class MarketDataSource(Protocol):
         self, symbols: Sequence[str], start: date, end: date
     ) -> Sequence[Bar]: ...
 
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        """基准行情读取（允许 `idx:` 前缀，**不经过** `validate_symbols`）。
+
+        历史别名由调用方先映射为 `bar_symbol`（别名 → 代理 ETF；`idx:*` → 自身；
+        ETF/个股 → 原 6 位代码）。返回的 `Bar.symbol` 即 `bar_symbol`。
+        """
+        ...
+
     async def get_latest_quotes(self, symbols: Sequence[str]) -> Sequence[Quote]: ...
 
 

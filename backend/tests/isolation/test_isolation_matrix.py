@@ -712,6 +712,10 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/settings"),
     ("patch", "/settings"),
     ("post", "/settings/trade-flags/rebuild"),
+    # 2026-12-20（API-056/163 用户基准设置与目录搜索）：仅本人上下文，无跨租户资源 id；
+    # admin 可设置本人基准（设计 M-r3-08），故不入 ADMIN_FORBIDDEN，只补 401 兜底。
+    ("put", "/settings/benchmark"),
+    ("get", "/benchmarks/search"),
     # 2026-11-13（API-098~106 导入映射）
     ("get", "/imports/previews/{preview_id}"),
     ("put", "/imports/previews/{preview_id}/mapping"),
@@ -896,6 +900,10 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/settings" and method == "patch":
         kwargs["headers"] = {"If-Match": 'W/"1"'}
         kwargs["json"] = {"appearance": {"theme": "dark"}}
+    elif template == "/settings/benchmark" and method == "put":
+        # 恢复默认的最小合法 body；认证应在此前返回 401，而非 422。
+        kwargs["headers"] = {"If-Match": 'W/"1"'}
+        kwargs["json"] = {"benchmark_id": None, "window": 200}
     elif template == "/settings/trade-flags/rebuild":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
         kwargs["json"] = {"scope": "months", "months": ["2026-06"]}

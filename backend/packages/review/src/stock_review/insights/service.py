@@ -46,7 +46,7 @@ from stock_review.application.replay import PositionState, position_states, trad
 from stock_review.insights import reasons
 from stock_review.insights.reasons import REASON_LABELS, ReasonDTO
 from stock_review.metrics.context import Period, parse_period_label
-from stock_review.metrics.datasets import DEFAULT_BENCHMARK, benchmark_fetch_symbol
+from stock_review.metrics.datasets import benchmark_fetch_symbol
 from stock_review.models import Round, RoundFill, TradeForwardReturn, TradeReason
 from stock_review.trade_flags import (
     TradeFlagConfigView,
@@ -505,24 +505,39 @@ async def _fetch_bars(
 
 
 async def _load_market(
+    session: AsyncSession,
+    user_id: uuid.UUID,
     market_data: MarketDataSource,
     symbols: Iterable[str],
     *,
     start: date,
     end: date,
 ) -> _MarketData:
-    benchmark_id = DEFAULT_BENCHMARK
+    from stock_contracts.benchmark import CALENDAR_BENCHMARK_ID
+    from stock_review.application.benchmark import resolve_benchmark
+
+    ref = await resolve_benchmark(session, user_id)
+    benchmark_id = ref.benchmark_id
+    # 交易日历语义固定用宽基；收益基准跟随用户设置。
+    calendar_symbol = benchmark_fetch_symbol(CALENDAR_BENCHMARK_ID, market_data)
     bench_symbol = benchmark_fetch_symbol(benchmark_id, market_data)
-    wanted = sorted({symbol for symbol in symbols if symbol} | {bench_symbol})
-    bars = await _fetch_bars(market_data, wanted, start=start, end=end)
+    index_benchmark = bench_symbol.startswith("idx:")
+    wanted_symbols = {symbol for symbol in symbols if symbol} | {calendar_symbol}
+    if not index_benchmark:
+        wanted_symbols.add(bench_symbol)
+    bars = await _fetch_bars(market_data, sorted(wanted_symbols), start=start, end=end)
     grouped: dict[str, list[tuple[date, int]]] = defaultdict(list)
     for bar in bars:
         grouped[bar.symbol].append((bar.trade_date, bar.close_units))
-    bench_bars = sorted(grouped.get(bench_symbol, []))
+    bench_bars = sorted(grouped.get(calendar_symbol, []))
     calendar = tuple(day for day, _ in bench_bars)
-    bench_series = tuple(
-        (bar.trade_date, bar.return_units) for bar in bars if bar.symbol == bench_symbol
-    )
+    if index_benchmark:
+        external = await market_data.get_benchmark_bars([bench_symbol], start, end)
+        bench_series = tuple(sorted((bar.trade_date, bar.return_units) for bar in external))
+    else:
+        bench_series = tuple(
+            sorted((bar.trade_date, bar.return_units) for bar in bars if bar.symbol == bench_symbol)
+        )
     bench_series = tuple(sorted(bench_series))
     data_as_of = max((bar.trade_date for bar in bars), default=None)
     return _MarketData(
@@ -1405,6 +1420,8 @@ async def get_insights_page(
     by_id = {trade.id: trade for trade in trades}
     symbols = {trade.security_code for trade in trades if trade.security_code not in fund_codes}
     market = await _load_market(
+        session,
+        user_id,
         market_data,
         symbols,
         start=min((trade.trade_date for trade in trades), default=resolved.start)
@@ -1568,6 +1585,8 @@ async def get_round_insight(
     buy = by_id.get(round_row.open_trade_id)
     sell = by_id.get(round_row.close_trade_id) if round_row.close_trade_id else None
     market = await _load_market(
+        session,
+        user_id,
         market_data,
         {trade.security_code for trade in trades},
         start=min((trade.trade_date for trade in trades), default=round_row.open_date)
@@ -1709,6 +1728,8 @@ async def refresh_forwards(
     all_trades = await _load_trades(session, user_id, end=max(clock.today(), resolved.end))
     symbols = {trade.security_code for trade in all_trades}
     market = await _load_market(
+        session,
+        user_id,
         market_data,
         symbols,
         start=min((trade.trade_date for trade in all_trades), default=resolved.start)

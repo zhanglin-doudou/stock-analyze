@@ -14,6 +14,17 @@ const STATUS_LABELS: Record<NavStatus, string> = {
   degraded: "降级",
 };
 
+/** 基准状态与 `BenchmarkRef.status` 同一枚举（后端透出，不在前端推断）。 */
+const BENCHMARK_STATUS_LABELS: Record<string, string> = {
+  ok: "可用",
+  unavailable: "数据不可用",
+  stale: "行情滞后",
+  delisted: "已退市",
+  not_found: "目录中不存在",
+  catalog_missing: "证券目录未同步",
+  catalog_stale: "目录为上次快照",
+};
+
 /** 状态中文标签；未知状态原样展示（后端新增枚举时不至于空白）。 */
 export function navStatusLabel(status: string): string {
   return STATUS_LABELS[status as NavStatus] ?? status;
@@ -207,7 +218,12 @@ export function Nav() {
             区间：<strong>{result.period}</strong>
             <span className="muted">　状态：</span>
             <span className={`badge badge-${result.status}`}>{navStatusLabel(result.status)}</span>
-            <span className="muted">　基准：{result.benchmark_id}</span>
+            <span className="muted">
+              　基准：{result.benchmark_name ?? result.benchmark_id}
+              {result.benchmark_status && result.benchmark_status !== "ok"
+                ? `（${BENCHMARK_STATUS_LABELS[result.benchmark_status] ?? result.benchmark_status}）`
+                : ""}
+            </span>
             <span className="muted">　口径版本：{result.definition_version}</span>
           </p>
           {summary ? (

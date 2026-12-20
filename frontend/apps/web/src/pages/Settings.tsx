@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { newIdempotencyKey } from "@sa/api-client";
+import { isApiProblemError, newIdempotencyKey } from "@sa/api-client";
 import type {
+  BenchmarkOptionOut,
   BillDataResetOut,
   CreatedPatToken,
   Job,
@@ -11,7 +12,8 @@ import type {
   UserBrief,
 } from "@sa/api-client";
 import { api } from "../client";
-import { clearSettingsCache, fetchSettings, saveSettings } from "../data/settings";
+import { cacheSettings, clearSettingsCache, fetchSettings, saveSettings } from "../data/settings";
+import { queryClient } from "../data/queryClient";
 import { formatChatDateTime } from "../lib/datetime";
 import { clearSession, isAuthenticated } from "../store/session";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
@@ -37,6 +39,51 @@ const THEME_OPTIONS: Array<{ value: Theme; label: string; hint: string }> = [
   { value: "dark", label: "深色", hint: "暗色高对比，适合夜间复盘" },
   { value: "system", label: "跟随系统", hint: "跟随操作系统浅色/深色偏好" },
 ];
+
+const BENCHMARK_KIND_LABELS: Record<string, string> = {
+  index: "指数",
+  etf: "ETF",
+  stock: "个股",
+};
+const BENCHMARK_BASIS_LABELS: Record<string, string> = {
+  total_return: "全收益",
+  price: "价格（不含分红）",
+  price_proxy: "价格代理（不含分红）",
+};
+const BENCHMARK_STATUS_LABELS: Record<string, string> = {
+  ok: "可用",
+  unavailable: "数据不可用",
+  stale: "行情滞后",
+  delisted: "已退市",
+  not_found: "目录中不存在",
+  catalog_missing: "证券目录未同步",
+  catalog_stale: "目录为上次快照",
+};
+
+function benchmarkKindLabel(value: string | null | undefined): string {
+  if (!value) return "类型未知";
+  return BENCHMARK_KIND_LABELS[value] ?? value;
+}
+
+function benchmarkBasisLabel(value: string | null | undefined): string {
+  if (!value) return "口径未知";
+  return BENCHMARK_BASIS_LABELS[value] ?? value;
+}
+
+function benchmarkStatusLabel(value: string): string {
+  return BENCHMARK_STATUS_LABELS[value] ?? value;
+}
+
+/** `idx:000300` → `{ prefix: "idx", code: "000300" }`；历史别名无前缀。 */
+function splitInstrumentId(instrumentId: string): { prefix: string; code: string } {
+  const index = instrumentId.indexOf(":");
+  if (index <= 0) return { prefix: "", code: instrumentId };
+  return { prefix: instrumentId.slice(0, index), code: instrumentId.slice(index + 1) };
+}
+
+function coverageText(value: number | null | undefined): string {
+  return value == null ? "—" : `${value}%`;
+}
 
 const TREND_OPTIONS: Array<{ value: TrendColor; label: string; hint: string }> = [
   { value: "red-up", label: "红涨绿跌", hint: "A 股惯例（默认）" },
@@ -228,6 +275,22 @@ export function Settings() {
   const [llm, setLlm] = useState<LlmForm | null>(null);
   const [reportAuto, setReportAuto] = useState<ReportAutoForm | null>(null);
 
+  // 收益基准（API-163 搜索 / API-056 保存）：搜索只读本地目录，存在性与 L3 由后端判定。
+  const [benchmarkQuery, setBenchmarkQuery] = useState("");
+  const [benchmarkResults, setBenchmarkResults] = useState<BenchmarkOptionOut[] | null>(null);
+  const [benchmarkCatalog, setBenchmarkCatalog] = useState<{
+    status: string;
+    degraded: boolean;
+    asOf: string | null;
+  } | null>(null);
+  const [benchmarkSearching, setBenchmarkSearching] = useState(false);
+  const [benchmarkSearchError, setBenchmarkSearchError] = useState<unknown>(null);
+  const [benchmarkSaving, setBenchmarkSaving] = useState(false);
+  const [benchmarkError, setBenchmarkError] = useState<unknown>(null);
+  const [benchmarkConfirm, setBenchmarkConfirm] = useState<
+    { kind: "option"; option: BenchmarkOptionOut } | { kind: "default" } | null
+  >(null);
+
   // API-097：按生效阈值重建账单旗标（P0「需重建」提示的真实入口）。
   const [rebuildJobId, setRebuildJobId] = useState<string | null>(null);
   const [rebuildProgress, setRebuildProgress] = useState(0);
@@ -410,6 +473,77 @@ export function Settings() {
       void loadCatalog();
     }
   }, [settings, catalog.length, catalogLoading, catalogError, loadCatalog]);
+
+  // 基准搜索：300ms 去抖；空串清空结果（后端空 q 不搜索）。
+  const benchmarkWindow = settings?.benchmark.window ?? 200;
+  useEffect(() => {
+    const q = benchmarkQuery.trim();
+    if (q.length === 0) {
+      setBenchmarkResults(null);
+      setBenchmarkCatalog(null);
+      setBenchmarkSearchError(null);
+      setBenchmarkSearching(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setBenchmarkSearching(true);
+      api.benchmarks
+        .search({ q, window: benchmarkWindow })
+        .then((result) => {
+          if (cancelled) return;
+          setBenchmarkResults(result.items ?? []);
+          setBenchmarkCatalog({
+            status: result.status,
+            degraded: result.degraded,
+            asOf: result.catalog_as_of ?? null,
+          });
+          setBenchmarkSearchError(null);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setBenchmarkSearchError(err);
+        })
+        .finally(() => {
+          if (!cancelled) setBenchmarkSearching(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [benchmarkQuery, benchmarkWindow]);
+
+  async function applyBenchmark(instrumentId: string | null): Promise<void> {
+    if (!settings) return;
+    setBenchmarkSaving(true);
+    setBenchmarkError(null);
+    try {
+      const { settings: next } = await api.settings.putBenchmark(
+        { benchmark_id: instrumentId, window: settings.benchmark.window },
+        { version: settings.version, idempotencyKey: newIdempotencyKey() },
+      );
+      cacheSettings(next);
+      // 只更新基准与版本，保留其它分组未保存的编辑。
+      setSettings(next);
+      setBenchmarkConfirm(null);
+      setBenchmarkQuery("");
+      setBenchmarkResults(null);
+      toast.success("基准已保存；指标、归因与净值回显会按新基准重算。");
+      for (const key of ["assets", "metrics", "attribution", "nav", "dashboard"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    } catch (err) {
+      setBenchmarkError(err);
+      toast.error(toProblem(err).user_message);
+      if (isApiProblemError(err) && err.status === 409) {
+        // 版本冲突：刷新到最新版本，不静默覆盖。
+        await loadSettings();
+      }
+    } finally {
+      setBenchmarkSaving(false);
+    }
+  }
 
   function patchLocalPreferences(patch: Partial<Preferences>): void {
     const next = updatePreferences(patch);
@@ -977,7 +1111,7 @@ export function Settings() {
       {settings && sessions ? (
         <section className="settings-card">
           <div className="settings-card-head">
-            <h2>行情时段</h2>
+            <h2>行情时段与基准</h2>
             <span className="settings-meta">{settings.market_sessions.timezone}</span>
           </div>
           <p className="settings-hint">
@@ -1095,6 +1229,196 @@ export function Settings() {
             >
               恢复默认
             </button>
+          </div>
+
+          <div className="settings-benchmark" data-testid="settings-benchmark">
+            <div className="settings-card-head">
+              <h3>收益基准</h3>
+              <span className="settings-meta">
+                {settings.benchmark.source === "default" ? "系统默认" : "我的设置"}
+              </span>
+            </div>
+            <p className="settings-hint">
+              影响看板三线、指标、归因、净值回显、回合洞察与报告；不影响板块权重基准与交易日历。
+            </p>
+
+            <div className="settings-benchmark-current">
+              <div className="settings-benchmark-title">
+                <strong>{settings.benchmark.display_name ?? settings.benchmark.benchmark_id}</strong>
+                <span className="settings-benchmark-tag">
+                  {benchmarkKindLabel(settings.benchmark.kind)}
+                </span>
+                <span className="settings-benchmark-tag">
+                  {benchmarkBasisLabel(settings.benchmark.return_basis)}
+                </span>
+                <span
+                  className={`settings-benchmark-status is-${settings.benchmark.status}`}
+                  data-testid="settings-benchmark-status"
+                >
+                  {benchmarkStatusLabel(settings.benchmark.status)}
+                </span>
+              </div>
+              <div className="settings-benchmark-meta">
+                <span>代码 {settings.benchmark.benchmark_id}</span>
+                <span>覆盖 {coverageText(settings.benchmark.coverage_pct)}</span>
+                <span>窗口 {settings.benchmark.window} 点</span>
+                <span>行情截至 {settings.benchmark.last_available_date ?? "—"}</span>
+              </div>
+              {settings.benchmark.unavailable_reason ? (
+                <p className="settings-hint" data-testid="settings-benchmark-reason">
+                  不可用原因：{benchmarkStatusLabel(settings.benchmark.status)}
+                  （{settings.benchmark.unavailable_reason}）
+                </p>
+              ) : null}
+              {settings.benchmark.return_basis === "price" ||
+              settings.benchmark.return_basis === "price_proxy" ? (
+                <p className="settings-hint">
+                  基准为价格序列，不含分红，长期会系统性低估收益。
+                </p>
+              ) : null}
+            </div>
+
+            <div className="settings-benchmark-search">
+              <label className="settings-field">
+                搜索指数 / ETF / 个股
+                <input
+                  value={benchmarkQuery}
+                  onChange={(event) => setBenchmarkQuery(event.target.value)}
+                  placeholder="输入中文名称或代码，如 沪深300 / 510300 / 贵州茅台"
+                  autoComplete="off"
+                  aria-label="搜索基准标的"
+                />
+              </label>
+              {benchmarkSearching ? <span className="settings-hint">搜索中…</span> : null}
+            </div>
+
+            {benchmarkSearchError ? (
+              <p className="settings-error" role="alert">
+                搜索失败：{toProblem(benchmarkSearchError).user_message}
+              </p>
+            ) : null}
+
+            {benchmarkCatalog && benchmarkCatalog.degraded ? (
+              <p className="settings-hint" data-testid="settings-benchmark-catalog">
+                证券目录状态：{benchmarkStatusLabel(benchmarkCatalog.status)}
+                {benchmarkCatalog.asOf ? `（目录截至 ${benchmarkCatalog.asOf}）` : ""}
+                ；目录未同步时无法搜索新标的，但已设置基准仍会回显。
+              </p>
+            ) : null}
+
+            {benchmarkQuery.trim().length > 0 && benchmarkResults != null ? (
+              benchmarkResults.length === 0 ? (
+                <p className="settings-hint" data-testid="settings-benchmark-empty">
+                  未找到匹配的指数/ETF/股票，无法作为基准。
+                </p>
+              ) : (
+                <ul className="settings-benchmark-results" data-testid="settings-benchmark-results">
+                  {benchmarkResults.map((option) => {
+                    const parts = splitInstrumentId(option.instrument_id);
+                    const selectable = option.status === "ok";
+                    return (
+                      <li key={option.instrument_id}>
+                        <div className="settings-benchmark-option">
+                          {parts.prefix ? (
+                            <span className="settings-benchmark-prefix">{parts.prefix}:</span>
+                          ) : null}
+                          <span className="settings-benchmark-name">{option.display_name}</span>
+                          <span className="settings-benchmark-code">{parts.code}</span>
+                          <span className="settings-benchmark-tag">{benchmarkKindLabel(option.kind)}</span>
+                          <span className="settings-benchmark-tag">
+                            {benchmarkBasisLabel(option.return_basis)}
+                          </span>
+                          <span className={`settings-benchmark-status is-${option.status}`}>
+                            {option.status === "ok"
+                              ? "可设为基准"
+                              : benchmarkStatusLabel(option.status)}
+                          </span>
+                          <span className="settings-benchmark-coverage">
+                            覆盖 {coverageText(option.coverage_pct)}
+                          </span>
+                          <button
+                            type="button"
+                            className="settings-btn settings-btn-ghost"
+                            disabled={!selectable || benchmarkSaving}
+                            title={
+                              selectable
+                                ? "设为我的基准"
+                                : "该标的暂无可用行情或已退市，不能设为基准"
+                            }
+                            onClick={() => setBenchmarkConfirm({ kind: "option", option })}
+                          >
+                            设为基准
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            ) : null}
+
+            {benchmarkConfirm ? (
+              <div className="settings-benchmark-confirm" role="group" aria-label="确认基准变更">
+                <p>
+                  {benchmarkConfirm.kind === "default"
+                    ? "恢复为系统默认基准？"
+                    : `将基准设为「${benchmarkConfirm.option.display_name}」（${
+                        benchmarkConfirm.option.instrument_id
+                      }）？`}
+                  历史指标会按新基准重算；已生成的报告不追溯。
+                </p>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    data-testid="settings-benchmark-confirm"
+                    disabled={benchmarkSaving}
+                    onClick={() =>
+                      void applyBenchmark(
+                        benchmarkConfirm.kind === "default"
+                          ? null
+                          : benchmarkConfirm.option.instrument_id,
+                      )
+                    }
+                  >
+                    {benchmarkSaving ? "保存中…" : "确认保存"}
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn-ghost"
+                    disabled={benchmarkSaving}
+                    onClick={() => setBenchmarkConfirm(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {benchmarkError ? (
+              <p className="settings-error" role="alert" data-testid="settings-benchmark-error">
+                保存失败：{toProblem(benchmarkError).user_message}
+                {isApiProblemError(benchmarkError) &&
+                benchmarkError.problem.code === "VERSION_CONFLICT"
+                  ? "（版本冲突，已刷新到最新设置，请重试）"
+                  : ""}
+              </p>
+            ) : null}
+
+            <div className="settings-actions">
+              <button
+                type="button"
+                className="settings-btn settings-btn-ghost"
+                data-testid="settings-benchmark-reset"
+                disabled={benchmarkSaving}
+                onClick={() => setBenchmarkConfirm({ kind: "default" })}
+              >
+                恢复系统默认
+              </button>
+              <span className="settings-hint">
+                当前版本 v{settings.version}；保存使用 If-Match 乐观锁，冲突不会覆盖。
+              </span>
+            </div>
           </div>
         </section>
       ) : null}

@@ -376,8 +376,9 @@ export function RoundInsights() {
       <h1>回合洞察</h1>
       <p className="muted">
         {page?.disclaimer ??
-          "以下为事后统计，仅用于个人复盘，不构成投资建议；不评价个人能力，不预测收益；" +
-            "相对基准为 hs300_tr ETF 代理；缺失/公司行动显示 —，不显示 0%。"}
+          `以下为事后统计，仅用于个人复盘，不构成投资建议；不评价个人能力，不预测收益；相对基准为 ${
+            page?.benchmark_id ?? "用户设置基准"
+          }；缺失/公司行动显示 —，不显示 0%。`}
       </p>
 
       {page?.missing?.length ? (

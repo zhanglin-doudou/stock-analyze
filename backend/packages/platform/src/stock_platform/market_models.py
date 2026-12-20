@@ -287,12 +287,98 @@ class SectorSyncState(Base):
     error_detail: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
+class Instrument(Base):
+    """证券目录（指数/ETF/个股 + 历史别名；公共缓存，无 RLS、无 user_id）。
+
+    列与迁移 `0038_benchmark_instrument` 逐列一致。`instrument_id` 为类型化 id
+    （``idx:000300`` / ``etf:510300`` / ``stock:600519``）或历史别名（``hs300_tr``）。
+    """
+
+    __tablename__ = "instrument"
+    __table_args__ = (
+        CheckConstraint("kind in ('index','etf','stock')", name="ck_instrument_kind"),
+        CheckConstraint(
+            "return_basis in ('total_return','price','price_proxy')",
+            name="ck_instrument_return_basis",
+        ),
+        CheckConstraint("price_precision in (2,3)", name="ck_instrument_precision"),
+        CheckConstraint("source in ('akshare','legacy')", name="ck_instrument_source"),
+        Index("ix_instrument_kind_code", "kind", "code"),
+        Index("ix_instrument_code", "code"),
+        Index("ix_instrument_search", "is_searchable", "kind", "name"),
+        Index("ix_instrument_eligible", "is_active", "benchmark_eligible"),
+        {"schema": SCHEMA},
+    )
+
+    instrument_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    code: Mapped[str] = mapped_column(String(16), nullable=False)
+    exchange: Mapped[str] = mapped_column(String(8), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    return_basis: Mapped[str] = mapped_column(String(16), nullable=False)
+    price_precision: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    bar_symbol: Mapped[str] = mapped_column(String(16), nullable=False)
+    vendor_api: Mapped[str] = mapped_column(String(32), nullable=False)
+    vendor_symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    is_searchable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    benchmark_eligible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    listed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    delisted_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    miss_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("0"))
+    first_miss_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tombstoned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    catalog_version: Mapped[str] = mapped_column(String(24), nullable=False)
+    pulled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class InstrumentSyncState(Base):
+    """目录同步状态机（主键 `dataset_key`：catalog_index/catalog_etf/catalog_stock）。"""
+
+    __tablename__ = "instrument_sync_state"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    dataset_key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
+    entity_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    previous_entity_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    tombstone_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    missing_but_active_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    guard_status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="")
+    guard_reason: Mapped[str] = mapped_column(String(256), nullable=False, server_default="")
+    guard_override: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    guard_override_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    pulled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    error_detail: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
 __all__ = [
     "SCHEMA",
     "TAXONOMY_CONCEPT",
     "TAXONOMY_INDUSTRY",
     "BenchmarkMember",
     "DailyBar",
+    "Instrument",
+    "InstrumentSyncState",
     "PullRange",
     "Sector",
     "SectorBar",

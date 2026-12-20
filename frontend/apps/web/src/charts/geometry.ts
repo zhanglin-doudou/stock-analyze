@@ -191,6 +191,97 @@ export function buildNavChart(
   };
 }
 
+export interface IndexSeriesRow {
+  /** x 轴展示标签，如 "06-29" */
+  label: string;
+  /** 各序列同一行的后端定点串（null = 缺失/阻断，线在此断开） */
+  values: readonly (string | null | undefined)[];
+}
+
+export interface IndexLineGeometry {
+  /** 逐行的 y 坐标（null = 该行该序列不可绘制） */
+  pointsByRow: (ChartPoint | null)[];
+  /** 连续非空段（用于分段画线，缺失处不插值） */
+  segments: ChartPoint[][];
+  /** 分段 path d；无有效点时 "" */
+  line: string;
+}
+
+export interface IndexChartGeometry {
+  width: number;
+  height: number;
+  padding: ChartPadding;
+  /** 逐行 x 坐标（与输入行等长） */
+  xs: number[];
+  yFor: (value: number) => number;
+  min: number;
+  max: number;
+  series: IndexLineGeometry[];
+}
+
+/**
+ * 多序列指数曲线 → SVG 几何（三线基期=100）。
+ * - x 按行等距；y 取全部序列的公共 domain（含 100 基线），便于直观比较。
+ * - 空值处断线，不插值、不前值填充；只做 domain → pixel 投影。
+ */
+export function buildIndexChart(
+  rows: readonly IndexSeriesRow[],
+  options: NavChartOptions,
+): IndexChartGeometry {
+  const padding: ChartPadding = { ...DEFAULT_PADDING, ...options.padding };
+  const { width, height } = options;
+  const columnCount = rows.reduce((count, row) => Math.max(count, row.values.length), 0);
+  const numbers: number[] = [100];
+  for (const row of rows) {
+    for (const value of row.values) {
+      const parsed = toNumber(value);
+      if (parsed != null) numbers.push(parsed);
+    }
+  }
+  const plotLeft = padding.left;
+  const plotRight = width - padding.right;
+  const plotTop = padding.top;
+  const plotBottom = height - padding.bottom;
+  const [domainMin, domainMax] = options.domain ?? [Math.min(...numbers), Math.max(...numbers)];
+  const step = rows.length > 1 ? (plotRight - plotLeft) / (rows.length - 1) : 0;
+  const yFor = scaleLinear(domainMin, domainMax, plotBottom, plotTop);
+  const xs = rows.map((_, index) => round1(plotLeft + step * index));
+  const series: IndexLineGeometry[] = [];
+  for (let column = 0; column < columnCount; column += 1) {
+    const pointsByRow: (ChartPoint | null)[] = [];
+    const segments: ChartPoint[][] = [];
+    let current: ChartPoint[] = [];
+    rows.forEach((row, index) => {
+      const value = toNumber(row.values[column]);
+      if (value == null) {
+        if (current.length > 1) segments.push(current);
+        current = [];
+        pointsByRow.push(null);
+        return;
+      }
+      const point = { x: xs[index], y: round1(yFor(value)) };
+      pointsByRow.push(point);
+      current.push(point);
+    });
+    if (current.length > 1) segments.push(current);
+    series.push({
+      pointsByRow,
+      segments,
+      line: segments.map((segment) => smoothPath(segment)).join(" "),
+    });
+  }
+  return {
+    width,
+    height,
+    padding,
+    xs,
+    yFor,
+    min: domainMin,
+    max: domainMax,
+    series,
+  };
+}
+
 export interface SparklineGeometry {
   line: string;
   area: string;

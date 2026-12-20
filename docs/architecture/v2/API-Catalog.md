@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（159 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；API-158~161 为 2026-12-19 认知策略 P1 画像与对比；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（160 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；API-158~161 为 2026-12-19 认知策略 P1 画像与对比；API-163 为 2026-12-20 基准目录搜索；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -110,12 +110,12 @@
 | API-052 | GET | `/alerts` | 行为规则触发记录 | D6 | read | — | 同步 | P1 | 200 |
 | API-053 | POST | `/alerts/{alert_id}/ack` | 确认提醒 | D6 | write | 幂等 | 同步 | P1 | 200 |
 | API-054 | GET | `/notifications` | 站内通知 | D8 | read | — | 同步 | P2 | 200 |
-| API-055 | GET | `/settings` | 设置总览（五组偏好生效值 + version/ETag；`llm` 组含模型目录） | D1 | read | — | 同步 | P0 | 200 |
+| API-055 | GET | `/settings` | 设置总览（五组偏好生效值 + `benchmark` 引用 + version/ETag；`llm` 组含模型目录；`benchmark_window`） | D1 | read | — | 同步 | P0 | 200 |
 | API-096 | PATCH | `/settings` | 通用偏好局部更新（外观/账单旗标/行情时段/概念过滤/助手模型，If-Match CAS） | D1 | write | 支持 | 同步 | P0 | 200 |
 | API-097 | POST | `/settings/trade-flags/rebuild` | 按生效阈值重建账单旗标（异步任务） | D1 | write | 必需 | 异步 | P1 | 202 |
 | API-110 | POST | `/settings/reset-bill-data` | 重置本人账单数据（清空 ledger/review，不可撤销） | D1 | write | 必需 | 同步 | P1 | 200 |
 | API-111 | GET | `/settings/trade-flags/status` | 账单旗标重建状态（需重建原因 + 各旗标计数） | D1 | read | — | 同步 | P1 | 200 |
-| API-056 | PUT | `/settings/benchmark` | 切换基准（历史分段） | R5 | write | 幂等 | 同步 | P1 | 200 |
+| API-056 | PUT | `/settings/benchmark` | 设置用户收益基准（CAS/幂等/覆盖校验；`benchmark_source=user`；`benchmark_id=null` 恢复默认） | R5 | write | 幂等 | 同步 | P1 | 200 |
 | API-057 | PUT | `/settings/privacy` | 隐私与 LLM 开关 | D6 | write | 幂等 | 同步 | P1 | 200 |
 | API-058 | PUT | `/settings/behavior-rules` | 行为规则阈值 | D6 | write | 幂等 | 同步 | P1 | 200 |
 | API-059 | POST | `/exports` | 创建全量导出 | L7 | write | 必需 | 异步 | P0 | 202 |
@@ -153,7 +153,7 @@
 | API-082 | POST | `/assets/build` | 构建/增量更新资产表 | D1 | write | 必需 | 异步 | P0 | 202/200 |
 | API-083 | POST | `/jobs/rebuild-period` | 按月一键编排（rounds→assets→nav→metrics） | R2/D1 | write | 必需 | 异步 | P0 | 202 |
 | API-084 | GET | `/dashboard` | Dashboard 两板块聚合（资产概览 + 历史概览） | D1 | read | — | 同步 | P0 | 200 |
-| API-085 | GET | `/assets/chart` | 资产日线 chart-ready 视图（归一化序列+展示标签+每日资金划转净额方向） | D1 | read | — | 同步 | P0 | 200 |
+| API-085 | GET | `/assets/chart` | 资产三线 chart-ready（总资产/累积收益/基准基期=100 + 原始值表 + 资金划转点；`status=ok/degraded/empty`；`limit`=可绘制点数） | D1 | read | — | 同步 | P0 | 200 |
 | API-086 | GET | `/metrics/catalog` | 18 个指标口径说明书（定义/方向/窗口/经验区间/版本） | D3/R8 | read | — | 同步 | P0 | 200 |
 | API-087 | GET | `/sectors/overview` | 板块概览（行业三级/概念暴露+集中度+偏好；概念可按偏好过滤） | D1 | read | — | 同步 | P0 | 200 |
 | API-088 | GET | `/sectors` | 板块目录树（行业多级/概念列表，供筛选与钻取） | D1 | read | — | 同步 | P1 | 200 |
@@ -210,6 +210,7 @@
 | API-160 | POST | `/persona/rebuild` | 重建画像（`period_start/period_end`；评估在途且无完成 run → 409） | R1 | write | 必需 | 异步 | P1 | 202 |
 | API-161 | GET | `/strategy-comparisons` | 策略对比（`mode=declared/period/version`） | R1 | read | — | 同步 | P1 | 200 |
 | API-162 | POST | `/strategies/{strategy_id}/rules` | 手工创建规则（`manual-*`，同版本同类型唯一） | R1 | write | 必需 | 同步 | P1 | 201 |
+| API-163 | GET | `/benchmarks/search` | 基准搜索（目录内指数/ETF/个股 + 覆盖/降级状态；历史别名不参与） | R5 | read | — | 同步 | P1 | 200 |
 
 
 
@@ -910,7 +911,9 @@
 | IDEMPOTENCY_KEY_REUSED | 422 | 同键不同 body | 幂等键被用于了不同请求。 | 换一个新的 Idempotency-Key。 | 否 |
 | INVALID_PERIOD | 422 | 区间格式/范围非法 | 时间区间不合法。 | 用 YYYY-MM 或 from/to（半开区间）。 | 否 |
 | IMPORT_COLUMNS_UNRESOLVED | 422 | 必需列无法映射 | 账单缺少必需列。 | 手动指定列映射后重试。 | 否 |
-| UNKNOWN_BENCHMARK | 422 | benchmark 不在支持列表 | 不支持这个基准。 | 使用 hs300_tr 或目录内基准。 | 否 |
+| UNKNOWN_BENCHMARK | 422 | benchmark 不在目录且非历史别名 | 不支持这个基准。 | 使用目录内基准或用户设置；历史别名 hs300_tr 等仍可解析。 | 否 |
+| BENCHMARK_DATA_UNAVAILABLE | 422 | 基准存在但暂无可用行情 | 该基准暂无可用行情。 | 换一个基准或联系管理员同步行情。 | 否 |
+| BENCHMARK_L3_INSUFFICIENT_HISTORY | 422 | 账户或基准有效可绘制点不足（L3） | 账户或基准的历史数据不足，暂不能设为基准。 | 等账户积累更多交易日或换一个基准。 | 否 |
 | MODEL_NOT_AVAILABLE | 422 | 模型未启用（如 Brinson P1） | 该归因模型暂未开放。 | 使用 five_factor。 | 否 |
 | INVALID_GRANULARITY | 422 | 趋势粒度非法 | 趋势粒度不支持。 | 使用 month 或 quarter。 | 否 |
 | MESSAGE_TOO_LONG | 422 | 对话消息超 2000 字 | 消息太长了。 | 精简后再发送。 | 否 |
@@ -1134,12 +1137,13 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-052 | alerts_trigger_payload | 200 含 rule_code/payload；无建议词 | fx_alert | P1 |
 | API-053 | alerts_ack | 200 acked_at 非空 | fx_alert | P1 |
 | API-054 | notifications_list | 200 仅本人通知 | fx_alert | P2 |
-| API-055 | settings_get（已实现） | 200 含五组偏好生效值 + version/ETag（`llm` 组含目录与 available）；无行返回默认视图且 `updated_at=null`；`If-None-Match` → 304；只读 | fx_settings | P0 |
+| API-055 | settings_get（已实现） | 200 含五组偏好生效值 + `benchmark` 引用 + version/ETag（`llm` 组含目录与 available）；无行返回默认视图且 `updated_at=null`、`benchmark.source=default`；`If-None-Match` → 304；`benchmark_window` 越界 422；只读 | fx_settings | P0 |
 | API-096 | settings_patch（已实现） | 200 + ETag；If-Match 必填/非法 422；CAS 冲突 409；未知键/只读键/空 body 422；`llm` 组 provider/model 必须同时提交且命中目录否则 422；无变更不 bump；幂等重放；审计仅在有变更时写入；跨用户互不影响 | fx_settings | P0 |
 | API-097 | settings_trade_flags_rebuild（已实现） | 202 + Location；Idempotency-Key 必填；months 格式/上限/scope 冲突 422；同参复用 X-Job-Reused；异参 409；重放幂等；重建后行指纹为当前 flags_hash；跨用户互不影响 | fx_settings | P1 |
 | API-110 | settings_reset_bill_data（已实现） | 200 含 deleted/total；Idempotency-Key 必填/非法 422；重放幂等；仅清本人 ledger/review 数据且跨用户互不影响；admin 403 | fx_settings | P1 |
 | API-111 | settings_trade_flags_status（已实现） | 200 含 needs_rebuild/reasons/flags 计数；有账单无当前口径 → NO_CURRENT_FLAGS；旗标未完全覆盖账单 → INCOMPLETE_COVERAGE；pending 行情未覆盖不触发、覆盖后触发 PENDING_MARKET_COVERED；只读不改行；跨用户隔离；admin 403 | fx_settings | P1 |
-| API-056 | settings_benchmark_switch | 200；GET /nav 的 benchmark_id 随之变化 | fx_base | P1 |
+| API-056 | settings_benchmark_switch（已实现） | 200 + `benchmark.source=user`；`benchmark_id=null` → 恢复默认 + `source=default`（AC-18，API-085 跟随默认）；If-Match 必填，CAS 冲突 409；未知 id → 422 UNKNOWN_BENCHMARK；无行情 → 422 BENCHMARK_DATA_UNAVAILABLE；覆盖<90% → 422 BENCHMARK_L3_INSUFFICIENT_HISTORY；幂等重放；审计；入队 refresh_round_insights；GET /nav 的 benchmark_id 随之变化 | fx_base | P1 |
+| API-163 | benchmarks_search（已实现） | 200；`q=510300` 命中代码/名称；历史别名不参与；目录缺失 → `status=catalog_missing` + `degraded=true`；`kinds`/`limit`/`window` 越界 422；只读 | fx_base | P1 |
 | API-057 | settings_privacy_llm_off | 200；LLM 关闭后 chat fallback=true | fx_llm_off | P1 |
 | API-058 | settings_behavior_rules_effect | 200；触发后 alerts 增加对应 rule_code | fx_alert | P1 |
 | API-059 | exports_create_meta | 202；下载含 meta.definition_version/schema_version | fx_base | P0 |
@@ -1177,7 +1181,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-082 | assets_build_incremental | 202+Location/Retry-After 且 type=build_assets；同 key 重放同一 job_id+Idempotency-Replayed；同参 X-Job-Reused、异参 409；drain 后 build.last_mode=incremental 且 last_rows_written==窗口天数<rows_count；无锚点 build.last_status=blocked | fx_round30 | P0 |
 | API-083 | rebuild_period_orchestration | 202+Location 且 type=rebuild_period；同 key 重放 Idempotency-Replayed、同参 X-Job-Reused、异参 409；drain 后 job.result 四阶段键齐全、metric_result 该 period 恰核心 10 行（include_exploratory=true 则 18 行含 M1）；阶段 rounds→assets→nav→metrics 顺序与 progress 单调；运行中异参 409、可 cancel；缺 key/坏 period 422、read PAT/admin 403；年度 token 落该年 10/18 行、自定义区间 persisted=0 且不落库 | fx_round30 | P0 |
 | API-084 | dashboard_two_sections | 200 且两板块字段齐全；最新资产日=headline、全历史=计数/最赚最亏/回撤；`metrics_period` 为 as_of 所在自然年、`metrics_period_start`=1/1、`metrics_period_end`=as_of（as_of=次年初 → 年度翻到该年）；`links.metrics` 指向年度 token；未构建 asset_overview 全 null+build_state=missing；blocked 快照不输出 0；`build` 为只读构建摘要（与 API-081 的 `build` 同源 additive：state/last_built_at/last_built_through/rows_count/definition_version 等），供前端判定 stale 并与资产页共用去重指纹；当前持仓 `holdings[]` 含 `holding_trading_days`（真实基准日历，从当前持仓首买计到快照日，与回合洞察 holding_trading_days 同口径；日历/首买缺失 → null，不伪造 0）；跨用户 404、admin 403；无写副作用（不建 job/不写表） | fx_round30 | P0 |
-| API-085 | assets_chart_view | 200 且 points 按日期升序、v∈[0,1] 字符串、amount_label 为后端定点串；cashflow 为带符号定点串且 cashflow_direction ∈ in/out/none（正=净转入、负=净转出、0=none），前端零解析；blocked 行不进入序列；未构建 n_points=0；跨用户空序列、admin 403、无 token 401；limit 0/501→422；只读无副作用 | fx_round30 | P0 |
+| API-085 | assets_chart_view（已实现） | 200 + `status=ok/degraded/empty`；points 升序且保留 blocked/节假日/基期前行；三线基期=100（`total_index`/`cum_return_index`/`benchmark_index`）；`cum_return_index` 由 `daily_return_units` 复利；blocked 行数值 null 且 `blocked=true`、不计入 `n_points`；`limit` 为可绘制点数；未构建 `status=empty`；无正资产且无 blocked → `empty` 优先；基准缺失/陈旧 → `degraded` + `degraded_reasons/missing`；跨用户空序列、admin 403、无 token 401；limit 0/501→422；只读无副作用 | fx_round30 | P0 |
 | API-087 | sectors_overview | 200 且行业 `Σ market_value + unclassified == equity_market_value`、`Σ weight ≈ 1`；hhi/effective_n/top1/top3 与 golden 一致；概念 `Σ exposure>1` 时 caveat 非空 + weight_mode=overlapping；未同步 200+missing 全 null；coverage<0.90→insufficient+hhi=null；未来 as_of/level/taxonomy→422；benchmark=nope→422 UNKNOWN_BENCHMARK；limit=501→422；admin 403、无 token 401、B 账号隔离；If-None-Match→304 空 body；只读无副作用；概念过滤 hide/exclude 的行裁剪、`filtered_*`、悬空 code、ETag/Cache-Control 与 `off` 零变化 | fx_sector | P0 |
 | API-088 | sectors_catalog | 200 且 items 按 (level,sector_code) 升序、L3 path 恰 3 层、L1/L2 member_count 为后代去重求和；未同步 200+items=[]+catalog_version=null+SECTOR_DATA_MISSING；is_active=false 默认不返回；损坏 cursor→400 INVALID_CURSOR；taxonomy/level 非法→422；admin 403、无 token 401 | fx_sector | P1 |
 | API-090 | trade_reason_upsert（已实现） | 201/200；If-Match 旧值 409；跨用户 404；理由写入后 ETag 变化；审计无明文 | fx_round_insights | P0 |

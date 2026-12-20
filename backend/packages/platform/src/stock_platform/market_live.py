@@ -65,6 +65,8 @@ log = get_logger("stock_platform.market")
 # ── 口径常量（v1 不复权；adjust/adjust_version 为后续 hfq/因子预留）─────
 ADJUST: str = ""
 ADJUST_VERSION: str = ""
+#: 指数基准日线独立覆盖版本（避免与不复权个股共用 `""` 覆盖判定）。
+INDEX_ADJUST_VERSION: str = "index_v1"
 SOURCE: str = "akshare"
 FAILURE_KEY: str = "market_failure"
 FAILURE_UNAVAILABLE: str = "unavailable"
@@ -251,7 +253,14 @@ _SOURCE_COLUMNS: dict[str, tuple[str, str]] = {
     "tx": ("date", "close"),
     "fund_sina": ("date", "close"),
     "bond": ("date", "close"),
+    "index_em": ("日期", "收盘"),
+    "index_sina": ("date", "close"),
 }
+
+
+def _is_index_symbol(symbol: str) -> bool:
+    """`idx:000300` 形态的指数基准行情键。"""
+    return symbol.startswith("idx:") and len(symbol) > 4
 
 
 def _parse_rows(
@@ -430,6 +439,108 @@ class AkshareMarketDataSource:
         for bars in results:
             collected.extend(bars)
         return tuple(sorted(collected, key=lambda bar: (bar.trade_date, bar.symbol)))
+
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        """基准行情：`idx:` 走指数接口，其余（ETF/个股 6 位）复用个股路径。
+
+        **不经过** `validate_symbols`（指数代码不是持仓标的）。
+        """
+        if not bar_symbols:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail="symbols 不能为空")
+        if start > end:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"start({start}) 不能晚于 end({end})")
+        if start > self._clock.today():
+            return ()
+        collected: list[Bar] = []
+        for symbol in dict.fromkeys(bar_symbols):
+            if not isinstance(symbol, str) or not symbol:
+                raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"非法 symbol: {symbol!r}")
+            if _is_index_symbol(symbol):
+                collected.extend(await self._index_bars_for(symbol, start, end))
+            else:
+                collected.extend(await self._bars_for(symbol, start, end))
+        return tuple(sorted(collected, key=lambda bar: (bar.trade_date, bar.symbol)))
+
+    async def _index_bars_for(self, bar_symbol: str, start: date, end: date) -> tuple[Bar, ...]:
+        rows = await self._fetch_index_with_retry(bar_symbol[4:], start, end)
+        if not rows:
+            return ()
+        if self._last_bar_date is None or rows[-1][0] > self._last_bar_date:
+            self._last_bar_date = rows[-1][0]
+        return tuple(
+            Bar(
+                symbol=bar_symbol,
+                trade_date=trade_date,
+                close_units=close_units,
+                return_units=return_units,
+            )
+            for trade_date, close_units, return_units in rows
+        )
+
+    async def _fetch_index_with_retry(
+        self, code: str, start: date, end: date
+    ) -> list[tuple[date, int, int]]:
+        last_error: Exception | None = None
+        for attempt in range(1, self._attempts + 1):
+            try:
+                async with self._semaphore_value():
+                    rows, _ = await asyncio.to_thread(self._fetch_index_units, code, start, end)
+            except _TransientMarketError as exc:
+                last_error = exc
+                if attempt < self._attempts:
+                    await asyncio.sleep(self._backoff_seconds * (2 ** (attempt - 1)))
+                    continue
+            except _InvalidMarketDataError as exc:
+                raise _market_error(
+                    ErrorCode.INTERNAL_ERROR,
+                    reason=FAILURE_INVALID_DATA,
+                    detail=f"指数行情数据非法（idx:{code}）：{exc}",
+                ) from exc
+            else:
+                return rows
+        raise _market_error(
+            ErrorCode.INTERNAL_ERROR,
+            reason=FAILURE_UNAVAILABLE,
+            detail=f"指数行情源暂时不可用（idx:{code}）：{last_error}",
+        )
+
+    def _fetch_index_units(
+        self, code: str, start: date, end: date
+    ) -> tuple[list[tuple[date, int, int]], date | None]:
+        """线程内执行：指数主源 `index_zh_a_hist`，备源 `stock_zh_index_daily`。"""
+        try:
+            module = _import_akshare()
+        except RuntimeError as exc:  # pragma: no cover - 启动期已拦截
+            raise _TransientMarketError(str(exc)) from exc
+        start_compact = start.strftime("%Y%m%d")
+        end_compact = end.strftime("%Y%m%d")
+        last_exc: Exception | None = None
+        try:
+            frame = module.index_zh_a_hist(
+                symbol=code, period="daily", start_date=start_compact, end_date=end_compact
+            )
+            rows = frame.to_dict("records") if hasattr(frame, "to_dict") else []
+            bars, data_end = _parse_rows(rows, source="index_em")
+            filtered = [bar for bar in bars if start <= bar[0] <= end]
+            if filtered:
+                return filtered, data_end
+        except _InvalidMarketDataError:
+            raise
+        except Exception as exc:  # 传输层/接口缺失 → 备源
+            last_exc = exc
+        vendor = ("sh" if not code.startswith("399") else "sz") + code
+        try:
+            frame = module.stock_zh_index_daily(symbol=vendor)
+            rows = frame.to_dict("records") if hasattr(frame, "to_dict") else []
+            bars, data_end = _parse_rows(rows, source="index_sina")
+            filtered = [bar for bar in bars if start <= bar[0] <= end]
+            return filtered, (filtered[-1][0] if filtered else data_end)
+        except _InvalidMarketDataError:
+            raise
+        except Exception as exc:
+            raise _TransientMarketError(f"index {code} 两源均失败：{exc} / {last_exc}") from exc
 
     async def get_latest_quotes(self, symbols: Sequence[str]) -> Sequence[Quote]:
         wanted = validate_symbols(symbols)
@@ -863,6 +974,74 @@ class CachedMarketDataSource:
             self._last_known_as_of = latest
         return total, tuple(failed)
 
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        """只读缓存中的基准日线（允许 `idx:`，不触发 fetch、不经过 validate_symbols）。"""
+        if not bar_symbols:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail="symbols 不能为空")
+        if start > end:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"start({start}) 不能晚于 end({end})")
+        collected: list[Bar] = []
+        for symbol in dict.fromkeys(bar_symbols):
+            if not isinstance(symbol, str) or not symbol:
+                raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"非法 symbol: {symbol!r}")
+            collected.extend(await self._load_bars(symbol, start, end))
+        if collected:
+            last_date = max(bar.trade_date for bar in collected)
+            if self._last_known_as_of is None or last_date > self._last_known_as_of:
+                self._last_known_as_of = last_date
+        return tuple(sorted(collected, key=lambda bar: (bar.trade_date, bar.symbol)))
+
+    async def sync_benchmark_bars(
+        self,
+        bar_symbols: Sequence[str],
+        start: date,
+        end: date,
+        *,
+        skip_up_to_date: bool = False,
+    ) -> tuple[int, tuple[str, ...]]:
+        """同步基准日线缺口；`idx:` 用指数接口 + `index_v1` 独立覆盖。"""
+        if start > end:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"start({start}) 不能晚于 end({end})")
+        effective_end = min(end, sync_pull_end(self._clock))
+        today = self._clock.today()
+        now = self._clock.now().astimezone(SHANGHAI)
+        final_ready = (now.hour, now.minute) >= FINAL_READY_AFTER
+        if effective_end < start:
+            return 0, ()
+        failed: list[str] = []
+        wanted = list(dict.fromkeys(bar_symbols))
+        for symbol in wanted:
+            adjust_version = INDEX_ADJUST_VERSION if _is_index_symbol(symbol) else ADJUST_VERSION
+            if skip_up_to_date:
+                latest_date = await self._latest_bar_date(symbol)
+                if latest_date is not None and latest_date >= effective_end:
+                    continue
+            result = await self._sync_symbol(
+                symbol,
+                start=start,
+                effective_end=effective_end,
+                today=today,
+                final_ready=final_ready,
+                adjust_version=adjust_version,
+                fetch_benchmark=True,
+            )
+            if result == "failed":
+                failed.append(symbol)
+        total = 0
+        latest: date | None = None
+        for symbol in wanted:
+            bars = await self._load_bars(symbol, start, effective_end)
+            total += len(bars)
+            if bars and (latest is None or bars[-1].trade_date > latest):
+                latest = bars[-1].trade_date
+        if latest is not None and (
+            self._last_known_as_of is None or latest > self._last_known_as_of
+        ):
+            self._last_known_as_of = latest
+        return total, tuple(failed)
+
     # ── 逐标的同步（单飞 + 重试 + 通知）──────────────────────
     async def _sync_symbol(
         self,
@@ -872,6 +1051,8 @@ class CachedMarketDataSource:
         effective_end: date,
         today: date,
         final_ready: bool,
+        adjust_version: str = ADJUST_VERSION,
+        fetch_benchmark: bool = False,
     ) -> str:
         """补一个标的的缺口；返回 `no_gap` / `ok` / `failed` / `locked`。
 
@@ -879,13 +1060,17 @@ class CachedMarketDataSource:
         说明别的进程正在拉——直接跳过，等对方写完，本轮读取自然命中缓存。
         拿到锁后**重新判定缺口**，避免重复拉已被别人补齐的区间。
         """
-        if not await self._has_gap(symbol, start=start, effective_end=effective_end):
+        if not await self._has_gap(
+            symbol, start=start, effective_end=effective_end, adjust_version=adjust_version
+        ):
             return "no_gap"
         async with self._symbol_lock(symbol) as acquired:
             if not acquired:
                 log.info("market.sync", symbol=symbol, result="locked_by_peer")
                 return "locked"
-            if not await self._has_gap(symbol, start=start, effective_end=effective_end):
+            if not await self._has_gap(
+                symbol, start=start, effective_end=effective_end, adjust_version=adjust_version
+            ):
                 return "no_gap"
             return await self._fetch_and_store(
                 symbol,
@@ -893,10 +1078,19 @@ class CachedMarketDataSource:
                 effective_end=effective_end,
                 today=today,
                 final_ready=final_ready,
+                adjust_version=adjust_version,
+                fetch_benchmark=fetch_benchmark,
             )
 
-    async def _has_gap(self, symbol: str, *, start: date, effective_end: date) -> bool:
-        ranges = await self._load_ranges(symbol, include_stale=True)
+    async def _has_gap(
+        self,
+        symbol: str,
+        *,
+        start: date,
+        effective_end: date,
+        adjust_version: str = ADJUST_VERSION,
+    ) -> bool:
+        ranges = await self._load_ranges(symbol, include_stale=True, adjust_version=adjust_version)
         # today=effective_end+1 让 plan_fetch 不再把尾段当缺口：本地已覆盖就不请求。
         gaps = plan_fetch(
             ranges,
@@ -915,8 +1109,10 @@ class CachedMarketDataSource:
         effective_end: date,
         today: date,
         final_ready: bool,
+        adjust_version: str = ADJUST_VERSION,
+        fetch_benchmark: bool = False,
     ) -> str:
-        ranges = await self._load_ranges(symbol, include_stale=True)
+        ranges = await self._load_ranges(symbol, include_stale=True, adjust_version=adjust_version)
         gaps = plan_fetch(
             ranges,
             start=start,
@@ -928,7 +1124,10 @@ class CachedMarketDataSource:
             return "no_gap"
         fetch_start, fetch_end = gaps[0][0], gaps[-1][1]
         try:
-            fetched = await self._fetch_with_sync_retry(symbol, fetch_start, fetch_end)
+            if fetch_benchmark:
+                fetched = await self._inner.get_benchmark_bars([symbol], fetch_start, fetch_end)
+            else:
+                fetched = await self._fetch_with_sync_retry(symbol, fetch_start, fetch_end)
         except (ApiError, _TransientMarketError, _InvalidMarketDataError) as exc:
             # 适配器抛出的所有可预期异常（业务错误码 / 瞬时网络故障 / 上游非法数据）
             # 都只影响当前标的：记入 failed 继续下一个，不让一次抖动中断整批同步。
@@ -944,6 +1143,12 @@ class CachedMarketDataSource:
             return "failed"
         rows = [(bar.trade_date, bar.close_units, bar.return_units) for bar in fetched]
         data_end = rows[-1][0] if rows else None
+        source = "akshare_index" if _is_index_symbol(symbol) else SOURCE
+        store_kwargs: dict[str, Any] = {
+            "negative_covers_end": True,
+            "adjust_version": adjust_version,
+            "source": source,
+        }
         if fetch_end >= today:
             # 当天空结果/未发布：只覆盖到昨天，今天留缺口供下一次 sync 重试。
             if data_end is None:
@@ -954,7 +1159,7 @@ class CachedMarketDataSource:
                         today - timedelta(days=1),
                         [],
                         None,
-                        negative_covers_end=True,
+                        **store_kwargs,
                     )
                 if final_ready:
                     await self._store(
@@ -963,12 +1168,10 @@ class CachedMarketDataSource:
                         today,
                         [],
                         None,
-                        negative_covers_end=True,
+                        **store_kwargs,
                     )
             else:
-                await self._store(
-                    symbol, fetch_start, fetch_end, rows, data_end, negative_covers_end=True
-                )
+                await self._store(symbol, fetch_start, fetch_end, rows, data_end, **store_kwargs)
                 if data_end < today - timedelta(days=1):
                     await self._store(
                         symbol,
@@ -976,7 +1179,7 @@ class CachedMarketDataSource:
                         today - timedelta(days=1),
                         [],
                         None,
-                        negative_covers_end=True,
+                        **store_kwargs,
                     )
                 if final_ready and data_end < today:
                     await self._store(
@@ -985,7 +1188,7 @@ class CachedMarketDataSource:
                         today,
                         [],
                         None,
-                        negative_covers_end=True,
+                        **store_kwargs,
                     )
             log.info(
                 "market.sync",
@@ -1003,7 +1206,7 @@ class CachedMarketDataSource:
             fetch_end,
             rows,
             data_end,
-            negative_covers_end=True,
+            **store_kwargs,
         )
         log.info(
             "market.sync",
@@ -1182,7 +1385,11 @@ class CachedMarketDataSource:
         return cached
 
     async def _load_ranges(
-        self, symbol: str, *, include_stale: bool = False
+        self,
+        symbol: str,
+        *,
+        include_stale: bool = False,
+        adjust_version: str = ADJUST_VERSION,
     ) -> list[tuple[date, date]]:
         now = self._clock.now()
         ttl_cutoff = now - timedelta(days=self._settings.market_live_cache_ttl_days)
@@ -1190,7 +1397,7 @@ class CachedMarketDataSource:
         conditions = [
             PullRange.symbol == symbol,
             PullRange.adjust == ADJUST,
-            PullRange.adjust_version == ADJUST_VERSION,
+            PullRange.adjust_version == adjust_version,
         ]
         if not include_stale:
             conditions.append(
@@ -1249,6 +1456,8 @@ class CachedMarketDataSource:
         data_end: date | None,
         *,
         negative_covers_end: bool = False,
+        adjust_version: str = ADJUST_VERSION,
+        source: str = SOURCE,
     ) -> None:
         pulled_at = self._clock.now()
         today = self._clock.today()
@@ -1267,7 +1476,7 @@ class CachedMarketDataSource:
         checksum = _bar_checksum(rows)
         row_id = hashlib.sha256(
             (
-                f"{symbol}|{ADJUST}|{ADJUST_VERSION}|"
+                f"{symbol}|{ADJUST}|{adjust_version}|"
                 f"{fetch_start.isoformat()}|{range_end.isoformat()}"
             ).encode()
         ).hexdigest()[:32]
@@ -1281,7 +1490,7 @@ class CachedMarketDataSource:
                             "trade_date": trade_date,
                             "close_units": close_units,
                             "return_units": return_units,
-                            "source": SOURCE,
+                            "source": source,
                             "pulled_at": pulled_at,
                         }
                         for trade_date, close_units, return_units in rows
@@ -1303,13 +1512,13 @@ class CachedMarketDataSource:
                     "id": row_id,
                     "symbol": symbol,
                     "adjust": ADJUST,
-                    "adjust_version": ADJUST_VERSION,
+                    "adjust_version": adjust_version,
                     "range_start": fetch_start,
                     "range_end": range_end,
                     "data_end": data_end,
                     "requested_end": requested_end,
                     "complete": complete,
-                    "source": SOURCE,
+                    "source": source,
                     "pulled_at": pulled_at,
                     "bar_count": len(rows),
                     "checksum": checksum,
@@ -1347,6 +1556,7 @@ __all__ = [
     "FAILURE_NOT_SUPPORTED",
     "FAILURE_UNAVAILABLE",
     "FINAL_READY_AFTER",
+    "INDEX_ADJUST_VERSION",
     "SYNC_ATTEMPTS",
     "SYNC_LOCK_TIMEOUT_SECONDS",
     "SYNC_NOTIFY_CHANNEL",
