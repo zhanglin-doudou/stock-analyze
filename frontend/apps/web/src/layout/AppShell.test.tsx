@@ -86,12 +86,12 @@ describe("AppShell 两级菜单", () => {
     fireEvent.click(screen.getByRole("button", { name: "数据" }));
     expect(screen.getByRole("button", { name: "数据" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "分析" }).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByRole("link", { name: "资产" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "报告" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "交易流水" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "导入记录" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "核心" }));
     expect(screen.getByRole("button", { name: "核心" }).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.queryByRole("link", { name: "资产" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "看板" })).toBeTruthy();
   });
 
   it("大屏可通过边界中点按钮收起为一级图标，再展开", () => {

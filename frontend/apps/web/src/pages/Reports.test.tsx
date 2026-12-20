@@ -803,12 +803,12 @@ describe("Reports 分享卡", () => {
     expect(await screen.findByText("上一版链接已失效，可重新生成。")).toBeTruthy();
   });
 
-  it("没有已生成报告时禁用分享并说明原因", async () => {
+  it("没有已生成报告时隐藏分享按钮并说明原因", async () => {
     listReports.mockResolvedValue({ items: [], next_cursor: null });
     renderReports();
     const region = await screen.findByRole("region", { name: "报告分享" });
-    const trigger = within(region).getByRole("button", { name: /分享/ }) as HTMLButtonElement;
-    expect(trigger.disabled).toBe(true);
+    expect(within(region).queryByRole("button", { name: /分享/ })).toBeNull();
     expect(screen.getByText("打开一份已生成的报告后可分享。")).toBeTruthy();
+    expect(getReportShare).not.toHaveBeenCalled();
   });
 });
