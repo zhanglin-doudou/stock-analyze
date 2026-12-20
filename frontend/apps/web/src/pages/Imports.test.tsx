@@ -96,6 +96,10 @@ describe("Imports 导入记录页", () => {
     expect(screen.getByText("已完成")).toBeTruthy();
     expect(screen.getByText("已撤销")).toBeTruthy();
     expect(screen.getByText(/解析 328 · 写入 326 · 跳过 0 · 隔离 2/)).toBeTruthy();
+    // 列表内时间统一绝对格式，不渲染 ISO 串或相对时间。
+    const listedTimes = screen.getAllByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(listedTimes).toHaveLength(2);
+    expect(screen.queryByText(/T\d{2}:\d{2}:\d{2}/)).toBeNull();
     // 只有 can_revoke=true 的那行有「撤销」按钮
     expect(screen.getAllByRole("button", { name: "撤销" })).toHaveLength(1);
     expect(listBatches).toHaveBeenCalledWith({ limit: 20, cursor: undefined });

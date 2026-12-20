@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newIdempotencyKey } from "@sa/api-client";
 import type { StrategySummary } from "@sa/api-client";
 import { api } from "../../client";
-import { FromNow } from "../../components/FromNow";
 import { queryKeys } from "../../data/queryClient";
+import { formatDateTime } from "../../lib/datetime";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -282,7 +282,7 @@ export function StrategyCenter(): ReactElement {
                     {item.title}
                   </Link>
                   <p className="muted">
-                    v{item.current_version_no} · 更新于 <FromNow value={item.updated_at} />
+                    v{item.current_version_no} · 更新于 {formatDateTime(item.updated_at)}
                   </p>
                 </div>
                 <div className="strategy-list-meta">

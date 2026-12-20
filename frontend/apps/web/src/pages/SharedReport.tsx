@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { Problem, SharedReportOut } from "@sa/api-client";
 import { api } from "../client";
-import { formatChatDateTime } from "../lib/datetime";
+import { formatDateTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
 import { Icon } from "../ui/icons";
 import { toProblem } from "../ui/Problem";
@@ -93,7 +93,7 @@ export function SharedReport(): ReactElement {
                   {data.report.period} {TYPE_LABELS[data.report.type]}
                 </h1>
                 <p className="muted">
-                  生成于 {formatChatDateTime(data.report.generated_at)}
+                  生成于 {formatDateTime(data.report.generated_at)}
                   {data.report.data_as_of ? ` · 数据截至 ${data.report.data_as_of}` : ""}
                 </p>
               </header>

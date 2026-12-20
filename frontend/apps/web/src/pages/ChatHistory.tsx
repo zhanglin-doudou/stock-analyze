@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { JsonPre } from "@/components/ui/json-pre";
-import { FromNow } from "../components/FromNow";
+import { formatDateTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
 import { ProblemView } from "../ui/Problem";
 import { TraceDetailTimeline } from "../assistant/timeline";import "./chat-history.css";
@@ -367,7 +367,7 @@ export function ChatHistory() {
                   <span className={`chat-history-status ${statusClass(turn.status)}`}>
                     {statusLabel(turn.status)}
                   </span>
-                  <FromNow value={turn.createdAt} />
+                  <span>{formatDateTime(turn.createdAt)}</span>
                 </div>
               </div>
             ))}

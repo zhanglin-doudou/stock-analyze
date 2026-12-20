@@ -3,7 +3,7 @@ import type { ReportDetailOut, ReportShareOut } from "@sa/api-client";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../../client";
 import { FromNow } from "../../components/FromNow";
-import { formatChatDateTime } from "../../lib/datetime";
+import { formatDateTime } from "../../lib/datetime";
 import { useCopy } from "../../lib/useCopy";
 import { toProblem } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
@@ -209,7 +209,7 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
                 </p>
                 <p className="muted">
                   {share.expires_at
-                    ? `有效期至 ${formatChatDateTime(share.expires_at)}`
+                    ? `有效期至 ${formatDateTime(share.expires_at)}`
                     : "永久有效，撤销后失效"}
                 </p>
                 <input

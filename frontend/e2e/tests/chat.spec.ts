@@ -25,5 +25,13 @@ test.describe("星星助手", () => {
     await expect(caps.getByText(/我不能给买卖建议/)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(caps).toBeHidden();
+
+    // 问答历史轮次列表的时间用绝对 YYYY-MM-DD HH:mm:ss。
+    await page.goto("/chat/history");
+    const turnMeta = page.locator(".chat-turn-meta").first();
+    await expect(turnMeta).toBeVisible({ timeout: 30_000 });
+    await expect(turnMeta.locator("span").last()).toHaveText(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
   });
 });

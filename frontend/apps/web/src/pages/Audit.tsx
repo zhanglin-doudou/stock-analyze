@@ -5,7 +5,7 @@ import { Cursor } from "../ui/Cursor";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 import { FilterBar, FilterField } from "../ui/FilterBar";
 import { ProblemView } from "../ui/Problem";
-import { formatChatDateTime } from "../lib/datetime";
+import { formatDateTime } from "../lib/datetime";
 
 interface AuditFilters {
   /** 注册表内的精确动作值（如 `auth.login`）；非法值由后端 422 兜底。 */
@@ -79,7 +79,7 @@ export function Audit() {
       key: "at",
       header: "时间",
       priority: 1,
-      render: (row) => formatChatDateTime(row.at),
+      render: (row) => formatDateTime(row.at),
     },
     {
       key: "action",

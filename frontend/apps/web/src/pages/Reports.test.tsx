@@ -754,6 +754,8 @@ describe("Reports 分享卡", () => {
 
     const time = screen.getByText(/创建于/).querySelector("time");
     if (!time) throw new Error("缺少创建时间");
+    // 非列表（分享卡）用相对时间，完整时间只在 tooltip。
+    expect(time.textContent ?? "").toMatch(/(前|内)$/);
     await user.hover(time);
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip.textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);

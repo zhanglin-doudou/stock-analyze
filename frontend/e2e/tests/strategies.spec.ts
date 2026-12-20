@@ -91,6 +91,8 @@ test("中心/导航/模板正文预览与复制/404（清单 1–5、25、26 + �
   const currentCard = page.getByRole("region", { name: "当前策略" });
   await expect(currentCard).toBeVisible({ timeout: 20_000 });
   await expect(currentCard.getByRole("heading", { name: STRATEGY_TITLE })).toBeVisible();
+  // 列表（策略中心）内更新时间用绝对格式。
+  await expect(currentCard).toContainText(/更新于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
 
   const latestRuns = await apiGet<{ items: Array<EvalRun & { summary?: Record<string, unknown> }> }>(
     request,
@@ -151,6 +153,11 @@ test("概览/文档/规则：仅当前版本、原文高亮+置信度、supersed
   await loginAsSeed(page);
   await page.goto(`/strategies/${strategyId}`);
   await expect(page.getByRole("region", { name: "当前版本" })).toBeVisible({ timeout: 20_000 });
+  // 非列表（概览）时间用相对时间，hover 给出完整 YYYY-MM-DD HH:mm:ss。
+  const overviewTime = page.locator(".strategy-dl time").first();
+  await expect(overviewTime).toHaveText(/(前|内)$/);
+  await overviewTime.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   // 当前版本口径：标题带版本号
   await expect(
     page.getByRole("heading", { name: `规则状态 · 当前版本 v${detail.current_version_no}` }),
@@ -219,6 +226,8 @@ test("评估列表与报告、证据、判定筛选", async ({ page, request }) 
   const runRow = page.locator("tbody tr").filter({ hasText: `${run!.period_start} ~ ${run!.period_end}` });
   await expect(runRow).toBeVisible({ timeout: 20_000 });
   await expect(runRow).toContainText("2 / 3");
+  // 列表（评估列表）内创建时间用绝对格式。
+  await expect(runRow).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
 
   await page.goto(`/strategies/${strategy.strategy_id}/evaluations/${run!.run_id}`);
   const conclusion = page.getByRole("region", { name: "结论条" });

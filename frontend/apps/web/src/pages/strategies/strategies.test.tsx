@@ -18,6 +18,8 @@ import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
 import { StrategyPersona } from "./StrategyPersona";
 import { StrategyTemplates } from "./StrategyTemplates";
 import { StrategyCompare } from "./StrategyCompare";
+import { StrategyVersions } from "./StrategyVersions";
+import { StrategyEvaluations } from "./StrategyEvaluations";
 import { diffRows } from "./diff";
 import { formatScaled, personaFactRows } from "./format";
 import { StrategyProblemView } from "./shared";
@@ -350,6 +352,111 @@ describe("概览（当前版本口径）", () => {
     expect(strategies.rules).toHaveBeenCalledWith("s1", { version_id: "v1", limit: 200 });
     // DETAIL.rule_counts 里是跨版本聚合（confirmed=0/draft=1），当前版本无规则时不应再当作当前版本口径。
     expect(screen.getByText("规则状态 · 当前版本 v1")).toBeTruthy();
+  });
+});
+
+describe("列表时间展示", () => {
+  const ABSOLUTE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+
+  it("策略中心列表更新时间用绝对格式", async () => {
+    strategies.list.mockResolvedValue({
+      items: [
+        {
+          strategy_id: "s1",
+          title: "我的策略",
+          template_code: null,
+          status: "active",
+          current_version_no: 1,
+          current_version_id: "v1",
+          content_sha256: "abc",
+          archived_at: null,
+          version: 1,
+          created_at: "2026-12-19T00:00:00Z",
+          updated_at: "2026-12-19T00:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    });
+    templates.list.mockResolvedValue({ items: [] });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <StrategyCenter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const meta = await screen.findByText(/更新于/);
+    expect(meta.textContent).toMatch(/更新于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
+  });
+
+  it("版本列表创建时间用绝对格式", async () => {
+    const version = DETAIL.current_version;
+    if (!version) throw new Error("缺少当前版本");
+    strategies.versions.mockResolvedValue({ items: [version], next_cursor: null });
+    strategies.version.mockResolvedValue(version);
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<Outlet context={outletContext()} />}>
+              <Route index element={<StrategyVersions />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const table = await screen.findByRole("table", { name: "版本列表" });
+    await waitFor(() =>
+      expect(table.querySelector("tbody tr td:nth-child(2)")?.textContent ?? "").toMatch(ABSOLUTE_RE),
+    );
+  });
+
+  it("评估列表创建时间用绝对格式", async () => {
+    const run: StrategyEvalRun = {
+      run_id: "run1",
+      strategy_id: "s1",
+      strategy_version_id: "v1",
+      period_start: "2026-01-01",
+      period_end: "2026-03-31",
+      status: "succeeded",
+      engine_version: "strategy_engine@1.1.0",
+      features_version: "features@1.1",
+      inputs_hash: "hash",
+      rules_hash: "rules",
+      rule_catalog_version: "rules@1.0",
+      data_as_of: "2026-04-01",
+      sector_as_of: null,
+      holdings_built_through: null,
+      force: false,
+      job_id: null,
+      cancel_requested: false,
+      error_code: null,
+      error_detail: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-04-01T00:00:00Z",
+      summary: { N: 1, M: 1, rule_coverage: 100, data_coverage: 40, pass: 1, violation: 0, insufficient: 0, not_applicable: 0, rules_total: 1, sample_n: 4, applicable_n: 10 },
+    };
+    evaluations.list.mockResolvedValue({ items: [run], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route path="/" element={<Outlet context={outletContext()} />}>
+              <Route index element={<StrategyEvaluations />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const created = await screen.findByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(created.textContent).toMatch(ABSOLUTE_RE);
   });
 });
 

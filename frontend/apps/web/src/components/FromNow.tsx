@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement, type SyntheticEvent } from "react";
 import { HintTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { formatChatDateTime, formatFromNow, parseTime } from "../lib/datetime";
+import { formatDateTime, formatFromNow, parseTime } from "../lib/datetime";
 
 export interface FromNowProps {
   /** 后端 `created_at` / `updated_at` 时间戳；空值或无效值显示「—」。 */
@@ -38,7 +38,7 @@ export function FromNow({ value, className }: FromNowProps): ReactElement {
 
   return (
     <HintTooltip
-      content={formatChatDateTime(time.toDate())}
+      content={formatDateTime(time.toDate())}
       className="tw-align-middle"
       onPointerDown={stopActivation}
       onClick={stopActivation}

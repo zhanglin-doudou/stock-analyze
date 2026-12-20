@@ -23,6 +23,13 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - 后端契约本身提供的计数、标度整数等 `number` 字段可直接渲染或交给 Nivo；禁止先把定点字符串转成 `number`。纯视觉的坐标、尺寸和刻度计算不得演变成业务聚合。
 - 金额/比率列右对齐并使用 `font-variant-numeric: tabular-nums`；空值按现有展示辅助处理，禁止用 0 冒充缺失。
 
+### 时间展示（`created_at` / `updated_at` / `deleted_at`）
+
+- **非列表**（详情、卡片、概览、分享卡、聊天消息等）优先用 `src/components/FromNow.tsx`：显示相对时间（「3 分钟前」「2 天前」），hover/focus 用 Radix Tooltip 显示 `YYYY-MM-DD HH:mm:ss`；空值/无效值显示「—」且不挂 tooltip；按浏览器本地时区展示，不手写时区换算。
+- **列表内**（表格单元格、列表项里的时间，含问答历史轮次、导入/版本/评估/策略列表）统一绝对格式 `YYYY-MM-DD HH:mm:ss`，直接调用 `src/lib/datetime.ts` 的 `formatDateTime`；不用相对时间、不直接渲染后端 ISO 串、不在页面里临时拼 `toLocale*`。
+- 列表/非列表的判定只看展示位置是否处于表格或列表项中；语义不确定时按列表处理。排序、筛选、请求参数继续使用原始字段，不受展示格式影响。
+- 新增页面/组件按此检查；`FromNow` 触发区嵌在可点击行内时需阻断 pointer/click 冒泡（组件已内置）。
+
 ## 2. 数据请求与路由
 
 ### TanStack Query（迁移期）

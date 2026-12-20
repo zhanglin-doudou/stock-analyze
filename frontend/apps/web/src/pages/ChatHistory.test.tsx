@@ -118,6 +118,9 @@ describe("ChatHistory", () => {
     );
     expect((await screen.findAllByText("本月赚了多少？")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("本月收益为正。").length).toBeGreaterThan(0);
+    // 列表项时间用绝对 YYYY-MM-DD HH:mm:ss，不用相对时间/ISO 串。
+    const listedTime = document.querySelector(".chat-turn-meta span:last-child")?.textContent ?? "";
+    expect(listedTime).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     expect(await screen.findByText("理解与指代")).toBeTruthy();
     expect(await screen.findByText("工具 · assets_query · 成功")).toBeTruthy();
     expect(screen.getByText("模型 · compose · zhipu/glm-4-flash · 成功")).toBeTruthy();

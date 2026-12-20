@@ -19,8 +19,8 @@ export function formatFromNow(value: string | number | Date, now: number = Date.
   return time.from(dayjs(now));
 }
 
-/** 详情/tooltip 统一完整时间：YYYY-MM-DD HH:mm:ss（浏览器本地时区）。 */
-export function formatChatDateTime(value: string | number | Date): string {
+/** 统一完整时间：YYYY-MM-DD HH:mm:ss（浏览器本地时区）。列表与 tooltip 共用。 */
+export function formatDateTime(value: string | number | Date): string {
   const time = dayjs(value);
   return time.isValid() ? time.format("YYYY-MM-DD HH:mm:ss") : String(value);
 }

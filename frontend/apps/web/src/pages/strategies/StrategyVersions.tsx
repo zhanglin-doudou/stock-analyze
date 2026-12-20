@@ -2,8 +2,8 @@ import { useMemo, useState, type ReactElement } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../client";
-import { FromNow } from "../../components/FromNow";
 import { queryKeys } from "../../data/queryClient";
+import { formatDateTime } from "../../lib/datetime";
 import { ProblemView } from "../../ui/Problem";
 import { DIFF_MAX_LINES, diffRows, lineNumbers } from "./diff";
 import { extractionStatusLabel } from "./format";
@@ -67,7 +67,7 @@ export function StrategyVersions(): ReactElement {
           {versions.map((version) => (
             <tr key={version.version_id} className={version.version_no === detail.current_version_no ? "is-current" : ""}>
               <th scope="row">v{version.version_no}</th>
-              <td><FromNow value={version.created_at} /></td>
+              <td>{formatDateTime(version.created_at)}</td>
               <td>
                 <ToneTag tone={version.extraction_status === "failed" ? "danger" : version.extraction_status === "succeeded" ? "ok" : "muted"}>
                   {extractionStatusLabel(version.extraction_status)}

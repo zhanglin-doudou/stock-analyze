@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import type { BatchList, ImportBatch, ImportBatchStatus, RevokeResult } from "@sa/api-client";
 import { api } from "../client";
 import { FromNow } from "../components/FromNow";
+import { formatDateTime } from "../lib/datetime";
 import { Cursor } from "../ui/Cursor";
 import { ProblemView } from "../ui/Problem";
 import { QuarantineList } from "../ui/QuarantineList";
@@ -118,7 +119,7 @@ export function Imports() {
       align: "right",
       render: (row) => countSummary(row),
     },
-    { key: "created", header: "创建时间", priority: 2, render: (row) => <FromNow value={row.created_at} /> },
+    { key: "created", header: "创建时间", priority: 2, render: (row) => formatDateTime(row.created_at) },
     {
       key: "actions",
       header: "操作",
