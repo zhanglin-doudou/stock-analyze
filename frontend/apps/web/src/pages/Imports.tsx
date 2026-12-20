@@ -92,7 +92,7 @@ export function Imports() {
   const onRevoked = useCallback(
     (result: RevokeResult) => {
       setNotice(
-        `已撤销批次 ${result.batch_id}：回退流水 ${result.reverted.inserted ?? 0} 行（撤销于 ${result.revoked_at}）。流水列表已回退，可在「交易流水」核对。`,
+        `已撤销批次 ${result.batch_id}：回退流水 ${result.reverted.inserted ?? 0} 行（撤销于 ${formatDateTime(result.revoked_at)}）。流水列表已回退，可在「交易流水」核对。`,
       );
       void load();
       if (selectedId) void loadDetail(selectedId);
@@ -183,8 +183,8 @@ export function Imports() {
               <p>{countSummary(detail)}</p>
               <p className="muted">
                 创建 <FromNow value={detail.created_at} />
-                {detail.finished_at ? ` · 完成 ${detail.finished_at}` : ""}
-                {detail.revoked_at ? ` · 撤销 ${detail.revoked_at}` : ""}
+                {detail.finished_at ? ` · 完成 ${formatDateTime(detail.finished_at)}` : ""}
+                {detail.revoked_at ? ` · 撤销 ${formatDateTime(detail.revoked_at)}` : ""}
               </p>
 
               {(detail.filled_count ?? 0) > 0 ? (

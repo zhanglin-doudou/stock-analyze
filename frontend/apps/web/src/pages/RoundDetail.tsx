@@ -16,6 +16,7 @@ import type {
   TradeSideInsightOut,
 } from "@sa/api-client";
 import { api } from "../client";
+import { formatDateTime } from "../lib/datetime";
 import { signedClass } from "../lib/signed";
 import { useCopy } from "../lib/useCopy";
 import { ProblemView } from "../ui/Problem";
@@ -585,7 +586,7 @@ export function RoundDetail() {
           ) : null}
 
           <p className="detail-note">
-            数据重建时间：{round.rebuilt_at} · 去 <Link to="/trades">交易流水</Link> 核对原始行。
+            数据重建时间：{formatDateTime(round.rebuilt_at)} · 去 <Link to="/trades">交易流水</Link> 核对原始行。
           </p>
 
           {insight ? (

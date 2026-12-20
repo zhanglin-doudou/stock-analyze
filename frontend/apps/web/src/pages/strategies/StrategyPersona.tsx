@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
+import { formatDateTime } from "../../lib/datetime";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -143,7 +144,7 @@ export function StrategyPersona(): ReactElement {
                 </h2>
                 <p className="muted">
                   引擎 <code>{snapshot.engine_version}</code> · 特征 <code>{snapshot.features_version}</code> · 计算于{" "}
-                  {snapshot.computed_at}
+                  {formatDateTime(snapshot.computed_at)}
                 </p>
               </div>
               <ToneTag tone={snapshot.status === "ok" ? "ok" : snapshot.status === "partial" ? "warn" : "muted"}>
@@ -235,7 +236,7 @@ export function StrategyPersona(): ReactElement {
                   {item.period_start} ~ {item.period_end}
                 </button>
                 <span className="muted">
-                  {item.status} · {item.computed_at}
+                  {item.status} · {formatDateTime(item.computed_at)}
                 </span>
               </li>
             ))}

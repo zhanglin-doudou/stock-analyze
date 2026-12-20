@@ -1,0 +1,277 @@
+diff --git a/frontend/apps/web/src/pages/Assets.test.tsx b/frontend/apps/web/src/pages/Assets.test.tsx
+index eb6ca1b..41c0409 100644
+--- a/frontend/apps/web/src/pages/Assets.test.tsx
++++ b/frontend/apps/web/src/pages/Assets.test.tsx
+@@ -19,6 +19,7 @@ import {
+ import { Assets } from "./Assets";
+ import assetsSource from "./Assets.tsx?raw";
+ import { resetAutoBuildGuard } from "../lib/useStaleAssetBuild";
++import { formatDateTime } from "../lib/datetime";
+ import { api } from "../client";
+ 
+ vi.mock("../client", () => ({
+@@ -693,7 +694,8 @@ describe("Assets 资产表页", () => {
+ 
+     const summary = await screen.findByTestId("assets-summary");
+     expect(screen.getByText("2026-09-30")).toBeTruthy();
+-    expect(screen.getByText(/2026-09-30 08:00:00 UTC/)).toBeTruthy();
++    expect(summary.textContent).toContain(formatDateTime("2026-09-30T08:00:00Z"));
++    expect(summary.textContent).not.toContain(" UTC");
+     expect(summary.textContent).toContain("记录数：125");
+     expect(summary.textContent).toContain("最近模式：增量");
+     expect(summary.textContent).toContain("重写行数：45");
+diff --git a/frontend/apps/web/src/pages/Assets.tsx b/frontend/apps/web/src/pages/Assets.tsx
+index bcc61f7..c74ad01 100644
+--- a/frontend/apps/web/src/pages/Assets.tsx
++++ b/frontend/apps/web/src/pages/Assets.tsx
+@@ -8,6 +8,7 @@ import {
+ } from "@sa/api-client";
+ import { api } from "../client";
+ import { periodToDateRange } from "../lib/date";
++import { formatDateTime } from "../lib/datetime";
+ import { useStaleAssetBuild } from "../lib/useStaleAssetBuild";
+ import { Cursor } from "../ui/Cursor";
+ import { FilterBar, FilterField } from "../ui/FilterBar";
+@@ -84,10 +85,10 @@ function moneyCell(value: string | null | undefined): ReactNode {
+   return <span className={signedClass(value)}>{value}</span>;
+ }
+ 
+-/** 时间戳只做字符串展示（去掉 ISO 的 T/Z），不做任何时区换算。 */
++/** 时间戳按本地时区展示完整时间（YYYY-MM-DD HH:mm:ss），不手拼 UTC 后缀。 */
+ function timestampLabel(value: string | null | undefined): string {
+   if (!value) return "—";
+-  return value.replace("T", " ").replace("Z", " UTC");
++  return formatDateTime(value);
+ }
+ 
+ /** 构建完成提示：按 `build.last_mode/last_rebuild_from/last_rows_written` 渲染。 */
+diff --git a/frontend/apps/web/src/pages/Imports.test.tsx b/frontend/apps/web/src/pages/Imports.test.tsx
+index 1d77518..ce6cd37 100644
+--- a/frontend/apps/web/src/pages/Imports.test.tsx
++++ b/frontend/apps/web/src/pages/Imports.test.tsx
+@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
+ import type { BatchList, ImportBatch, QuarantinePage, RevokeResult } from "@sa/api-client";
+ import { Imports } from "./Imports";
+ import { api } from "../client";
++import { formatDateTime } from "../lib/datetime";
+ 
+ vi.mock("../client", () => ({
+   api: {
+@@ -121,6 +122,10 @@ describe("Imports 导入记录页", () => {
+     await waitFor(() => expect(revoke).toHaveBeenCalledWith("bat_1"));
+     expect(listBatches).toHaveBeenCalledTimes(2);
+     expect(await screen.findByText(/已撤销批次 bat_1：回退流水 326 行/)).toBeTruthy();
++    // 撤销提示内时间为完整绝对格式，不渲染原始 ISO。
++    expect(
++      screen.getByText(new RegExp(formatDateTime("2026-10-21T00:01:00Z"))),
++    ).toBeTruthy();
+     expect(await screen.findByText("已撤销")).toBeTruthy();
+     expect(screen.queryByRole("button", { name: "撤销" })).toBeNull();
+   });
+diff --git a/frontend/apps/web/src/pages/Imports.tsx b/frontend/apps/web/src/pages/Imports.tsx
+index 607ad3b..dbb9ea0 100644
+--- a/frontend/apps/web/src/pages/Imports.tsx
++++ b/frontend/apps/web/src/pages/Imports.tsx
+@@ -92,7 +92,7 @@ export function Imports() {
+   const onRevoked = useCallback(
+     (result: RevokeResult) => {
+       setNotice(
+-        `已撤销批次 ${result.batch_id}：回退流水 ${result.reverted.inserted ?? 0} 行（撤销于 ${result.revoked_at}）。流水列表已回退，可在「交易流水」核对。`,
++        `已撤销批次 ${result.batch_id}：回退流水 ${result.reverted.inserted ?? 0} 行（撤销于 ${formatDateTime(result.revoked_at)}）。流水列表已回退，可在「交易流水」核对。`,
+       );
+       void load();
+       if (selectedId) void loadDetail(selectedId);
+@@ -183,8 +183,8 @@ export function Imports() {
+               <p>{countSummary(detail)}</p>
+               <p className="muted">
+                 创建 <FromNow value={detail.created_at} />
+-                {detail.finished_at ? ` · 完成 ${detail.finished_at}` : ""}
+-                {detail.revoked_at ? ` · 撤销 ${detail.revoked_at}` : ""}
++                {detail.finished_at ? ` · 完成 ${formatDateTime(detail.finished_at)}` : ""}
++                {detail.revoked_at ? ` · 撤销 ${formatDateTime(detail.revoked_at)}` : ""}
+               </p>
+ 
+               {(detail.filled_count ?? 0) > 0 ? (
+diff --git a/frontend/apps/web/src/pages/RoundDetail.test.tsx b/frontend/apps/web/src/pages/RoundDetail.test.tsx
+index 479bb07..93dde44 100644
+--- a/frontend/apps/web/src/pages/RoundDetail.test.tsx
++++ b/frontend/apps/web/src/pages/RoundDetail.test.tsx
+@@ -11,6 +11,7 @@ import type {
+ } from "@sa/api-client";
+ import { RoundDetail } from "./RoundDetail";
+ import { api } from "../client";
++import { formatDateTime } from "../lib/datetime";
+ 
+ vi.mock("../client", () => ({
+   api: {
+@@ -222,6 +223,10 @@ describe("RoundDetail 回合详情页", () => {
+     renderDetail();
+ 
+     expect(await screen.findByText(/600519 贵州茅台/)).toBeTruthy();
++    // 重建时间用完整绝对格式，不渲染原始 ISO。
++    expect(
++      screen.getByText(new RegExp(`数据重建时间：${formatDateTime("2026-06-20T08:00:00Z")}`)),
++    ).toBeTruthy();
+     expect(screen.getByText("650.00")).toBeTruthy();
+     // 数量「150」：回合口径 + 卖出流水各一次（买入是 100）；整数份额不带小数点/尾零。
+     expect(screen.getAllByText("150")).toHaveLength(2);
+diff --git a/frontend/apps/web/src/pages/RoundDetail.tsx b/frontend/apps/web/src/pages/RoundDetail.tsx
+index 511027a..fb319b1 100644
+--- a/frontend/apps/web/src/pages/RoundDetail.tsx
++++ b/frontend/apps/web/src/pages/RoundDetail.tsx
+@@ -16,6 +16,7 @@ import type {
+   TradeSideInsightOut,
+ } from "@sa/api-client";
+ import { api } from "../client";
++import { formatDateTime } from "../lib/datetime";
+ import { signedClass } from "../lib/signed";
+ import { useCopy } from "../lib/useCopy";
+ import { ProblemView } from "../ui/Problem";
+@@ -585,7 +586,7 @@ export function RoundDetail() {
+           ) : null}
+ 
+           <p className="detail-note">
+-            数据重建时间：{round.rebuilt_at} · 去 <Link to="/trades">交易流水</Link> 核对原始行。
++            数据重建时间：{formatDateTime(round.rebuilt_at)} · 去 <Link to="/trades">交易流水</Link> 核对原始行。
+           </p>
+ 
+           {insight ? (
+diff --git a/frontend/apps/web/src/pages/Settings.test.tsx b/frontend/apps/web/src/pages/Settings.test.tsx
+index 736450f..5618360 100644
+--- a/frontend/apps/web/src/pages/Settings.test.tsx
++++ b/frontend/apps/web/src/pages/Settings.test.tsx
+@@ -4,6 +4,7 @@ import type { PatToken, SectorCatalogPage, SettingsOut } from "@sa/api-client";
+ import { Settings } from "./Settings";
+ import { api } from "../client";
+ import { clearSession, saveTokens } from "../store/session";
++import { formatDateTime } from "../lib/datetime";
+ import { Toaster, toast } from "../ui/Toast";
+ 
+ vi.mock("../client", () => ({
+@@ -215,6 +216,8 @@ describe("Settings（Phase 3）", () => {
+     await waitFor(() => expect(listTokens).toHaveBeenCalled());
+     expect(await screen.findByText("本地脚本")).toBeTruthy();
+     expect(screen.getByText("pat_abcd")).toBeTruthy();
++    // 令牌到期时间为完整绝对格式，不再只显示日期。
++    expect(screen.getByText(formatDateTime("2026-12-31T00:00:00Z"))).toBeTruthy();
+     expect(screen.getByRole("button", { name: "撤销" })).toBeTruthy();
+   });
+ 
+diff --git a/frontend/apps/web/src/pages/Settings.tsx b/frontend/apps/web/src/pages/Settings.tsx
+index 4805519..4e0bf18 100644
+--- a/frontend/apps/web/src/pages/Settings.tsx
++++ b/frontend/apps/web/src/pages/Settings.tsx
+@@ -638,7 +638,7 @@ export function Settings() {
+       key: "expires",
+       header: "过期",
+       priority: 3,
+-      render: (row) => (row.expires_at ? row.expires_at.slice(0, 10) : "—"),
++      render: (row) => (row.expires_at ? formatDateTime(row.expires_at) : "—"),
+     },
+     {
+       key: "actions",
+diff --git a/frontend/apps/web/src/pages/Trades.test.tsx b/frontend/apps/web/src/pages/Trades.test.tsx
+index 901e9f6..9bdb6e4 100644
+--- a/frontend/apps/web/src/pages/Trades.test.tsx
++++ b/frontend/apps/web/src/pages/Trades.test.tsx
+@@ -1,6 +1,7 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+ import { MemoryRouter, useLocation } from "react-router-dom";
++import { formatDateTime } from "../lib/datetime";
+ 
+ const tradeApi = vi.hoisted(() => ({ list: vi.fn() }));
+ 
+@@ -217,7 +218,7 @@ describe("Trades · 明细类型列", () => {
+           source: "import",
+           batch_id: null,
+           note: null,
+-          deleted_at: null,
++          deleted_at: "2026-06-20T08:00:00Z",
+           created_at: "2021-07-15T00:00:00Z",
+           updated_at: "2021-07-15T00:00:00Z",
+           provenance: null,
+@@ -233,6 +234,11 @@ describe("Trades · 明细类型列", () => {
+     renderTrades("/trades");
+ 
+     expect(await screen.findByText("买入")).toBeTruthy();
++    // 列表内删除时间为完整绝对格式，不渲染原始 ISO。
++    expect(
++      screen.getByText(new RegExp(`已删除 ${formatDateTime("2026-06-20T08:00:00Z")}`)),
++    ).toBeTruthy();
++    expect(screen.queryByText(/2026-06-20T08:00:00/)).toBeNull();
+     expect(screen.getByRole("columnheader", { name: "明细类型" })).toBeTruthy();
+     expect(screen.queryByRole("columnheader", { name: "方向" })).toBeNull();
+   });
+diff --git a/frontend/apps/web/src/pages/Trades.tsx b/frontend/apps/web/src/pages/Trades.tsx
+index e04ce16..d5313a9 100644
+--- a/frontend/apps/web/src/pages/Trades.tsx
++++ b/frontend/apps/web/src/pages/Trades.tsx
+@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
+ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+ import { api } from "../client";
+ import { isValidPeriod, periodToDateRange } from "../lib/date";
++import { formatDateTime } from "../lib/datetime";
+ import { Cursor } from "../ui/Cursor";
+ import { FilterBar, FilterField } from "../ui/FilterBar";
+ import { PeriodInput } from "../ui/PeriodInput";
+@@ -228,7 +229,7 @@ export function Trades() {
+       key: "deleted",
+       header: "状态",
+       priority: 2,
+-      render: (row) => (row.deleted_at ? `已删除 ${row.deleted_at}` : "正常"),
++      render: (row) => (row.deleted_at ? `已删除 ${formatDateTime(row.deleted_at)}` : "正常"),
+     },
+     {
+       key: "actions",
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyPersona.tsx b/frontend/apps/web/src/pages/strategies/StrategyPersona.tsx
+index ba0b91a..9b25232 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyPersona.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyPersona.tsx
+@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { newIdempotencyKey } from "@sa/api-client";
+ import { api } from "../../client";
+ import { queryKeys } from "../../data/queryClient";
++import { formatDateTime } from "../../lib/datetime";
+ import { JobProgress } from "../../ui/JobProgress";
+ import { toast } from "../../ui/Toast";
+ import { Button } from "@/components/ui/button";
+@@ -143,7 +144,7 @@ export function StrategyPersona(): ReactElement {
+                 </h2>
+                 <p className="muted">
+                   引擎 <code>{snapshot.engine_version}</code> · 特征 <code>{snapshot.features_version}</code> · 计算于{" "}
+-                  {snapshot.computed_at}
++                  {formatDateTime(snapshot.computed_at)}
+                 </p>
+               </div>
+               <ToneTag tone={snapshot.status === "ok" ? "ok" : snapshot.status === "partial" ? "warn" : "muted"}>
+@@ -235,7 +236,7 @@ export function StrategyPersona(): ReactElement {
+                   {item.period_start} ~ {item.period_end}
+                 </button>
+                 <span className="muted">
+-                  {item.status} · {item.computed_at}
++                  {item.status} · {formatDateTime(item.computed_at)}
+                 </span>
+               </li>
+             ))}
+diff --git a/frontend/apps/web/src/pages/strategies/StrategyRules.tsx b/frontend/apps/web/src/pages/strategies/StrategyRules.tsx
+index 83a0789..0224812 100644
+--- a/frontend/apps/web/src/pages/strategies/StrategyRules.tsx
++++ b/frontend/apps/web/src/pages/strategies/StrategyRules.tsx
+@@ -10,6 +10,7 @@ import type {
+ } from "@sa/api-client";
+ import { api } from "../../client";
+ import { queryKeys } from "../../data/queryClient";
++import { formatDateTime } from "../../lib/datetime";
+ import { ProblemView } from "../../ui/Problem";
+ import { toast } from "../../ui/Toast";
+ import { Button } from "@/components/ui/button";
+@@ -261,7 +262,7 @@ export function StrategyRules(): ReactElement {
+                 ))}
+                 <div>
+                   <dt>确认时间</dt>
+-                  <dd>{rule.confirmed_at ?? "—"}</dd>
++                  <dd>{rule.confirmed_at ? formatDateTime(rule.confirmed_at) : "—"}</dd>
+                 </div>
+               </dl>
+ 

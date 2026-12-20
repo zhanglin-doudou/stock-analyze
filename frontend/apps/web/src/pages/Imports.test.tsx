@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { BatchList, ImportBatch, QuarantinePage, RevokeResult } from "@sa/api-client";
 import { Imports } from "./Imports";
 import { api } from "../client";
+import { formatDateTime } from "../lib/datetime";
 
 vi.mock("../client", () => ({
   api: {
@@ -121,6 +122,10 @@ describe("Imports 导入记录页", () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("bat_1"));
     expect(listBatches).toHaveBeenCalledTimes(2);
     expect(await screen.findByText(/已撤销批次 bat_1：回退流水 326 行/)).toBeTruthy();
+    // 撤销提示内时间为完整绝对格式，不渲染原始 ISO。
+    expect(
+      screen.getByText(new RegExp(formatDateTime("2026-10-21T00:01:00Z"))),
+    ).toBeTruthy();
     expect(await screen.findByText("已撤销")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "撤销" })).toBeNull();
   });

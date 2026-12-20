@@ -10,6 +10,7 @@ import type {
 } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
+import { formatDateTime } from "../../lib/datetime";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -261,7 +262,7 @@ export function StrategyRules(): ReactElement {
                 ))}
                 <div>
                   <dt>确认时间</dt>
-                  <dd>{rule.confirmed_at ?? "—"}</dd>
+                  <dd>{rule.confirmed_at ? formatDateTime(rule.confirmed_at) : "—"}</dd>
                 </div>
               </dl>
 

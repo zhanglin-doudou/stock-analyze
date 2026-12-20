@@ -11,6 +11,7 @@ import type {
 } from "@sa/api-client";
 import { RoundDetail } from "./RoundDetail";
 import { api } from "../client";
+import { formatDateTime } from "../lib/datetime";
 
 vi.mock("../client", () => ({
   api: {
@@ -222,6 +223,10 @@ describe("RoundDetail 回合详情页", () => {
     renderDetail();
 
     expect(await screen.findByText(/600519 贵州茅台/)).toBeTruthy();
+    // 重建时间用完整绝对格式，不渲染原始 ISO。
+    expect(
+      screen.getByText(new RegExp(`数据重建时间：${formatDateTime("2026-06-20T08:00:00Z")}`)),
+    ).toBeTruthy();
     expect(screen.getByText("650.00")).toBeTruthy();
     // 数量「150」：回合口径 + 卖出流水各一次（买入是 100）；整数份额不带小数点/尾零。
     expect(screen.getAllByText("150")).toHaveLength(2);

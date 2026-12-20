@@ -638,7 +638,7 @@ export function Settings() {
       key: "expires",
       header: "过期",
       priority: 3,
-      render: (row) => (row.expires_at ? row.expires_at.slice(0, 10) : "—"),
+      render: (row) => (row.expires_at ? formatDateTime(row.expires_at) : "—"),
     },
     {
       key: "actions",

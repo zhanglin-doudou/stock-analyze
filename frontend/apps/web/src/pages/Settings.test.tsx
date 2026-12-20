@@ -4,6 +4,7 @@ import type { PatToken, SectorCatalogPage, SettingsOut } from "@sa/api-client";
 import { Settings } from "./Settings";
 import { api } from "../client";
 import { clearSession, saveTokens } from "../store/session";
+import { formatDateTime } from "../lib/datetime";
 import { Toaster, toast } from "../ui/Toast";
 
 vi.mock("../client", () => ({
@@ -215,6 +216,8 @@ describe("Settings（Phase 3）", () => {
     await waitFor(() => expect(listTokens).toHaveBeenCalled());
     expect(await screen.findByText("本地脚本")).toBeTruthy();
     expect(screen.getByText("pat_abcd")).toBeTruthy();
+    // 令牌到期时间为完整绝对格式，不再只显示日期。
+    expect(screen.getByText(formatDateTime("2026-12-31T00:00:00Z"))).toBeTruthy();
     expect(screen.getByRole("button", { name: "撤销" })).toBeTruthy();
   });
 

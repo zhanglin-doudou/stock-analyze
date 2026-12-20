@@ -8,6 +8,7 @@ import {
 } from "@sa/api-client";
 import { api } from "../client";
 import { periodToDateRange } from "../lib/date";
+import { formatDateTime } from "../lib/datetime";
 import { useStaleAssetBuild } from "../lib/useStaleAssetBuild";
 import { Cursor } from "../ui/Cursor";
 import { FilterBar, FilterField } from "../ui/FilterBar";
@@ -84,10 +85,10 @@ function moneyCell(value: string | null | undefined): ReactNode {
   return <span className={signedClass(value)}>{value}</span>;
 }
 
-/** 时间戳只做字符串展示（去掉 ISO 的 T/Z），不做任何时区换算。 */
+/** 时间戳按本地时区展示完整时间（YYYY-MM-DD HH:mm:ss），不手拼 UTC 后缀。 */
 function timestampLabel(value: string | null | undefined): string {
   if (!value) return "—";
-  return value.replace("T", " ").replace("Z", " UTC");
+  return formatDateTime(value);
 }
 
 /** 构建完成提示：按 `build.last_mode/last_rebuild_from/last_rows_written` 渲染。 */

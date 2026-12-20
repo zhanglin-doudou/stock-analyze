@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { formatDateTime } from "../lib/datetime";
 
 const tradeApi = vi.hoisted(() => ({ list: vi.fn() }));
 
@@ -217,7 +218,7 @@ describe("Trades · 明细类型列", () => {
           source: "import",
           batch_id: null,
           note: null,
-          deleted_at: null,
+          deleted_at: "2026-06-20T08:00:00Z",
           created_at: "2021-07-15T00:00:00Z",
           updated_at: "2021-07-15T00:00:00Z",
           provenance: null,
@@ -233,6 +234,11 @@ describe("Trades · 明细类型列", () => {
     renderTrades("/trades");
 
     expect(await screen.findByText("买入")).toBeTruthy();
+    // 列表内删除时间为完整绝对格式，不渲染原始 ISO。
+    expect(
+      screen.getByText(new RegExp(`已删除 ${formatDateTime("2026-06-20T08:00:00Z")}`)),
+    ).toBeTruthy();
+    expect(screen.queryByText(/2026-06-20T08:00:00/)).toBeNull();
     expect(screen.getByRole("columnheader", { name: "明细类型" })).toBeTruthy();
     expect(screen.queryByRole("columnheader", { name: "方向" })).toBeNull();
   });

@@ -19,6 +19,7 @@ import {
 import { Assets } from "./Assets";
 import assetsSource from "./Assets.tsx?raw";
 import { resetAutoBuildGuard } from "../lib/useStaleAssetBuild";
+import { formatDateTime } from "../lib/datetime";
 import { api } from "../client";
 
 vi.mock("../client", () => ({
@@ -693,7 +694,8 @@ describe("Assets 资产表页", () => {
 
     const summary = await screen.findByTestId("assets-summary");
     expect(screen.getByText("2026-09-30")).toBeTruthy();
-    expect(screen.getByText(/2026-09-30 08:00:00 UTC/)).toBeTruthy();
+    expect(summary.textContent).toContain(formatDateTime("2026-09-30T08:00:00Z"));
+    expect(summary.textContent).not.toContain(" UTC");
     expect(summary.textContent).toContain("记录数：125");
     expect(summary.textContent).toContain("最近模式：增量");
     expect(summary.textContent).toContain("重写行数：45");
