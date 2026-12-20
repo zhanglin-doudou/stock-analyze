@@ -25,7 +25,7 @@ interface OpenApiDocument {
 
 interface Phase1Endpoint {
   id: string;
-  method: "get" | "post" | "patch" | "delete";
+  method: "get" | "post" | "patch" | "delete" | "put";
   /** 相对 `/api/v1` 的路径；`root` 端点为根路径（运维/契约元数据）。 */
   path: string;
   root?: boolean;
@@ -213,5 +213,113 @@ describe("http.ts 核心字段 ↔ generated schema", () => {
     for (const dto of ["Problem", "Trade", "Preview", "ImportBatch", "Job"]) {
       expect(httpSource, `http.ts 不应再手写 DTO: ${dto}`).not.toContain(`export interface ${dto} {`);
     }
+  });
+});
+
+describe("用户基准与三线看板（2026-12-20，API-055/056/085/163）", () => {
+  const endpoints: Phase1Endpoint[] = [
+    { id: "API-163", method: "get", path: "/benchmarks/search" },
+    { id: "API-056", method: "put", path: "/settings/benchmark" },
+    { id: "API-085", method: "get", path: "/assets/chart" },
+    { id: "API-055", method: "get", path: "/settings" },
+  ];
+
+  it("端点均在快照 paths 与 generated 中", () => {
+    for (const endpoint of endpoints) {
+      expect(snapshot.paths[fullPath(endpoint)]?.[endpoint.method], endpoint.id).toBeTruthy();
+      expect(generated, endpoint.id).toContain(`    "${fullPath(endpoint)}": {`);
+    }
+  });
+
+  it("AssetChartOut / AssetChartPointOut 三线与降级字段齐全（可空字段不丢）", () => {
+    expectFields("AssetChartOut", [
+      "status",
+      "degraded_reasons",
+      "blocked",
+      "missing",
+      "warnings",
+      "points",
+      "n_points",
+      "table_row_count",
+      "base_date",
+      "base_label",
+      "benchmark",
+      "chart_definition_version",
+      "build_state",
+      "definition_version",
+      "data_as_of",
+    ]);
+    expectFields("AssetChartPointOut", [
+      "date",
+      "label",
+      "on_axis",
+      "v",
+      "amount_label",
+      "cum_return_label",
+      "cum_return_index",
+      "benchmark_value_label",
+      "benchmark_index",
+      "total_index",
+      "cashflow",
+      "cashflow_direction",
+      "pre_base",
+      "blocked",
+      "status",
+      "missing",
+    ]);
+    expectFields("ChartBenchmarkOut", [
+      "instrument_id",
+      "code",
+      "name",
+      "kind",
+      "return_basis",
+      "price_precision",
+      "source",
+      "status",
+      "status_reason",
+      "is_proxy",
+      "last_bar_date",
+      "coverage_pct",
+    ]);
+  });
+
+  it("设置/搜索基准 schema 与 http.ts 方法一致", () => {
+    expectFields("BenchmarkOut", [
+      "benchmark_id",
+      "display_name",
+      "kind",
+      "return_basis",
+      "price_precision",
+      "status",
+      "source",
+      "last_available_date",
+      "unavailable_reason",
+      "coverage_pct",
+      "window",
+    ]);
+    expectFields("BenchmarkSettingsIn", ["benchmark_id", "window"]);
+    const benchmarkSettings = snapshot.components.schemas.BenchmarkSettingsIn;
+    expect(benchmarkSettings.required ?? []).not.toContain("benchmark_id");
+    expect(JSON.stringify(benchmarkSettings.properties?.benchmark_id)).toContain('"null"');
+    expectFields("BenchmarkOptionOut", [
+      "instrument_id",
+      "display_name",
+      "kind",
+      "return_basis",
+      "price_precision",
+      "status",
+      "coverage_pct",
+      "unavailable_reason",
+    ]);
+    expect(httpSource).toContain('path: "/benchmarks/search"');
+    expect(httpSource).toContain('path: "/settings/benchmark"');
+  });
+
+  it("NavOut 回显用户基准名称与状态（无隐式 hs300_tr 默认值）", () => {
+    expectFields("NavOut", ["benchmark_id", "benchmark_name", "benchmark_status"]);
+    const nav = snapshot.components.schemas.NavOut;
+    expect(nav?.properties).toBeDefined();
+    const benchmarkId = nav?.properties?.["benchmark_id"] as { default?: string } | undefined;
+    expect(benchmarkId?.default).toBeUndefined();
   });
 });

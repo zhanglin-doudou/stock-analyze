@@ -290,7 +290,9 @@ describe("AttributionPage", () => {
     expect(screen.getByTestId("attr-summary").textContent).toContain("说明");
     expect(screen.getByTestId("attr-factor-selection").textContent).toContain("ⓘ");
     expect(screen.getByTestId("attr-caliber").textContent).toContain("five-factor@1.0");
-    expect(screen.getByTestId("attr-caliber").textContent).toContain("沪深 300 全收益");
+    expect(screen.getByTestId("attr-caliber").textContent).toContain(
+      "沪深300（价格代理，不含分红）",
+    );
     expect(
       screen.getByTestId("attr-factor-selection").querySelector("a")?.getAttribute("href"),
     ).toBe("/rounds");

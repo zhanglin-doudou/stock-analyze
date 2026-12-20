@@ -55,7 +55,8 @@ async def test_get_settings_defaults_without_row(client: httpx.AsyncClient, user
     assert body["market_sessions"]["timezone"] == "Asia/Shanghai"
     assert body["concept_filters"] == {"mode": "off", "excluded": []}
     assert body["report_auto"] == {"monthly_enabled": False, "annual_enabled": False}
-    assert body["benchmark_id"] == "hs300_tr"
+    assert body["benchmark"]["benchmark_id"] == "hs300_tr"
+    assert body["benchmark"]["source"] == "default"
     assert resp.headers["ETag"] == 'W/"1"'
     # 偏好体随 schema 演进（新增偏好组）但 version/ETag 不变；禁止浏览器缓存旧体。
     assert resp.headers["Cache-Control"] == "no-store"
@@ -128,7 +129,9 @@ async def test_patch_rejects_empty_and_unknown(client: httpx.AsyncClient, user: 
     unknown = await _patch(client, user, {"unknown_group": {"a": 1}})
     assert unknown.status_code == 422
     readonly = await _patch(client, user, {"benchmark_id": "csi300"})
-    assert readonly.status_code == 422
+    # 基准改走 PUT；PATCH 携带 benchmark_id 只做兼容忽略，不 4xx。
+    assert readonly.status_code == 200
+    assert readonly.json()["benchmark"]["benchmark_id"] == "hs300_tr"
     nested_readonly = await _patch(client, user, {"bill_flags": {"flags_hash": "x"}})
     assert nested_readonly.status_code == 422
     bad_value = await _patch(client, user, {"appearance": {"theme": "neon"}})

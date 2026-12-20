@@ -23,6 +23,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
+from stock_contracts.benchmark import CHART_DEFINITION_VERSION as CURRENT_CHART_DEFINITION_VERSION
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_core.values import Money, Ratio
 from stock_platform.idempotency import IdempotencyStore
@@ -40,6 +41,12 @@ from stock_api.schemas import (
     AssetChartPointOut,
     AssetPageOut,
     AssetPointOut,
+    ChartBenchmarkOut,
+    ChartBlockedRowOut,
+    ChartDegradedReasonOut,
+    ChartMissingOut,
+    ChartPointMissingOut,
+    ChartWarningOut,
     JobLinks,
 )
 
@@ -162,26 +169,28 @@ async def list_assets_endpoint(
     )
 
 
-def _chart_point_out(point: Any, *, lo: int, hi: int) -> AssetChartPointOut:
-    """AssetPoint（标度整数）→ 图表点；归一化只用整数运算，避免 float 业务值。"""
-    span = hi - lo
-    # 四舍五入到 1bp：((value-lo)*10000 + span/2) // span
-    v_bp = 5000 if span <= 0 else ((point.total_assets_units - lo) * 10000 + span // 2) // span
-    v = f"{v_bp // 10000}.{v_bp % 10000:04d}"
-    cashflow_units = point.cashflow_units
-    if cashflow_units > 0:
-        cashflow_direction = "in"
-    elif cashflow_units < 0:
-        cashflow_direction = "out"
-    else:
-        cashflow_direction = "none"
+def _chart_point_out(point: Any) -> AssetChartPointOut:
+    """application 图表点 → 响应点（已是定点字符串，前端零口径）。"""
     return AssetChartPointOut(
-        date=point.trade_date,
-        v=v,
-        label=point.trade_date.strftime("%m-%d"),
-        amount_label=str(Money(point.total_assets_units)),
-        cashflow=str(Money(cashflow_units)),
-        cashflow_direction=cashflow_direction,
+        date=point.date,
+        label=point.label,
+        on_axis=point.on_axis,
+        v=point.v,
+        amount_label=point.amount_label,
+        cum_return_label=point.cum_return_label,
+        cum_return_index=point.cum_return_index,
+        benchmark_value_label=point.benchmark_value_label,
+        benchmark_index=point.benchmark_index,
+        total_index=point.total_index,
+        cashflow=point.cashflow,
+        cashflow_direction=point.cashflow_direction,
+        pre_base=point.pre_base,
+        blocked=point.blocked,
+        status=point.status,
+        missing=[
+            ChartPointMissingOut(field=item.field, code=item.code, reason=item.reason)
+            for item in point.missing
+        ],
     )
 
 
@@ -189,44 +198,82 @@ def _chart_point_out(point: Any, *, lo: int, hi: int) -> AssetChartPointOut:
 async def get_assets_chart_endpoint(
     request: Request,
     ctx: Annotated[TenantContext, Depends(get_tenant)],
-    limit: Annotated[int, Query(ge=1, le=500, description="最近 N 个资产日（1~500）")] = 200,
+    limit: Annotated[int, Query(ge=1, le=500, description="可绘制点数（1~500）")] = 200,
 ) -> AssetChartOut:
-    """API-085：资产日线 chart-ready 视图（只读；blocked 行不进入序列）。"""
+    """API-085：资产三线（总资产/累积收益/基准）+ 原始表；缺失显式降级（HTTP 200）。"""
     ctx.forbid_admin_trades()
     user_id = ctx.require_user()
     state = get_state(request)
     market_data = get_market_data(request)
 
+    from stock_review.application.asset_chart import build_asset_chart
     from stock_review.application.assets import list_assets
 
     async with state.db.session(user_id=user_id, begin=True) as session:
-        points, _next_cursor, build = await list_assets(
+        _points, _next_cursor, build = await list_assets(
             session,
             user_id=user_id,
             clock=state.clock,
             market_data=market_data,
-            limit=limit,
+            limit=1,
             cursor=None,
             date_from=None,
             date_to=None,
             status=None,
             sort="-trade_date",
         )
+        view = await build_asset_chart(
+            session,
+            user_id=user_id,
+            clock=state.clock,
+            market_data=market_data,
+            limit=limit,
+            definition_version=build.definition_version,
+            build_state=build.state,
+            data_as_of=build.data_as_of,
+        )
 
-    # 取最近 N 行后反转为时间升序；blocked 行（数值列不可用）不进入序列。
-    usable = [point for point in points if point.status != "blocked"]
-    usable.reverse()
-    if usable:
-        values = [point.total_assets_units for point in usable]
-        lo, hi = min(values), max(values)
-    else:
-        lo = hi = 0
+    bench = view.benchmark
     return AssetChartOut(
-        points=[_chart_point_out(point, lo=lo, hi=hi) for point in usable],
-        n_points=len(usable),
-        build_state=build.state,
-        definition_version=build.definition_version,
-        data_as_of=build.data_as_of,
+        status=view.status,
+        degraded_reasons=[
+            ChartDegradedReasonOut(code=item.code, scope=item.scope, message=item.message)
+            for item in view.degraded_reasons
+        ],
+        blocked=[
+            ChartBlockedRowOut(date=item.date, label=item.label, reason=item.reason)
+            for item in view.blocked
+        ],
+        missing=[
+            ChartMissingOut(
+                field=item.field, code=item.code, reason=item.reason, what_to_do=item.what_to_do
+            )
+            for item in view.missing
+        ],
+        warnings=[ChartWarningOut(code=item.code, message=item.message) for item in view.warnings],
+        points=[_chart_point_out(point) for point in view.points],
+        n_points=view.n_points,
+        table_row_count=len(view.points),
+        base_date=view.base_date,
+        base_label=view.base_date.isoformat() if view.base_date is not None else None,
+        benchmark=ChartBenchmarkOut(
+            instrument_id=bench.benchmark_id,
+            code=bench.code,
+            name=bench.display_name,
+            kind=bench.kind,
+            return_basis=bench.return_basis,
+            price_precision=bench.price_precision,
+            source=bench.source,
+            status=bench.status,
+            status_reason=bench.unavailable_reason,
+            is_proxy=bench.is_proxy,
+            last_bar_date=bench.last_available_date,
+            coverage_pct=bench.coverage_pct,
+        ),
+        chart_definition_version=CURRENT_CHART_DEFINITION_VERSION,
+        build_state=view.build_state,
+        definition_version=view.definition_version,
+        data_as_of=view.data_as_of,
     )
 
 

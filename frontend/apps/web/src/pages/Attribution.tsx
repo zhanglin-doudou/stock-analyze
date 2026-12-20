@@ -52,10 +52,11 @@ const COVERAGE_BASE_LABELS: Record<string, string> = {
   market: '按市值加权',
   mixed: '市值与现金混合',
 };
-const BENCHMARK_LABELS: Record<string, string> = {
-  hs300_tr: '沪深 300 全收益',
-  zz500_tr: '中证 500 全收益',
-  csi1000_tr: '中证 1000 全收益',
+/** 历史基准别名：明确标注价格代理，不暗示全收益；类型化 id 原样展示。 */
+const LEGACY_BENCHMARK_LABELS: Record<string, string> = {
+  hs300_tr: '沪深300（价格代理，不含分红）',
+  zz500_tr: '中证500（价格代理，不含分红）',
+  csi1000_tr: '中证1000（价格代理，不含分红）',
 };
 
 const RATIO_HINT =
@@ -202,6 +203,12 @@ const SEVERITY_LABELS: Record<string, string> = {
 function assumptionText(data: Attribution, key: string): string | undefined {
   const value = data.assumptions?.[key];
   return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** 基准展示：后端 id 原样；历史别名标注“价格代理”，不静默替换。 */
+function benchmarkText(id: string | undefined): string {
+  if (id == null || id === '') return '—';
+  return LEGACY_BENCHMARK_LABELS[id] ?? id;
 }
 
 /** 只读展示用：assumptions.data_sources 三源截至日（U-11）。 */
@@ -584,9 +591,7 @@ function CaliberNotes({ data }: { data: Attribution }): ReactElement {
           {dataStartText(data, 'sector') ?? '—'} · 区间 {data.period_start}
         </dd>
         <dt>基准</dt>
-        <dd>
-          {labelFor(BENCHMARK_LABELS, assumptionText(data, 'benchmark_id'))}
-        </dd>
+        <dd>{benchmarkText(assumptionText(data, 'benchmark_id'))}</dd>
         <dt>比率分母</dt>
         <dd>{labelFor(RATIO_BASIS_LABELS, data.ratio_basis)}</dd>
         <dt>总损益口径</dt>
@@ -809,11 +814,7 @@ export function AttributionPage(): ReactElement {
                 {labelFor(TOTAL_PNL_BASIS_LABELS, data.total_pnl_basis)}
               </span>
               <span>
-                基准{' '}
-                {labelFor(
-                  BENCHMARK_LABELS,
-                  assumptionText(data, 'benchmark_id'),
-                )}
+                基准 {benchmarkText(assumptionText(data, 'benchmark_id'))}
               </span>
             </>
           ) : null}

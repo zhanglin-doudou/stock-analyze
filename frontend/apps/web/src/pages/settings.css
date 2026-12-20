@@ -419,6 +419,171 @@
   margin-top: 0;
 }
 
+/* ── 收益基准（行情时段与基准卡片内）────────────────── */
+.settings-benchmark {
+  margin-top: var(--s5);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.settings-benchmark h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+
+.settings-benchmark-current {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s3);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.settings-benchmark-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.settings-benchmark-title strong {
+  font-size: var(--fs-md);
+}
+
+.settings-benchmark-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+
+.settings-benchmark-status {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-micro);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.settings-benchmark-status.is-ok {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.settings-benchmark-status.is-unavailable,
+.settings-benchmark-status.is-stale,
+.settings-benchmark-status.is-delisted,
+.settings-benchmark-status.is-not_found,
+.settings-benchmark-status.is-catalog_missing,
+.settings-benchmark-status.is-catalog_stale {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.settings-benchmark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-benchmark-search {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+
+.settings-benchmark-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.settings-benchmark-results li + li {
+  border-top: 1px solid var(--line);
+}
+
+.settings-benchmark-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+}
+
+.settings-benchmark-prefix {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+}
+
+.settings-benchmark-name {
+  font-weight: 600;
+}
+
+.settings-benchmark-code {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-benchmark-coverage {
+  color: var(--faint);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-benchmark-option button {
+  margin-left: auto;
+}
+
+.settings-benchmark-confirm {
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--chart-3);
+  border-radius: var(--r-md);
+  padding: var(--s3);
+  background: var(--surface-2);
+}
+
+.settings-benchmark-confirm p {
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+@media (max-width: 767px) {
+  .settings-benchmark-search {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .settings-benchmark-option button {
+    margin-left: 0;
+  }
+
+  .settings-benchmark .settings-actions {
+    flex-wrap: wrap;
+  }
+
+  .settings-benchmark .settings-btn {
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 767px) {
   .settings-row {
     flex-direction: column;

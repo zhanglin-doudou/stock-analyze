@@ -27,12 +27,13 @@ import hashlib
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, DecimalException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from stock_contracts.benchmark import LEGACY_BENCHMARK_BAR_SYMBOLS
 from stock_contracts.clock import Clock, SystemClock
 from stock_contracts.constants import SCALE_PRICE, SCALE_RATIO
 from stock_contracts.errors import ApiError, ErrorCode
@@ -46,6 +47,10 @@ _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FIXED_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 _FIXTURE_ERROR = ErrorCode.INTERNAL_ERROR
 _DEFAULT_PROVENANCE = "deterministic-fixtures/v1"
+#: bar_symbol → 历史别名（夹具可能仍按别名存 benchmark 段）。
+_ALIAS_BY_BAR_SYMBOL = {
+    bar_symbol: alias for alias, bar_symbol in LEGACY_BENCHMARK_BAR_SYMBOLS.items()
+}
 # 标度整数最终落 BigInteger 列：超出 ±(2^63-1) 的夹具值必须 fail-closed。
 _MAX_UNITS = 2**63 - 1
 
@@ -146,6 +151,7 @@ class _LoadedFixture:
     provenance: str
     capabilities: MarketCapabilities
     series: dict[str, tuple[Bar, ...]]
+    benchmarks: dict[str, tuple[Bar, ...]] = field(default_factory=dict)
 
 
 def _load_fixture(path: Path) -> _LoadedFixture:
@@ -175,7 +181,18 @@ def _load_fixture(path: Path) -> _LoadedFixture:
     grouped = _normalize_series(raw_series, benchmark)
 
     series = {symbol: _parse_symbol_series(symbol, rows) for symbol, rows in grouped.items()}
-    max_date = max(bars[-1].trade_date for bars in series.values())
+    raw_benchmarks = data.get("benchmarks")
+    benchmarks: dict[str, tuple[Bar, ...]] = {}
+    if raw_benchmarks is not None:
+        grouped_benchmarks = _normalize_series(raw_benchmarks, benchmark)
+        benchmarks = {
+            symbol: _parse_symbol_series(symbol, rows)
+            for symbol, rows in grouped_benchmarks.items()
+        }
+    max_date = max(
+        [bars[-1].trade_date for bars in series.values()]
+        + [bars[-1].trade_date for bars in benchmarks.values()]
+    )
 
     declared_as_of = data.get("as_of")
     if declared_as_of is not None:
@@ -206,6 +223,7 @@ def _load_fixture(path: Path) -> _LoadedFixture:
         provenance=provenance,
         capabilities=capabilities,
         series=series,
+        benchmarks=benchmarks,
     )
 
 
@@ -260,6 +278,35 @@ class ReplayMarketDataSource:
             last = fixture.series[symbol][-1]
             quotes.append(Quote(symbol=symbol, as_of=last.trade_date, close_units=last.close_units))
         return tuple(quotes)
+
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        """回放基准行情：优先 `benchmarks` 段，回退 `series`/历史别名；缺失即空集。
+
+        与持仓取数不同，基准缺失**不抛错**（交给上层显式降级为 unavailable）。
+        """
+        fixture = self._fixture()
+        if not bar_symbols:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail="symbols 不能为空")
+        if start > end:
+            raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"start({start}) 不能晚于 end({end})")
+        effective_end = min(end, fixture.as_of)
+        if effective_end < start:
+            return ()
+        bars: list[Bar] = []
+        for raw in dict.fromkeys(bar_symbols):
+            if not isinstance(raw, str) or not raw:
+                raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"非法 symbol: {raw!r}")
+            series = fixture.benchmarks.get(raw) or fixture.series.get(raw)
+            if series is None:
+                alias = _ALIAS_BY_BAR_SYMBOL.get(raw)
+                if alias is not None:
+                    series = fixture.benchmarks.get(alias) or fixture.series.get(alias)
+            if series is None:
+                continue
+            bars.extend(bar for bar in series if start <= bar.trade_date <= effective_end)
+        return tuple(sorted(bars, key=lambda bar: (bar.trade_date, bar.symbol)))
 
     # ── 内部 ────────────────────────────────────────────────
     def _fixture(self) -> _LoadedFixture:

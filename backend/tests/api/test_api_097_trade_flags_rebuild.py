@@ -68,6 +68,11 @@ class _FakeMarket:
     async def get_latest_quotes(self, symbols: Sequence[str]) -> Sequence[Quote]:
         return ()
 
+    async def get_benchmark_bars(
+        self, bar_symbols: Sequence[str], start: date, end: date
+    ) -> Sequence[Bar]:
+        return await self.get_daily_bars(bar_symbols, start, end)
+
 
 @pytest.fixture
 def frozen_clock() -> FrozenClock:

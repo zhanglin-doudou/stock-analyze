@@ -54,6 +54,11 @@ export function clearSettingsCache(): void {
   cache = null;
 }
 
+/** PUT 响应直接回写进程内缓存（其它页面无需再等一次 GET）。 */
+export function cacheSettings(settings: SettingsOut): void {
+  cache = normalizeSettings(settings);
+}
+
 /** 局部更新；只传脏字段。409 = 其他标签页已改版本 → 重取后重试一次。 */
 export async function saveSettings(patch: SettingsPatchIn): Promise<SettingsOut | null> {
   if (!isAuthenticated()) return null;

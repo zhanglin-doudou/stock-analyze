@@ -322,6 +322,13 @@ class UserSetting(Base):
         PGUUID(as_uuid=True), ForeignKey(f"{SCHEMA}.user.id", ondelete="CASCADE"), primary_key=True
     )
     benchmark_id: Mapped[str] = mapped_column(String(32), nullable=False, default="hs300_tr")
+    # 2026-12-20 基准：来源（default/user）与最近设置时间（迁移 0038）。
+    benchmark_source: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="default", server_default="default"
+    )
+    benchmark_set_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     privacy_flags: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     display_prefs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # 2026-11-11 用户偏好：4 个 bps 阈值 + 窗口（typed，DB CHECK 兜底，迁移 0014）。

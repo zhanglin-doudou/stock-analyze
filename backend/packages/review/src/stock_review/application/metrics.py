@@ -33,7 +33,6 @@ from stock_review.metrics.base import (
 )
 from stock_review.metrics.context import MetricContextData, Period, resolve_period
 from stock_review.metrics.datasets import (
-    DEFAULT_BENCHMARK,
     bars_window,
     benchmark_fetch_symbol,
     load_viewset,
@@ -132,17 +131,25 @@ class DrilldownResult:
     data_as_of: date | None = None
 
 
-def _resolve_benchmark(requested: str | None, definitions: Sequence[MetricDef]) -> str | None:
-    if requested is not None:
-        if requested not in KNOWN_BENCHMARKS:
-            raise ApiError(
-                ErrorCode.UNKNOWN_BENCHMARK,
-                detail=f"未知 benchmark: {requested}",
-            )
-        return requested
-    if any(definition.benchmark_required for definition in definitions):
-        return DEFAULT_BENCHMARK
-    return None
+async def _resolve_benchmark(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    requested: str | None,
+    definitions: Sequence[MetricDef],
+) -> str | None:
+    """显式基准必须可解析；未显式时跟随用户设置（无行 = 系统默认，绝不静默回退）。"""
+    from stock_review.application.benchmark import resolve_benchmark
+
+    needs_benchmark = any(definition.benchmark_required for definition in definitions)
+    if requested is None and not needs_benchmark:
+        return None
+    ref = await resolve_benchmark(session, user_id, requested)
+    if ref.status == "not_found":
+        raise ApiError(
+            ErrorCode.UNKNOWN_BENCHMARK,
+            detail=f"未知 benchmark: {requested}",
+        )
+    return ref.benchmark_id
 
 
 def _select_definitions(
@@ -328,7 +335,7 @@ async def batch_etag(
     executing, selected_ids = _select_definitions(
         active_registry, ids=ids, domain=domain, include_exploratory=include_exploratory
     )
-    selected_benchmark = _resolve_benchmark(benchmark, executing)
+    selected_benchmark = await _resolve_benchmark(session, user_id, benchmark, executing)
 
     repo = MetricDatasetRepository(session)
     rounds_raw = await repo.rounds_in_period(user_id, resolved.start, resolved.end)
@@ -389,7 +396,7 @@ async def batch_metrics(
     executing, selected_ids = _select_definitions(
         active_registry, ids=ids, domain=domain, include_exploratory=include_exploratory
     )
-    selected_benchmark = _resolve_benchmark(benchmark, executing)
+    selected_benchmark = await _resolve_benchmark(session, user_id, benchmark, executing)
 
     _, ctx = await _build_context(
         session,
@@ -661,7 +668,7 @@ async def drilldown_metric(
     resolved = resolve_period(
         period=period, date_from=date_from, date_to=date_to, today=clock.today()
     )
-    selected_benchmark = _resolve_benchmark(benchmark, (definition,))
+    selected_benchmark = await _resolve_benchmark(session, user_id, benchmark, (definition,))
     _, ctx = await _build_context(
         session,
         user_id=user_id,

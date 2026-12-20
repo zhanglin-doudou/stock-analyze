@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -12,7 +12,7 @@ import type {
 import { api } from "../client";
 import { useJobCompletion } from "../lib/useJobCompletion";
 import { useStaleAssetBuild } from "../lib/useStaleAssetBuild";
-import { TrendChart } from "../charts/TrendChart";
+import { TrendChart, type TrendMeta, type TrendRow } from "../charts/TrendChart";
 import { HintTooltip } from "@/components/ui/tooltip";
 import { SectorBlock } from "./dashboard/SectorBlock";
 import { TradeFlagCharts } from "./dashboard/TradeFlagCharts";
@@ -241,13 +241,15 @@ function AnnualMetrics({
  * 所有金额/比率原样展示后端字符串；本页不做任何数值计算（图表几何在 charts/geometry）。
  */
 export function Dashboard(): ReactElement {
+  // 三线窗口：`limit` 单位 = 可绘制交易日点数（后端回溯补足，blocked/节假日不占名额）。
+  const [chartLimit, setChartLimit] = useState<200 | 500>(200);
   const dashboardQuery = useQuery({
     queryKey: ["dashboard", "all"],
     queryFn: () => api.dashboard.get(),
   });
   const chartQuery = useQuery({
-    queryKey: ["assets", "chart"],
-    queryFn: () => api.assets.chart(200),
+    queryKey: ["assets", "chart", chartLimit],
+    queryFn: () => api.assets.chart(chartLimit),
     staleTime: 60_000,
   });
 
@@ -314,16 +316,51 @@ export function Dashboard(): ReactElement {
   const drawdown = history.max_drawdown;
   const drawdownValue = drawdown.mdd_pct ?? (drawdown.sample_status === "blocked" ? "阻断" : "—");
 
-  // API-085：后端已归一化 v∈[0,1] + 展示标签；前端只做几何投影（零口径）。
+  // API-085：三线指数/原始值全部由后端给定；前端只做几何投影（零口径）。
   const chart = chartQuery.data;
-  const chartSeries = (chart?.points ?? []).map((point) => ({
-    label: point.label,
-    value: point.v,
-    display: point.amount_label,
+  const trendRows: TrendRow[] = (chart?.points ?? []).map((point) => ({
     date: point.date,
-    cashflow: point.cashflow,
+    label: point.label,
+    onAxis: point.on_axis,
+    blocked: point.blocked,
+    preBase: point.pre_base,
+    amountLabel: point.amount_label ?? null,
+    cumReturnLabel: point.cum_return_label ?? null,
+    cumReturnIndex: point.cum_return_index ?? null,
+    benchValueLabel: point.benchmark_value_label ?? null,
+    benchIndex: point.benchmark_index ?? null,
+    totalIndex: point.total_index ?? null,
+    cashflow: point.cashflow ?? null,
     cashflowDirection: point.cashflow_direction,
+    missing: point.missing ?? [],
   }));
+  const trendMeta: TrendMeta | null = chart
+    ? {
+        status: chart.status,
+        baseDate: chart.base_date ?? null,
+        baseLabel: chart.base_label ?? null,
+        benchmark: {
+          instrumentId: chart.benchmark.instrument_id,
+          name: chart.benchmark.name ?? null,
+          code: chart.benchmark.code ?? null,
+          kind: chart.benchmark.kind ?? null,
+          returnBasis: chart.benchmark.return_basis ?? null,
+          status: chart.benchmark.status,
+        },
+        degradedReasons: (chart.degraded_reasons ?? []).map((item) => ({
+          code: item.code,
+          message: item.message,
+        })),
+        missing: (chart.missing ?? []).map((item) => ({
+          field: item.field,
+          code: item.code,
+          reason: item.reason,
+          whatToDo: item.what_to_do,
+        })),
+        warnings: (chart.warnings ?? []).map((item) => ({ code: item.code, message: item.message })),
+      }
+    : null;
+  const benchmarkLabel = chart?.benchmark.name ?? chart?.benchmark.instrument_id ?? "—";
 
   return (
     <div className="dash">
@@ -488,14 +525,30 @@ export function Dashboard(): ReactElement {
           />
         </div>
       </section>
-      {/* 总资产趋势 */}
+      {/* 三线：总资产 / 累积收益 / 基准（基期=100） */}
       <section className="dash-panel dash-chart-panel">
         <div className="dash-panel-head">
-          <h2>总资产曲线</h2>
+          <h2>总资产 · 累积收益 · 基准</h2>
           <span className="dash-panel-meta">
-            每日快照 · {chartSeries.length} 个交易日
+            {chart ? `${chart.n_points} 个可绘制点 · 原始表 ${chart.table_row_count} 行` : "每日快照"}
           </span>
+          <label className="dash-chart-window">
+            窗口
+            <select
+              aria-label="三线窗口"
+              value={chartLimit}
+              onChange={(event) =>
+                setChartLimit(event.target.value === "500" ? 500 : 200)
+              }
+            >
+              <option value="200">200 点</option>
+              <option value="500">500 点</option>
+            </select>
+          </label>
           <div className="dash-grow" />
+          <Link className="dash-link" to="/settings">
+            基准设置
+          </Link>
           <Link className="dash-link" to={data.links.assets}>
             资产明细
           </Link>
@@ -504,13 +557,23 @@ export function Dashboard(): ReactElement {
           <p className="dash-chart-empty">加载日线…</p>
         ) : chartQuery.error != null ? (
           <p className="dash-chart-empty">日线加载失败，资产概览不受影响。</p>
-        ) : chartSeries.length === 0 ? (
+        ) : chart == null || trendMeta == null ? (
           <p className="dash-chart-empty">暂无日线数据（先到资产页构建资产表）。</p>
         ) : (
-          <TrendChart series={chartSeries} title="总资产曲线" />
+          <TrendChart
+            rows={trendRows}
+            meta={trendMeta}
+            title="总资产曲线"
+            settingsLink={
+              chart.benchmark.status !== "ok" ? (
+                <Link to="/settings">去设置更换基准</Link>
+              ) : null
+            }
+          />
         )}
         <div className="dash-chart-foot">
           <span>最新 {displayValue(shown(asset.total_assets_display, asset.total_assets))}</span>
+          <span>基准 {benchmarkLabel}</span>
           <span>回撤 {drawdownValue}</span>
           <span>有效观测 {drawdown.n_obs} 天</span>
         </div>
