@@ -77,6 +77,8 @@ class ChartPoint:
     amount_label: str | None
     cum_return_label: str | None
     cum_return_index: str | None
+    # 全历史累积收益额（金额；剔除资金划转，不随图窗基期重置）
+    cum_return_amount_label: str | None
     benchmark_value_label: str | None
     benchmark_index: str | None
     total_index: str | None
@@ -207,6 +209,9 @@ async def build_asset_chart(
     returns = [row.daily_return_units for row in window]
     base_pos = next((i for i, row in enumerate(window) if row.trade_date == base_date), None)
     cum = compound_returns(returns, base_pos) if base_pos is not None else [None] * len(window)
+    # 累积收益额（全历史）= 当日总资产 − 全历史首个正资产日总资产 − 期间净转入/出。
+    # 不随图窗基期重置；blocked 行金额为 None，但其净划转仍参与后续累计。
+    full_history_amounts = _full_history_amounts(rows)
 
     points: list[ChartPoint] = []
     blocked: list[BlockedRow] = []
@@ -229,6 +234,7 @@ async def build_asset_chart(
         if bench_units is not None and base_bench:
             bench_index = format_index(normalize_to_base(bench_units, base_bench))
         cum_units = cum[idx] if not is_blocked else None
+        amount_units = full_history_amounts.get(day)
         total_index = None
         if not is_blocked and not pre_base and base_total and row.total_assets_units > 0:
             total_index = format_index(normalize_to_base(row.total_assets_units, base_total))
@@ -275,6 +281,11 @@ async def build_asset_chart(
                 amount_label=None if is_blocked else str(Money(row.total_assets_units)),
                 cum_return_label=None if is_blocked else format_pct(cum_units),
                 cum_return_index=None if is_blocked else _cum_index(cum_units),
+                cum_return_amount_label=(
+                    None
+                    if is_blocked or pre_base or amount_units is None
+                    else str(Money(amount_units))
+                ),
                 benchmark_value_label=bench_value,
                 benchmark_index=bench_index,
                 total_index=None if is_blocked else total_index,
@@ -371,6 +382,32 @@ async def build_asset_chart(
         definition_version=definition_version,
         data_as_of=data_as_of,
     )
+
+
+def _full_history_amounts(rows: list[AssetDaily]) -> dict[date, int | None]:
+    """全历史累积收益额：首个正资产日锚定 0，逐日累加净转入并折算金额。
+
+    blocked 行金额不可比 → None（其净划转同时为 0，不影响后续累计）。
+    """
+    amounts: dict[date, int | None] = {}
+    start = next(
+        (row for row in rows if row.status != "blocked" and row.total_assets_units > 0), None
+    )
+    if start is None:
+        return amounts
+    amounts[start.trade_date] = 0
+    transferred = 0
+    seen_start = False
+    for row in rows:
+        if not seen_start:
+            seen_start = row.trade_date == start.trade_date
+            continue
+        if row.status == "blocked":
+            amounts[row.trade_date] = None
+            continue
+        transferred += row.cashflow_units
+        amounts[row.trade_date] = row.total_assets_units - start.total_assets_units - transferred
+    return amounts
 
 
 def _pick_base(

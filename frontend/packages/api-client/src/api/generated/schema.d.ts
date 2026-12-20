@@ -2793,6 +2793,8 @@ export interface components {
              * @enum {string}
              */
             cashflow_direction: "in" | "out" | "none" | "blocked";
+            /** Cum Return Amount Label */
+            cum_return_amount_label?: string | null;
             /** Cum Return Index */
             cum_return_index?: string | null;
             /** Cum Return Label */

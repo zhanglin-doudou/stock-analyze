@@ -179,6 +179,7 @@ def _chart_point_out(point: Any) -> AssetChartPointOut:
         amount_label=point.amount_label,
         cum_return_label=point.cum_return_label,
         cum_return_index=point.cum_return_index,
+        cum_return_amount_label=point.cum_return_amount_label,
         benchmark_value_label=point.benchmark_value_label,
         benchmark_index=point.benchmark_index,
         total_index=point.total_index,

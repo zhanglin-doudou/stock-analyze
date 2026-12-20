@@ -327,6 +327,7 @@ export function Dashboard(): ReactElement {
     amountLabel: point.amount_label ?? null,
     cumReturnLabel: point.cum_return_label ?? null,
     cumReturnIndex: point.cum_return_index ?? null,
+    cumReturnAmountLabel: point.cum_return_amount_label ?? null,
     benchValueLabel: point.benchmark_value_label ?? null,
     benchIndex: point.benchmark_index ?? null,
     totalIndex: point.total_index ?? null,
@@ -529,11 +530,8 @@ export function Dashboard(): ReactElement {
       <section className="dash-panel dash-chart-panel">
         <div className="dash-panel-head">
           <h2>总资产 · 累积收益 · 基准</h2>
-          <span className="dash-panel-meta">
-            {chart ? `${chart.n_points} 个可绘制点 · 原始表 ${chart.table_row_count} 行` : "每日快照"}
-          </span>
           <label className="dash-chart-window">
-            窗口
+            <span>窗口</span>
             <select
               aria-label="三线窗口"
               value={chartLimit}
@@ -545,6 +543,9 @@ export function Dashboard(): ReactElement {
               <option value="500">500 点</option>
             </select>
           </label>
+          <span className="dash-panel-meta">
+            {chart ? `实际 ${chart.n_points} 个可绘制点 · 原始表 ${chart.table_row_count} 行` : "每日快照"}
+          </span>
           <div className="dash-grow" />
           <Link className="dash-link" to="/settings">
             基准设置

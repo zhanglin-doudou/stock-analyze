@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
-import { buildIndexChart, type ChartPoint } from "./geometry";
+import { buildIndexChart, markerPolygon, type ChartPoint } from "./geometry";
 
 export type TrendCashflowDirection = "in" | "out" | "none" | "blocked";
 
@@ -15,6 +15,8 @@ export interface TrendRow {
   amountLabel: string | null;
   cumReturnLabel: string | null;
   cumReturnIndex: string | null;
+  /** 累积收益额（金额；已剔除资金划转，后端定点串） */
+  cumReturnAmountLabel: string | null;
   benchValueLabel: string | null;
   benchIndex: string | null;
   totalIndex: string | null;
@@ -86,6 +88,66 @@ interface MarkerDatum {
   index: number;
 }
 
+type SeriesKey = "total" | "cum" | "bench";
+type ExtremeKind = "high" | "low" | "last";
+
+interface ExtremeMarker {
+  /** 稳定的 hover 键（`ext-<series>-<kind>`）。 */
+  key: string;
+  point: ChartPoint;
+  row: TrendRow;
+  series: SeriesKey;
+  kind: ExtremeKind;
+}
+
+const SERIES_KEYS: readonly SeriesKey[] = ["total", "cum", "bench"];
+const SERIES_LABELS: Record<SeriesKey, string> = {
+  total: "总资产",
+  cum: "累积收益",
+  bench: "基准",
+};
+const EXTREME_LABELS: Record<ExtremeKind, string> = {
+  high: "最高点",
+  low: "最低点",
+  last: "最新点",
+};
+const EXTREME_SHAPES: Record<ExtremeKind, "up" | "down" | "star"> = {
+  high: "up",
+  low: "down",
+  last: "star",
+};
+
+function seriesRawValue(row: TrendRow, series: SeriesKey): string | null {
+  if (series === "total") return row.amountLabel;
+  if (series === "cum") return row.cumReturnLabel;
+  return row.benchValueLabel;
+}
+
+function seriesIndexValue(row: TrendRow, series: SeriesKey): string | null {
+  if (series === "total") return row.totalIndex;
+  if (series === "cum") return row.cumReturnIndex;
+  return row.benchIndex;
+}
+
+/** 极值/末点主值：累积收益线展示金额（累积收益额），其余展示原始值。 */
+function extremeValue(row: TrendRow, series: SeriesKey): string | null {
+  if (series === "cum") return row.cumReturnAmountLabel;
+  return seriesRawValue(row, series);
+}
+
+function extremeText(marker: ExtremeMarker): string {
+  const value = extremeValue(marker.row, marker.series) ?? "—";
+  const valueLabel = marker.series === "cum" ? "累积收益额" : "原始值";
+  const indexValue = seriesIndexValue(marker.row, marker.series) ?? "—";
+  return `${marker.row.date} ${SERIES_LABELS[marker.series]} ${EXTREME_LABELS[marker.kind]}，${valueLabel} ${value}，指数 ${indexValue}`;
+}
+
+function extremePoints(marker: ExtremeMarker): string {
+  return markerPolygon(marker.point, EXTREME_SHAPES[marker.kind])
+    .map((vertex) => `${vertex.x},${vertex.y}`)
+    .join(" ");
+}
+
 function returnBasisLabel(value: string | null): string {
   if (value == null) return "口径未知";
   return RETURN_BASIS_LABELS[value] ?? value;
@@ -149,7 +211,7 @@ export function TrendChart({
   settingsLink,
 }: TrendChartProps): ReactElement {
   const gradientId = `trend-${useId().replace(/:/g, "")}`;
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
 
   const reasons = meta.degradedReasons.filter(
     (item, index, list) => list.findIndex((other) => other.message === item.message) === index,
@@ -177,18 +239,54 @@ export function TrendChart({
     if (!point) return;
     markers.push({ point, row, direction: row.cashflowDirection, index });
   });
-  const active =
-    activeIndex == null ? null : markers.find((marker) => marker.index === activeIndex) ?? null;
+  // 每条线的最高点（上三角）、最低点（下三角）与最新点（五角星）；
+  // 末点若同时是极值，只保留三角形（需求 2026-12-20）。
+  const extrema: ExtremeMarker[] = [];
+  chart.series.forEach((line, seriesIndex) => {
+    const series = SERIES_KEYS[seriesIndex];
+    if (!series) return;
+    let high = -1;
+    let low = -1;
+    let lastIndex = -1;
+    let highY = 0;
+    let lowY = 0;
+    line.pointsByRow.forEach((point, index) => {
+      if (!point) return;
+      lastIndex = index;
+      if (high < 0 || point.y < highY) {
+        high = index;
+        highY = point.y;
+      }
+      if (low < 0 || point.y > lowY) {
+        low = index;
+        lowY = point.y;
+      }
+    });
+    const add = (kind: ExtremeKind, index: number) => {
+      const point = line.pointsByRow[index];
+      const row = displayRows[index];
+      if (!point || !row) return;
+      extrema.push({ key: `ext-${series}-${kind}`, point, row, series, kind });
+    };
+    if (high >= 0) add("high", high);
+    if (low >= 0 && low !== high) add("low", low);
+    if (lastIndex >= 0 && lastIndex !== high && lastIndex !== low) add("last", lastIndex);
+  });
+  const activeFlow =
+    activeKey == null ? null : markers.find((marker) => `flow-${marker.index}` === activeKey) ?? null;
+  const activeExtreme =
+    activeKey == null ? null : extrema.find((marker) => marker.key === activeKey) ?? null;
+  const activePoint = activeFlow?.point ?? activeExtreme?.point ?? null;
   const tooltipAlign =
-    active == null
+    activePoint == null
       ? "center"
-      : active.point.x < VIEW_WIDTH * 0.16
+      : activePoint.x < VIEW_WIDTH * 0.16
         ? "start"
-        : active.point.x > VIEW_WIDTH * 0.84
+        : activePoint.x > VIEW_WIDTH * 0.84
           ? "end"
           : "center";
   const tooltipPlacement =
-    active != null && active.point.y < MARKER_TOP_THRESHOLD ? "below" : "above";
+    activePoint != null && activePoint.y < MARKER_TOP_THRESHOLD ? "below" : "above";
   const tooltipTransform =
     tooltipPlacement === "below"
       ? tooltipAlign === "start"
@@ -201,10 +299,13 @@ export function TrendChart({
         : tooltipAlign === "end"
           ? "translate(-100%, calc(-100% - 12px))"
           : "translate(-50%, calc(-100% - 12px))";
-  const positionStyle = (point: ChartPoint): CSSProperties => ({
-    left: `${(point.x / VIEW_WIDTH) * 100}%`,
-    top: `${(point.y / VIEW_HEIGHT) * 100}%`,
-  });
+  const positionStyle = (point: ChartPoint | null): CSSProperties =>
+    point == null
+      ? {}
+      : {
+          left: `${(point.x / VIEW_WIDTH) * 100}%`,
+          top: `${(point.y / VIEW_HEIGHT) * 100}%`,
+        };
   const blockedRows = displayRows
     .map((row, index) => ({ row, x: chart.xs[index] }))
     .filter((item) => item.row.blocked);
@@ -311,7 +412,9 @@ export function TrendChart({
             <span className="dash-trend-legend-count">{missingBenchCount} 天基准无行情</span>
           ) : null}
         </div>
-        <span className="dash-trend-hint">悬停或键盘聚焦圆环查看三线数值</span>
+        <span className="dash-trend-hint">
+          悬停或键盘聚焦标记查看数值：▲最高点 ▼最低点 ★最新点；圆环为资金划转日
+        </span>
       </div>
 
       <div className="dash-trend-plot">
@@ -387,22 +490,24 @@ export function TrendChart({
               strokeLinejoin="round"
             />
           ))}
-          {last?.totalIndex != null && totalLine ? (
-            <circle
-              cx={totalLine.pointsByRow[displayRows.length - 1]?.x ?? 0}
-              cy={totalLine.pointsByRow[displayRows.length - 1]?.y ?? 0}
-              r="3.4"
-              fill="var(--surface)"
-              stroke="var(--chart-1)"
-              strokeWidth="1.6"
+          {extrema.map((marker) => (
+            <polygon
+              key={`extreme-${marker.key}`}
+              className={`dash-trend-extreme is-${marker.series}${
+                activeKey === marker.key ? " is-active" : ""
+              }`}
+              points={extremePoints(marker)}
+              data-extreme={marker.kind}
+              data-line={marker.series}
+              aria-hidden="true"
             />
-          ) : null}
+          ))}
           <g aria-hidden="true">
             {markers.map((marker) => (
               <circle
                 key={`ring-${marker.row.date}`}
                 className={`dash-trend-marker-ring is-${marker.direction}${
-                  activeIndex === marker.index ? " is-active" : ""
+                  activeKey === `flow-${marker.index}` ? " is-active" : ""
                 }`}
                 cx={marker.point.x}
                 cy={marker.point.y}
@@ -420,43 +525,96 @@ export function TrendChart({
               className={`dash-trend-marker-hit is-${marker.direction}`}
               style={positionStyle(marker.point)}
               aria-label={markerText(marker.row)}
-              onMouseEnter={() => setActiveIndex(marker.index)}
+              onMouseEnter={() => setActiveKey(`flow-${marker.index}`)}
               onMouseLeave={() =>
-                setActiveIndex((current) => (current === marker.index ? null : current))
+                setActiveKey((current) =>
+                  current === `flow-${marker.index}` ? null : current,
+                )
               }
-              onFocus={() => setActiveIndex(marker.index)}
+              onFocus={() => setActiveKey(`flow-${marker.index}`)}
               onBlur={() =>
-                setActiveIndex((current) => (current === marker.index ? null : current))
+                setActiveKey((current) =>
+                  current === `flow-${marker.index}` ? null : current,
+                )
               }
-              onClick={() => setActiveIndex(marker.index)}
+              onClick={() => setActiveKey(`flow-${marker.index}`)}
+            />
+          ))}
+          {extrema.map((marker) => (
+            <button
+              key={`hit-${marker.key}`}
+              type="button"
+              className={`dash-trend-marker-hit is-extreme is-${marker.series}`}
+              style={positionStyle(marker.point)}
+              aria-label={extremeText(marker)}
+              data-extreme={marker.kind}
+              data-line={marker.series}
+              onMouseEnter={() => setActiveKey(marker.key)}
+              onMouseLeave={() =>
+                setActiveKey((current) => (current === marker.key ? null : current))
+              }
+              onFocus={() => setActiveKey(marker.key)}
+              onBlur={() =>
+                setActiveKey((current) => (current === marker.key ? null : current))
+              }
+              onClick={() => setActiveKey(marker.key)}
             />
           ))}
         </div>
 
-        {active ? (
+        {activeFlow ? (
           <div
-            className={`dash-trend-tooltip is-${active.direction}`}
+            className={`dash-trend-tooltip is-${activeFlow.direction}`}
             role="tooltip"
-            style={{ ...positionStyle(active.point), transform: tooltipTransform } as CSSProperties}
+            style={
+              { ...positionStyle(activePoint), transform: tooltipTransform } as CSSProperties
+            }
           >
-            <span className="dash-trend-tooltip-date">{active.row.date}</span>
+            <span className="dash-trend-tooltip-date">{activeFlow.row.date}</span>
             <span className="dash-trend-tooltip-row">
-              总资产 <strong>{active.row.amountLabel ?? "—"}</strong>
+              总资产 <strong>{activeFlow.row.amountLabel ?? "—"}</strong>
             </span>
             <span className="dash-trend-tooltip-row">
-              累积收益 <strong>{active.row.cumReturnLabel ?? "—"}</strong>
+              累积收益 <strong>{activeFlow.row.cumReturnLabel ?? "—"}</strong>
             </span>
             <span className="dash-trend-tooltip-row">
-              基准 <strong>{active.row.benchValueLabel ?? "—"}</strong>
+              基准 <strong>{activeFlow.row.benchValueLabel ?? "—"}</strong>
             </span>
             <span className="dash-trend-tooltip-row">
-              指数 <strong>{active.row.totalIndex ?? "—"}</strong> /{" "}
-              <strong>{active.row.cumReturnIndex ?? "—"}</strong> /{" "}
-              <strong>{active.row.benchIndex ?? "—"}</strong>
+              指数 <strong>{activeFlow.row.totalIndex ?? "—"}</strong> /{" "}
+              <strong>{activeFlow.row.cumReturnIndex ?? "—"}</strong> /{" "}
+              <strong>{activeFlow.row.benchIndex ?? "—"}</strong>
             </span>
-            <span className={`dash-trend-tooltip-row is-${active.direction}`}>
-              资金划转{active.direction === "in" ? "净转入" : "净转出"}{" "}
-              <strong>{active.direction === "in" ? `+${active.row.cashflow ?? ""}` : active.row.cashflow ?? "—"}</strong>
+            <span className={`dash-trend-tooltip-row is-${activeFlow.direction}`}>
+              资金划转{activeFlow.direction === "in" ? "净转入" : "净转出"}{" "}
+              <strong>
+                {activeFlow.direction === "in"
+                  ? `+${activeFlow.row.cashflow ?? ""}`
+                  : activeFlow.row.cashflow ?? "—"}
+              </strong>
+            </span>
+          </div>
+        ) : activeExtreme ? (
+          <div
+            className={`dash-trend-tooltip is-${activeExtreme.series}`}
+            role="tooltip"
+            style={
+              { ...positionStyle(activePoint), transform: tooltipTransform } as CSSProperties
+            }
+          >
+            <span className="dash-trend-tooltip-date">{activeExtreme.row.date}</span>
+            <span className={`dash-trend-tooltip-row is-${activeExtreme.series}`}>
+              {SERIES_LABELS[activeExtreme.series]} · {EXTREME_LABELS[activeExtreme.kind]}
+              <strong>{extremeValue(activeExtreme.row, activeExtreme.series) ?? "—"}</strong>
+            </span>
+            {activeExtreme.series === "cum" ? (
+              <span className="dash-trend-tooltip-row">
+                收益率 <strong>{activeExtreme.row.cumReturnLabel ?? "—"}</strong>
+              </span>
+            ) : null}
+            <span className="dash-trend-tooltip-row">
+              指数{" "}
+              <strong>{seriesIndexValue(activeExtreme.row, activeExtreme.series) ?? "—"}</strong>
             </span>
           </div>
         ) : null}
@@ -478,19 +636,15 @@ export function TrendChart({
         <div className="dash-chart-table-wrap">
           <table>
             <caption>
-              指数列基期 = {meta.baseLabel ?? "—"} = 100；累积收益自基期起算；「—」表示后端无值。
+              累积收益为基期起算的收益率；「—」表示后端无值。
             </caption>
             <thead>
               <tr>
                 <th scope="col">日期</th>
-                <th scope="col">总资产（原始）</th>
-                <th scope="col">累积收益（原始）</th>
-                <th scope="col">基准（原始）</th>
-                <th scope="col">总资产指数</th>
-                <th scope="col">累积收益指数</th>
-                <th scope="col">基准指数</th>
+                <th scope="col" className="is-center">总资产（原始）</th>
+                <th scope="col" className="is-center">累积收益（原始）</th>
+                <th scope="col" className="is-center">基准（原始）</th>
                 <th scope="col">资金划转</th>
-                <th scope="col">进图轴</th>
               </tr>
             </thead>
             <tbody>
@@ -503,7 +657,7 @@ export function TrendChart({
                     className={row.blocked ? "is-blocked" : row.preBase ? "is-pre-base" : undefined}
                   >
                     <td>{row.date}</td>
-                    <td className="num">
+                    <td className="num is-center">
                       {row.blocked ? (
                         <span title={missingReason(row, "asset") ?? "资产数据被阻断"}>
                           {blockedText}
@@ -512,7 +666,7 @@ export function TrendChart({
                         cell(row.amountLabel, row, "asset")
                       )}
                     </td>
-                    <td className="num">
+                    <td className="num is-center">
                       {row.blocked ? (
                         blockedText
                       ) : row.preBase ? (
@@ -521,22 +675,13 @@ export function TrendChart({
                         cell(row.cumReturnLabel, row, "cum_return")
                       )}
                     </td>
-                    <td className="num">
+                    <td className="num is-center">
                       {cell(
                         row.benchValueLabel,
                         row,
                         "benchmark",
                         row.blocked ? blockedText : "—",
                       )}
-                    </td>
-                    <td className="num">
-                      {row.blocked ? blockedText : row.preBase ? preBaseText : cell(row.totalIndex, row, "total")}
-                    </td>
-                    <td className="num">
-                      {row.blocked ? blockedText : row.preBase ? preBaseText : cell(row.cumReturnIndex, row, "cum_return")}
-                    </td>
-                    <td className="num">
-                      {row.blocked ? blockedText : cell(row.benchIndex, row, "benchmark", "—")}
                     </td>
                     <td
                       className={
@@ -553,7 +698,6 @@ export function TrendChart({
                         transferText(row)
                       )}
                     </td>
-                    <td>{row.onAxis ? "是" : "否"}</td>
                   </tr>
                 );
               })}

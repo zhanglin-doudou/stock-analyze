@@ -35,6 +35,7 @@ function row(overrides: Partial<TrendRow>): TrendRow {
     amountLabel: "100,000.00",
     cumReturnLabel: "0.00%",
     cumReturnIndex: "100.00",
+    cumReturnAmountLabel: "0.00",
     benchValueLabel: "3850.25",
     benchIndex: "100.00",
     totalIndex: "100.00",
@@ -125,7 +126,7 @@ describe("TrendChart 三线（总资产 / 累积收益 / 基准）", () => {
   it("hover 圆环显示三线原始值与指数值", () => {
     render(<TrendChart rows={ROWS} meta={META} title="总资产曲线" />);
 
-    const inflow = screen.getByRole("button", { name: /2026-06-29/ });
+    const inflow = screen.getByRole("button", { name: /2026-06-29 当日资产/ });
     expect(screen.queryByRole("tooltip")).toBeNull();
     fireEvent.mouseEnter(inflow);
     const tip = screen.getByRole("tooltip");
@@ -141,7 +142,7 @@ describe("TrendChart 三线（总资产 / 累积收益 / 基准）", () => {
     fireEvent.mouseLeave(inflow);
     expect(screen.queryByRole("tooltip")).toBeNull();
 
-    const outflow = screen.getByRole("button", { name: /2026-06-30/ });
+    const outflow = screen.getByRole("button", { name: /2026-06-30 当日资产/ });
     fireEvent.focus(outflow);
     expect(screen.getByRole("tooltip").textContent).toContain("净转出");
     fireEvent.blur(outflow);
@@ -165,8 +166,84 @@ describe("TrendChart 三线（总资产 / 累积收益 / 基准）", () => {
     // 原始值与指数值并列（不是只显示归一值）。
     expect(table.textContent).toContain("110,000.00");
     expect(table.textContent).toContain("+2.00%");
-    expect(table.textContent).toContain("102.00");
-    expect(table.textContent).toContain("101.20");
+    // 数据表不再展示指数列与「进图轴」列。
+    expect(table.textContent).not.toContain("总资产指数");
+    expect(table.textContent).not.toContain("累积收益指数");
+    expect(table.textContent).not.toContain("基准指数");
+    expect(table.textContent).not.toContain("进图轴");
+    // 三项原始值表头与单元格居中。
+    expect(table.querySelectorAll("thead th.is-center")).toHaveLength(3);
+    expect(table.querySelectorAll("tbody td.num.is-center")).toHaveLength(
+      table.querySelectorAll("tbody tr").length * 3,
+    );
+  });
+
+  it("三条线标注最高/最低点，末点与极值重合时只画三角形不画星形", () => {
+    const { container } = render(<TrendChart rows={ROWS} meta={META} title="总资产曲线" />);
+
+    const shapes = (extreme: string, line?: string) =>
+      container.querySelectorAll(
+        `.dash-trend-extreme[data-extreme="${extreme}"]${line ? `[data-line="${line}"]` : ""}`,
+      );
+    expect(shapes("high")).toHaveLength(3);
+    expect(shapes("low")).toHaveLength(3);
+    // 三条线的末点都同时是最高点（总资产/累积收益）或最高点（基准），不应画星形。
+    expect(shapes("last")).toHaveLength(0);
+    expect(container.querySelectorAll("button[data-extreme]")).toHaveLength(6);
+
+    const totalHigh = container.querySelector(
+      'button[data-extreme="high"][data-line="total"]',
+    );
+    expect(totalHigh?.getAttribute("aria-label")).toContain("2026-06-30");
+    expect(totalHigh?.getAttribute("aria-label")).toContain("总资产 最高点");
+  });
+
+  it("末点非极值时画五角星，hover 星形展示最新点数值", () => {
+    const starRows: TrendRow[] = [
+      row({ date: "2026-07-01", label: "07-01", totalIndex: "100.00", cumReturnIndex: "100.00", benchIndex: "100.00" }),
+      row({ date: "2026-07-02", label: "07-02", totalIndex: "130.00", cumReturnIndex: "104.00", benchIndex: "103.00" }),
+      row({
+        date: "2026-07-03",
+        label: "07-03",
+        totalIndex: "110.00",
+        cumReturnIndex: "102.00",
+        cumReturnLabel: "+2.00%",
+        cumReturnAmountLabel: "2,000.00",
+        benchIndex: "99.00",
+      }),
+    ];
+    const { container } = render(<TrendChart rows={starRows} meta={META} title="总资产曲线" />);
+
+    // 总资产/累积收益末点非极值 → 星形；基准末点即最低点 → 只有下三角。
+    expect(container.querySelectorAll('.dash-trend-extreme[data-extreme="last"]')).toHaveLength(2);
+    expect(
+      container.querySelector('.dash-trend-extreme[data-extreme="last"][data-line="total"]'),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.dash-trend-extreme[data-extreme="low"][data-line="bench"]'),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.dash-trend-extreme[data-extreme="last"][data-line="bench"]'),
+    ).toBeNull();
+
+    const star = screen.getByRole("button", { name: /总资产 最新点/ });
+    fireEvent.mouseEnter(star);
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toContain("总资产 · 最新点");
+    expect(tip.textContent).toContain("110.00");
+    fireEvent.mouseLeave(star);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    // 累积收益线 tooltip 展示累积收益额（金额）与收益率。
+    const cumStar = screen.getByRole("button", { name: /累积收益 最新点/ });
+    fireEvent.mouseEnter(cumStar);
+    const cumTip = screen.getByRole("tooltip");
+    expect(cumTip.textContent).toContain("累积收益 · 最新点");
+    expect(cumTip.textContent).toContain("2,000.00");
+    expect(cumTip.textContent).toContain("收益率");
+    expect(cumTip.textContent).toContain("+2.00%");
+    fireEvent.mouseLeave(cumStar);
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("degraded 提示条使用后端原因，并保留警告/缺失", () => {

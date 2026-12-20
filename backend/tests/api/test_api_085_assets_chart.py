@@ -192,11 +192,13 @@ async def _insert_asset_with_return(
     engine: AsyncEngine,
     *,
     user_id: uuid.UUID,
-    points: list[tuple[date, int, int | None]],
+    points: list[tuple[date, int, int | None] | tuple[date, int, int | None, int]],
 ) -> None:
-    """直插资产日线并带 `daily_return_units`（scale=8），用于累积收益链断言。"""
+    """直插资产日线并带 `daily_return_units`（scale=8）；可选第 4 位 `cashflow_units`。"""
     async with engine.begin() as conn:
-        for trade_date, total_units, return_units in points:
+        for point in points:
+            trade_date, total_units, return_units = point[:3]
+            cashflow_units = point[3] if len(point) > 3 else 0
             await conn.execute(
                 text(
                     "insert into review.asset_daily "
@@ -205,7 +207,7 @@ async def _insert_asset_with_return(
                     " holding_count, cashflow_units, prev_total_assets_units, "
                     " daily_pnl_units, daily_return_units, status, status_reason, "
                     " definition_version, rebuilt_at) "
-                    "values (:id, :uid, :d, 0, :total, :total, 0, 0, 1, 0, 0, 0, :ret, "
+                    "values (:id, :uid, :d, 0, :total, :total, 0, 0, 1, :cashflow, 0, 0, :ret, "
                     "        'ok', null, :version, now())"
                 ),
                 {
@@ -214,6 +216,7 @@ async def _insert_asset_with_return(
                     "d": trade_date,
                     "total": total_units,
                     "ret": return_units,
+                    "cashflow": cashflow_units,
                     "version": _ASSET_DEFINITION_VERSION,
                 },
             )
@@ -250,7 +253,61 @@ async def test_api_085_three_lines_base100_and_cum_return(
     assert by_date["2026-07-01"]["total_index"] == "102.01"
     assert by_date["2026-07-01"]["cum_return_index"] == "102.01"
     assert by_date["2026-07-01"]["cum_return_label"] == "+2.01%"
+    assert by_date["2026-06-29"]["cum_return_amount_label"] == "0.00"
+    assert by_date["2026-06-30"]["cum_return_amount_label"] == "10000.00"
+    assert by_date["2026-07-01"]["cum_return_amount_label"] == "20100.00"
     assert by_date["2026-07-01"]["benchmark_index"] is not None
+
+
+@pytest.mark.asyncio
+async def test_api_085_cum_return_amount_excludes_transfers(
+    client: httpx.AsyncClient,
+    user: Any,
+    owner_engine: AsyncEngine,
+) -> None:
+    """累积收益额 = 当日总资产 − 基期总资产 − 期间净转入/出。"""
+    points = [
+        (date(2026, 6, 29), 10_000_000, None, 0),
+        (date(2026, 6, 30), 11_200_000, 1_000_000, 1_000_000),
+        (date(2026, 7, 1), 11_500_000, 1_000_000, -500_000),
+    ]
+    await _insert_asset_with_return(owner_engine, user_id=user.user_id, points=points)
+    await _insert_build_state(
+        owner_engine, user_id=user.user_id, data_as_of=date(2026, 7, 1), rows_count=3
+    )
+
+    resp = await client.get(f"{API_PREFIX}/assets/chart", headers=user.headers)
+    assert resp.status_code == 200, resp.text
+    by_date = {point["date"]: point for point in resp.json()["points"]}
+    assert by_date["2026-06-29"]["cum_return_amount_label"] == "0.00"
+    # 次日转入 10,000.00 不算收益：资产增加 12,000.00，收益额只算 2,000.00。
+    assert by_date["2026-06-30"]["cum_return_amount_label"] == "2000.00"
+    assert by_date["2026-07-01"]["cum_return_amount_label"] == "10000.00"
+
+
+@pytest.mark.asyncio
+async def test_api_085_cum_return_amount_is_full_history_not_window_base(
+    client: httpx.AsyncClient,
+    user: Any,
+    owner_engine: AsyncEngine,
+) -> None:
+    """`limit=1` 时图窗基期=最后一行，但累积收益额仍按全历史锚点计算。"""
+    points = [
+        (date(2026, 6, 29), 10_000_000, None),
+        (date(2026, 6, 30), 11_200_000, 1_000_000, 1_000_000),
+        (date(2026, 7, 1), 11_500_000, 1_000_000, -500_000),
+    ]
+    await _insert_asset_with_return(owner_engine, user_id=user.user_id, points=points)
+    await _insert_build_state(
+        owner_engine, user_id=user.user_id, data_as_of=date(2026, 7, 1), rows_count=3
+    )
+
+    resp = await client.get(f"{API_PREFIX}/assets/chart", params={"limit": 1}, headers=user.headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["base_date"] == "2026-07-01"
+    assert len(body["points"]) == 1
+    assert body["points"][0]["cum_return_amount_label"] == "10000.00"
 
 
 @pytest.mark.asyncio

@@ -702,6 +702,17 @@
             "title": "Cashflow Direction",
             "type": "string"
           },
+          "cum_return_amount_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cum Return Amount Label"
+          },
           "cum_return_index": {
             "anyOf": [
               {

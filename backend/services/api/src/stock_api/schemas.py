@@ -1323,6 +1323,8 @@ class AssetChartPointOut(StrictModel):
     amount_label: str | None = None
     cum_return_label: str | None = None
     cum_return_index: str | None = None
+    # 全历史累积收益额（金额；已剔除资金划转，不随图窗基期重置）
+    cum_return_amount_label: str | None = None
     benchmark_value_label: str | None = None
     benchmark_index: str | None = None
     total_index: str | None = None

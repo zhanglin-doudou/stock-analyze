@@ -29,6 +29,41 @@ export interface ChartPadding {
   left: number;
 }
 
+export type MarkerShape = "up" | "down" | "star";
+
+/**
+ * 极值/末点标记的顶点：上/下等边三角形或五角星（外接圆心 = 数据点）。
+ * 只做像素几何投影，不读取、不计算任何业务数值。
+ */
+export function markerPolygon(
+  center: ChartPoint,
+  shape: MarkerShape,
+  radius = 5.5,
+): ChartPoint[] {
+  if (shape === "star") {
+    const outer = radius + 1.5;
+    const inner = outer * 0.42;
+    const vertices: ChartPoint[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const r = index % 2 === 0 ? outer : inner;
+      const angle = ((-90 + index * 36) * Math.PI) / 180;
+      vertices.push({
+        x: round1(center.x + r * Math.cos(angle)),
+        y: round1(center.y + r * Math.sin(angle)),
+      });
+    }
+    return vertices;
+  }
+  const start = shape === "up" ? -90 : 90;
+  return [0, 120, 240].map((offset) => {
+    const angle = ((start + offset) * Math.PI) / 180;
+    return {
+      x: round1(center.x + radius * Math.cos(angle)),
+      y: round1(center.y + radius * Math.sin(angle)),
+    };
+  });
+}
+
 export interface NavChartGeometry {
   width: number;
   height: number;
