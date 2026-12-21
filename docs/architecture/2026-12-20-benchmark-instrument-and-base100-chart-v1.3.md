@@ -992,6 +992,7 @@ index_keys = {bar_symbol(x) | x ∈ all_user_benchmarks, bar_symbol(x).startswit
 ```
 
 - 分区依据是 `bar_symbol`/`vendor_api`，**不是 `kind`**：`zz500_tr` 虽 `kind=index`，但 `bar_symbol=510500` → 走 ETF/stock 路径，绝不写 `index_v1`（M-r3-07）。
+- **目录前置筛选（2026-12-21 落地）**：`sync-market` 先读 `market.instrument`，持仓代码中 `is_active=false`（退市）或 `is_searchable=false` 的不发行情请求；目录未覆盖的代码（场外基金等）照常同步，同码仍有可用目录行则不跳过；`--dry-run` 输出跳过清单。
 - **优先级（M-r2-04）**：`用户当前基准`（全部用户 distinct，含别名）**永不裁剪**；`持仓` 永不裁剪；cap 只约束 `eligible(etf/stock)`（≤100）；`eligible(index)` 不设 100 cap，但总量 >5000 时告警。
 - **eligible 冻结规则（M-r2-12）**：
   - `eligible(index)` = 目录内全部 `is_active=true` 的指数（宽基/行业/主题统一纳入）；
@@ -1271,8 +1272,8 @@ AC-19 与产品 v0.2 一致（D-7 已按产品修正）。
 | 项 | 冻结 |
 |---|---|
 | 版本 | akshare `1.19.1`（`uv.lock`）；`pyproject` `>=1.16.72,<1.20` |
-| 目录-指数 | `index_stock_info()`；期望列含指数代码/名称/市场；若列名不符整批失败 |
-| 目录-ETF | `fund_etf_spot_em()`；代码/名称 |
+| 目录-指数 | `index_stock_info()`；**实测列名 `index_code/display_name/publish_date`**（2026-12-21 核对，732 条）；列名不符整批失败 |
+| 目录-ETF | `fund_etf_fund_daily_em()`；列 `基金代码/基金简称`（`fund_etf_spot_em` 的 `push2delay.eastmoney.com` 被 WAF 断开，2026-12-21 实测改源，1736 条） |
 | 目录-A股 | `stock_info_a_code_name()`；代码/名称 |
 | 日线-主 | `index_zh_a_hist(symbol, period="daily", start_date, end_date)`；中文列 `日期/开盘/收盘/最高/最低/成交量/成交额` |
 | 日线-备 | `stock_zh_index_daily(symbol="sh000300")`；英文列 `date/open/high/low/close/volume` |
@@ -1282,7 +1283,7 @@ AC-19 与产品 v0.2 一致（D-7 已按产品修正）。
 | 错误 | 传输失败重试 3 次；403/429 连续 2 次熔断整批；结构不符整批失败 |
 | 限速 | 全局 4 req/s、并发 2；与板块同步共用令牌桶思路 |
 | 区间 | 默认 3 年；`--start` 回补；`_load_ranges_index` 过滤 `adjust_version="index_v1"` 避免重复拉取 |
-| 核对状态 | **待真实调用核对（L-r2-06）**：本表是设计冻结值；T-04 前必须在 akshare 1.19.1 上跑一次真实返回并记录列名，不符则整批失败，不得猜测 |
+| 核对状态 | **目录三源已真实核对（2026-12-21）**：index 732 / etf 1736 / stock 5583，三批 `status=ok`；日线主/备源仍待真实调用核对，不符则整批失败，不得猜测 |
 
 ---
 

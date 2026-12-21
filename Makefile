@@ -43,7 +43,8 @@ help:
 	@echo "── 数据 ──────────────────────────────────────────────"
 	@echo "  make seed-tenants   造体验账号(1234@dev.com)+A/B/admin 与账单"
 	@echo "  make seed-demo      造体验账号 + 演示数据（含行情回放）"
-	@echo "  make sync-market    收盘后增量同步本地行情缓存（最新已到当日则跳过）"
+	@echo "  make sync-market    收盘后增量同步本地行情缓存（先按目录过滤退市/不可搜索）"
+	@echo "  make sync-instruments       同步证券目录 market.instrument（ARGS='--datasets index,etf,stock [--dry-run]'）"
 	@echo "  make sync-sectors           同步板块公共数据（仅 SECTOR_MODE=live；ARGS='--dry-run'）"
 	@echo "  make sync-sector-industry   只同步行业板块（同花顺）"
 	@echo "  make sync-sector-concept    只同步概念板块（同花顺）"
@@ -296,7 +297,11 @@ seed-rebuild:
 
 .PHONY: sync-market
 sync-market:
-	@$(PY) -m stock_api.cli sync-market
+	@$(PY) -m stock_api.cli sync-market $(ARGS)
+
+.PHONY: sync-instruments
+sync-instruments:
+	@$(PY) -m stock_api.cli sync-instruments $(ARGS)
 
 .PHONY: sync-sectors
 sync-sectors:
