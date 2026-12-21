@@ -544,7 +544,7 @@ export function Dashboard(): ReactElement {
             </select>
           </label>
           <span className="dash-panel-meta">
-            {chart ? `实际 ${chart.n_points} 个可绘制点 · 原始表 ${chart.table_row_count} 行` : "每日快照"}
+            {chart ? chart.n_points !== chartLimit ? `实际 ${chart.n_points} 个可绘制点`: '' : "每日快照"}
           </span>
           <div className="dash-grow" />
           <Link className="dash-link" to="/settings">

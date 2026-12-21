@@ -16,12 +16,6 @@ export function ChatPage(): ReactElement {
         data={bootData}
         header={({ openCapabilities }) => (
           <header className="sa-chat-head">
-            <div className="sa-chat-head-text">
-              <h1 className="sa-chat-title">星星助手</h1>
-              <p className="sa-chat-sub">
-                基于你的账单、回合、指标与归因回答，每个数字都能在「数据来源」里找到出处。
-              </p>
-            </div>
             <div className="sa-chat-actions">
               <Button
                 variant="secondary"

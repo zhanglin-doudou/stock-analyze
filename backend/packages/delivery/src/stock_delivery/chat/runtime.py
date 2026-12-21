@@ -623,11 +623,7 @@ class ChatRuntime:
     async def execute_tools(self, state: ChatState) -> dict[str, Any]:
         self._check_cancel()
         assert self._understanding is not None
-        if (
-            self.settings.tool_platform_enabled
-            and self.tool_registry is not None
-            and self.tool_executor is not None
-        ):
+        if self.tool_registry is not None and self.tool_executor is not None:
             platform_results = await self._execute_via_tool_platform()
             if platform_results:
                 self._citations = _number_citations(

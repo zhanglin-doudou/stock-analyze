@@ -5,6 +5,7 @@ import { newIdempotencyKey } from "@sa/api-client";
 import type { StrategyRuleStatus } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
+import { FromNow } from "../../ui/FromNow";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -114,7 +115,9 @@ export function StrategyOverview(): ReactElement {
               </div>
               <div>
                 <dt>更新时间</dt>
-                <dd>{current.created_at}</dd>
+                <dd>
+                  <FromNow value={current.created_at} />
+                </dd>
               </div>
               {current.change_note ? (
                 <div>

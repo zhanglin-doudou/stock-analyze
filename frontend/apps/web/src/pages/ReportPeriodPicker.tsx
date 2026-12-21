@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReportListItemOut } from "@sa/api-client";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { formatChatDateTime } from "../lib/datetime";
+import { formatDateTime } from "../lib/datetime";
 import { ReportGenerationStatus } from "./reportGeneration";
 import {
   STATUS_LABELS,
@@ -327,7 +327,7 @@ export function ReportPeriodPicker({
                         <span className={`reports-badge ${statusClass(item.status)}`}>
                           {STATUS_LABELS[item.status] ?? item.status}
                         </span>
-                        <span>{formatChatDateTime(item.generated_at)}</span>
+                        <span>{formatDateTime(item.generated_at)}</span>
                         {item.data_as_of ? <span>截至 {item.data_as_of}</span> : null}
                       </span>
                       <span className="reports-period-report-preview">{previewOf(item)}</span>

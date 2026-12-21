@@ -57,7 +57,7 @@ from stock_platform.market_live import (
     sync_pull_end,
     validate_symbols,
 )
-from stock_platform.market_models import BenchmarkMember, DailyBar
+from stock_platform.market_models import BenchmarkMember, DailyBar, Instrument
 from stock_platform.models import (
     ChatConversation,
     ChatLlmCall,
@@ -1660,15 +1660,42 @@ def _demo_p1(dry_run: bool, run: bool) -> int:
 BENCHMARK_PROXY_SYMBOLS: tuple[str, ...] = ("510300", "510500", "512100")
 
 
+async def _catalog_blocked_codes(session: Any, codes: list[str]) -> dict[str, str]:
+    """返回目录里明确退市/不可搜索的代码 → 原因（设计 v1.3 §9.4 目录筛选）。
+
+    只看 `source='akshare'` 的 ETF/个股行；同一代码若仍有任一在市且可搜索的目录行
+    则不跳过。目录未覆盖的代码（场外基金等）不返回，照常同步，避免误杀。
+    """
+    if not codes:
+        return {}
+    rows = await session.scalars(
+        select(Instrument)
+        .where(Instrument.kind.in_(("etf", "stock")))
+        .where(Instrument.code.in_(codes))
+        .where(Instrument.source == "akshare")
+    )
+    usable: set[str] = set()
+    reasons: dict[str, str] = {}
+    for row in rows:
+        if row.is_active and row.is_searchable:
+            usable.add(row.code)
+        elif not row.is_active:
+            reasons.setdefault(row.code, "退市")
+        else:
+            reasons.setdefault(row.code, "不可搜索")
+    return {code: reason for code, reason in reasons.items() if code not in usable}
+
+
 async def _sync_market(
     *, start: date | None = None, symbols: tuple[str, ...] | None = None, dry_run: bool = False
 ) -> int:
     """收盘后把持仓/基准日线的缺口同步进本地 ``market.daily_bar``。
 
     读路径（API/worker 的 metrics/assets）默认只读本地缓存，盘中不拉第三方；
-    本命令是**增量**同步入口：本地最新行情已到本次可拉取日（16:30 前为昨天）
-    的标的直接跳过、不发请求；显式 ``--start`` 视为历史回补，不做该短路。收盘后
-    拉当天仍受发布窗口约束。同步结束输出「最新行情未到可拉取日」的证券代码与名称。
+    本命令是**增量**同步入口：先读目录 ``market.instrument``，退市（``is_active=false``）
+    或不可搜索的持仓代码跳过、不发请求；本地最新行情已到本次可拉取日（16:30 前为
+    昨天）的标的直接跳过、不发请求；显式 ``--start`` 视为历史回补，不做该短路。
+    收盘后拉当天仍受发布窗口约束。同步结束输出「最新行情未到可拉取日」的证券代码与名称。
     """
     settings = get_settings()
     clock = SystemClock()
@@ -1679,6 +1706,7 @@ async def _sync_market(
     try:
         if not hasattr(market, "sync_daily_bars"):
             return fail("当前 MARKET_MODE 不是 live+缓存；replay 模式无需同步")
+        skipped: dict[str, str] = {}
         async with db.session(begin=True) as session:
             rows = (
                 await session.execute(
@@ -1689,19 +1717,27 @@ async def _sync_market(
                 )
             ).all()
             min_trade_date = await session.scalar(select(func.min(Trade.trade_date)))
-        names = {
-            str(code): str(name).strip()
-            for code, name in rows
-            if code and name and str(name).strip()
-        }
-        codes = sorted({str(code) for code, _name in rows if code and needs_quote(str(code))})
+            names = {
+                str(code): str(name).strip()
+                for code, name in rows
+                if code and name and str(name).strip()
+            }
+            codes = sorted({str(code) for code, _name in rows if code and needs_quote(str(code))})
+            # 先读目录 `market.instrument` 筛选：退市/不可搜索的标的不再发行情请求。
+            skipped = await _catalog_blocked_codes(session, codes)
+            codes = [code for code in codes if code not in skipped]
         wanted = symbols or tuple(validate_symbols((*codes, *BENCHMARK_PROXY_SYMBOLS)))
         sync_start = start or min_trade_date or (clock.today() - timedelta(days=365))
+        skipped_note = "、".join(f"{code}（{reason}）" for code, reason in sorted(skipped.items()))
         if dry_run:
             emit("== sync-market（--dry-run：仅打印计划）==")
             emit(f"  区间：{sync_start} ~ {clock.today()}（盘中自动截到昨天）")
             emit(f"  标的：{len(wanted)} 个")
+            if skipped:
+                emit(f"  目录跳过（退市/不可搜索）{len(skipped)} 个：{skipped_note}")
             return 0
+        if skipped:
+            emit(f"ℹ️  目录跳过（退市/不可搜索）{len(skipped)} 个：{skipped_note}")
         # 显式 --start 视为历史回补：不做「最新已到当日即跳过」的增量短路。
         bars, failed = await market.sync_daily_bars(
             wanted, sync_start, clock.today(), skip_up_to_date=start is None
@@ -1830,10 +1866,11 @@ def _fetch_catalog_rows(dataset_key: str) -> list[Any]:
 
     rows: list[InstrumentSnapshotRow] = []
     if dataset_key == "catalog_index":
+        # 2026-12-21 真实返回核对：列名是英文 `index_code/display_name/publish_date`。
         frame = ak.index_stock_info()
         for item in frame.to_dict("records"):
-            code = str(item.get("指数代码") or item.get("code") or "").strip()
-            name = str(item.get("指数简称") or item.get("name") or "").strip()
+            code = str(item.get("index_code") or item.get("指数代码") or "").strip()
+            name = str(item.get("display_name") or item.get("指数简称") or "").strip()
             if not code.isdigit() or not name:
                 continue
             exchange = "SZ" if code.startswith("399") else "SH"
@@ -1852,10 +1889,12 @@ def _fetch_catalog_rows(dataset_key: str) -> list[Any]:
                 )
             )
     elif dataset_key == "catalog_etf":
-        frame = ak.fund_etf_spot_em()
+        # `fund_etf_spot_em` 的 push2delay 域名会被 WAF 直接断开（2026-12-21 实测），
+        # 改用同一数据源（东财）的 ETF 目录接口，列名 `基金代码/基金简称`。
+        frame = ak.fund_etf_fund_daily_em()
         for item in frame.to_dict("records"):
-            code = str(item.get("代码") or "").strip()
-            name = str(item.get("名称") or "").strip()
+            code = str(item.get("基金代码") or item.get("代码") or "").strip()
+            name = str(item.get("基金简称") or item.get("名称") or "").strip()
             if not code.isdigit() or not name:
                 continue
             rows.append(
@@ -1924,27 +1963,39 @@ async def _sync_instruments(
     _prepare_sync_network()
     from stock_platform.benchmark_catalog import apply_catalog_snapshot
 
-    for kind in wanted:
-        dataset_key = _CATALOG_DATASETS[kind]
-        try:
-            rows = await asyncio.to_thread(_fetch_catalog_rows, dataset_key)
-        except Exception as exc:  # CLI 汇总失败原因
-            emit(f"⚠️  {dataset_key} 抓取失败：{exc}")
-            continue
-        async with db.session(begin=True) as session:
-            result = await apply_catalog_snapshot(
-                session,
-                dataset_key=dataset_key,
-                rows=rows,
-                now=clock.now(),
-                guard_override=guard_override,
-                guard_override_reason=guard_override_reason,
+    try:
+        for kind in wanted:
+            dataset_key = _CATALOG_DATASETS[kind]
+            try:
+                rows = await asyncio.to_thread(_fetch_catalog_rows, dataset_key)
+            except Exception as exc:
+                # 系统代理 TCP 可达但按域名拒绝（实测中证指数页面被代理断开）：
+                # 单次绕过代理重试，避免整类目录因代理分流规则缺失而失败。
+                os.environ["NO_PROXY"] = "*"
+                try:
+                    rows = await asyncio.to_thread(_fetch_catalog_rows, dataset_key)
+                except Exception as retry_exc:
+                    emit(f"⚠️  {dataset_key} 抓取失败：{exc}；绕过代理重试仍失败：{retry_exc}")
+                    continue
+            if not rows:  # 列名/结构变更或上游空返回：整批不写，保留旧目录
+                emit(f"⚠️  {dataset_key} 目录为空（列名/结构可能变更），跳过写入")
+                continue
+            async with db.session(begin=True) as session:
+                result = await apply_catalog_snapshot(
+                    session,
+                    dataset_key=dataset_key,
+                    rows=rows,
+                    now=clock.now(),
+                    guard_override=guard_override,
+                    guard_override_reason=guard_override_reason,
+                )
+            emit(
+                f"✅ {dataset_key}: status={result.status} 实体={result.entity_count} "
+                f"墓碑={result.tombstone_count} guard={result.guard_status}"
+                + (f"（{result.guard_reason}）" if result.guard_reason else "")
             )
-        emit(
-            f"✅ {dataset_key}: status={result.status} 实体={result.entity_count} "
-            f"墓碑={result.tombstone_count} guard={result.guard_status}"
-            + (f"（{result.guard_reason}）" if result.guard_reason else "")
-        )
+    finally:
+        await db.dispose()
     return 0
 
 

@@ -491,19 +491,7 @@ async def _report_generate(
     # 数据截止：本月/本年未结束时，封顶到最近已收盘且盘后就绪的交易日（不让报告指向未来）。
     data_cutoff = await market_data_cutoff(session, user_id=user_id, clock=clock)
 
-    # ② 部署前提：报告依赖只读工具与 LLM；未启用时直接失败，不生成空正文。
-    if not services.settings.tool_platform_enabled:
-        return await _report_fail(
-            queue,
-            session,
-            report_repo,
-            job_id=job_id,
-            user_id=user_id,
-            report_id=report_id,
-            clock=clock,
-            error="工具平台未启用（TOOL_PLATFORM_ENABLED=false），无法生成报告",
-            error_code=ErrorCode.INTERNAL_ERROR,
-        )
+    # ② 部署前提：报告依赖只读工具与 LLM；工具平台是唯一工具链（无开关），只看 LLM。
     if not services.settings.llm_enabled:
         return await _report_fail(
             queue,

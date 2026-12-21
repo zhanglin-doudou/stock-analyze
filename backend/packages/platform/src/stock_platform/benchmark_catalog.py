@@ -30,6 +30,9 @@ DATASET_KIND: dict[str, str] = {
 
 _ENTITY_DROP_RATIO = 0.80
 _TOMBSTONE_SPIKE_RATIO = 0.20
+#: 单条 INSERT 的行数上限：asyncpg 单语句参数上限 32767，upsert 每行 21 个参数，
+#: 全量个股目录（5000+ 行）一次性写入会超限，必须分批。
+_UPSERT_CHUNK = 500
 
 
 @dataclass(slots=True)
@@ -194,61 +197,62 @@ async def apply_catalog_snapshot(
 
     # ── upsert（命中行复活：is_active=true、miss_count=0、清墓碑）────────────
     if rows:
-        values = [
-            {
-                "instrument_id": row.instrument_id,
-                "kind": row.kind,
-                "code": row.code,
-                "exchange": row.exchange,
-                "name": row.name,
-                "return_basis": row.return_basis,
-                "price_precision": row.price_precision,
-                "bar_symbol": row.bar_symbol,
-                "vendor_api": row.vendor_api,
-                "vendor_symbol": row.vendor_symbol,
-                "is_active": True,
-                "is_searchable": True,
-                "benchmark_eligible": row.benchmark_eligible,
-                "listed_on": row.listed_on,
-                "delisted_on": None,
-                "last_seen_at": now,
-                "miss_count": 0,
-                "first_miss_at": None,
-                "tombstoned_at": None,
-                "source": source,
-                "catalog_version": catalog_version,
-                "pulled_at": now,
-            }
-            for row in rows
-        ]
-        stmt = pg_insert(Instrument).values(values)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["instrument_id"],
-            set_={
-                "kind": stmt.excluded.kind,
-                "code": stmt.excluded.code,
-                "exchange": stmt.excluded.exchange,
-                "name": stmt.excluded.name,
-                "return_basis": stmt.excluded.return_basis,
-                "price_precision": stmt.excluded.price_precision,
-                "bar_symbol": stmt.excluded.bar_symbol,
-                "vendor_api": stmt.excluded.vendor_api,
-                "vendor_symbol": stmt.excluded.vendor_symbol,
-                "is_active": True,
-                "is_searchable": True,
-                "benchmark_eligible": stmt.excluded.benchmark_eligible,
-                "delisted_on": None,
-                "last_seen_at": now,
-                "miss_count": 0,
-                "first_miss_at": None,
-                "tombstoned_at": None,
-                "source": source,
-                "catalog_version": catalog_version,
-                "pulled_at": now,
-                "updated_at": now,
-            },
-        )
-        await session.execute(stmt)
+        for chunk_start in range(0, len(rows), _UPSERT_CHUNK):
+            values = [
+                {
+                    "instrument_id": row.instrument_id,
+                    "kind": row.kind,
+                    "code": row.code,
+                    "exchange": row.exchange,
+                    "name": row.name,
+                    "return_basis": row.return_basis,
+                    "price_precision": row.price_precision,
+                    "bar_symbol": row.bar_symbol,
+                    "vendor_api": row.vendor_api,
+                    "vendor_symbol": row.vendor_symbol,
+                    "is_active": True,
+                    "is_searchable": True,
+                    "benchmark_eligible": row.benchmark_eligible,
+                    "listed_on": row.listed_on,
+                    "delisted_on": None,
+                    "last_seen_at": now,
+                    "miss_count": 0,
+                    "first_miss_at": None,
+                    "tombstoned_at": None,
+                    "source": source,
+                    "catalog_version": catalog_version,
+                    "pulled_at": now,
+                }
+                for row in rows[chunk_start : chunk_start + _UPSERT_CHUNK]
+            ]
+            stmt = pg_insert(Instrument).values(values)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["instrument_id"],
+                set_={
+                    "kind": stmt.excluded.kind,
+                    "code": stmt.excluded.code,
+                    "exchange": stmt.excluded.exchange,
+                    "name": stmt.excluded.name,
+                    "return_basis": stmt.excluded.return_basis,
+                    "price_precision": stmt.excluded.price_precision,
+                    "bar_symbol": stmt.excluded.bar_symbol,
+                    "vendor_api": stmt.excluded.vendor_api,
+                    "vendor_symbol": stmt.excluded.vendor_symbol,
+                    "is_active": True,
+                    "is_searchable": True,
+                    "benchmark_eligible": stmt.excluded.benchmark_eligible,
+                    "delisted_on": None,
+                    "last_seen_at": now,
+                    "miss_count": 0,
+                    "first_miss_at": None,
+                    "tombstoned_at": None,
+                    "source": source,
+                    "catalog_version": catalog_version,
+                    "pulled_at": now,
+                    "updated_at": now,
+                },
+            )
+            await session.execute(stmt)
 
     # ── 缺席计数 + 连续 2 次墓碑 ────────────────────────────────────────
     tombstone_count = 0

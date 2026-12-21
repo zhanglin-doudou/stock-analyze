@@ -219,7 +219,6 @@ class Settings(BaseSettings):
     # 2026-11-21 工具平台 P0：聊天默认永久（0）；时间线单独 180 天。
     chat_retention_days: int = Field(0, alias="CHAT_RETENTION_DAYS")
     chat_timeline_retention_days: int = Field(180, alias="CHAT_TIMELINE_RETENTION_DAYS")
-    tool_platform_enabled: bool = Field(False, alias="TOOL_PLATFORM_ENABLED")
     chat_planner_mode: Literal["auto", "rules", "llm"] = Field("auto", alias="CHAT_PLANNER_MODE")
     chat_planner_llm_max_tokens: int = Field(1024, alias="CHAT_PLANNER_LLM_MAX_TOKENS")
     chat_planner_max_repair: int = Field(1, alias="CHAT_PLANNER_MAX_REPAIR")

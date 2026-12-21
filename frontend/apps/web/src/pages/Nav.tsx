@@ -1,12 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Nav, NavPoint, NavStatus } from "@sa/api-client";
 import { api } from "../client";
-import { currentMonth } from "../lib/date";
+import { currentMonth, isValidPeriod, periodKind, periodToDateRange } from "../lib/date";
 import { FilterBar, FilterField } from "../ui/FilterBar";
+import { PeriodInput } from "../ui/PeriodInput";
 import { ProblemView } from "../ui/Problem";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
-import { MonthInput } from "../ui/MonthInput";
 
 const STATUS_LABELS: Record<NavStatus, string> = {
   ok: "正常",
@@ -37,8 +37,6 @@ function signedClass(value: string): string {
   return "money money-pos";
 }
 
-const PERIOD_RE = /^\d{4}-\d{2}$/;
-
 /** 找到最后一个非 blocked 的 NavPoint，作为持仓明细默认选中日。 */
 function lastUnblocked(points: NavPoint[]): NavPoint | undefined {
   for (let i = points.length - 1; i >= 0; i--) {
@@ -47,29 +45,29 @@ function lastUnblocked(points: NavPoint[]): NavPoint | undefined {
   return undefined;
 }
 
-/** 净值与收益（/nav）：按月构建份额法 TWR 与 XIRR/MWR 并展示每日净值 + 持仓。 */
+/** 净值与收益（/nav）：按期间构建份额法 TWR 与 XIRR/MWR 并展示每日净值 + 持仓。 */
 export function Nav() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const period = searchParams.get('period') || currentMonth();
+  const rawPeriod = searchParams.get("period") ?? "";
+  // 进入页面的缺省期间是当前月份（最新月）；URL 上的非法 token 一律回落到当前月。
+  const period = isValidPeriod(rawPeriod) ? rawPeriod : currentMonth();
   const [result, setResult] = useState<Nav | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
   const [selectedDate, setSelectedDate] = useState<string>("");
 
   const build = useCallback(async () => {
-    if (!PERIOD_RE.test(period)) {
-      setFormError("月份格式应为 YYYY-MM，例如 2026-06。");
-      return;
-    }
     setLoading(true);
     setError(null);
-    setFormError("");
     setNotice("");
     setSelectedDate("");
+    // 后端 API-032 只接受 `period=YYYY-MM` 或 `from`/`to`；年度与自定义区间走日期范围。
+    const range = periodToDateRange(period);
     try {
-      const data = await api.nav.get({ period });
+      const data = await api.nav.get(
+        periodKind(period) === "month" ? { period } : { from: range.from, to: range.to },
+      );
       setResult(data);
       const defaultPoint = lastUnblocked(data.points);
       if (defaultPoint) setSelectedDate(defaultPoint.date);
@@ -95,6 +93,16 @@ export function Nav() {
       setLoading(false);
     }
   }, [period]);
+
+  // 选中期间即构建：首次进入（缺省当前月）与切换期间共用这一条触发链。
+  useEffect(() => {
+    void build();
+  }, [build]);
+
+  // 非法 period 归一化为实际构建的 token，保证选择器与结果一致。
+  useEffect(() => {
+    if (rawPeriod !== period) setSearchParams({ period }, { replace: true });
+  }, [period, rawPeriod, setSearchParams]);
 
   const columns: Array<DataTableColumn<NavPoint>> = [
     { key: "date", header: "日期", render: (row) => row.date },
@@ -182,34 +190,25 @@ export function Nav() {
     <div>
       <h1>净值与收益</h1>
       <p className="muted">
-        按月计算份额法时间加权收益率（TWR）与资金加权收益率（XIRR/MWR）；现金流日按日末发生假设处理。
-        本期不含基准对比，beta/alpha/IR 等指标留待后续版本。
+        按所选期间（月 / 年 / 自定义区间）计算份额法时间加权收益率（TWR）与资金加权收益率（XIRR/MWR）；
+        现金流日按日末发生假设处理。本期不含基准对比，beta/alpha/IR 等指标留待后续版本。
       </p>
 
       <FilterBar
         ariaLabel="净值筛选"
         count={result ? `共 ${result.points.length} 个净值日` : undefined}
-        actions={
-          <>
-            <button className="btn" type="button" disabled={loading} onClick={() => void build()}>
-              {loading ? "构建中…" : "构建净值与收益"}
-            </button>
-            <Link className="btn btn-ghost" to="/rounds">
-              查看回合
-            </Link>
-          </>
-        }
+        actions={loading ? <span className="muted">构建中…</span> : undefined}
       >
-        <FilterField label="月份">
-          <MonthInput
+        <FilterField label="期间">
+          <PeriodInput
             value={period}
+            disabled={loading}
             onChange={(value) => setSearchParams({ period: value })}
           />
         </FilterField>
       </FilterBar>
 
       {notice ? <p className="notice">{notice}</p> : null}
-      {formError ? <p className="field-error">{formError}</p> : null}
       <ProblemView error={error} onRetry={() => void build()} />
 
       {result ? (
@@ -324,9 +323,11 @@ export function Nav() {
             );
           })()}
         </div>
+      ) : loading ? (
+        <p className="muted">正在构建净值与收益…</p>
       ) : (
         <p className="muted">
-          选择月份后点「构建净值与收益」。首次构建需要账单已导入且存在现金余额行；
+          进入页面默认以最新月份构建，切换期间后自动重新构建。首次构建需要账单已导入且存在现金余额行；
           没有数据？先到 <Link to="/import">导入账单</Link>。
         </p>
       )}

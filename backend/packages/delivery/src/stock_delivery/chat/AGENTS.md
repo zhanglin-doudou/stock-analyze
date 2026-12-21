@@ -70,15 +70,15 @@ fallback → persist → END
   `self._xxx`，否则恢复的新实例读不到）。`restore_from_state()` 负责把快照反序列化为 frozen
   dataclass 并回灌实例字段。
 - 新增/删除节点必须同步更新本文件、`graph.py` 与 `test_runtime.py`。
-- `TOOL_PLATFORM_ENABLED=false`（默认）时工具选择由 `runtime._tools_for()` 决定；`true` 时走 `ToolRegistry + RulePlanner + ToolExecutor`。两种路径都**不允许 LLM 直接调用任意工具**。
+- 工具选择固定走 `ToolRegistry + RulePlanner + ToolExecutor`（`TOOL_PLATFORM_ENABLED` 已于 2026-12-18 下线，禁止加回开关）；**不允许 LLM 直接调用任意工具**。
 
-## 2. 工具白名单与意图（2026-11-21 P0 起双路径）
+## 2. 工具白名单与意图（工具平台是唯一路径）
 
-`TOOL_PLATFORM_ENABLED=true` 时，`execute_tools` 走新工具平台：
+`execute_tools` 走工具平台：
 `ToolRegistry.snapshot()` → `RulePlanner.plan()` → `ToolExecutor.execute()`；
 内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS`，
-执行器统一做 schema 校验/超时/去重/留痕。新增工具优先只改 `BUILTIN_SPECS` +
-handler；`ToolName`/`_tools_for()` 是 flag=false 的 legacy 路径，仍保持兼容。
+执行器统一做 schema 校验/超时/去重/留痕。新增工具只改 `BUILTIN_SPECS` + handler；
+`ToolName`/`_tools_for()` 仅为未注入 registry 的测试兜底，不是可切换的产品路径。
 
 `ToolResult.tool` 是短名字符串（兼容旧值），新代码用 `tool_id`（如
 `builtin.trades_query`）做唯一标识；不要在新代码里假设 `tool` 是 `ToolName`。
@@ -288,7 +288,7 @@ make sdk
 约定：
 
 - CI 一律用 `FakeProvider`，不调真实 GLM；真实 GLM 只做人工 smoke。
-- 新增内置工具：`TOOL_PLATFORM_ENABLED=true` 时补 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`false` 时补 `ToolName`、`_tools_for()`。两条路径都要补 citations 与单元/API 测试，不能只改一条。
+- 新增内置工具：补 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler（工具平台是唯一路径，不再有开关双路径），并补 citations 与单元/API 测试。
 - 改 prompt 必须升 `prompt_version`（`chat.understand.v1` / `chat.answer.v1`），并跑 golden/validation。
 - 新增/修改 SSE 事件必须同步 API-Catalog、设计文档、前端 parser 与测试。
 
