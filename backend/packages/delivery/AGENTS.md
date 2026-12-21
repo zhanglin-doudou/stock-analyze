@@ -76,7 +76,7 @@ AsyncConnectionPool(...); await saver.setup()   # 错：checkpointer 生命周�
 - **停止 = 暂停**：`pause_persist()` 只把 turn 置 `paused`，**不落 assistant 消息/留痕/事件**；恢复由 API 的 `resume`/`clarify` 从 checkpoint 续跑，最终 `persist()` 以 `assistant_message_id` 幂等，避免重复写。
 - **澄清等待**：启用 checkpointer 时 `understand → await_clarification`，节点内 `interrupt(prompt)` 挂起；恢复用 `Command(resume={"text": ...})`；追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，超限结束为 `abort`。未启用时保持 `clarify → compose`。
 - **恢复正确性**：所有跨节点产物必须落在 `ChatState`（禁止只放 `self._xxx`）；节点出口统一写回 `events/event_seq/graph_version`；新 runtime 必须先 `restore_from_state(snapshot.values)` 回灌再 `ainvoke(None, config)`；`graph_version` 不匹配拒绝恢复。checkpoint 只存执行态，业务数据仍从 `ChatRepository` 读。
-- **双路径**：`TOOL_PLATFORM_ENABLED=false` 走 `runtime._tools_for()` legacy；`true` 走 `ToolRegistry → Planner → ToolExecutor`。两条路径都要保持可用，改工具时不能只改一条。
+- **唯一工具链**：`TOOL_PLATFORM_ENABLED` 已于 2026-12-18 下线（2026-12-19 `ca6d22e8` 曾把它整份回滚回来，导致报告 100% 失败，已由 `test_tool_platform_flag_guard` 锁死）。API 每请求都注入 `ToolRegistry → Planner → ToolExecutor`；**禁止再加回该开关或按开关分叉**。
 
 ### 4. LLM：供应商目录化 + 按请求路由
 

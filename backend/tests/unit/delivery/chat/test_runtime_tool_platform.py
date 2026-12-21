@@ -89,7 +89,6 @@ class _Data:
 
 async def test_runtime_can_execute_via_tool_platform(settings: Any) -> None:
     settings.llm_provider = "auto"
-    settings.tool_platform_enabled = True
     provider = FakeProvider(
         [
             json.dumps(
@@ -171,7 +170,6 @@ async def test_runtime_llm_planner_executes_plan_and_persists(settings: Any) -> 
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     try:
         provider = FakeProvider(
             [
@@ -265,7 +263,6 @@ async def test_runtime_llm_mode_failure_falls_back_to_clarify(settings: Any) -> 
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     try:
         provider = FakeProvider(
             [
@@ -338,7 +335,6 @@ async def test_planner_clarify_answers_directly_without_answer_llm(settings: Any
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     clarify_reason = "这个问题超出交易复盘范围；请改问资产概览、期间收益或绩效指标。"
     try:
         provider = FakeProvider(
@@ -400,7 +396,6 @@ async def test_planner_answer_without_tools_returns_plan_text(settings: Any) -> 
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "llm"
-    settings.tool_platform_enabled = True
     plan_text = "我是个人交易复盘助手，只根据你自己的账单与资产数据回答；不需要查询数据库就能说明这一点。"
     try:
         provider = FakeProvider(
@@ -461,7 +456,6 @@ async def test_rules_planner_clarify_uses_readable_text(settings: Any) -> None:
     original_mode = settings.chat_planner_mode
     settings.llm_provider = "auto"
     settings.chat_planner_mode = "rules"
-    settings.tool_platform_enabled = True
     try:
         provider = FakeProvider(
             [
