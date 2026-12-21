@@ -9,7 +9,10 @@ tmp-shots
 .archify
 .trae
 .vscode
-docs
+# docs 默认不进上下文；但 Web 构建要读 docs/user-guide 的 Markdown（页面用 ?raw 引入）。
+docs/**
+!docs/user-guide
+!docs/user-guide/**
 fixtures
 contracts
 backend/tests

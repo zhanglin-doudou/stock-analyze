@@ -9,19 +9,25 @@ ARG STOCK_PUBLIC_URL
 ENV STOCK_PUBLIC_URL=${STOCK_PUBLIC_URL}
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 WORKDIR /app
+# 镜像内保持与仓库一致的目录层级（/app/frontend/...、/app/docs/...）：
+# 页面用 `?raw` 从 `apps/web/src/pages` 上溯到仓库根 docs/user-guide，
+# 若把 frontend 内容平铺到 /app，相对路径会落到镜像根 /docs 而解析失败。
 # 依赖层（lockfile 不变则不重装）
-COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
-COPY frontend/apps/web/package.json apps/web/package.json
-COPY frontend/packages/api-client/package.json packages/api-client/package.json
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml /app/frontend/
+COPY frontend/apps/web/package.json /app/frontend/apps/web/package.json
+COPY frontend/packages/api-client/package.json /app/frontend/packages/api-client/package.json
+WORKDIR /app/frontend
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 # 构建
-COPY frontend/apps/web apps/web
-COPY frontend/packages/api-client packages/api-client
+COPY frontend/apps/web /app/frontend/apps/web
+COPY frontend/packages/api-client /app/frontend/packages/api-client
+# 使用指南正文由产品在仓库根 docs/user-guide 维护，报告/导入页用 ?raw 直接引入。
+COPY docs/user-guide /app/docs/user-guide
 RUN pnpm --filter web build
 
 FROM nginx:1.27-alpine AS runtime
 COPY infra/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY infra/nginx/security-headers.conf /etc/nginx/security-headers.conf
-COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+COPY --from=build /app/frontend/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
