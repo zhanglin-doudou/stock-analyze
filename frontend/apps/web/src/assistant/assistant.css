@@ -89,10 +89,10 @@
   max-width: 1280px;
   min-height: 0;
   margin: 0 auto;
-  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   background: var(--surface-raised);
+  position: relative;
 }
 
 /* 页面顶部栏：沿用「问答历史」等页面标题/说明的视觉规范，不复用弹窗紧凑 header。 */
@@ -103,24 +103,12 @@
   justify-content: space-between;
   gap: var(--s4);
   flex-wrap: wrap;
-  padding: var(--s4) var(--s6);
-  border-bottom: 1px solid var(--line-strong);
+  padding: var(--s2) var(--s6);
+  position: absolute;
+  top: -48px;
+  right: 0;
 }
-.sa-chat-head-text { min-width: 0; }
-.sa-chat-title {
-  margin: 0;
-  font-size: 26px;
-  font-weight: var(--fw-medium);
-  line-height: var(--lh-tight);
-  letter-spacing: -0.02em;
-}
-.sa-chat-sub {
-  margin: var(--s2) 0 0;
-  max-width: 640px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
+
 .sa-chat-actions {
   display: flex;
   align-items: center;
@@ -197,12 +185,18 @@
   from { opacity: 0; transform: translateY(8px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+@media (max-width: 1280px) {
+  .sa-assistant-page {
+    margin-top: 18px;
+  }
+}
 @media (max-width: 640px) {
   .sa-assistant-fab-group { right: 16px; bottom: 16px; }
   .sa-assistant-fab { padding: 0 14px 0 10px; }
   .sa-assistant-fab-secondary { width: 44px; height: 44px; }
   .sa-assistant-page {
     border-radius: var(--r-md);
+    margin-top: 12px;
   }
   .sa-chat-head {
     padding: var(--s4);

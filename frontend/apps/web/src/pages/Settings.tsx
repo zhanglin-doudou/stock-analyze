@@ -1413,11 +1413,8 @@ export function Settings() {
                 disabled={benchmarkSaving}
                 onClick={() => setBenchmarkConfirm({ kind: "default" })}
               >
-                恢复系统默认
+                恢复默认
               </button>
-              <span className="settings-hint">
-                当前版本 v{settings.version}；保存使用 If-Match 乐观锁，冲突不会覆盖。
-              </span>
             </div>
           </div>
         </section>
