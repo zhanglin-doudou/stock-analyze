@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ApiProblemError, type Nav as NavResult } from "@sa/api-client";
 import { Nav } from "./Nav";
 import { api } from "../client";
+import { currentMonth } from "../lib/date";
 
 vi.mock("../client", () => ({
   api: {
@@ -84,20 +85,41 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Nav 净值与收益页", () => {
-  it("初始只展示构建入口，不自动请求", () => {
+  it("进入页面默认以最新月份自动构建，且不再有构建/查看回合按钮", async () => {
     renderPage();
-    expect(screen.getByRole("button", { name: "构建净值与收益" })).toBeTruthy();
-    expect(screen.queryByTestId("nav-result")).toBeNull();
-    expect(getNav).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(getNav).toHaveBeenCalledWith({ period: currentMonth() }));
+    expect(await screen.findByTestId("nav-result")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "构建净值与收益" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "查看回合" })).toBeNull();
   });
 
-  it("点击构建后展示汇总指标与每日净值", async () => {
-    renderPage();
-
-    fireEvent.change(screen.getByLabelText("月份"), { target: { value: "2026-06" } });
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
-
+  it("选中月份即触发构建，无需点按钮", async () => {
+    renderPage(["/nav?period=2026-06"]);
     await waitFor(() => expect(getNav).toHaveBeenCalledWith({ period: "2026-06" }));
+
+    fireEvent.change(screen.getByLabelText("月份"), { target: { value: "2026-05" } });
+
+    await waitFor(() => expect(getNav).toHaveBeenLastCalledWith({ period: "2026-05" }));
+  });
+
+  it("年度与自定义区间换算为 from/to 请求", async () => {
+    renderPage(["/nav?period=2026"]);
+    await waitFor(() =>
+      expect(getNav).toHaveBeenCalledWith({ from: "2026-01-01", to: "2026-12-31" }),
+    );
+    cleanup();
+
+    vi.clearAllMocks();
+    getNav.mockResolvedValue(makeNav());
+    renderPage(["/nav?period=2026-06-01..2026-06-30"]);
+    await waitFor(() =>
+      expect(getNav).toHaveBeenCalledWith({ from: "2026-06-01", to: "2026-06-30" }),
+    );
+  });
+
+  it("构建后展示汇总指标与每日净值", async () => {
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByTestId("nav-result")).toBeTruthy();
     expect(screen.getByText(/已构建 2026-06 的净值与收益/)).toBeTruthy();
@@ -146,9 +168,7 @@ describe("Nav 净值与收益页", () => {
         ],
       }),
     );
-    renderPage();
-
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByTestId("nav-result")).toBeTruthy();
     expect(screen.getAllByText("阻断").length).toBeGreaterThanOrEqual(2);
@@ -175,9 +195,7 @@ describe("Nav 净值与收益页", () => {
         ],
       }),
     );
-    renderPage();
-
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByTestId("nav-blocked")).toBeTruthy();
     expect(screen.getByText("2026-06-10 ~ 2026-06-12")).toBeTruthy();
@@ -189,9 +207,7 @@ describe("Nav 净值与收益页", () => {
 
   it("降级状态给出排查提示", async () => {
     getNav.mockResolvedValue(makeNav({ status: "degraded" }));
-    renderPage();
-
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByText(/净值为降级结果/)).toBeTruthy();
   });
@@ -200,14 +216,12 @@ describe("Nav 净值与收益页", () => {
     getNav.mockResolvedValue(
       makeNav({ summary: { ...makeNav().summary, assumption: "back_solved" } }),
     );
-    renderPage();
-
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByText(/期初资产为反推值/)).toBeTruthy();
   });
 
-  it("后端 422（月份非法）走 RFC 7807 错误渲染", async () => {
+  it("后端 422（区间非法）走 RFC 7807 错误渲染", async () => {
     getNav.mockRejectedValue(
       new ApiProblemError({
         type: "about:blank",
@@ -221,23 +235,17 @@ describe("Nav 净值与收益页", () => {
         request_id: "req_nav_1",
       }),
     );
-    renderPage();
-
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
+    renderPage(["/nav?period=2026-06"]);
 
     expect(await screen.findByText("区间参数不合法。")).toBeTruthy();
     expect(screen.getByText("INVALID_PERIOD")).toBeTruthy();
     expect(screen.queryByTestId("nav-result")).toBeNull();
   });
 
-  it("月份格式非法时本地拦截，不发请求", async () => {
-    // jsdom 的 input[type=month] 会拒绝非法值，直接通过 URL 注入非法 period
-    // 才能覆盖 Nav.tsx 的本地格式校验分支（原 fireEvent.change 在 jsdom 下不生效，基线红灯）。
+  it("URL 上的非法期间回落到最新月份并自动构建", async () => {
     renderPage(["/nav?period=2026-6"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "构建净值与收益" }));
-
-    expect(await screen.findByText(/月份格式应为 YYYY-MM/)).toBeTruthy();
-    expect(getNav).not.toHaveBeenCalled();
+    await waitFor(() => expect(getNav).toHaveBeenCalledWith({ period: currentMonth() }));
+    expect(await screen.findByTestId("nav-result")).toBeTruthy();
   });
 });

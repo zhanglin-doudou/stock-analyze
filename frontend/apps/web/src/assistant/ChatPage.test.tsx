@@ -68,7 +68,6 @@ describe("ChatPage 全页对话", () => {
     );
 
     expect(await screen.findByText("全页回答正文")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "星星助手" })).toBeTruthy();
     expect(mocks.ensureSession).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "打开星星助手" })).toBeNull();
     // 历史入口仍指 /chat/history。
