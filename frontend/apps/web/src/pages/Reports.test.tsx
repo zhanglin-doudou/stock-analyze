@@ -735,7 +735,10 @@ describe("Reports 分享卡", () => {
     await openShareCard();
 
     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
-    expect(screen.getByText(/创建于 2026-06-01/)).toBeTruthy();
+    const createdLine = screen.getByText(/创建于/);
+    expect(createdLine.querySelector("time")?.getAttribute("datetime")).toBe(
+      new Date(SHARE.created_at).toISOString(),
+    );
     expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
   });

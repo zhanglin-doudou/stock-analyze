@@ -6,6 +6,7 @@ import type { StrategyEvalRun } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { currentDate, currentYearToken } from "../../lib/date";
+import { formatDateTime } from "../../lib/datetime";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
@@ -161,7 +162,7 @@ export function StrategyEvaluations(): ReactElement {
               </td>
               <td>{summaryNumber(run, "rule_coverage") ?? "—"}%</td>
               <td>{summaryNumber(run, "data_coverage") ?? "—"}%</td>
-              <td>{run.created_at}</td>
+              <td>{formatDateTime(run.created_at)}</td>
               <td>
                 <Link className="btn-text" to={`/strategies/${strategyId}/evaluations/${run.run_id}`}>
                   报告

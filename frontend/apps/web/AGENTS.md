@@ -105,6 +105,14 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 
 组件放置边界：无业务语义的通用原语/Radix 包装放 `src/components/ui/`；跨页面共享的应用组件放 `src/ui/`；仅服务单个功能域的组件放对应 `pages/<feature>/` 或功能目录。
 
+### 时间显示：`FromNow` / `formatDateTime`（2026-12-21）
+
+- **非列表**（详情、卡片、面板、弹层、页头）显示 `created_at` / `updated_at` / `deleted_at` 一律使用 `src/ui/FromNow.tsx`：正文为相对时间（如「3 分钟前」），hover / 键盘聚焦的 tooltip 显示 `YYYY-MM-DD HH:mm:ss` 绝对时间，`<time datetime>` 同步写入 ISO 值。
+- **列表**（`DataTable` 列、`<table>` / `<ul>` 行）内的时间直接调用 `formatDateTime(value)` 输出 `YYYY-MM-DD HH:mm:ss`，不要逐行挂 tooltip。
+- 两个能力都来自 `src/lib/datetime.ts`（dayjs + `zh-cn` + `relativeTime` 插件）：页面禁止自行 `toLocaleDateString` / `toLocaleTimeString` / 手拼 `new Date()`，也不要另写一份相对时间实现。
+- 空值交给 `FromNow` 的 `fallback`（默认「—」）或调用方占位；非法值原样输出，禁止渲染 `Invalid Date`。
+- 其他业务时间（`generated_at`、`expires_at`、审计 `at` 等）在非列表处同样优先 `FromNow`，无法相对化时用 `formatDateTime`；会话内聊天时间仍用 `formatChatTime`。
+
 ## 7. Tailwind 与 Radix 边界
 
 - Tailwind 全站可用，但必须保持 `prefix: "tw-"`、`preflight: false`，content 覆盖 `./src/**/*.{ts,tsx}`；唯一样式入口 `src/styles/tailwind.css` 由 `main.tsx` 引入。

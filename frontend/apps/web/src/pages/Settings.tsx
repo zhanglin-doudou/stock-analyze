@@ -14,7 +14,7 @@ import type {
 import { api } from "../client";
 import { cacheSettings, clearSettingsCache, fetchSettings, saveSettings } from "../data/settings";
 import { queryClient } from "../data/queryClient";
-import { formatChatDateTime } from "../lib/datetime";
+import { formatDateTime } from "../lib/datetime";
 import { clearSession, isAuthenticated } from "../store/session";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 import { ProblemView, toProblem } from "../ui/Problem";
@@ -888,7 +888,7 @@ export function Settings() {
                 <div className="settings-profile-item">
                   <span className="settings-label">上次登录时间</span>
                   <span className="settings-profile-value">
-                    {profile.last_login_at ? formatChatDateTime(profile.last_login_at) : "—"}
+                    {profile.last_login_at ? formatDateTime(profile.last_login_at) : "—"}
                   </span>
                 </div>
               </div>

@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "../client";
 import { isValidPeriod, periodToDateRange } from "../lib/date";
+import { formatDateTime } from "../lib/datetime";
 import { Cursor } from "../ui/Cursor";
 import { FilterBar, FilterField } from "../ui/FilterBar";
 import { PeriodInput } from "../ui/PeriodInput";
@@ -228,7 +229,7 @@ export function Trades() {
       key: "deleted",
       header: "状态",
       priority: 2,
-      render: (row) => (row.deleted_at ? `已删除 ${row.deleted_at}` : "正常"),
+      render: (row) => (row.deleted_at ? `已删除 ${formatDateTime(row.deleted_at)}` : "正常"),
     },
     {
       key: "actions",

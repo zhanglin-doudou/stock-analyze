@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { ReportDetailOut, ReportShareOut } from "@sa/api-client";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../../client";
-import { formatChatDateTime } from "../../lib/datetime";
+import { formatDateTime } from "../../lib/datetime";
 import { useCopy } from "../../lib/useCopy";
+import { FromNow } from "../../ui/FromNow";
 import { toProblem } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -189,10 +190,12 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
 
             {!loadingShare && !loadError && share ? (
               <>
-                <p className="muted">创建于 {formatChatDateTime(share.created_at)}</p>
+                <p className="muted">
+                  创建于 <FromNow value={share.created_at} />
+                </p>
                 <p className="muted">
                   {share.expires_at
-                    ? `有效期至 ${formatChatDateTime(share.expires_at)}`
+                    ? `有效期至 ${formatDateTime(share.expires_at)}`
                     : "永久有效，撤销后失效"}
                 </p>
                 <input

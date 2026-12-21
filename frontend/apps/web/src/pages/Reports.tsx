@@ -9,7 +9,7 @@ import type {
 } from "@sa/api-client";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../client";
-import { formatChatDateTime } from "../lib/datetime";
+import { formatDateTime } from "../lib/datetime";
 import { LoadingState, Spinner } from "../components/ui/spinner";
 import { ProblemView, toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
@@ -698,7 +698,7 @@ function ReportsContent() {
               </div>
               <p className="muted">
                 {detail.trigger === "auto" ? "自动生成" : "手动生成"} ·{" "}
-                {formatChatDateTime(detail.generated_at)}
+                {formatDateTime(detail.generated_at)}
                 {detail.data_as_of ? ` · 数据截至 ${detail.data_as_of}` : ""}
               </p>
               {detail.error ? <p className="reports-error">{detail.error}</p> : null}
