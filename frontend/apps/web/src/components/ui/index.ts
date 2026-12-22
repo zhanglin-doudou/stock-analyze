@@ -20,6 +20,7 @@ export * from "./input";
 export * from "./json-pre";
 export * from "./label";
 export * from "./popover";
+export * from "./question-text";
 export * from "./radix-icons";
 export * from "./portal";
 export * from "./select";

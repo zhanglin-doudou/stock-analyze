@@ -235,6 +235,73 @@ describe("规则审核", () => {
     expect(strategies.confirmRule).toHaveBeenCalledWith("s1", "r1", "2", expect.any(String));
   });
 
+  it("拒绝规则先弹二次确认，确认后才调用接口", async () => {
+    strategies.rules.mockResolvedValue({ items: [rule], next_cursor: null });
+    strategies.rejectRule.mockResolvedValue({ ...rule, status: "rejected" });
+
+    renderWithProvider(
+      [{ path: "/", element: <Outlet context={outletContext()} />, children: [{ path: "rules", element: <StrategyRules /> }] }],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    await screen.findByText("R01 · 单票权重上限（占总资产）");
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(strategies.rejectRule).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认拒绝" }));
+    await waitFor(() => expect(strategies.rejectRule).toHaveBeenCalledTimes(1));
+    expect(strategies.rejectRule).toHaveBeenCalledWith("s1", "r1", "2", expect.any(String));
+  });
+
+  it("已拒绝规则：按钮置灰、点击不确认，问号提示需先编辑", async () => {
+    strategies.rules.mockResolvedValue({
+      items: [{ ...rule, status: "rejected" }],
+      next_cursor: null,
+    });
+
+    renderWithProvider(
+      [{ path: "/", element: <Outlet context={outletContext()} />, children: [{ path: "rules", element: <StrategyRules /> }] }],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    await screen.findByText("R01 · 单票权重上限（占总资产）");
+    const confirmButton = screen.getByRole("button", { name: /^确认/ });
+    expect(confirmButton.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByLabelText("已拒绝的规则需要编辑后才能再次确认")).toBeTruthy();
+    fireEvent.click(confirmButton);
+    expect(strategies.confirmRule).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
+  });
+
+  it("状态 tab 显示当前版本各状态条数", async () => {
+    strategies.rules.mockResolvedValue({
+      items: [
+        rule,
+        { ...rule, rule_id: "r2", status: "draft" },
+        { ...rule, rule_id: "r3", status: "confirmed" },
+        { ...rule, rule_id: "r4", status: "rejected" },
+        { ...rule, rule_id: "r5", status: "superseded" },
+      ],
+      next_cursor: null,
+    });
+
+    renderWithProvider(
+      [{ path: "/", element: <Outlet context={outletContext()} />, children: [{ path: "rules", element: <StrategyRules /> }] }],
+      "/rules",
+      <StrategyRules />,
+    );
+
+    await screen.findByRole("button", { name: /^全部\s*5$/ });
+    expect(screen.getByRole("button", { name: /^待确认\s*2$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^已确认\s*1$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^已拒绝\s*1$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^已替代\s*1$/ })).toBeTruthy();
+  });
+
   it("409 版本冲突展示 7807 文案", async () => {
     strategies.rules.mockResolvedValue({ items: [rule], next_cursor: null });
     strategies.confirmRule.mockRejectedValue({
@@ -316,7 +383,7 @@ describe("规则审核（当前版本口径）", () => {
       <StrategyRules />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "查看抽取结果" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看上次抽取结果" }));
 
     expect(await screen.findByText("采纳 2 条")).toBeTruthy();
     expect(screen.getByText("拒绝 13 条")).toBeTruthy();
@@ -331,7 +398,7 @@ describe("规则审核（当前版本口径）", () => {
     };
     const { rerender } = render(<ExtractionResultPanel version={version} />);
 
-    expect(screen.getByRole("button", { name: "查看抽取结果" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看上次抽取结果" })).toBeTruthy();
     expect(screen.queryByText("采纳 1 条")).toBeNull();
 
     rerender(<ExtractionResultPanel version={version} revealSignal={1} />);
@@ -339,6 +406,7 @@ describe("规则审核（当前版本口径）", () => {
     expect(await screen.findByText("采纳 1 条")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "收起抽取结果" }));
     expect(screen.queryByText("采纳 1 条")).toBeNull();
+    expect(screen.getByRole("button", { name: "查看抽取结果" })).toBeTruthy();
   });
 
   it("superseded 规则隐藏确认/拒绝/编辑操作", async () => {

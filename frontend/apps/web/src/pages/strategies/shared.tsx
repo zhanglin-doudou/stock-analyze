@@ -115,7 +115,7 @@ export function StrategyDisclaimer(): ReactElement {
 
 /**
  * 抽取结果回显（后端 `extraction_summary` / `extraction_error_code`）：
- * 默认折叠，点「查看抽取结果」展开；手动触发抽取后由 `revealSignal` 自动展开。
+ * 默认折叠，点「查看上次抽取结果」展开；手动触发抽取后由 `revealSignal` 自动展开。
  */
 export function ExtractionResultPanel({
   version,
@@ -144,7 +144,11 @@ export function ExtractionResultPanel({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        {open ? "收起抽取结果" : "查看抽取结果"}
+        {open
+          ? "收起抽取结果"
+          : revealSignal === 0
+            ? "查看上次抽取结果"
+            : "查看抽取结果"}
       </button>
       {!open ? null : failed ? (
         <p className="strategy-note">

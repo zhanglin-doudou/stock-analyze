@@ -906,6 +906,7 @@
 | STRATEGY_DOC_TOO_LARGE | 413 | 策略正文超过 64 KiB | 策略正文太长了。 | 精简到 64 KiB 以内后再保存。 | 否 |
 | STRATEGY_EVAL_NOT_READY | 409 | 无 confirmed 规则/持仓基线未构建（P1 评估未就绪） | 还没有可评估的规则或数据。 | 先确认至少一条规则并构建好持仓/暴露基线。 | 是 |
 | STRATEGY_EVAL_IN_PROGRESS | 409 | 同用户评估在途 | 这个策略已有评估在跑。 | 等待当前评估结束，或取消后再发起。 | 是 |
+| STRATEGY_RULE_CONFLICT | 409 | 规则已被取代/已拒绝/同版本同类型重复（非 If-Match 版本冲突） | 这条规则当前状态不能这样操作。 | 刷新规则列表；已被取代的规则请确认最新版本，已拒绝的规则请先编辑。 | 否 |
 | WEAK_PASSWORD | 422 | 密码强度不足 | 密码太简单。 | 至少 12 位并包含大小写与数字。 | 否 |
 | VALIDATION_ERROR | 422 | 参数/字段校验失败 | 请求参数有问题。 | 按 errors[] 修正字段后重试。 | 否 |
 | IDEMPOTENCY_KEY_REUSED | 422 | 同键不同 body | 幂等键被用于了不同请求。 | 换一个新的 Idempotency-Key。 | 否 |
@@ -1113,9 +1114,9 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-145 | strategy_version_detail | 200 历史正文只读；不存在/跨账号 404 | fx_strategy | P1 |
 | API-146 | strategy_extract | 202 + Location；缺幂等键 422；归档 409 STRATEGY_DOC_ARCHIVED；版本不属于文档/跨账号 404；在途 409 JOB_ALREADY_RUNNING；失败 job failed + 版本 extraction_status=failed | fx_strategy | P1 |
 | API-147 | strategy_rules_list | 200 `status/version_id` 过滤；含 `rule_params` 与 `source_version_id/source_span{start,end}/source_quote/confidence_ppm(ppm)`；游标损坏 400；跨账号 404；admin 403 | fx_strategy | P1 |
-| API-148 | strategy_rule_update | 阈值/样本/解释/`rule_params` 编辑出 draft 版本；缺头 422；旧版本 409；非 R08 带 rule_params 422；跨账号 404 | fx_strategy | P1 |
-| API-149 | strategy_rule_confirm | 校验通过置 confirmed；已 confirmed 重放 200；缺头 422；旧版本 409；非法 rule_params 422 | fx_strategy | P1 |
-| API-150 | strategy_rule_reject | 置 rejected 保留 span；已 rejected 重放 200；旧版本 409 | fx_strategy | P1 |
+| API-148 | strategy_rule_update | 阈值/样本/解释/`rule_params` 编辑出 draft 版本；缺头 422；旧版本 409；已取代规则 409 STRATEGY_RULE_CONFLICT；非 R08 带 rule_params 422；跨账号 404 | fx_strategy | P1 |
+| API-149 | strategy_rule_confirm | 校验通过置 confirmed；已 confirmed 重放 200；缺头 422；旧版本 409；已取代/已拒绝 409 STRATEGY_RULE_CONFLICT；非法 rule_params 422 | fx_strategy | P1 |
+| API-150 | strategy_rule_reject | 置 rejected 保留 span；已 rejected 重放 200；旧版本 409；已取代规则 409 STRATEGY_RULE_CONFLICT | fx_strategy | P1 |
 | API-151 | strategy_templates_list | 200 三个模板元数据 + `content_md`；只读常量；admin 403 | fx_strategy | P1 |
 | API-152 | strategy_eval_create | 202 + Location；同 inputs_hash 已成功且 force=false → 200 reused=true；force=true → 202；在途 409 STRATEGY_EVAL_IN_PROGRESS；未激活/未构建/无 confirmed 409 STRATEGY_EVAL_NOT_READY；归档 409；跨账号 404 | fx_strategy | P1 |
 | API-153 | strategy_eval_list | 200 按 strategy_id/status 过滤；游标损坏 400；admin 403 | fx_strategy | P1 |
@@ -1127,7 +1128,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-159 | persona_history | 200 按 computed_at 倒序 + 游标；游标损坏 400；admin 403 | fx_strategy | P1 |
 | API-160 | persona_rebuild | 202 + Location；同期间同输入幂等；缺幂等键 422；期间倒置 422；同 scope 参数不同 409；无完成 run 且评估在途 409 `STRATEGY_EVAL_IN_PROGRESS` | fx_strategy | P1 |
 | API-161 | strategy_comparison | 三种 mode；样本不足只返回 insufficient；结论只用 hhi_equity，hhi_total 仅展示；跨账号 404；参数缺失 422 | fx_strategy | P1 |
-| API-162 | strategy_rule_create | 201 draft（`manual-*`、`manual_edited=true`）；同版本同 rule_type 重复 409（DB 部分唯一索引兜并发）；其他规则带 rule_params 422 | fx_strategy | P1 |
+| API-162 | strategy_rule_create | 201 draft（`manual-*`、`manual_edited=true`）；同版本同 rule_type 重复 409 STRATEGY_RULE_CONFLICT（DB 部分唯一索引兜并发）；其他规则带 rule_params 422 | fx_strategy | P1 |
 | API-046 | journal_create_link | 201、round_id 关联；跨用户 404 | fx_base | P0 |
 | API-047 | journal_list_filter | 200 按 round_id 过滤，仅本人 | fx_base | P0 |
 | API-048 | journal_update_version | version+1；旧 If-Match 409 | fx_base | P1 |

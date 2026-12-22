@@ -74,6 +74,11 @@ def _conflict(detail: str) -> ApiError:
     return ApiError(ErrorCode.VERSION_CONFLICT, detail=detail)
 
 
+def _state_conflict(detail: str) -> ApiError:
+    """规则状态/重复冲突（不是 If-Match 版本过期），文案与 detail 对齐。"""
+    return ApiError(ErrorCode.STRATEGY_RULE_CONFLICT, detail=detail)
+
+
 def _invalid(field: str, detail: str) -> ApiError:
     return ApiError(
         ErrorCode.VALIDATION_ERROR,
@@ -664,7 +669,7 @@ async def update_rule(
     if rule is None:
         raise _rule_not_found(rule_id)
     if rule["status"] == "superseded":
-        raise _conflict("该规则已被新版本取代，不能编辑")
+        raise _state_conflict("该规则已被新版本取代，不能编辑")
     if int(rule["rule_version"]) != expected_version:
         raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
 
@@ -765,9 +770,9 @@ async def confirm_rule(
     if rule["status"] == "confirmed":
         return rule
     if rule["status"] == "superseded":
-        raise _conflict("该规则已被新版本取代，不能确认")
+        raise _state_conflict("该规则已被新版本取代，不能确认")
     if rule["status"] == "rejected":
-        raise _conflict("已拒绝的规则不能直接确认，请先编辑")
+        raise _state_conflict("已拒绝的规则不能直接确认，请先编辑")
     if int(rule["rule_version"]) != expected_version:
         raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
     _validate_rule_values(
@@ -824,7 +829,7 @@ async def reject_rule(
     if rule["status"] == "rejected":
         return rule
     if rule["status"] == "superseded":
-        raise _conflict("该规则已被新版本取代，不能拒绝")
+        raise _state_conflict("该规则已被新版本取代，不能拒绝")
     if int(rule["rule_version"]) != expected_version:
         raise _conflict(f"规则版本冲突：当前 {rule['rule_version']}，提交 {expected_version}")
     await repo.update_rule(
@@ -897,7 +902,7 @@ async def create_manual_rule(
         and row["status"] in {"draft", "confirmed"}
         for row in existing
     ):
-        raise _conflict(f"当前版本已存在 {rule_type} 的手工规则")
+        raise _state_conflict(f"当前版本已存在 {rule_type} 的手工规则")
 
     try:
         created = await repo.insert_rule(
@@ -925,7 +930,7 @@ async def create_manual_rule(
         )
     except IntegrityError as exc:
         # 迁移 0036 的部分唯一索引兜住并发创建：同版本同 rule_type（draft/confirmed）。
-        raise _conflict(f"当前版本已存在 {rule_type} 的手工规则") from exc
+        raise _state_conflict(f"当前版本已存在 {rule_type} 的手工规则") from exc
     await record(
         session,
         action="strategy.rule.create",

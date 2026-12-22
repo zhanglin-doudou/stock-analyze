@@ -807,6 +807,7 @@ If-Match: "3"
 
 - `If-Match` 缺头 → 422 `VALIDATION_ERROR`（detail `If-Match required`），不使用 428。
 - 版本不匹配 → 409 `VERSION_CONFLICT`。
+- 规则状态不允许（已被取代/已拒绝/同版本同类型手工规则重复）→ 409 `STRATEGY_RULE_CONFLICT`，不借用 `VERSION_CONFLICT` 的「刷新重提」文案（2026-12-22 收口）。
 - `Idempotency-Key` 同 key 同 body 返回同资源；不同 body → 409 `IDEMPOTENCY_KEY_REUSED`。
 - 在途同 key → 409 `IDEMPOTENCY_IN_PROGRESS`。
 - 已 active 的 API-142、已 confirmed 的 API-149、已终态的 API-155 重放返回 **200**（幂等）；reject（API-150）同样幂等，不重复变更。

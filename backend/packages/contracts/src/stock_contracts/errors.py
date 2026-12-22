@@ -71,6 +71,8 @@ class ErrorCode(StrEnum):
     STRATEGY_DOC_TOO_LARGE = "STRATEGY_DOC_TOO_LARGE"
     STRATEGY_EVAL_NOT_READY = "STRATEGY_EVAL_NOT_READY"
     STRATEGY_EVAL_IN_PROGRESS = "STRATEGY_EVAL_IN_PROGRESS"
+    # 规则状态/重复冲突（非 If-Match 版本冲突，2026-12-22）
+    STRATEGY_RULE_CONFLICT = "STRATEGY_RULE_CONFLICT"
     EXPORT_EMPTY = "EXPORT_EMPTY"
     EXPORT_EXPIRED = "EXPORT_EXPIRED"
     SHARE_EXPIRED = "SHARE_EXPIRED"
@@ -311,6 +313,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             "等待当前评估结束，或取消后再发起。",
             True,
         ),
+        _p(
+            ErrorCode.STRATEGY_RULE_CONFLICT,
+            409,
+            "这条规则当前状态不能这样操作。",
+            "刷新规则列表；已被取代的规则请确认最新版本，已拒绝的规则请先编辑。",
+            False,
+        ),
         _p(ErrorCode.EXPORT_EMPTY, 422, "当前没有可导出的数据。", "先导入交易记录。", False),
         _p(ErrorCode.EXPORT_EXPIRED, 410, "下载链接已过期。", "重新创建导出任务。", True),
         _p(ErrorCode.SHARE_EXPIRED, 410, "分享链接已失效。", "向分享者索取新链接。", False),
@@ -532,7 +541,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 71
+SEED_ERROR_COUNT = 72
 
 
 def problem_catalog() -> list[Problem]:

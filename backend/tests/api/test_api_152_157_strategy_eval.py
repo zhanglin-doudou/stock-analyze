@@ -916,4 +916,4 @@ async def test_api_162_concurrent_manual_rule_one_created_one_conflict(
     statuses = sorted(response.status_code for response in responses)
     assert statuses == [201, 409], [response.text for response in responses]
     conflict = next(response for response in responses if response.status_code == 409)
-    assert conflict.json()["code"] == "VERSION_CONFLICT"
+    assert conflict.json()["code"] == "STRATEGY_RULE_CONFLICT"
