@@ -286,7 +286,7 @@
 
 - `definition_version="1.0"`；分母/方向/样本变化 MAJOR，窗口/精度 MINOR。
 - `holding_daily/exposure`：`data_as_of` = 行情覆盖日；`sector_as_of` 单独；`holdings_built_through` 来自 `asset_build_state`。
-- `holdings_definition_version` = 持仓/上下文公式版本 + 资产会计版本（格式 `1.0|2.9`，前为 holding 公式、后为 `asset_build_state.definition_version`）；资产版本变更必须 bump。
+- `holdings_definition_version` = 持仓/上下文公式版本 + 资产会计版本（格式 `1.1|2.9`，前为 holding 公式、后为 `asset_build_state.definition_version`）；资产版本变更必须 bump。清仓卖出行保留本段 streak 首买日/首买净价（2026-12-22 修复前为 null）。
 - `asset_definition_version` 不新增 state 列：读取既有 `asset_build_state.definition_version`，写入 snapshot/context。
 - `trade_context` 失效键：`trade_version + holding_definition_version + asset_definition_version + holdings_built_through + data_as_of + sector_as_of + bars_fingerprint + forward_definition_version + scenario_hash`。
 - 场景：`scenario_code=reference_v1`、`scenario_source=default`、`stop=-5%`、`target=+10%`、`horizon_bars=60`；P1 仅 `scenario_source=user` 的显式场景参与规则。

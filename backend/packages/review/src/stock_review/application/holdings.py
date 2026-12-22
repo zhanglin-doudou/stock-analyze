@@ -38,7 +38,7 @@ from stock_review.repositories.holdings import (
     PortfolioExposureRepository,
 )
 
-HOLDING_FORMULA_VERSION = "1.0"
+HOLDING_FORMULA_VERSION = "1.1"
 HOLDING_DEFINITION_VERSION_PREFIX = HOLDING_FORMULA_VERSION
 
 # 行状态（holding_daily.status / exposure.status / snapshot.status）
@@ -67,7 +67,7 @@ _SNAPSHOT_CLASSES = frozenset({"stock", "fund"})
 
 
 def holding_definition_version(asset_definition_version: str) -> str:
-    """`1.0|2.9`（holding 公式版本 | 资产会计版本）。"""
+    """`1.1|2.9`（holding 公式版本 | 资产会计版本）。"""
     return f"{HOLDING_FORMULA_VERSION}|{asset_definition_version}"
 
 

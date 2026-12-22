@@ -89,7 +89,7 @@ validate_feature_catalog(
 )
 
 CONTEXT_DEFINITION_VERSION = "1.0"
-HOLDING_FORMULA_VERSION = "1.0"
+HOLDING_FORMULA_VERSION = "1.1"
 SCENARIO_CODE = "reference_v1"
 SCENARIO_SOURCE = "default"
 STOP_PCT_BPS = 500
@@ -269,7 +269,7 @@ DEFAULT_SCENARIO_HASH = scenario_hash()
 
 
 def holding_definition_version(asset_version: str) -> str:
-    """`1.0|2.9`（holding 公式版本 | 资产会计版本），资产版本变更必须 bump。"""
+    """`1.1|2.9`（holding 公式版本 | 资产会计版本），资产版本变更必须 bump。"""
     return f"{HOLDING_FORMULA_VERSION}|{asset_version}"
 
 
