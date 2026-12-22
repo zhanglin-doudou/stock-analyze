@@ -298,7 +298,8 @@ async def test_disabled_tools_absent_from_catalog_and_rejected() -> None:
     ids = {item.spec.id for item in catalog.all()}
     assert "builtin.sector_exposure" not in ids
     assert "builtin.attribution_summary" not in ids
-    assert len(ids) == 11
+    assert "builtin.docs_search" in ids
+    assert len(ids) == 12
 
     results = await ToolExecutor().execute(
         (ToolCall(call_id="c1", tool_id="builtin.sector_exposure", args={}),),
@@ -334,3 +335,88 @@ async def test_plan_prompt_prioritizes_previous_report_and_hides_disabled() -> N
     assert "上期" in text
     assert "builtin.sector_exposure" not in text
     assert "builtin.attribution_summary" not in text
+
+
+async def test_help_docs_rule_route_injects_query() -> None:
+    """规则兜底：help_docs → builtin.docs_search，query 取指代消解后的问题。"""
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+
+    understanding = Understanding(
+        intents=(Intent.HELP_DOCS,),
+        confidence=0.9,
+        period=None,
+        entities=(),
+        resolved_query="账单导入第三步怎么选类型",
+    )
+    plan = RulePlanner().plan(understanding, catalog)
+    assert [call.tool_id for call in plan.calls] == ["builtin.docs_search"]
+    assert plan.calls[0].args == {"query": "账单导入第三步怎么选类型"}
+
+    empty_query = Understanding(
+        intents=(Intent.HELP_DOCS,),
+        confidence=0.9,
+        period=None,
+        entities=(),
+        resolved_query="",
+    )
+    fallback = RulePlanner().plan(empty_query, catalog)
+    assert fallback.calls[0].args["query"] == "帮助文档"
+
+
+def test_docs_search_schema_rejects_unknown_and_out_of_range() -> None:
+    """AC-09：只读 schema 拒绝未知字段 / 超长 query / top_n 越界。"""
+    from stock_delivery.chat.tools.schema import validate_args
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    spec = next(item for item in BUILTIN_SPECS if item.name == "docs_search")
+    assert spec.max_calls_per_turn == 2 and spec.timeout_ms == 12_000
+    assert spec.mcp_exposed is False
+    assert validate_args(spec.input_schema, {"query": "怎么导入账单"}) == []
+    assert validate_args(spec.input_schema, {})
+    assert any(
+        "不允许的字段" in error
+        for error in validate_args(spec.input_schema, {"query": "q", "foo": 1})
+    )
+    assert any(
+        "长度大于 200" in error for error in validate_args(spec.input_schema, {"query": "问" * 201})
+    )
+    assert any(
+        "大于 maximum" in error
+        for error in validate_args(spec.input_schema, {"query": "q", "top_n": 9})
+    )
+
+
+async def test_executor_rejects_docs_search_bad_args() -> None:
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    results = await ToolExecutor().execute(
+        (
+            ToolCall(
+                call_id="c1",
+                tool_id="builtin.docs_search",
+                args={"query": "q", "top_n": 9},
+            ),
+        ),
+        catalog,
+        _ctx(),
+    )
+    assert results[0].error_code == "TOOL_ARGUMENT_INVALID"
+
+
+async def test_plan_prompt_lists_help_docs_contract() -> None:
+    from stock_delivery.chat.tools.planner import render_plan_system
+    from stock_review.application.chat.provider import BUILTIN_SPECS
+
+    provider = _Provider(BUILTIN_SPECS)
+    registry = _catalog(BUILTIN_SPECS, provider)
+    catalog = await registry.snapshot(_ctx())
+    text = render_plan_system(catalog)
+    assert "builtin.docs_search" in text
+    assert "帮助文档" in text

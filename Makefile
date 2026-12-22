@@ -323,6 +323,10 @@ sync-sector-bars:
 build-trade-flags:
 	@$(PY) -m stock_api.cli build-trade-flags $(ARGS)
 
+.PHONY: index-docs
+index-docs:
+	@$(PY) -m stock_api.cli index-docs $(ARGS)
+
 .PHONY: purge-email-codes
 purge-email-codes:
 	@$(PY) -m stock_api.cli purge-email-codes $(ARGS)

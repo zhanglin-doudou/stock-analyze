@@ -49,9 +49,11 @@ async def test_capabilities_tools_have_contract(client: httpx.AsyncClient, user)
     tools = resp.json()["tools"]
     tool_ids = {tool["tool_id"] for tool in tools}
     # 2026-12-15：板块/归因工具临时下线，不再出现在能力目录。
+    # 2026-12-22：帮助文档检索 docs_search 已启用（T-HC-06），出现在能力目录。
     assert "builtin.sector_exposure" not in tool_ids
     assert "builtin.attribution_summary" not in tool_ids
-    assert len(tools) == 11
+    assert "builtin.docs_search" in tool_ids
+    assert len(tools) == 12
     for tool in tools:
         assert tool["tool_id"].startswith("builtin.")
         assert tool["title"] and tool["answers"]

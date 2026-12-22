@@ -58,6 +58,7 @@ class ToolName(StrEnum):
     DATA_QUALITY = "data_quality"
     METRIC_EXPLAIN = "metric_explain"
     LOAD_REPORT = "load_report"
+    DOCS_SEARCH = "docs_search"
 
 
 class Intent(StrEnum):
@@ -74,4 +75,5 @@ class Intent(StrEnum):
     METRIC_EXPLAIN = "metric_explain"
     REPORT = "report"
     ADVICE = "advice"
+    HELP_DOCS = "help_docs"
     UNKNOWN = "unknown"

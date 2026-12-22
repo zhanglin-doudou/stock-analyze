@@ -496,11 +496,13 @@ class ToolDataContract:
 
 ### 5.5 校验与回退
 
-1. `_PlanIn` Pydantic 校验 + `args` 过 `input_schema`。
+1. `_PlanIn` Pydantic 校验 + `args` 过 `input_schema`（含 `pattern` 校验，格式不符同样进修复轮）。
 2. 无效（未知工具/坏 args/重复/超预算）→ 错误列表。
 3. **修复重试 1 次**：错误列表回给模型（`chat.plan.retry`，`prompt_version=chat.plan.v1`）。
 4. 仍失败 → `RulePlanner`（`auto`）或 `clarify`/降级（`llm`）。
 5. 每次 Planner 调用写 `chat_llm_call(purpose="plan")`；`ToolPlan` 落 `chat_turn.plan`（迁移 0025）。
+
+**确定性参数修正（2026-12-22）**：校验前先做可无损归一化的改写——单日 `period`（`YYYY-MM-DD`）→ 同日区间 `YYYY-MM-DD..YYYY-MM-DD`（工具层 `parse_period_label` 只认 `YYYY` / `YYYY-MM` / 区间；退化成整月会放大查询窗口、污染结论）。该改写对 RulePlanner 与 LlmPlanner 同时生效；年/月/区间原样保留，非法文案仍交给修复轮。
 
 ### 5.6 模式与回退（接 `CHAT_PLANNER_MODE`）
 

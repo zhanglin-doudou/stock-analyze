@@ -21,6 +21,10 @@ dependencies = [
     # 独立 psycopg 连接池；仅 CHAT_CHECKPOINTER_ENABLED=true 时懒加载）。
     "langgraph-checkpoint-postgres>=3.2,<4",
     "psycopg[binary,pool]>=3.2,<4",
+    # 帮助中心文档检索：pgvector 的 SQLAlchemy Vector 类型（迁移 0039）。
+    "pgvector>=0.3",
+    # 帮助文档 embedding/rerank 外呼（异步 HTTP，Chat 请求路径内使用）。
+    "httpx>=0.27",
 ]
 
 # ── 可选依赖：akshare 行情适配器（仅 MARKET_MODE=live 需要）────

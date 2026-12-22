@@ -7,8 +7,10 @@ RulePlanner。两者产出统一的 ToolPlan，交给 ToolExecutor 执行。
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal
 
 import json_repair
@@ -70,6 +72,8 @@ INTENT_ROUTES: dict[Intent, tuple[CapabilityRoute, ...]] = {
     Intent.DATA_QUALITY: (CapabilityRoute("data.quality.read"),),
     Intent.METRIC_EXPLAIN: (CapabilityRoute("metrics.explain", {"metric_id": "win_rate"}),),
     Intent.REPORT: (CapabilityRoute("reports.read", {"type": "monthly", "period": "last_month"}),),
+    # 2026-12-22：帮助中心文档检索（只读、公共数据）。
+    Intent.HELP_DOCS: (CapabilityRoute("docs.read"),),
     Intent.UNKNOWN: (
         CapabilityRoute("data.quality.read"),
         CapabilityRoute("portfolio.read"),
@@ -196,7 +200,11 @@ def _merge_args(
         merged["metric_id"] = base.get("metric_id") or route_args.get("metric_id") or "win_rate"
     if tool.spec.id.endswith("sector_exposure"):
         merged["taxonomy"] = base.get("taxonomy") or "industry"
-    return _filter_args(tool, merged)
+    if tool.spec.id.endswith("docs_search"):
+        # 设计 §5.3：query 取指代消解后的原问题；退化时给可检索的兜底词。
+        query = str(understanding.resolved_query or "").strip()
+        merged["query"] = (query or "帮助文档")[:200]
+    return _coerce_args(tool, _filter_args(tool, merged))
 
 
 def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -205,6 +213,46 @@ def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
         return dict(args)
     allowed = set(properties)
     return {key: value for key, value in args.items() if key in allowed}
+
+
+#: 工具层期间 token 的自定义区间分隔符（`parse_period_label` 同源）。
+_PERIOD_RANGE_SEP = ".."
+_DAY_PERIOD_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
+
+
+def _normalize_period(value: str) -> str:
+    """把单日期间规整成同日区间：`2026-12-22` → `2026-12-22..2026-12-22`。
+
+    工具层 `parse_period_label` 只认 `YYYY` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`；
+    LLM 规划常按用户原话（今天/某天）产出单日 `YYYY-MM-DD`，直接透传会被
+    input_schema 的 pattern 拒绝（TOOL_ARGUMENT_INVALID）。这里保留“只查这一天”
+    的语义，不退化成整月（放大范围会多查数据、污染结论）。
+    其它形态（年/月/区间/非日期文案）原样返回，交给 schema 校验与修复轮。
+    """
+    text = value.strip()
+    if _PERIOD_RANGE_SEP in text:
+        return text
+    match = _DAY_PERIOD_RE.match(text)
+    if match is None:
+        return text
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        day_text = f"{year:04d}-{month:02d}-{day:02d}"
+        date.fromisoformat(day_text)  # 仅在合法日期时才改写
+    except ValueError:
+        return text
+    return f"{day_text}{_PERIOD_RANGE_SEP}{day_text}"
+
+
+def _coerce_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any]:
+    """落库前做确定性参数修正（只处理可无损归一化的已知参数）。"""
+    coerced = dict(args)
+    properties = tool.spec.input_schema.get("properties")
+    props = properties if isinstance(properties, Mapping) else {}
+    period = coerced.get("period")
+    if "period" in props and isinstance(period, str):
+        coerced["period"] = _normalize_period(period)
+    return coerced
 
 
 # ── LLM Planner（chat.plan.v3）────────────────────────────────────
@@ -355,6 +403,15 @@ def _validate_args(schema: Mapping[str, Any], args: Mapping[str, Any]) -> str | 
                 return f"参数 {key} 不能大于 {maximum}"
         if ptype == "string" and not isinstance(value, str):
             return f"参数 {key} 应为 string"
+        if ptype == "string" and isinstance(value, str):
+            pattern = prop.get("pattern")
+            if isinstance(pattern, str):
+                try:
+                    matched = re.search(pattern, value) is not None
+                except re.error:
+                    matched = True
+                if not matched:
+                    return f"参数 {key} 格式不符 {pattern}"
         if ptype == "number" and not isinstance(value, (int, float)):
             return f"参数 {key} 应为 number"
         if ptype == "array":
@@ -401,7 +458,8 @@ def _normalize_plan(
             return None, f"未知工具 tool_id={item.tool_id!r}（不在目录中）"
         if item.tool_id in seen:
             return None, f"工具 {item.tool_id} 重复调用"
-        err = _validate_args(tool.spec.input_schema, item.args)
+        args = _coerce_args(tool, item.args)
+        err = _validate_args(tool.spec.input_schema, args)
         if err is not None:
             return None, f"{item.tool_id}: {err}"
         seen.add(item.tool_id)
@@ -409,7 +467,7 @@ def _normalize_plan(
             ToolCall(
                 call_id=f"call_{idx}",
                 tool_id=item.tool_id,
-                args=dict(item.args),
+                args=args,
                 step=1,
                 reason="llm_plan",
             )

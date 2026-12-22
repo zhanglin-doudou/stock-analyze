@@ -4,7 +4,8 @@ name: stock-analyze-dev
 
 services:
   db:
-    image: postgres:16
+    # pgvector：帮助中心文档检索（迁移 0039）依赖 vector 扩展；与 postgres:16 同源。
+    image: pgvector/pgvector:pg16
     container_name: sa-dev-db
     restart: unless-stopped
     environment:

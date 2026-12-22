@@ -15,11 +15,13 @@ from stock_contracts.chat.dto import ToolResult
 from stock_contracts.chat.enums import ToolName
 from stock_contracts.clock import Clock
 from stock_platform.config import Settings
+from stock_platform.kb.retriever import KbRetriever
 from stock_platform.ports import MarketDataSource, SectorDataSource
 
 from . import (
     assets,
     attribution,
+    kb,
     metrics,
     nav,
     period_summary,
@@ -43,6 +45,7 @@ class ChatQueryFacade:
         market_data: MarketDataSource,
         sector_data: SectorDataSource,
         settings: Settings,
+        kb_retriever: KbRetriever | None = None,
     ) -> None:
         self._ctx = ToolContext(
             session=session,
@@ -52,6 +55,8 @@ class ChatQueryFacade:
             sector_data=sector_data,
             settings=settings,
         )
+        # 帮助文档检索：默认按请求会话现建；测试可注入桩 retriever。
+        self._kb_retriever = kb_retriever
         self._seq = 0
 
     def _next_prefix(self) -> str:
@@ -87,6 +92,9 @@ class ChatQueryFacade:
                 return await metrics.run_explain(self._ctx, args, prefix=prefix)
             if tool is ToolName.LOAD_REPORT:
                 return await reports.run(self._ctx, args, prefix=prefix)
+            if tool is ToolName.DOCS_SEARCH:
+                retriever = self._kb_retriever or KbRetriever(self._ctx.session, self._ctx.settings)
+                return await kb.run(self._ctx, args, prefix=prefix, retriever=retriever)
             raise ValueError(f"未注册的工具: {tool}")
         except Exception as exc:
             return failed(tool, exc)

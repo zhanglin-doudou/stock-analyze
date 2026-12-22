@@ -21,6 +21,9 @@ from stock_contracts.constants import (
 REPO_ROOT = Path(__file__).resolve().parents[5]
 DEV_JWT_SECRET = "dev-only-insecure-secret-change-me"
 DEFAULT_EMAIL_CODE_PEPPER = "dev-only-email-code-pepper-change-me"
+#: 与迁移 `0039_kb_helpdocs` / ORM `KbChunk.embedding` 的 `vector(1024)` 绑定；
+#: 换模型必须重建索引（设计 §9）。不一致时配置校验直接失败。
+KB_VECTOR_DIM = 1024
 
 
 def build_dsn(user: str, password: str, host: str, port: int, database: str) -> str:
@@ -293,6 +296,41 @@ class Settings(BaseSettings):
             raise ValueError(
                 "生产环境密钥未正确注入（必须覆盖 dev 默认值且 ≥32 字符）: " + ", ".join(weak)
             )
+        return self
+
+    # ── 帮助中心文档检索（RAG over pgvector，2026-12-22）────────
+    # key 只从环境注入（repr=False 防误打印）；缺失时在线工具降级
+    # EMBEDDING_NOT_CONFIGURED、索引 CLI 退出码 4。
+    siliconflow_api_key: str | None = Field(None, alias="SILICONFLOW_API_KEY", repr=False)
+    siliconflow_base_url: str = Field("https://api.siliconflow.cn/v1", alias="SILICONFLOW_BASE_URL")
+    kb_embedding_model: str = Field("BAAI/bge-m3", alias="KB_EMBEDDING_MODEL")
+    kb_embedding_dim: int = Field(KB_VECTOR_DIM, alias="KB_EMBEDDING_DIM")
+    kb_rerank_model: str = Field("BAAI/bge-reranker-v2-m3", alias="KB_RERANK_MODEL")
+    # 向量召回条数与重排后返回条数；`KB_RERANK_MIN_SCORE_BP=3000` 即 0.30（H-1）。
+    kb_top_k: int = Field(20, alias="KB_TOP_K", ge=1, le=200)
+    kb_rerank_top_n: int = Field(5, alias="KB_RERANK_TOP_N", ge=1, le=8)
+    kb_rerank_min_score_bp: int = Field(3000, alias="KB_RERANK_MIN_SCORE_BP", ge=0, le=10_000)
+    kb_docs_dir: Path = Field(REPO_ROOT / "docs" / "user-guide", alias="KB_DOCS_DIR")
+    kb_chunk_max_chars: int = Field(1200, alias="KB_CHUNK_MAX_CHARS", ge=100)
+    kb_chunk_min_chars: int = Field(200, alias="KB_CHUNK_MIN_CHARS", ge=0)
+    kb_chunk_overlap_chars: int = Field(120, alias="KB_CHUNK_OVERLAP_CHARS", ge=0)
+    kb_embed_batch: int = Field(16, alias="KB_EMBED_BATCH", ge=1, le=64)
+    kb_http_timeout_s: float = Field(15.0, alias="KB_HTTP_TIMEOUT_S", gt=0)
+    kb_max_retries: int = Field(2, alias="KB_MAX_RETRIES", ge=0, le=5)
+    kb_rate_limit_per_second: float = Field(3.0, alias="KB_RATE_LIMIT_PER_SECOND", gt=0)
+
+    @model_validator(mode="after")
+    def _guard_kb_settings(self) -> Settings:
+        """向量维度与切片参数 fail-fast（不一致会让索引与检索静默错位）。"""
+        if self.kb_embedding_dim != KB_VECTOR_DIM:
+            raise ValueError(
+                f"KB_EMBEDDING_DIM 必须等于 {KB_VECTOR_DIM}"
+                "（与 platform.kb_chunk.embedding vector(1024) 绑定）"
+            )
+        if self.kb_chunk_min_chars > self.kb_chunk_max_chars:
+            raise ValueError("KB_CHUNK_MIN_CHARS 不能大于 KB_CHUNK_MAX_CHARS")
+        if self.kb_chunk_overlap_chars >= self.kb_chunk_max_chars:
+            raise ValueError("KB_CHUNK_OVERLAP_CHARS 必须小于 KB_CHUNK_MAX_CHARS")
         return self
 
     # ── 运维 ──────────────────────────────────────────────

@@ -55,13 +55,16 @@ def test_metric_display_uses_percent_for_percent_metrics() -> None:
 def test_builtin_specs_are_unique_and_read_only() -> None:
     ids = [spec.id for spec in BUILTIN_SPECS]
     names = [spec.name for spec in BUILTIN_SPECS]
-    assert len(ids) == 13
-    assert len(set(ids)) == 13
-    assert len(set(names)) == 13
+    assert len(ids) == 14
+    assert len(set(ids)) == 14
+    assert len(set(names)) == 14
     assert all(spec.side_effect == "read" for spec in BUILTIN_SPECS)
     assert all(spec.source is ToolSource.BUILTIN for spec in BUILTIN_SPECS)
     assert all(spec.trust is ToolTrust.LOCAL for spec in BUILTIN_SPECS)
-    assert all(spec.mcp_exposed for spec in BUILTIN_SPECS)
+    # docs_search 仅内置（D-1），不对 MCP 暴露；其余内置工具仍对外暴露。
+    exposed = {spec.name: spec.mcp_exposed for spec in BUILTIN_SPECS}
+    assert exposed.pop("docs_search") is False
+    assert all(exposed.values())
 
 
 def test_trades_query_exposes_flag_enum() -> None:
@@ -130,10 +133,13 @@ async def test_builtin_provider_rejects_unknown_tool() -> None:
 
 
 def test_disabled_builtin_specs_keep_implementation() -> None:
-    """板块/归因工具临时下线：spec 仍在（实现保留），但 enabled=False。"""
+    """板块/归因工具临时下线：spec 仍在（实现保留），但 enabled=False。
+
+    docs_search（帮助文档）已启用，不再属于下线集合。
+    """
     disabled = {spec.id for spec in BUILTIN_SPECS if not spec.enabled}
     assert disabled == {"builtin.attribution_summary", "builtin.sector_exposure"}
-    assert len(BUILTIN_SPECS) == 13
+    assert len(BUILTIN_SPECS) == 14
 
 
 def test_trades_flag_glossary_is_minimal() -> None:
