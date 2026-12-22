@@ -23,6 +23,9 @@ from stock_platform.cursor import decode_cursor, encode_cursor
 
 from stock_review.models import TradeContext
 
+#: 单条 INSERT 的行数上限（67 列 × 400 = 26800 参数，低于 asyncpg 32767 上限）。
+_UPSERT_BATCH_SIZE = 400
+
 
 class TradeContextRepository:
     """`review.trade_context` 读写；按 dedupe_key 批量 upsert。"""
@@ -33,10 +36,12 @@ class TradeContextRepository:
         self._session = session
 
     async def upsert_rows(self, rows: Sequence[dict[str, object]]) -> None:
-        """按唯一键 upsert（同批重跑幂等；`id` 由调用方确定性生成）。"""
+        """按唯一键 upsert（同批重跑幂等；`id` 由调用方确定性生成）。
+
+        分块执行：单语句参数数受 asyncpg 32767 限制，必须按 `_UPSERT_BATCH_SIZE` 切批。
+        """
         if not rows:
             return
-        statement = pg_insert(TradeContext).values(list(rows))
         key_columns = {
             "id",
             "user_id",
@@ -45,15 +50,19 @@ class TradeContextRepository:
             "scenario_hash",
             "created_at",
         }
-        statement = statement.on_conflict_do_update(
-            constraint="uq_trade_context_user_dedupe_scenario",
-            set_={
-                column.name: statement.excluded[column.name]
-                for column in TradeContext.__table__.columns
-                if column.name not in key_columns
-            },
-        )
-        await self._session.execute(statement)
+        for start in range(0, len(rows), _UPSERT_BATCH_SIZE):
+            statement = pg_insert(TradeContext).values(
+                list(rows[start : start + _UPSERT_BATCH_SIZE])
+            )
+            statement = statement.on_conflict_do_update(
+                constraint="uq_trade_context_user_dedupe_scenario",
+                set_={
+                    column.name: statement.excluded[column.name]
+                    for column in TradeContext.__table__.columns
+                    if column.name not in key_columns
+                },
+            )
+            await self._session.execute(statement)
         await self._session.flush()
 
     async def delete_by_dedupe_keys(
