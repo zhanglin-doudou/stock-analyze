@@ -922,6 +922,45 @@ async def test_validation_failure_stops_after_two_answer_calls(settings) -> None
     assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
 
 
+# ── 仅 RAG（帮助文档检索）轮次跳过数字/引用校验（2026-12-22）──────────────
+
+
+async def test_validate_skips_numbers_and_citations_for_docs_only(settings) -> None:
+    runtime = _runtime_for_retry(settings, FakeProvider([]))
+    state: dict[str, Any] = {
+        "answer": {
+            "answer_markdown": (
+                "帮助文档：导入分 3 步，先准备 2024 年 1 月的账单 [[9]]。"
+                "本工具不提供买入或卖出指令、目标价，也不是投资建议。"
+            ),
+            "claims": [{"claim_id": "k1", "text": "导入共 3 步", "citation_ids": []}],
+        },
+        "tool_logs": [{"tool_name": "docs_search", "args": {"query": "怎么导入账单"}}],
+        "citations": [],
+        "results": [],
+        "understanding": json.loads(_UNDERSTANDING),
+    }
+    out = await runtime.validate(state)  # type: ignore[arg-type]
+
+    assert out["validation_errors"] == []
+    assert out["status"] == ChatStatus.OK.value
+
+
+async def test_validate_still_checks_numbers_for_business_tools(settings) -> None:
+    runtime = _runtime_for_retry(settings, FakeProvider([]))
+    state: dict[str, Any] = {
+        "answer": {"answer_markdown": "本月收益 999.99 元 [[9]]。", "claims": []},
+        "tool_logs": [{"tool_name": "trades_query", "args": {"period": "2026-11"}}],
+        "citations": [],
+        "results": [],
+        "understanding": json.loads(_UNDERSTANDING),
+    }
+    out = await runtime.validate(state)  # type: ignore[arg-type]
+
+    assert any(item.startswith("unknown_number") for item in out["validation_errors"])
+    assert any(item.startswith("unknown_citation") for item in out["validation_errors"])
+
+
 async def test_llm_call_budget_degrades_without_extra_calls(settings: Any) -> None:
     """单轮 LLM 调用次数超预算：直接降级，不再发起后续调用。"""
     settings.llm_provider = "auto"

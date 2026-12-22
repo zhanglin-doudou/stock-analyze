@@ -9,7 +9,30 @@ from datetime import date
 
 PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规划月报/年报的取数步骤。
 你只能从给定工具目录中选择只读工具，不得编造工具或参数。
-输出必须是 JSON 对象：{"steps": [{"tool": "<tool_id>", "params": {...}, "rationale": "..."}], "insufficient": false}
+输出必须是单个 JSON 对象，严格遵守以下 JSON Schema（additionalProperties=false）：
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["steps", "insufficient"],
+  "properties": {
+    "steps": {"type": "array", "maxItems": 8, "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "params"],
+      "properties": {
+        "tool": {"type": "string", "description": "工具目录里的 tool_id，必须完全一致"},
+        "params": {"type": "object", "description": "该工具的参数；期间用报告期间"},
+        "rationale": {"type": ["string", "null"], "description": "取数理由"}
+      }
+    }},
+    "insufficient": {"type": "boolean",
+      "description": "工具目录不足以支撑报告时为 true"},
+    "reason": {"type": ["string", "null"], "description": "insufficient 的原因；否则 null"}
+  }
+}
+输出示例：
+{"steps": [{"tool": "builtin.performance_metrics", "params": {"period": "2026-11"},
+  "rationale": "获取报告期间的绩效指标"}], "insufficient": false, "reason": null}
 - 最多选择 8 个工具；没有必要时 steps 为空数组；
 - 期间参数统一使用报告期间（月报 YYYY-MM、年报 YYYY）；
 - 需要与上期对比时**优先**调用 builtin.load_report（月报 period=last_month，年报 period=prev_year），

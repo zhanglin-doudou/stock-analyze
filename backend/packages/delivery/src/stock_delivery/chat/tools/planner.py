@@ -255,7 +255,7 @@ def _coerce_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
     return coerced
 
 
-# ── LLM Planner（chat.plan.v3）────────────────────────────────────
+# ── LLM Planner（chat.plan.v4）────────────────────────────────────
 
 
 class _CallIn(BaseModel):
@@ -337,9 +337,31 @@ def render_plan_system(catalog: ToolCatalog) -> str:
             "6. 用户问月报/年报/复盘报告，或要求“和上期/上月对比”时，必须优先调用 builtin.load_report"
             "（月报 period=last_month，年报 period=prev_year，也可用具体 YYYY-MM/YYYY），"
             "再调用其他工具；报告结论要带上与上期报告的对比。",
-            "输出 JSON 二选一：",
-            '  调用工具：{"tool_calls":[{"tool_id":"","args":{}}],"needs_clarification":false,"clarification":null}',
-            '  不调用/澄清：{"action":"answer|clarify","reason":""}（或 tool_calls 为空数组）',
+            "输出必须是单个 JSON 对象，严格遵守以下 JSON Schema（additionalProperties=false，二选一）：",
+            "{",
+            '  "oneOf": [',
+            '    {"type": "object", "additionalProperties": false, "required": ["tool_calls"],',
+            '     "properties": {',
+            '       "tool_calls": {"type": "array", "maxItems": 3, "items": {',
+            '         "type": "object", "additionalProperties": false,',
+            '         "required": ["tool_id", "args"],',
+            '         "properties": {',
+            '           "tool_id": {"type": "string", "description": "必须与工具目录完全一致"},',
+            '           "args": {"type": "object", "description": "按该工具参数定义填写"}',
+            "         }}},",
+            '       "needs_clarification": {"type": "boolean"},',
+            '       "clarification": {"type": ["string", "null"]}',
+            "     }},",
+            '    {"type": "object", "additionalProperties": false, "required": ["action", "reason"],',
+            '     "properties": {',
+            '       "action": {"type": "string", "enum": ["answer", "clarify"]},',
+            '       "reason": {"type": "string", "description": "不调用工具或需要澄清的原因"}',
+            "     }}",
+            "  ]",
+            "}",
+            '输出示例（调用工具）：{"tool_calls":[{"tool_id":"builtin.performance_metrics",'
+            '"args":{"period":"2026-12"}}],"needs_clarification":false,"clarification":null}',
+            '输出示例（不调用）：{"action":"answer","reason":"这是口径解释题，不需要取数"}',
         ]
     )
     return "\n".join(lines)
@@ -531,7 +553,7 @@ class LlmPlanner:
                     purpose="planning",
                     messages=messages,
                     max_tokens=self._max_tokens,
-                    prompt_version="chat.plan.v3",
+                    prompt_version="chat.plan.v4",
                 )
             except LlmError as exc:
                 last_error = f"llm_error:{getattr(exc, 'reason', 'unknown')}"

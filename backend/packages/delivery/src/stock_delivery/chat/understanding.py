@@ -31,7 +31,8 @@ class _PeriodIn(BaseModel):
 class _EntityIn(BaseModel):
     mention: str
     type: str = "security"
-    resolved_id: str = ""
+    # 模型常把未知实体写成 null；这里接受 null，由 _entity 归一为空串。
+    resolved_id: str | None = None
     resolved_name: str | None = None
     source: str = "focus"
     confidence: float = 0.0
@@ -425,7 +426,7 @@ def _entity(item: _EntityIn) -> ResolvedEntity:
     return ResolvedEntity(
         mention=item.mention,
         type=entity_type,  # type: ignore[arg-type]
-        resolved_id=item.resolved_id,
+        resolved_id=item.resolved_id or "",
         resolved_name=item.resolved_name,
         source=source,  # type: ignore[arg-type]
         confidence=max(0.0, min(1.0, item.confidence)),

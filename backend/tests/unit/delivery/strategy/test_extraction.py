@@ -68,7 +68,8 @@ def test_build_messages_keeps_json_braces_and_rule_catalog() -> None:
     system, user = build_messages(_CONTENT)
 
     assert user == _CONTENT
-    assert '"schema_version": "strategy_extract.v1"' in system
+    assert '"enum": ["strategy_extract.v1"]' in system
+    assert '"schema_version"' in system
     assert "{rule_types}" not in system
     assert "sample_min" in system and "填 1" in system
     assert "rule_type 必须逐字取自清单" in system

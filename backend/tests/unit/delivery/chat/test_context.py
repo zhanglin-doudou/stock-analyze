@@ -36,9 +36,9 @@ def test_estimate_json_tokens_is_integer_and_handles_structures() -> None:
 
 
 async def test_build_keeps_recent_and_truncates(settings) -> None:
-    # 预算须大于理解系统提示词（含旗标枚举后 ~2.4K token）才能让压缩收敛，同时小于
-    # 初始总量以触发压缩：window 6000 × ratio 0.5 - max_output 100 = 2900。
-    settings.llm_context_window_tokens = 6000
+    # 预算须大于理解系统提示词（JSON Schema 化后 ~3.7K token）才能让压缩收敛，同时小于
+    # 初始总量以触发压缩：window 8000 × ratio 0.5 - max_output 100 = 3900。
+    settings.llm_context_window_tokens = 8000
     settings.llm_context_compress_ratio = 0.5
     settings.llm_max_output_tokens = 100
     repo = _Repo(

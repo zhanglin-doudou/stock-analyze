@@ -107,7 +107,7 @@ fallback → persist → END
 - **LLM 上下文瘦身**：`_compact_results_for_llm()` 递归剔除值为 `null`/`""` 的字段（`prune_empty_fields`），
   只影响送模型的证据包；落库 `result`、trace API 与前端展示保持原结构。报告 compose 的
   `_compact_results()` 同样在序列化前剔除空字段。
-- **报告优先**：Plan 提示词（`chat.plan.v3`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
+- **报告优先**：Plan 提示词（`chat.plan.v4`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
   （月报 `last_month`、年报 `prev_year`），再调其他工具。
 
 - “本月赚了多少 / 赚了还是亏了 / 总收益 / 累计盈亏”属于 **`PORTFOLIO`**，读资产表/Dashboard，不读指标；由 `understanding._explicit_intents()` 优先覆盖模型输出。
@@ -213,6 +213,8 @@ fallback → persist → END
 - 是否包含 HTML/脚本
 - 模板有数字时，LLM 答案不能把数字全部替换成引用标记
 - 数字分类：金额/价格/数量严格白名单；符号差异、日期/序号/计数、缺失 inline citation 记 warning，不阻断
+- 仅调用帮助文档检索（`builtin.docs_search`）的轮次跳过数字与引用校验（`check_numbers/check_citations=False`）：
+  正文引用文档原话，不对资产/交易证据包负责；禁建议词降为 warning（`banned_advice_word`），空答案仍报错
 - `_parse_answer` 使用 `_AnswerIn` schema 校验 answer_markdown/claims/used_citations/confidence；不要退回裸 dict
 - warnings 写 `chat.llm.validation_warning`，errors 写 `chat.llm.validation_failed`
 

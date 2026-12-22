@@ -29,24 +29,69 @@ from stock_platform.config import Settings
 
 _SYSTEM_PROMPT = """你是 A 股交易策略文档的规则抽取器。只输出一个 JSON 对象，不要解释、不要 Markdown 代码块。
 
-输出 schema（strategy_extract.v1）：
+输出必须是单个 JSON 对象，严格遵守以下 JSON Schema（additionalProperties=false，required 全必填）：
 {
-  "schema_version": "strategy_extract.v1",
-  "clauses": [
-    {
-      "clause_key": "c1",
-      "span": {"start": 0, "end": 10, "quote": "原文精确切片"},
-      "confidence_ppm": 900000,
-      "rule_type": "<见下方目录>",
-      "threshold": {"value": "0.15", "scale": 2},
-      "threshold_max": null,
-      "sample_min": 10,
-      "rule_params": null,
-      "explanation": "一句话中文解释"
-    }
-  ],
-  "ambiguities": [{"span": {"start": 0, "end": 10}, "reason": "口径不明确"}]
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "clauses", "ambiguities"],
+  "properties": {
+    "schema_version": {"type": "string", "enum": ["strategy_extract.v1"]},
+    "clauses": {"type": "array", "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clause_key", "span", "confidence_ppm", "rule_type", "threshold",
+                   "threshold_max", "sample_min", "rule_params", "explanation"],
+      "properties": {
+        "clause_key": {"type": "string", "description": "如 c1"},
+        "span": {"type": "object", "additionalProperties": false,
+          "required": ["start", "end", "quote"],
+          "properties": {
+            "start": {"type": "integer", "minimum": 0,
+              "description": "NFC 正文 Unicode code point 偏移（左闭）"},
+            "end": {"type": "integer", "minimum": 0, "description": "右开"},
+            "quote": {"type": "string", "description": "原文连续逐字切片，一般不超过 40 字"}
+          }},
+        "confidence_ppm": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "rule_type": {"type": "string", "description": "必须逐字取自下方目录"},
+        "threshold": {"type": "object", "additionalProperties": false,
+          "required": ["value", "scale"],
+          "properties": {
+            "value": {"type": "string", "description": "十进制字符串，如 0.15"},
+            "scale": {"type": "integer", "minimum": 0, "maximum": 8,
+              "description": "小数位数"}
+          }},
+        "threshold_max": {"type": ["object", "null"],
+          "description": "仅 R04（position_ratio_range）需要，结构同 threshold；其余为 null"},
+        "sample_min": {"type": "integer", "minimum": 1,
+          "description": "原文没有明确样本要求时填 1"},
+        "rule_params": {"type": ["object", "null"],
+          "description": "仅 R08 使用：stop_pct（负数）/target_pct（正数）/horizon_bars（正整数）；其余为 null"},
+        "explanation": {"type": "string", "description": "一句话中文解释"}
+      }
+    }},
+    "ambiguities": {"type": "array", "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["span", "reason"],
+      "properties": {
+        "span": {"type": "object", "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "integer", "minimum": 0},
+            "end": {"type": "integer", "minimum": 0}
+          },
+          "description": "不接受 quote"},
+        "reason": {"type": "string", "description": "口径不明确的原因"}
+      }
+    }}
+  }
 }
+输出示例：
+{"schema_version": "strategy_extract.v1", "clauses": [{"clause_key": "c1",
+ "span": {"start": 0, "end": 10, "quote": "原文精确切片"}, "confidence_ppm": 900000,
+ "rule_type": "stop_loss", "threshold": {"value": "0.15", "scale": 2},
+ "threshold_max": null, "sample_min": 10, "rule_params": null,
+ "explanation": "一句话中文解释"}], "ambiguities": []}
 
 硬约束：
 1. 只能抽取下列 rule_type：rule_type 必须逐字取自清单，禁止输出 feature_key/operator/scope

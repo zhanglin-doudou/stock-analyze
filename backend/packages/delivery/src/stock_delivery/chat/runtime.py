@@ -460,7 +460,7 @@ class ChatRuntime:
                 purpose="understanding",
                 messages=messages,
                 max_tokens=self.settings.llm_understanding_max_tokens,
-                prompt_version="chat.understand.v3",
+                prompt_version="chat.understand.v4",
             )
             self._llm_used = True
             understanding = self.understanding_service.parse(
@@ -900,7 +900,7 @@ class ChatRuntime:
                     {"role": "user", "content": user},
                 ],
                 max_tokens=self.settings.llm_max_output_tokens,
-                prompt_version="chat.answer.v3",
+                prompt_version="chat.answer.v4",
             )
             parsed = _parse_answer(result.content)
             claims = tuple(
@@ -1008,11 +1008,20 @@ class ChatRuntime:
         if period.get("value"):
             allowed.add(str(period["value"]))
         claims = answer.get("claims") or []
+        # 仅调用帮助文档检索（RAG）时，答案引用的是文档原话，不对业务证据包做数字/引用校验。
+        tool_names = {
+            str(log.get("tool_name") or "")
+            for log in (state.get("tool_logs") or self._tool_logs)
+        }
+        docs_only = bool(tool_names) and tool_names <= {ToolName.DOCS_SEARCH.value}
         result = validate(
             answer=text,
             claims=claims,
             citations=_citations_from_state(state) or self._citations,
             allow_tokens=allowed,
+            check_numbers=not docs_only,
+            check_citations=not docs_only,
+            check_advice=not docs_only,
         )
         template_text = _template_markdown(state)
         numeric_answer = re.sub(r"\[\[[^\]]+\]\]", "", text)
