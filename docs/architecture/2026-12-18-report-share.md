@@ -73,7 +73,7 @@
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PUBLIC_WEB_BASE_URL` | `http://localhost:5173` | 分享链接前端基址（不含结尾斜杠） |
+| `PUBLIC_WEB_BASE_URL` | `""`（回退 `STOCK_PUBLIC_URL`，再缺省 `http://localhost:5173`） | 分享链接前端基址（不含结尾斜杠） |
 | `REPORT_SHARE_RATE_LIMIT` | 60 | 每 token 每窗口上限（0 关闭） |
 | `REPORT_SHARE_IP_RATE_LIMIT` | 120 | 每 IP 每窗口上限（0 关闭） |
 | `REPORT_SHARE_RATE_WINDOW_SECONDS` | 60 | 限流窗口 |

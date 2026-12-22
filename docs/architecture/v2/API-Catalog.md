@@ -533,7 +533,7 @@
 - 用途：创建报告分享链接（永久到撤销、可撤销；一报告一活跃）；FR-D8；认证：write；幂等：支持；同步。
 - 请求：无 body（不设有效期、不导出 PDF）；头 `Idempotency-Key` 可选（当前实现天然幂等）。
 - 响应 201：`{"share":{share_id,url,token_prefix,created_at,expires_at}}`；已有活跃链接 → **200** 返回同一形状（不新建）。
-- 响应字段：`url = PUBLIC_WEB_BASE_URL + "/s/" + token`；`token_prefix` 为 `shr_` + 前 4 位；`expires_at` 恒 `null`（永久到撤销）。
+- 响应字段：`url = PUBLIC_WEB_BASE_URL + "/s/" + token`（`PUBLIC_WEB_BASE_URL` 缺省回退 `STOCK_PUBLIC_URL`，再缺省才 `http://localhost:5173`）；`token_prefix` 为 `shr_` + 前 4 位；`expires_at` 恒 `null`（永久到撤销）。
 - 错误码：REPORT_NOT_READY(409，未 succeeded 或无正文)、NOT_FOUND(404，不存在/跨租户)、VALIDATION_ERROR(422)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)。
 - 验收断言：① 201 且 url 含高熵 token；② 重复创建 → 200 且 `share_id` 不变、DB 仍一行活跃；③ 匿名 GET 该 url → 200 且仅含快照内容（无 user/email/account/turn_id）；④ 撤销后匿名 GET → 410 SHARE_EXPIRED；⑤ 该 token 无法访问其他报告。
 #### API-044 GET /shares/{share_token}

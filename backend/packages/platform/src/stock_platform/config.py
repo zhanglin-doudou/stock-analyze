@@ -105,8 +105,10 @@ class Settings(BaseSettings):
 
     # ── 报告分享（2026-12-18）──────────────────────────────
     # 分享链接的前端基址：后端返回 f"{public_web_base_url}/s/{token}"。
-    # 本地默认 Vite dev server；生产由部署环境注入。
-    public_web_base_url: str = Field("http://localhost:5173", alias="PUBLIC_WEB_BASE_URL")
+    # 留空时回退 `STOCK_PUBLIC_URL`（部署侧同源域名，web 构建期也在用），
+    # 两者都缺省才用本地 Vite dev server；解析在 `_resolve_public_web_base_url`。
+    public_web_base_url: str = Field("", alias="PUBLIC_WEB_BASE_URL")
+    stock_public_url: str = Field("", alias="STOCK_PUBLIC_URL")
     # 匿名分享读限流（每 token / 每 IP 各一个窗口桶）；0 表示关闭（仅离线排障）。
     report_share_rate_limit: int = Field(60, alias="REPORT_SHARE_RATE_LIMIT")
     report_share_ip_rate_limit: int = Field(120, alias="REPORT_SHARE_IP_RATE_LIMIT")
@@ -262,6 +264,17 @@ class Settings(BaseSettings):
         if value == "glm":
             return "auto"
         return value
+
+    @model_validator(mode="after")
+    def _resolve_public_web_base_url(self) -> Settings:
+        """分享链接基址：`PUBLIC_WEB_BASE_URL` → `STOCK_PUBLIC_URL` → 本地 dev server。
+
+        部署侧通常只配 `STOCK_PUBLIC_URL`（web 构建期的同源域名）；此前未单独配
+        `PUBLIC_WEB_BASE_URL` 时后端会生成 `http://localhost:5173/s/<token>` 的死链。
+        """
+        base = self.public_web_base_url.strip() or self.stock_public_url.strip()
+        self.public_web_base_url = (base or "http://localhost:5173").rstrip("/")
+        return self
 
     @model_validator(mode="after")
     def _guard_production_secrets(self) -> Settings:

@@ -182,6 +182,8 @@ class PositionReplay:
                 cost[code] = max(0, before_cost + (before_cost * delta) // before_qty)
             after_cost = cost[code]
 
+            row_streak_start: date | None
+            row_streak_first_net: int | None
             if before_qty <= 0 < after_qty:
                 streak_start[code] = trade.trade_date
                 streak_first_net[code] = price_net(
@@ -196,9 +198,17 @@ class PositionReplay:
                         quantity_units=trade.quantity_units,
                     )
                 )
+                row_streak_start = streak_start[code]
+                row_streak_first_net = streak_first_net[code]
             elif after_qty <= 0:
-                streak_start.pop(code, None)
-                streak_first_net.pop(code, None)
+                # 清仓行仍属于本段持仓：先固化本行 streak 再清空，供卖出侧特征取起点。
+                row_streak_start = streak_start.pop(code) if code in streak_start else None
+                row_streak_first_net = (
+                    streak_first_net.pop(code) if code in streak_first_net else None
+                )
+            else:
+                row_streak_start = streak_start.get(code)
+                row_streak_first_net = streak_first_net.get(code)
 
             steps.append(
                 PositionStep(
@@ -212,8 +222,8 @@ class PositionReplay:
                     cost_after_units=after_cost,
                     avg_cost_before_units=avg_cost_units(before_cost, before_qty),
                     avg_cost_after_units=avg_cost_units(after_cost, after_qty),
-                    streak_start_date=streak_start.get(code),
-                    streak_first_buy_net_units=streak_first_net.get(code),
+                    streak_start_date=row_streak_start,
+                    streak_first_buy_net_units=row_streak_first_net,
                 )
             )
         return steps

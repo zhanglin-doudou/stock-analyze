@@ -181,8 +181,9 @@ def test_position_replay_oversell_truncates_to_zero() -> None:
     steps = _steps([buy, sell])
     assert steps[-1].quantity_after_units == 0
     assert steps[-1].cost_after_units == 0
-    assert steps[-1].streak_start_date is None
-    assert steps[-1].streak_first_buy_net_units is None
+    # 清仓行仍属于本段持仓：保留开仓日与首买净价，供卖出侧特征取起点。
+    assert steps[-1].streak_start_date == date(2026, 5, 11)
+    assert steps[-1].streak_first_buy_net_units is not None
 
 
 def test_position_replay_zero_cost_basis_keeps_zero_avg() -> None:
@@ -234,7 +235,8 @@ def test_position_replay_partial_sell_and_full_close() -> None:
     assert steps[2].quantity_after_units == 0
     assert steps[2].cost_after_units == 0
     assert steps[2].avg_cost_after_units is None
-    assert steps[2].streak_start_date is None
+    assert steps[2].streak_start_date == date(2026, 5, 11)
+    assert steps[2].streak_first_buy_net_units is not None
 
 
 def test_position_replay_multiple_adds_and_streak_first_net() -> None:
