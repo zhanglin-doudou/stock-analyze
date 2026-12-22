@@ -2,10 +2,10 @@
 
 四份可发现的语义契约，唯一来源：
 
-- ``INTENT_CATALOG``：13 个意图的定义/边界/正反例/槽位/关联能力（§1）。
-- ``CAPABILITY_CATALOG``：12 个能力标签的定义/粒度/提供方/回退（§2）。
+- ``INTENT_CATALOG``：15 个意图（含 unknown）的定义/边界/正反例/槽位/关联能力（§1）。
+- ``CAPABILITY_CATALOG``：14 个能力标签的定义/粒度/提供方/回退（§2）。
 - ``CONSTRAINTS_SCHEMA``：结构化槽位白名单与值域（§3）。
-- ``TOOL_CONTRACTS``：11 个内置工具的数据契约（输入参数语义 + 输出字段语义），见同模块下的 data contract 部分（§4）；本文件先放 catalog，契约在 ``contracts.py``。
+- ``TOOL_CONTRACTS``：14 个内置工具的数据契约（输入参数语义 + 输出字段语义），见同模块下的 data contract 部分（§4）；本文件先放 catalog，契约在 ``contracts.py``。
 
 metric catalog **不在此硬编码**：``MetricCatalogEntry`` 是纯数据结构，运行时由
 ``stock_review.metrics.registry`` 生成 entries（见 P1-1 设计决议：不硬编码、防漂移），
@@ -40,6 +40,7 @@ DOMAIN_CATALOG: tuple[DomainSpec, ...] = (
     DomainSpec("data", "数据质量", "看构建状态、对账断链、行情与口径覆盖"),
     DomainSpec("report", "复盘报告", "查看/对比已生成的月报、年报与执行过程"),
     DomainSpec("advice", "建议与引导", "买卖建议类诉求（系统不给建议，只做数据/风险解释）"),
+    DomainSpec("help", "使用指引", "查帮助中心文档：操作步骤、导入流程与功能说明"),
 )
 
 
@@ -239,6 +240,19 @@ INTENT_CATALOG: tuple[IntentSpec, ...] = (
         domain="report",
     ),
     IntentSpec(
+        code="help_docs",
+        label="帮助文档",
+        definition="帮助中心文档检索：产品操作指引、导入/导出流程、功能说明与术语解释。",
+        when_to_use="用户问功能怎么用、操作步骤、导入流程、页面/字段说明时。",
+        when_not_to_use="不用于查用户自己的交易/资产/指标数据（用 portfolio/trades/performance 等）。",
+        examples=("账单导入第三步怎么选类型？", "认知策略的规则覆盖是什么意思"),
+        counter_examples=(("我上个月赚了多少", "portfolio"),),
+        required_slots=(),
+        optional_slots=(),
+        capabilities=("docs.read",),
+        domain="help",
+    ),
+    IntentSpec(
         code="unknown",
         label="无法归类",
         definition="无法归类，兜底。",
@@ -374,6 +388,14 @@ CAPABILITY_CATALOG: tuple[CapabilitySpec, ...] = (
         definition="已生成的月报/年报正文（Markdown）与元数据。",
         unit_of_data="单份报告",
         providers=("builtin.load_report",),
+        fallback=None,
+    ),
+    CapabilitySpec(
+        code="docs.read",
+        label="帮助文档",
+        definition="帮助中心文档片段（操作指引/功能说明），公共数据不按用户隔离。",
+        unit_of_data="片段",
+        providers=("builtin.docs_search",),
         fallback=None,
     ),
     CapabilitySpec(
@@ -682,7 +704,12 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         excludes="回合级汇总（用 rounds_query）、总资产（用 portfolio_snapshot）。",
         user_examples=("本月有哪些操作", "买卖记录", "今年抄底次数"),
         params=(
-            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM", examples=("2026-11",)),
+            ParamSpec(
+                "period",
+                "string",
+                "期间 YYYY / YYYY-MM / YYYY-MM-DD..YYYY-MM-DD（单日写成同日区间）",
+                examples=("2026-11",),
+            ),
             ParamSpec("security", "string", "证券代码", examples=("600000",)),
             ParamSpec(
                 "side",
@@ -769,7 +796,11 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         excludes="单回合明细（用 round_detail）、单笔流水（用 trades_query）。",
         user_examples=("最赚的回合", "交易了几次"),
         params=(
-            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM"),
+            ParamSpec(
+                "period",
+                "string",
+                "期间 YYYY / YYYY-MM / YYYY-MM-DD..YYYY-MM-DD（单日写成同日区间）",
+            ),
             ParamSpec("security", "string", "证券代码"),
             ParamSpec("flag", "string", "按旗标 code 筛选"),
             ParamSpec(
@@ -837,7 +868,13 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         answers="某期的期初/期末总资产、现金、市值、仓位与期末持仓，以及期间银证净转入与金额口径净收益；报告期末口径的唯一来源。",
         excludes="当前最新快照（用 portfolio_snapshot）、逐日资产明细（用 assets_query）、区间 TWR（用 nav_summary）。",
         user_examples=("本月期初和期末各有多少资产", "十月末仓位多少", "本月银证转入多少钱"),
-        params=(ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM（缺省=当月）"),),
+        params=(
+            ParamSpec(
+                "period",
+                "string",
+                "期间 YYYY / YYYY-MM / YYYY-MM-DD..YYYY-MM-DD（单日写成同日区间）（缺省=当月）",
+            ),
+        ),
         outputs=(
             FieldSpec("period", "text", "期间", citable=False),
             FieldSpec("period_start", "date", "期间开始日", citable=False),
@@ -921,7 +958,11 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         excludes="指标口径解释（用 metric_explain）、资产金额（用 portfolio_snapshot）。",
         user_examples=("胜率多少", "最大回撤"),
         params=(
-            ParamSpec("period", "string", "期间 YYYY 或 YYYY-MM"),
+            ParamSpec(
+                "period",
+                "string",
+                "期间 YYYY / YYYY-MM / YYYY-MM-DD..YYYY-MM-DD（单日写成同日区间）",
+            ),
             ParamSpec("ids", "array", "指标 id 列表（点分，如 perf.win_rate）"),
             ParamSpec("domain", "string", "指标域：perf/behavior/selection/timing"),
             ParamSpec("benchmark", "string", "基准"),
@@ -1155,6 +1196,45 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
         ),
         key_fields=("period", "content"),
     ),
+    "builtin.docs_search": _contract(
+        answers="帮助中心文档片段（操作步骤/功能说明），带文档标题与章节路径，供回答引用出处。",
+        excludes="不查用户自己的交易/资产/指标数据（用资产、流水、指标类工具）；不生成新文档。",
+        user_examples=("账单导入第三步怎么选类型？", "认知策略的规则覆盖是什么意思"),
+        params=(
+            ParamSpec(
+                "query",
+                "string",
+                "检索关键词或问题（2~200 字符）",
+                examples=("账单导入第三步怎么选类型",),
+                required=True,
+            ),
+            ParamSpec(
+                "top_n",
+                "integer",
+                "返回片段数（1~8，默认 5）",
+                default=5,
+            ),
+        ),
+        outputs=(
+            FieldSpec("status", "text", "ok|empty|degraded", citable=False),
+            FieldSpec("query_chars", "count", "检索词字符数"),
+            FieldSpec("hits[].doc_path", "text", "文档仓库相对路径", citable=False),
+            FieldSpec("hits[].doc_title", "text", "文档标题", citable=False),
+            FieldSpec("hits[].heading_path", "text", "章节路径（含上级标题）", citable=False),
+            FieldSpec("hits[].chunk_index", "count", "片段在文档内的 0 基序号", citable=False),
+            FieldSpec("hits[].snippet", "text", "片段正文（≤400 字符，不改写）", citable=False),
+            FieldSpec("hits[].score_bp", "ratio", "重排分数（标度整数，0~10000）", citable=False),
+            FieldSpec("hits[].similarity_bp", "ratio", "向量余弦相似度（标度整数）", citable=False),
+            FieldSpec("hit_count", "count", "命中片段数"),
+            FieldSpec("citations[].number", "count", "引用序号（与回答 [[n]] 对齐）"),
+            FieldSpec("citations[].doc_path", "text", "文档路径", citable=False),
+            FieldSpec("citations[].heading_path", "text", "章节路径", citable=False),
+            FieldSpec("citations[].chunk_id", "text", "片段 id", citable=False),
+            FieldSpec("missing", "json", "缺失项（降级码）", citable=False),
+            FieldSpec("data_as_of", "date", "索引数据截止时点", nullable=True),
+        ),
+        key_fields=("hits[].doc_path", "hits[].heading_path", "hits[].snippet", "hit_count"),
+    ),
 }
 
 
@@ -1205,6 +1285,7 @@ SUGGESTION_CASES: tuple[str, ...] = (
     "本月有哪些操作",
     "交易了几次",
     "数据可信吗",
+    "账单导入第三步怎么选类型？",
 )
 
 #: 系统不给买卖建议时的透明边界文案（能力面板 + 降级引导共用）。

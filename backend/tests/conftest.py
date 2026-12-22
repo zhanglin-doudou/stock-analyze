@@ -57,6 +57,10 @@ _PLATFORM_TABLES = (
     "email_verification_code",
     "email_code_send_throttle",
     "backup_run",
+    # 2026-12-22：帮助中心文档索引（迁移 0039，公共数据无 RLS；逐用例清空）
+    "kb_chunk",
+    "kb_document",
+    "kb_ingest_run",
 )
 _LEDGER_TABLES = LEDGER_TABLES
 # review 表由迁移 0003/0004/0006 建立（Period2-02/03/16）；都带 RLS，按 user 级联清理。

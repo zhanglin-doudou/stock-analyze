@@ -403,6 +403,13 @@ async def test_clarify_interrupt_then_resume(
         assert body["pending_turn"] is not None
         assert body["pending_turn"]["status"] == "awaiting_input"
         turn_id = body["pending_turn"]["turn_id"]
+        # 澄清挂起必须落 assistant 占位消息，否则问答历史只有提问没有回答。
+        placeholder = [
+            m for m in body["messages"] if m["turn_id"] == turn_id and m["role"] == "assistant"
+        ]
+        assert placeholder, body["messages"]
+        assert placeholder[-1]["status"] == "needs_clarification"
+        assert placeholder[-1]["content"] == body["pending_turn"]["pending_prompt"]["question"]
 
         resumed = await _consume_clarify_sse(client, user.headers, turn_id, "本月")
         resumed_done = next(data for name, data in resumed if name == "done")
@@ -463,6 +470,11 @@ async def test_new_message_aborts_awaiting_input_turn(
 
         body2 = (await client.get("/api/v1/chat/conversation", headers=user.headers)).json()
         assert body2["pending_turn"] is None
+        # 被新提问作废的旧轮次也要收口（assistant 占位），不能在历史里只剩提问。
+        closed = [
+            m for m in body2["messages"] if m["turn_id"] == turn_id and m["role"] == "assistant"
+        ]
+        assert closed and closed[-1]["status"] == "abort"
         clar = await client.post(
             f"/api/v1/chat/turns/{turn_id}/clarify",
             headers=user.headers,

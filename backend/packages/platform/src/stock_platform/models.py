@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -629,6 +630,91 @@ class ChatLlmCall(Base):
     )
 
 
+class KbDocument(Base):
+    """帮助文档索引状态（`platform.kb_document`；公共静态内容，无 `user_id`、无 RLS）。
+
+    设计 `docs/architecture/2026-12-22-help-center-doc-rag-design.md` §5.1。
+    `checksum` 是规范化全文 sha256，用于「文档是否变化」的增量判定。
+    """
+
+    __tablename__ = "kb_document"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    doc_path: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    doc_title: Mapped[str] = mapped_column(Text, nullable=False)
+    checksum: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'indexed'")
+    )
+    error_code: Mapped[str | None] = mapped_column(Text)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class KbChunk(Base):
+    """帮助文档切片与向量（`platform.kb_chunk`）。
+
+    `embedding` 是模型输出的稠密向量（1024 维），不是金额/比率，不做标度整数；
+    打分在响应边界统一转 `*_bp` 整数（设计 §3.4）。
+    """
+
+    __tablename__ = "kb_chunk"
+    __table_args__ = (
+        UniqueConstraint("document_id", "chunk_index", name="uq_kb_chunk_doc_chunk"),
+        Index("kb_chunk_doc_idx", "document_id"),
+        Index(
+            "kb_chunk_embedding_idx",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.kb_document.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    char_len: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
+    embedding_model: Mapped[str | None] = mapped_column(String(64))
+    embedded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KbIngestRun(Base):
+    """一次离线索引执行统计（`platform.kb_ingest_run`）。"""
+
+    __tablename__ = "kb_ingest_run"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    files_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    files_new: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    files_updated: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    files_deleted: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    files_skipped: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    files_failed: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    chunks_written: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    embed_calls: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 __all__ = [
     "ApiToken",
     "AuditLog",
@@ -643,6 +729,9 @@ __all__ = [
     "IdempotencyKey",
     "Job",
     "JobEvent",
+    "KbChunk",
+    "KbDocument",
+    "KbIngestRun",
     "LoginAttempt",
     "OutboxEvent",
     "RateLimitBucket",

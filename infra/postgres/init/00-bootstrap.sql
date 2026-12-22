@@ -8,6 +8,8 @@
 -- 第一步：在 postgres 库装扩展 + 建角色 + 建目标库
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- 帮助中心文档检索（迁移 0039）：需要 pgvector 镜像（pgvector/pgvector:pg16）。
+CREATE EXTENSION IF NOT EXISTS vector;
 
 SELECT 'CREATE ROLE stock_owner LOGIN PASSWORD ''stock_owner_pw'' NOSUPERUSER NOCREATEDB NOCREATEROLE'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'stock_owner') \gexec
@@ -25,4 +27,5 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'stock_analyze') \ge
 \connect stock_analyze
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS vector;
 GRANT CONNECT ON DATABASE stock_analyze TO stock_app;

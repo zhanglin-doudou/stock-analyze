@@ -92,10 +92,32 @@ class _FakeLlm:
 
 
 def test_builtin_specs_all_have_contracts() -> None:
-    """P1 接线：12 个内置工具全部挂上数据契约，TOOL_CONTRACTS 不缺不漏。"""
+    """P1 接线：14 个内置工具全部挂上数据契约，TOOL_CONTRACTS 不缺不漏。"""
     assert {spec.id for spec in BUILTIN_SPECS} == set(TOOL_CONTRACTS)
     assert all(spec.contract is not None for spec in BUILTIN_SPECS)
     assert MAX_PLAN_CALLS == 3
+
+
+async def test_parse_plan_accepts_help_docs_search() -> None:
+    """LLM 规划：docs_search 走同一 schema 校验（未知参数被拒）。"""
+    cat = await _catalog()
+    plan, err = _parse_plan(
+        json.dumps(
+            {"tool_calls": [{"tool_id": "builtin.docs_search", "args": {"query": "怎么导入账单"}}]}
+        ),
+        cat,
+    )
+    assert err is None
+    assert plan is not None and plan.calls[0].tool_id == "builtin.docs_search"
+    assert plan.calls[0].args == {"query": "怎么导入账单"}
+
+    _plan, err = _parse_plan(
+        json.dumps(
+            {"tool_calls": [{"tool_id": "builtin.docs_search", "args": {"query": "q", "nope": 1}}]}
+        ),
+        cat,
+    )
+    assert err and "未知参数" in err
 
 
 async def test_parse_plan_validation_cases() -> None:
@@ -170,6 +192,49 @@ async def test_parse_plan_validation_cases() -> None:
     # 非 object JSON → 修复
     _plan, err = _parse_plan(json.dumps([1, 2, 3]), cat)
     assert err and "JSON object" in err
+
+
+async def test_parse_plan_normalizes_single_day_period() -> None:
+    """单日 period 规整为同日区间：既保留“只查当天”语义，也避免执行器 400。"""
+    cat = await _catalog()
+    plan, err = _parse_plan(
+        json.dumps(
+            {
+                "tool_calls": [
+                    {
+                        "tool_id": "builtin.trades_query",
+                        "args": {"period": "2026-12-22", "category": "new_stock"},
+                    }
+                ]
+            }
+        ),
+        cat,
+    )
+    assert err is None and plan is not None
+    assert plan.calls[0].args == {
+        "period": "2026-12-22..2026-12-22",
+        "category": "new_stock",
+    }
+
+    # 年 / 月 / 已是区间：原样保留
+    for period in ("2026", "2026-12", "2026-12-01..2026-12-31"):
+        plan, err = _parse_plan(
+            json.dumps(
+                {"tool_calls": [{"tool_id": "builtin.trades_query", "args": {"period": period}}]}
+            ),
+            cat,
+        )
+        assert err is None and plan is not None
+        assert plan.calls[0].args["period"] == period
+
+    # 非法日期文案：planner 直接给修复错误，不再透传给执行器变成 TOOL_ARGUMENT_INVALID
+    _plan, err = _parse_plan(
+        json.dumps(
+            {"tool_calls": [{"tool_id": "builtin.trades_query", "args": {"period": "今天"}}]}
+        ),
+        cat,
+    )
+    assert err and "格式不符" in err
 
 
 async def test_llm_planner_success_first_try() -> None:

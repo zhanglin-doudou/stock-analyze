@@ -1,4 +1,4 @@
-"""内置工具 Provider：12 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
+"""内置工具 Provider：14 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
 
 本模块是工具元数据的单一来源；MCP Server 复用同一批 ToolSpec，新增工具只需
 在这里加 spec + handler（handler 可继续复用 ChatQueryFacade）。
@@ -35,7 +35,15 @@ def _schema(
     }
 
 
-_PERIOD = {"type": "string", "pattern": r"^[0-9]{4}(-[0-9]{2})?$"}
+#: 期间 token：年 / 月 / 自定义闭区间（与 `parse_period_label` 同口径）；
+#: 单日查询写成 `YYYY-MM-DD..YYYY-MM-DD`（planner 会把单日规整成同日区间）。
+_PERIOD = {
+    "type": "string",
+    "pattern": (
+        r"^([0-9]{4}(-[0-9]{2})?"
+        r"|[0-9]{4}-[0-9]{2}-[0-9]{2}\.\.[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+    ),
+}
 _SECURITY = {"type": "string", "pattern": r"^[0-9A-Za-z.]{1,16}$"}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 1000}
 #: 证据视图：`report` 只回报告正文需要的结论字段（工具侧裁剪明细/词表）。
@@ -66,6 +74,7 @@ def _spec(
     timeout_ms: int = 8_000,
     max_calls_per_turn: int = 3,
     enabled: bool = True,
+    mcp_exposed: bool = True,
 ) -> ToolSpec:
     return ToolSpec(
         id=f"builtin.{name}",
@@ -83,7 +92,7 @@ def _spec(
         timeout_ms=timeout_ms,
         max_calls_per_turn=max_calls_per_turn,
         enabled=enabled,
-        mcp_exposed=True,
+        mcp_exposed=mcp_exposed,
         annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
     )
 
@@ -258,6 +267,25 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
             required=("type", "period"),
         ),
         max_calls_per_turn=3,
+    ),
+    # 帮助中心文档检索（RAG）：只读、仅内置（D-1），不对外暴露 MCP。
+    _spec(
+        "docs_search",
+        "帮助文档",
+        "检索帮助中心文档（操作指引/功能说明），返回带文档标题与章节路径的片段。",
+        "用户问产品怎么操作、导入/导出步骤、功能说明或术语时使用。",
+        ("docs.read",),
+        _schema(
+            {
+                "query": {"type": "string", "minLength": 2, "maxLength": 200},
+                "top_n": {"type": "integer", "minimum": 1, "maximum": 8, "default": 5},
+            },
+            required=("query",),
+        ),
+        timeout_ms=12_000,
+        max_calls_per_turn=2,
+        enabled=True,
+        mcp_exposed=False,
     ),
 )
 

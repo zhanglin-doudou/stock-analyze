@@ -29,15 +29,15 @@ pytestmark = pytest.mark.no_db
 
 
 def test_catalog_cardinalities() -> None:
-    """设计 §1/§2/§3/§4：14 意图 / 13 能力 / 15 约束 / 13 工具契约（含报告与期间摘要）。"""
-    assert len(INTENT_CATALOG) == 14
-    assert len(CAPABILITY_CATALOG) == 13
+    """设计 §1/§2/§3/§4：15 意图（含 unknown）/ 14 能力 / 15 约束 / 14 工具契约。"""
+    assert len(INTENT_CATALOG) == 15
+    assert len(CAPABILITY_CATALOG) == 14
     assert len(CONSTRAINTS_SCHEMA) == 15
     assert len(CONSTRAINT_KEYS) == 15
-    assert len(TOOL_CONTRACTS) == 13
+    assert len(TOOL_CONTRACTS) == 14
     # 编码唯一
-    assert len({s.code for s in INTENT_CATALOG}) == 14
-    assert len({s.code for s in CAPABILITY_CATALOG}) == 13
+    assert len({s.code for s in INTENT_CATALOG}) == 15
+    assert len({s.code for s in CAPABILITY_CATALOG}) == 14
     assert len({s.key for s in CONSTRAINTS_SCHEMA}) == 15
 
 
@@ -128,6 +128,26 @@ def test_normalize_constraints_drops_removed_limit() -> None:
     # 2026-12-15：limit 不再是约束白名单键，任何来源的 limit 都必须被丢弃。
     assert normalize_constraints({"limit": "50"}) == {}
     assert normalize_constraints({"limit": 5}) == {}
+
+
+def test_help_docs_catalog_wiring() -> None:
+    """帮助文档检索（T-HC-01）：意图→能力→工具契约→建议问法四处同源。"""
+    intent = get_intent("help_docs")
+    assert intent is not None
+    assert intent.capabilities == ("docs.read",)
+
+    capability = get_capability("docs.read")
+    assert capability is not None
+    assert capability.providers == ("builtin.docs_search",)
+
+    contract = get_tool_contract("builtin.docs_search")
+    assert contract is not None
+    params = {param.name: param for param in contract.params}
+    assert params["query"].type == "string" and params["query"].required
+    assert params["top_n"].type == "integer" and params["top_n"].default == 5
+    paths = {field.path for field in contract.outputs}
+    assert {"hits[].heading_path", "hits[].snippet", "missing", "data_as_of"} <= paths
+    assert "账单导入第三步怎么选类型？" in SUGGESTION_CASES
 
 
 def test_getters() -> None:
@@ -224,9 +244,11 @@ def test_render_capability_catalog_consistency() -> None:
     # 未传 specs 时仍可从 TOOL_CONTRACTS 输出内置工具，且都有示例问法。
     # 2026-12-15：板块/归因工具下线，不再出现在能力目录；契约保留便于恢复。
     tool_ids = {tool["tool_id"] for tool in payload["tools"]}
-    assert len(TOOL_CONTRACTS) == 13
+    assert len(TOOL_CONTRACTS) == 14
     assert "builtin.sector_exposure" not in tool_ids
     assert "builtin.attribution_summary" not in tool_ids
-    assert len(payload["tools"]) == 11
+    # docs_search 在 T-HC-01 只预注册契约（enabled=False），尚未进 API 能力目录。
+    assert "builtin.docs_search" in tool_ids
+    assert len(payload["tools"]) == 12
     for tool in payload["tools"]:
         assert tool["answers"] and tool["user_examples"]

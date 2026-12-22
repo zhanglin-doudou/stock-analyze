@@ -51,6 +51,7 @@ from stock_ledger.repositories.rules import seed_system_rules
 from stock_platform.config import REPO_ROOT, get_settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
+from stock_platform.kb.indexer import IndexDocsError, index_docs
 from stock_platform.market_live import (
     ADJUST,
     CURRENT_DAY_PULL_AFTER,
@@ -2279,6 +2280,31 @@ async def _purge_email_codes(*, older_than_hours: int, dry_run: bool) -> int:
     return 0
 
 
+async def _index_docs(args: argparse.Namespace) -> int:
+    """帮助中心文档离线索引（RAG over pgvector）。
+
+    退出码：0 成功；2 参数/目录错误；3 已有任务持锁；4 未配置 key；
+    5 向量扩展缺失；6 有文档失败（旧索引保留）。
+    """
+    try:
+        stats = await index_docs(
+            get_settings(),
+            dry_run=args.dry_run,
+            force=args.force,
+            path=args.path,
+            max_files=args.max_files,
+        )
+    except IndexDocsError as exc:
+        emit(f"index-docs 失败：{exc}")
+        return exc.exit_code
+    if args.dry_run:
+        emit("== index-docs（--dry-run：不联网不写库）==")
+        for line in stats.details:
+            emit(f"  {line}")
+    emit(f"index-docs: {stats.as_line()}")
+    return 6 if stats.failed else 0
+
+
 async def _cleanup_chat_events(*, days: int, dry_run: bool) -> int:
     """清理超过保留期的聊天时间线事件；聊天正文不动（P0-4）。"""
     settings = get_settings()
@@ -2320,9 +2346,7 @@ _AUDIT_PURGE_BATCH_SQL = text(
 _AUDIT_PURGE_RETRY_ATTEMPTS = 3
 
 
-async def _delete_audit_batch(
-    db: Database, *, cutoff: datetime, batch_size: int
-) -> int:
+async def _delete_audit_batch(db: Database, *, cutoff: datetime, batch_size: int) -> int:
     """删除一批可清理审计行；连接类错误重试，事务失败由外层回滚。"""
     for attempt in range(1, _AUDIT_PURGE_RETRY_ATTEMPTS + 1):
         try:
@@ -2510,6 +2534,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--days", type=int, default=0, help="保留天数；0 使用 CHAT_TIMELINE_RETENTION_DAYS"
     )
     cleanup.add_argument("--dry-run", action="store_true")
+    index_docs_parser = subparsers.add_parser(
+        "index-docs", help="帮助中心文档离线索引（RAG over pgvector）"
+    )
+    index_docs_parser.add_argument(
+        "--dry-run", action="store_true", help="只打印计划，不联网不写库"
+    )
+    index_docs_parser.add_argument("--force", action="store_true", help="忽略 checksum 全量重建")
+    index_docs_parser.add_argument(
+        "--path", default=None, help="只处理 KB_DOCS_DIR 下的子路径（文件或目录）"
+    )
+    index_docs_parser.add_argument(
+        "--max-files", type=int, default=None, help="最多处理文件数（调试用）"
+    )
     purge_codes = subparsers.add_parser("purge-email-codes", help="清理过期验证码与旧节流行")
     purge_codes.add_argument(
         "--older-than-hours", type=int, default=24, help="早于多少小时（默认 24）"
@@ -2603,6 +2640,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _build_trade_flags(month=args.month, email=args.email, dry_run=args.dry_run)
     if command == "db-truncate":
         return await _db_truncate()
+    if command == "index-docs":
+        return await _index_docs(args)
     if command == "chat-events-cleanup":
         days = args.days or get_settings().chat_timeline_retention_days
         return await _cleanup_chat_events(days=days, dry_run=args.dry_run)
@@ -2647,6 +2686,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Coroutine[Any, Any, int]]] = 
         "sync-sector-concept",
         "sync-sector-bars",
         "build-trade-flags",
+        "index-docs",
         "chat-events-cleanup",
         "purge-email-codes",
         "purge-audit",

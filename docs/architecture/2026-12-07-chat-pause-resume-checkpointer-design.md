@@ -250,6 +250,7 @@ CREATE TABLE checkpoints (
 - 发送新消息（API-078）开启新 turn 前，若本会话存在 `paused` / `awaiting_input` 的旧轮次，则把旧轮次置为 **`abort`（终结态）** 并清空 `pending_prompt`，此后旧轮次 `resume` / `clarify` 一律 409 `CHAT_TURN_NOT_RESUMABLE`，`pending_turn` 不再返回它。
 - 仍在 `running` 的旧轮次**不**被静默终结：在途闸门（`CHAT_MAX_INFLIGHT`）先返回 429 `CHAT_TURN_IN_PROGRESS`，用户需先停止或等待。
 - 旧轮次的 checkpoint 不主动删除，由 7 天 TTL 统一清理；状态已终结即不可恢复。
+- **问答历史收口（2026-12-22 修复）**：澄清挂起不经过 `persist`，因此 `awaiting_input` 时额外写一条 `status=needs_clarification` 的 assistant 占位消息（正文=澄清问题，按 `prompt.round` 幂等）；旧轮次被新提问作废时也补一条 `status=abort` 的 assistant 消息。否则问答历史里这些轮次只有提问、没有回答，表现为「提问后没有记录」。
 
 ### 7.2 SSE 事件
 

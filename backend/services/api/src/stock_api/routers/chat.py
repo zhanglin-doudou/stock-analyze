@@ -203,6 +203,22 @@ async def send_message(
                     status=ChatStatus.ABORT.value,
                     pending_prompt=None,
                 )
+                # 旧轮次未跑到 persist 就被终结，补一条 assistant 消息，
+                # 否则它在问答历史里只剩提问（与澄清占位同源问题）。
+                was_clarifying = previous.get("status") == ChatStatus.AWAITING_INPUT.value
+                await repo.append_message(
+                    user_id=user_id,
+                    conversation_id=str(conversation["id"]),
+                    turn_id=str(previous["id"]),
+                    role="assistant",
+                    content=(
+                        "本轮澄清已作废（收到新的提问，不再等待补充）。"
+                        if was_clarifying
+                        else "本轮对话已停止（收到新的提问）。"
+                    ),
+                    content_json={"status": ChatStatus.ABORT.value},
+                    status=ChatStatus.ABORT.value,
+                )
             turn = await repo.create_turn(
                 user_id=user_id,
                 conversation_id=str(conversation["id"]),
@@ -715,13 +731,38 @@ async def _pause_persist(runtime: ChatRuntime, *, state: Any, user_id: Any) -> d
 async def _mark_awaiting_input(
     state: Any, user_id: Any, turn_id: str, prompt: dict[str, Any] | None
 ) -> None:
-    """澄清挂起落库：turn → awaiting_input，保存 pending_prompt 供重开对话弹窗。"""
+    """澄清挂起落库：turn → awaiting_input，保存 pending_prompt 供重开对话弹窗。
+
+    同时补一条 ``needs_clarification`` 的 assistant 占位消息（正文=澄清问题）：
+    澄清挂起时 graph 在 interrupt 处暂停，不会走 persist 写 assistant 消息，
+    若只更新 turn 状态，问答历史里这一轮就只有提问、没有回答（2026-12-22 缺陷）。
+    按 ``prompt.round`` 幂等，避免恢复后同一轮重复写入。
+    """
     async with state.db.session(user_id=user_id, begin=True) as session:
-        await ChatRepository(session).update_turn(
+        repo = ChatRepository(session)
+        turn = await repo.get_turn(user_id, turn_id)
+        await repo.update_turn(
             user_id,
             turn_id,
             status="awaiting_input",
             pending_prompt=prompt,
+        )
+        if not prompt or turn is None:
+            return
+        existing = await repo.assistant_message_for_turn(user_id, turn_id)
+        previous = (existing or {}).get("content_json") or {}
+        if previous.get("status") == "needs_clarification":
+            previous_round = (previous.get("clarification") or {}).get("round")
+            if previous_round == prompt.get("round"):
+                return
+        await repo.append_message(
+            user_id=user_id,
+            conversation_id=str(turn["conversation_id"]),
+            turn_id=turn_id,
+            role="assistant",
+            content=str(prompt.get("question") or ""),
+            content_json={"status": "needs_clarification", "clarification": prompt},
+            status="needs_clarification",
         )
 
 
