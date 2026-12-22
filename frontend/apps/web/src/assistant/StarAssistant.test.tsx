@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   getConversation: vi.fn(),
   capabilities: vi.fn(),
   resumeTurn: vi.fn(),
+  streamMessage: vi.fn(),
+  clarifyTurn: vi.fn(),
 }));
 
 vi.mock("../client", () => ({
@@ -17,6 +19,8 @@ vi.mock("../client", () => ({
       getConversation: mocks.getConversation,
       capabilities: mocks.capabilities,
       resumeTurn: mocks.resumeTurn,
+      streamMessage: mocks.streamMessage,
+      clarifyTurn: mocks.clarifyTurn,
     },
   },
 }));
@@ -120,6 +124,29 @@ function resumedMessage(answer: string) {
   };
 }
 
+function awaitingMessage(question: string) {
+  return {
+    conversation_id: "cnv_test",
+    turn_id: "trn_clarify",
+    message_id: "msg_clarify",
+    answer: "",
+    answer_format: "markdown",
+    citations: [],
+    claims: [],
+    status: "awaiting_input",
+    degrade_reason: null,
+    degrade_message: null,
+    what_to_do: null,
+    retryable: false,
+    llm_used: true,
+    fallback: false,
+    understanding: {},
+    context_usage: null,
+    timings: {},
+    pending_prompt: { question },
+  };
+}
+
 function renderWithShell() {
   return render(
     <MemoryRouter>
@@ -140,6 +167,8 @@ describe("StarAssistant", () => {
     mocks.getConversation.mockClear();
     mocks.capabilities.mockClear();
     mocks.resumeTurn.mockReset();
+    mocks.streamMessage.mockReset();
+    mocks.clarifyTurn.mockReset();
     mocks.ensureSession.mockResolvedValue({ conversation_id: "cnv_test" });
     mocks.capabilities.mockResolvedValue({
       domains: [
@@ -517,5 +546,57 @@ describe("StarAssistant", () => {
     expect(screen.getByText("暂停前已生成的输出")).toBeTruthy();
     expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
     expect(mocks.getConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("现场澄清挂起后弹出补充提示，下一条输入走 clarify 而不是新开对话", async () => {
+    mocks.getConversation.mockResolvedValue({
+      conversation_id: "cnv_test",
+      messages: [],
+      pending_turn: null,
+    });
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([
+        'event: meta\ndata: {"turn_id":"trn_clarify"}\n\n',
+        `event: done\ndata: ${JSON.stringify({ message: awaitingMessage("请问是哪一年？") })}\n\n`,
+      ]),
+    );
+    mocks.clarifyTurn.mockResolvedValue(
+      sseResponse([
+        `event: done\ndata: ${JSON.stringify({ message: resumedMessage("2026 年收益为 12%。") })}\n\n`,
+      ]),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <StarAssistant />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "打开星星助手" }));
+    const input = await screen.findByLabelText("向星星助手提问");
+    await user.type(input, "今年收益怎么样");
+    await user.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(input.getAttribute("placeholder")).toBe("需要补充：请问是哪一年？"),
+    );
+    expect(mocks.clarifyTurn).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "2026 年");
+    await user.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(mocks.clarifyTurn).toHaveBeenCalledWith(
+        "trn_clarify",
+        { answer_text: "2026 年" },
+        expect.objectContaining({ signal: expect.anything() }),
+      ),
+    );
+    expect(mocks.streamMessage).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("2026 年收益为 12%。")).toBeTruthy();
+    await waitFor(() =>
+      expect(input.getAttribute("placeholder")).toBe("问点什么，比如：这个月为什么亏？"),
+    );
   });
 });

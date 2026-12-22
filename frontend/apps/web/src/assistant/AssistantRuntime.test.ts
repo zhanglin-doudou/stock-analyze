@@ -231,4 +231,29 @@ describe("createChatAdapter SSE", () => {
     expect(last?.content[0]?.text).toBe("用户已停止对话");
     expect(last?.status).toEqual({ type: "incomplete", reason: "cancelled" });
   });
+
+  it("done 落定为 awaiting_input 时回调 onTurnDone，供下一条输入走 clarify", async () => {
+    const awaiting = {
+      ...message,
+      turn_id: "trn_clarify",
+      answer: "",
+      status: "awaiting_input",
+      pending_prompt: { question: "请问是哪一年？" },
+    };
+    mocks.streamMessage.mockResolvedValue(
+      sseResponse([`event: done\ndata: ${JSON.stringify({ message: awaiting })}\n\n`]),
+    );
+    const onTurnDone = vi.fn();
+    const adapter = createChatAdapter("cnv_1", undefined, undefined, undefined, onTurnDone);
+    const generator = adapter.run({
+      messages: [{ role: "user", content: [{ type: "text", text: "今年收益怎么样" }] }],
+    } as never) as AsyncIterable<unknown>;
+    for await (const _ of generator) {
+      // 消费完流
+    }
+    expect(onTurnDone).toHaveBeenCalledTimes(1);
+    expect(onTurnDone).toHaveBeenCalledWith(
+      expect.objectContaining({ turn_id: "trn_clarify", status: "awaiting_input" }),
+    );
+  });
 });
