@@ -29,12 +29,12 @@ pytestmark = pytest.mark.no_db
 
 
 def test_catalog_cardinalities() -> None:
-    """设计 §1/§2/§3/§4：15 意图（含 unknown）/ 14 能力 / 15 约束 / 14 工具契约。"""
+    """设计 §1/§2/§3/§4：15 意图（含 unknown）/ 14 能力 / 15 约束 / 15 工具契约。"""
     assert len(INTENT_CATALOG) == 15
     assert len(CAPABILITY_CATALOG) == 14
     assert len(CONSTRAINTS_SCHEMA) == 15
     assert len(CONSTRAINT_KEYS) == 15
-    assert len(TOOL_CONTRACTS) == 14
+    assert len(TOOL_CONTRACTS) == 15
     # 编码唯一
     assert len({s.code for s in INTENT_CATALOG}) == 15
     assert len({s.code for s in CAPABILITY_CATALOG}) == 14
@@ -244,11 +244,11 @@ def test_render_capability_catalog_consistency() -> None:
     # 未传 specs 时仍可从 TOOL_CONTRACTS 输出内置工具，且都有示例问法。
     # 2026-12-15：板块/归因工具下线，不再出现在能力目录；契约保留便于恢复。
     tool_ids = {tool["tool_id"] for tool in payload["tools"]}
-    assert len(TOOL_CONTRACTS) == 14
+    assert len(TOOL_CONTRACTS) == 15
     assert "builtin.sector_exposure" not in tool_ids
     assert "builtin.attribution_summary" not in tool_ids
     # docs_search 在 T-HC-01 只预注册契约（enabled=False），尚未进 API 能力目录。
     assert "builtin.docs_search" in tool_ids
-    assert len(payload["tools"]) == 12
+    assert len(payload["tools"]) == 13
     for tool in payload["tools"]:
         assert tool["answers"] and tool["user_examples"]

@@ -53,7 +53,8 @@ async def test_capabilities_tools_have_contract(client: httpx.AsyncClient, user)
     assert "builtin.sector_exposure" not in tool_ids
     assert "builtin.attribution_summary" not in tool_ids
     assert "builtin.docs_search" in tool_ids
-    assert len(tools) == 12
+    assert "builtin.benchmark_summary" in tool_ids
+    assert len(tools) == 13
     for tool in tools:
         assert tool["tool_id"].startswith("builtin.")
         assert tool["title"] and tool["answers"]

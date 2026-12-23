@@ -54,6 +54,7 @@ class ToolName(StrEnum):
     PERFORMANCE_METRICS = "performance_metrics"
     ATTRIBUTION_SUMMARY = "attribution_summary"
     NAV_SUMMARY = "nav_summary"
+    BENCHMARK_SUMMARY = "benchmark_summary"
     SECTOR_EXPOSURE = "sector_exposure"
     DATA_QUALITY = "data_quality"
     METRIC_EXPLAIN = "metric_explain"

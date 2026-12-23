@@ -55,9 +55,9 @@ def test_metric_display_uses_percent_for_percent_metrics() -> None:
 def test_builtin_specs_are_unique_and_read_only() -> None:
     ids = [spec.id for spec in BUILTIN_SPECS]
     names = [spec.name for spec in BUILTIN_SPECS]
-    assert len(ids) == 14
-    assert len(set(ids)) == 14
-    assert len(set(names)) == 14
+    assert len(ids) == 15
+    assert len(set(ids)) == 15
+    assert len(set(names)) == 15
     assert all(spec.side_effect == "read" for spec in BUILTIN_SPECS)
     assert all(spec.source is ToolSource.BUILTIN for spec in BUILTIN_SPECS)
     assert all(spec.trust is ToolTrust.LOCAL for spec in BUILTIN_SPECS)
@@ -139,7 +139,7 @@ def test_disabled_builtin_specs_keep_implementation() -> None:
     """
     disabled = {spec.id for spec in BUILTIN_SPECS if not spec.enabled}
     assert disabled == {"builtin.attribution_summary", "builtin.sector_exposure"}
-    assert len(BUILTIN_SPECS) == 14
+    assert len(BUILTIN_SPECS) == 15
 
 
 def test_trades_flag_glossary_is_minimal() -> None:

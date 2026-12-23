@@ -15,7 +15,7 @@ PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规
   "additionalProperties": false,
   "required": ["steps", "insufficient"],
   "properties": {
-    "steps": {"type": "array", "maxItems": 8, "items": {
+    "steps": {"type": "array", "maxItems": 10, "items": {
       "type": "object",
       "additionalProperties": false,
       "required": ["tool", "params"],
@@ -33,7 +33,7 @@ PLAN_SYSTEM = """你是严谨的投后复盘助手，负责为个人投资者规
 输出示例：
 {"steps": [{"tool": "builtin.performance_metrics", "params": {"period": "2026-11"},
   "rationale": "获取报告期间的绩效指标"}], "insufficient": false, "reason": null}
-- 最多选择 8 个工具；没有必要时 steps 为空数组；
+- 最多选择 10 个工具；没有必要时 steps 为空数组；
 - 期间参数统一使用报告期间（月报 YYYY-MM、年报 YYYY）；
 - 需要与上期对比时**优先**调用 builtin.load_report（月报 period=last_month，年报 period=prev_year），
   让报告正文带上与上期报告的对比；

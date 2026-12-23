@@ -21,6 +21,7 @@ from stock_platform.ports import MarketDataSource, SectorDataSource
 from . import (
     assets,
     attribution,
+    benchmark_summary,
     kb,
     metrics,
     nav,
@@ -84,6 +85,8 @@ class ChatQueryFacade:
                 return await attribution.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.NAV_SUMMARY:
                 return await nav.run(self._ctx, args, prefix=prefix)
+            if tool is ToolName.BENCHMARK_SUMMARY:
+                return await benchmark_summary.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.SECTOR_EXPOSURE:
                 return await sectors.run(self._ctx, args, prefix=prefix)
             if tool is ToolName.DATA_QUALITY:
