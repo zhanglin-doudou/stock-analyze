@@ -19,6 +19,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  QuestionText,
   Tabs,
   TabsContent,
   TabsList,
@@ -173,6 +174,14 @@ describe("UI 包装组件", () => {
     await user.tab();
     expect(await screen.findByRole("tooltip")).toBeTruthy();
     expect(screen.getByText("因子释义")).toBeTruthy();
+  });
+
+  it("QuestionText：问号图标复用 HintTooltip，聚焦后显示说明", async () => {
+    const user = userEvent.setup();
+    render(<QuestionText text="已拒绝的规则需要编辑后才能再次确认" />);
+    await user.tab();
+    expect(await screen.findByRole("tooltip")).toBeTruthy();
+    expect(screen.getByText("已拒绝的规则需要编辑后才能再次确认")).toBeTruthy();
   });
 
   it("Tooltip hover 后暴露 tooltip 文案", async () => {

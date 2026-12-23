@@ -755,7 +755,7 @@ class ReportGenerator:
                 {"role": "user", "content": user},
             ],
             max_tokens=self.settings.chat_planner_llm_max_tokens,
-            prompt_version="report.plan.v1",
+            prompt_version="report.plan.v2",
             json_mode=True,
         )
         plan = _parse_plan(result.content)

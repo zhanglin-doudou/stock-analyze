@@ -449,6 +449,15 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
     assert versions[-1]["status"] == "draft" and versions[-1]["rule_version"] == 2
     assert versions[-1]["reconfirm_required"] is True
 
+    # 已取代规则再确认 → 状态冲突码（不是 If-Match 版本冲突文案）
+    stale = await client.post(
+        f"{_API}/strategies/{doc['strategy_id']}/rules/{versions[0]['rule_id']}/confirm",
+        headers=_headers(user, key=_key("confirm-v1-stale"), if_match='"1"'),
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["code"] == "STRATEGY_RULE_CONFLICT"
+    assert "取代" in stale.json()["detail"]
+
     await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules/{versions[-1]['rule_id']}/confirm",
         headers=_headers(user, key=_key("confirm-v2"), if_match='"2"'),

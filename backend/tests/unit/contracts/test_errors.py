@@ -22,7 +22,7 @@ _UPPER_SNAKE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 def test_seed_error_count_is_67() -> None:
-    assert SEED_ERROR_COUNT == 71
+    assert SEED_ERROR_COUNT == 72
 
 
 def test_every_error_code_has_problem() -> None:

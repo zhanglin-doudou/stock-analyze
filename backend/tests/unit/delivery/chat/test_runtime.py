@@ -683,6 +683,48 @@ async def test_answer_evidence_omits_citations_for_count_only_question(settings)
     assert "不要输出 [[n]]" in answer_call["messages"][0]["content"]
 
 
+async def test_answer_omits_citations_when_tools_return_none(settings) -> None:
+    """语义需要引用但工具没有可引用值（如样本不足 value=None → citations=[]）时按无引用作答。"""
+    settings.llm_provider = "auto"
+    provider = FakeProvider(
+        [
+            json.dumps(
+                {
+                    "intents": ["performance"],
+                    "confidence": 0.9,
+                    "period": {
+                        "kind": "month",
+                        "value": "2026-12",
+                        "label": "2026年12月",
+                    },
+                    "entities": [],
+                    "resolved_query": "2026年12月的胜率是多少？",
+                    "needs_clarification": False,
+                    "needs_citations": True,
+                }
+            ),
+            json.dumps(
+                {
+                    "answer_markdown": "本期胜率样本不足，暂无可统计值。",
+                    "claims": [],
+                    "used_citations": [],
+                    "confidence": "high",
+                    "followups": [],
+                }
+            ),
+        ]
+    )
+    runtime = _runtime(settings, provider, _CountData(), "胜率多少")
+    final = await build_graph(runtime).ainvoke({"question": "胜率多少"})
+
+    assert final["status"] == "ok"
+    answer_call = next(call for call in provider.calls if call["purpose"] == "answer")
+    evidence = json.loads(answer_call["messages"][1]["content"])
+    assert "citations" not in evidence
+    assert "citation_sources" not in evidence
+    assert "不要输出 [[n]]" in answer_call["messages"][0]["content"]
+
+
 async def test_understanding_structured_failure_emits_fallback_event(settings) -> None:
     """理解模型返回空 JSON（结构化失败）时，时间线必须留痕，不能静默兜底。"""
     settings.llm_provider = "auto"
@@ -894,6 +936,12 @@ async def test_validation_retry_then_success_uses_exactly_two_answer_calls(setti
     assert final["status"] == "ok"
     assert "-1,234.56" in final["answer"]["answer_markdown"]
     assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
+    # 重试时必须把全部校验结果（错误 + 警告）回传给模型。
+    answer_calls = [call for call in provider.calls if call["purpose"] == "answer"]
+    retry_user = answer_calls[1]["messages"][-1]["content"]
+    assert "全部校验结果" in retry_user
+    assert "unknown_number:999.99" in retry_user
+    assert "missing_inline_citations" in retry_user
     kinds = [event["kind"] for event in runtime.events()]
     assert kinds.count("validation.passed") == 1
     completed = runtime.events()[-1]
@@ -920,6 +968,45 @@ async def test_validation_failure_stops_after_two_answer_calls(settings) -> None
     assert final["answer"]["retryable"] is False
     assert "切换到" not in (final["answer"].get("what_to_do") or "")
     assert [call["purpose"] for call in provider.calls] == ["understanding", "answer", "answer"]
+
+
+# ── 仅 RAG（帮助文档检索）轮次跳过数字/引用校验（2026-12-22）──────────────
+
+
+async def test_validate_skips_numbers_and_citations_for_docs_only(settings) -> None:
+    runtime = _runtime_for_retry(settings, FakeProvider([]))
+    state: dict[str, Any] = {
+        "answer": {
+            "answer_markdown": (
+                "帮助文档：导入分 3 步，先准备 2024 年 1 月的账单 [[9]]。"
+                "本工具不提供买入或卖出指令、目标价，也不是投资建议。"
+            ),
+            "claims": [{"claim_id": "k1", "text": "导入共 3 步", "citation_ids": []}],
+        },
+        "tool_logs": [{"tool_name": "docs_search", "args": {"query": "怎么导入账单"}}],
+        "citations": [],
+        "results": [],
+        "understanding": json.loads(_UNDERSTANDING),
+    }
+    out = await runtime.validate(state)  # type: ignore[arg-type]
+
+    assert out["validation_errors"] == []
+    assert out["status"] == ChatStatus.OK.value
+
+
+async def test_validate_still_checks_numbers_for_business_tools(settings) -> None:
+    runtime = _runtime_for_retry(settings, FakeProvider([]))
+    state: dict[str, Any] = {
+        "answer": {"answer_markdown": "本月收益 999.99 元 [[9]]。", "claims": []},
+        "tool_logs": [{"tool_name": "trades_query", "args": {"period": "2026-11"}}],
+        "citations": [],
+        "results": [],
+        "understanding": json.loads(_UNDERSTANDING),
+    }
+    out = await runtime.validate(state)  # type: ignore[arg-type]
+
+    assert any(item.startswith("unknown_number") for item in out["validation_errors"])
+    assert any(item.startswith("unknown_citation") for item in out["validation_errors"])
 
 
 async def test_llm_call_budget_degrades_without_extra_calls(settings: Any) -> None:

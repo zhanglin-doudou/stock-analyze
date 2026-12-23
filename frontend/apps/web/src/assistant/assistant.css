@@ -384,8 +384,7 @@
 .sa-stop:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .sa-stop:disabled { opacity: 0.7; cursor: progress; }
 
-.sa-resume-banner,
-.sa-clarify-banner {
+.sa-resume-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -399,7 +398,6 @@
   font-size: 12.5px;
   line-height: 1.5;
 }
-.sa-clarify-banner { justify-content: flex-start; border-color: var(--accent); }
 .sa-resume-button {
   min-height: 28px;
   padding: 0 12px;

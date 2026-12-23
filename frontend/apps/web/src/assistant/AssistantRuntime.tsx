@@ -159,6 +159,7 @@ export function createChatAdapter(
   turnIdRef: MutableRefObject<string | null> = { current: null },
   pendingTurnRef: MutableRefObject<PendingTurn | null> = { current: null },
   onPendingConsumed: () => void = () => undefined,
+  onTurnDone: (message: ChatMessageOut) => void = () => undefined,
 ): ChatModelAdapter {
   return {
     async *run({ messages, abortSignal }) {
@@ -207,6 +208,7 @@ export function createChatAdapter(
           const data = (await response.json()) as ChatMessageOut;
           timeline = data.timeline ?? [];
           yield update(renderAnswer(data));
+          onTurnDone(data);
           return;
         }
 
@@ -229,6 +231,8 @@ export function createChatAdapter(
             if (message) {
               timeline = message.timeline ?? timeline;
               yield update(renderAnswer(message), isStoppedStatus(message.status));
+              // 现场落定即登记待处理轮次：澄清挂起时下一条输入直接走 clarify。
+              onTurnDone(message);
             }
             return;
           } else if (event.event === "error") {
@@ -359,10 +363,12 @@ function PromptComposer({
   pendingPrompt,
   onPromptConsumed,
   onPaused,
+  clarifyQuestion = null,
 }: {
   pendingPrompt: PendingPrompt | null;
   onPromptConsumed: () => void;
   onPaused: (turnId: string) => void;
+  clarifyQuestion?: string | null;
 }) {
   const aui = useAui();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -406,7 +412,11 @@ function PromptComposer({
       <ComposerPrimitive.Input
         ref={inputRef}
         className="sa-assistant-input"
-        placeholder="问点什么，比如：这个月为什么亏？"
+        placeholder={
+          clarifyQuestion
+            ? `需要补充：${clarifyQuestion}`
+            : "问点什么，比如：这个月为什么亏？"
+        }
         rows={1}
         aria-label="向星星助手提问"
       />
@@ -649,15 +659,11 @@ export function AssistantThread({
           onDone={onResumeDone ?? (() => undefined)}
         />
       ) : null}
-      {clarifyQuestion ? (
-        <div className="sa-clarify-banner" role="status">
-          需要补充：{clarifyQuestion}
-        </div>
-      ) : null}
       <PromptComposer
         pendingPrompt={pendingPrompt}
         onPromptConsumed={onPromptConsumed ?? (() => undefined)}
         onPaused={onPaused ?? (() => undefined)}
+        clarifyQuestion={clarifyQuestion}
       />
     </ThreadPrimitive.Root>
   );
@@ -668,24 +674,34 @@ export function AssistantSessionProvider({
   initialMessages,
   pendingTurn = null,
   onPendingConsumed,
+  onTurnDone,
   children,
 }: {
   sessionId: string;
   initialMessages: ThreadMessageLike[];
   pendingTurn?: PendingTurn | null;
   onPendingConsumed?: () => void;
+  onTurnDone?: (message: ChatMessageOut) => void;
   children: ReactNode;
 }) {
   const turnIdRef = useRef<string | null>(null);
   const pendingTurnRef = useRef<PendingTurn | null>(pendingTurn);
   const consumedRef = useRef(onPendingConsumed);
   consumedRef.current = onPendingConsumed;
+  const turnDoneRef = useRef(onTurnDone);
+  turnDoneRef.current = onTurnDone;
   useEffect(() => {
     pendingTurnRef.current = pendingTurn;
   }, [pendingTurn]);
   const adapter = useMemo(
     () =>
-      createChatAdapter(sessionId, turnIdRef, pendingTurnRef, () => consumedRef.current?.()),
+      createChatAdapter(
+        sessionId,
+        turnIdRef,
+        pendingTurnRef,
+        () => consumedRef.current?.(),
+        (message) => turnDoneRef.current?.(message),
+      ),
     [sessionId],
   );
   const runtime = useLocalRuntime(adapter, { initialMessages });

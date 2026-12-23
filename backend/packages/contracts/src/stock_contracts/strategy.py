@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Protocol, runtime_checkable
 
 EXTRACTION_SCHEMA_VERSION: Final[str] = "strategy_extract.v1"
-EXTRACTION_PROMPT_VERSION: Final[str] = "strategy.extract.v5"
+EXTRACTION_PROMPT_VERSION: Final[str] = "strategy.extract.v6"
 
 #: 单次抽取最多接受多少条 clause（防模型无限输出）；超出整批拒绝。
 EXTRACTION_MAX_CLAUSES: Final[int] = 200

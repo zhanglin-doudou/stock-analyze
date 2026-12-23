@@ -7,12 +7,25 @@ import type {
   StrategyRule,
   StrategyRuleCreateIn,
   StrategyRulePatchIn,
+  StrategyRuleStatus,
 } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { ProblemView } from "../../ui/Problem";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { QuestionText } from "@/components/ui/question-text";
 import { CardHelp } from "./CardHelp";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
@@ -83,6 +96,25 @@ export function StrategyRules(): ReactElement {
   const catalog: FeatureCatalog | undefined = featuresQuery.data;
   const rules = rulesQuery.data?.items ?? [];
 
+  // tab 计数：列表按状态筛选只含当前 tab，计数另取当前版本全量（status="" 与列表同 key，只发一次）。
+  const allRulesQuery = useQuery({
+    queryKey: queryKeys.strategyRules(strategyId, "", detail.current_version_id ?? ""),
+    queryFn: () =>
+      api.strategies.rules(strategyId, {
+        version_id: detail.current_version_id ?? undefined,
+        limit: 200,
+      }),
+    enabled: Boolean(detail.current_version_id),
+  });
+  const statusCounts: Record<StrategyRuleStatus, number> = {
+    draft: 0,
+    confirmed: 0,
+    rejected: 0,
+    superseded: 0,
+  };
+  for (const item of allRulesQuery.data?.items ?? []) statusCounts[item.status] += 1;
+  const totalCount = allRulesQuery.data?.items?.length;
+
   // span 需要原文：用版本列表把 source_version_id 映射到 version_no，再按需拉正文（同一版本只请求一次）。
   const versionsQuery = useQuery({
     queryKey: queryKeys.strategyVersions(strategyId, ""),
@@ -111,8 +143,11 @@ export function StrategyRules(): ReactElement {
       await afterMutation("规则已确认");
     } catch (err) {
       setError(err);
-      if (isApiProblemError(err) && err.code === "VERSION_CONFLICT") {
-        toast.error("规则已变化，请刷新后重试");
+      if (
+        isApiProblemError(err) &&
+        (err.code === "VERSION_CONFLICT" || err.code === "STRATEGY_RULE_CONFLICT")
+      ) {
+        toast.error("规则状态已变化，请按提示处理后重试");
         await queryClient.invalidateQueries({ queryKey: ["strategies"] });
       }
     } finally {
@@ -158,17 +193,22 @@ export function StrategyRules(): ReactElement {
       </div>
 
       <div className="strategy-toggle" role="group" aria-label="规则状态筛选">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.value || "all"}
-            type="button"
-            className={status === tab.value ? "is-active" : ""}
-            aria-pressed={status === tab.value}
-            onClick={() => setStatus(tab.value)}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {STATUS_TABS.map((tab) => {
+          const count =
+            tab.value === "" ? totalCount : statusCounts[tab.value as StrategyRuleStatus];
+          return (
+            <button
+              key={tab.value || "all"}
+              type="button"
+              className={status === tab.value ? "is-active" : ""}
+              aria-pressed={status === tab.value}
+              onClick={() => setStatus(tab.value)}
+            >
+              {tab.label}
+              {count == null ? null : <span className="strategy-tab-count">{count}</span>}
+            </button>
+          );
+        })}
       </div>
 
       <ProblemView error={error} />
@@ -279,15 +319,51 @@ export function StrategyRules(): ReactElement {
 
               {!archived && rule.status !== "superseded" ? (
                 <div className="strategy-actions">
-                  {rule.status === "confirmed" ? null : (
+                  {rule.status === "confirmed" ? null : rule.status === "rejected" ? (
+                    // 已拒绝：按钮置灰且点击无效。不用原生 disabled——它会吞掉鼠标事件，
+                    // 按钮内问号的 tooltip 就永远打不开（保留 aria-disabled 语义给读屏）。
+                    <Button
+                      type="button"
+                      aria-disabled="true"
+                      className="tw-opacity-50 hover:tw-opacity-50"
+                      onClick={(event) => event.preventDefault()}
+                    >
+                      确认
+                      <QuestionText
+                        text="已拒绝的规则需要编辑后才能再次确认"
+                        className="tw-text-current"
+                      />
+                    </Button>
+                  ) : (
                     <Button type="button" loading={busy} onClick={() => void confirmRule(rule)}>
                       确认
                     </Button>
                   )}
                   {rule.status === "rejected" ? null : (
-                    <Button type="button" variant="secondary" disabled={busy} onClick={() => void rejectRule(rule)}>
-                      拒绝
-                    </Button>
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button type="button" variant="secondary" disabled={busy}>
+                          拒绝
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>拒绝这条规则？</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            拒绝后保留原文供审计，该规则不能直接确认；需要重新启用请先编辑阈值。
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>取消</AlertDialogCancel>
+                          <AlertDialogAction
+                            className="tw-bg-destructive tw-text-destructive-foreground hover:tw-opacity-90"
+                            onClick={() => void rejectRule(rule)}
+                          >
+                            确认拒绝
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
                   )}
                   <Button type="button" variant="secondary" disabled={busy} onClick={() => setEditing(rule)}>
                     编辑阈值

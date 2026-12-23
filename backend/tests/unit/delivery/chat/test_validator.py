@@ -162,3 +162,30 @@ def test_rounding_does_not_admit_wrong_magnitude() -> None:
         )
         assert not result.ok, answer
         assert any(item.startswith("unknown_number") for item in result.errors)
+
+
+def test_docs_only_skips_number_and_citation_checks() -> None:
+    """仅 RAG 检索的轮次：文档原话里的数字与编号不做白名单校验。"""
+    result = validate(
+        answer="导入分 3 步，先准备 2024 年 1 月的账单 [[9]]。",
+        claims=[Claim(claim_id="k1", text="导入共 3 步", citation_ids=())],
+        citations=[],
+        check_numbers=False,
+        check_citations=False,
+    )
+    assert result.ok, result.errors
+    assert result.warnings == []
+
+
+def test_docs_only_downgrades_banned_advice_to_warning() -> None:
+    """帮助文档的否认句（不提供目标价/不构成买卖建议）在 RAG 轮次只记 warning。"""
+    result = validate(
+        answer="本工具不提供买入或卖出指令、目标价，也不是投资建议。",
+        claims=[],
+        citations=[],
+        check_numbers=False,
+        check_citations=False,
+        check_advice=False,
+    )
+    assert result.ok, result.errors
+    assert any(item.startswith("banned_advice_word") for item in result.warnings)

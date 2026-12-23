@@ -33,6 +33,7 @@ export interface AssistantBootData {
   consumePendingTurn: () => void;
   fillPrompt: (text: string) => void;
   handleResumeDone: (message: ChatMessageOut) => void;
+  handleTurnDone: (message: ChatMessageOut) => void;
   markPaused: (turnId: string) => void;
 }
 
@@ -97,16 +98,20 @@ export function useAssistantBoot(enabled = true): AssistantBootData {
     setPendingPrompt({ text, nonce: Date.now() });
   }
 
+  function awaitingTurn(message: ChatMessageOut): void {
+    const prompt = (message.pending_prompt ?? {}) as { question?: string };
+    setPendingTurn({
+      turn_id: message.turn_id,
+      status: "awaiting_input",
+      question: prompt.question ?? "",
+      pending_prompt: message.pending_prompt ?? null,
+    });
+    setPendingPrompt({ text: "", nonce: Date.now() });
+  }
+
   function handleResumeDone(message: ChatMessageOut): void {
     if (message.status === "awaiting_input") {
-      const prompt = (message.pending_prompt ?? {}) as { question?: string };
-      setPendingTurn({
-        turn_id: message.turn_id,
-        status: "awaiting_input",
-        question: prompt.question ?? "",
-        pending_prompt: message.pending_prompt ?? null,
-      });
-      setPendingPrompt({ text: "", nonce: Date.now() });
+      awaitingTurn(message);
       return;
     }
     if (message.status === "paused" || message.status === "abort" || message.status === "cancelled") {
@@ -116,6 +121,15 @@ export function useAssistantBoot(enabled = true): AssistantBootData {
         question: "",
         pending_prompt: null,
       });
+      return;
+    }
+    setPendingTurn(null);
+  }
+
+  /** 现场轮次落定：只登记澄清挂起；暂停/停止仍由「暂停」按钮的 markPaused 负责。 */
+  function handleTurnDone(message: ChatMessageOut): void {
+    if (message.status === "awaiting_input") {
+      awaitingTurn(message);
       return;
     }
     setPendingTurn(null);
@@ -131,6 +145,7 @@ export function useAssistantBoot(enabled = true): AssistantBootData {
     consumePendingTurn: () => setPendingTurn(null),
     fillPrompt,
     handleResumeDone,
+    handleTurnDone,
     markPaused: (turnId) =>
       setPendingTurn({ turn_id: turnId, status: "paused", question: "", pending_prompt: null }),
   };
@@ -170,6 +185,7 @@ export function AssistantConversation({ data, header }: AssistantConversationPro
           initialMessages={boot.initialMessages}
           pendingTurn={pendingTurn}
           onPendingConsumed={data.consumePendingTurn}
+          onTurnDone={data.handleTurnDone}
         >
           <AssistantThread
             initialCursor={boot.nextCursor}

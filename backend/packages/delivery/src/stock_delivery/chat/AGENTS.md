@@ -107,7 +107,7 @@ fallback → persist → END
 - **LLM 上下文瘦身**：`_compact_results_for_llm()` 递归剔除值为 `null`/`""` 的字段（`prune_empty_fields`），
   只影响送模型的证据包；落库 `result`、trace API 与前端展示保持原结构。报告 compose 的
   `_compact_results()` 同样在序列化前剔除空字段。
-- **报告优先**：Plan 提示词（`chat.plan.v3`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
+- **报告优先**：Plan 提示词（`chat.plan.v4`）要求问月报/年报/复盘或“和上期对比”时先调 `builtin.load_report`
   （月报 `last_month`、年报 `prev_year`），再调其他工具。
 
 - “本月赚了多少 / 赚了还是亏了 / 总收益 / 累计盈亏”属于 **`PORTFOLIO`**，读资产表/Dashboard，不读指标；由 `understanding._explicit_intents()` 优先覆盖模型输出。
@@ -197,6 +197,9 @@ fallback → persist → END
 `runtime.answer()`：
 
 - 只使用证据包中的数字；`validator.py` 做数字白名单。
+- 语义上需要引用（`needs_citations=True`）但工具结果 `citations` 为空时（如指标样本不足
+  `value=None`），按 `ANSWER_NO_CITATIONS` 作答、证据包不带 `citations` 字段，禁止强制模型编
+  `[[n]]`（否则必然 `unknown_citation` 重试失败，2026-12-23 修复）。
 - 引用标记统一 `[[n]]`，`n` 为 `citations[].number`；不要把 `citation_id` 当正文。
 - 若模型只填 `claims`、`answer_markdown` 为空，允许从有实质内容的 claims 组装答案；不要把用户问题本身当答案。
 - LLM 输出 HTML 必须清洗；禁止外链/图片。
@@ -213,12 +216,15 @@ fallback → persist → END
 - 是否包含 HTML/脚本
 - 模板有数字时，LLM 答案不能把数字全部替换成引用标记
 - 数字分类：金额/价格/数量严格白名单；符号差异、日期/序号/计数、缺失 inline citation 记 warning，不阻断
+- 仅调用帮助文档检索（`builtin.docs_search`）的轮次跳过数字与引用校验（`check_numbers/check_citations=False`）：
+  正文引用文档原话，不对资产/交易证据包负责；禁建议词降为 warning（`banned_advice_word`），空答案仍报错
 - `_parse_answer` 使用 `_AnswerIn` schema 校验 answer_markdown/claims/used_citations/confidence；不要退回裸 dict
 - warnings 写 `chat.llm.validation_warning`，errors 写 `chat.llm.validation_failed`
 
 失败处理：
 
-- 首次校验失败可重试一次 `answer`；第二次仍失败 → `fallback`，降级原因记
+- 首次校验失败可重试一次 `answer`；重试时把**全部**校验结果（`validation_errors` +
+  `validation_warnings`，校验器不再截断 10 条）结构化回传模型修正；第二次仍失败 → `fallback`，降级原因记
   `ANSWER_VALIDATION_FAILED`（与 `LLM_BAD_RESPONSE` 解析失败分开，**不得**据此提示切换模型）。
 - 校验通过必须 emit `validation.passed` 并清空 `validation_errors`；`turn.completed` 带
   `answer_attempts`，指标 `sa_chat_answer_calls`（正常 1，重试 2，>2 视为异常）。

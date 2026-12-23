@@ -457,6 +457,13 @@
   color: var(--accent-contrast);
 }
 
+.strategy-toggle .strategy-tab-count {
+  margin-left: 4px;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
 .strategy-tags {
   display: flex;
   flex-wrap: wrap;
