@@ -41,6 +41,7 @@ import {
 import { ExtractionResultPanel, RuleStatusTag, RuleTypeLabel, ruleTypeMeta, ToneTag } from "./shared";
 import type { StrategyOutletContext } from "./StrategyLayout";
 import "./strategies.css";
+import { FromNow } from '../../ui/FromNow';
 
 const STATUS_TABS: Array<{ value: string; label: string }> = [
   { value: "", label: "全部" },
@@ -303,7 +304,7 @@ export function StrategyRules(): ReactElement {
                 ))}
                 <div>
                   <dt>确认时间</dt>
-                  <dd>{rule.confirmed_at ?? "—"}</dd>
+                  <dd><FromNow value={rule.confirmed_at ?? "—"} /></dd>
                 </div>
               </dl>
 
