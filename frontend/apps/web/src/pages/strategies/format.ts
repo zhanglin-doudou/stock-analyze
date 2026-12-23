@@ -387,6 +387,7 @@ export function missingCodeLabel(code: string): string {
     PERSONA_NO_LEDGER_DATA: "还没有账单流水，画像缺少交易样本",
     PERSONA_LEDGER_COVERAGE_INCOMPLETE: "账单未覆盖整个期间，画像可能缺样本",
     PERSONA_NO_TRADE_CONTEXT: "逐笔上下文还没有构建，入场/退出维度缺数据源",
+    PERSONA_NO_TRADE_FLAGS: "该期间还没有账单旗标，决策倾向/风险特征维度缺数据源",
     PERSONA_SAMPLE_INSUFFICIENT: "画像样本不足",
     SECTOR_CLASSIFICATION_LOOKAHEAD: "行业分类使用了最早可用快照",
   };

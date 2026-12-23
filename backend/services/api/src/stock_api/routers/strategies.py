@@ -1554,18 +1554,22 @@ async def get_persona_endpoint(
                     period_end=period_end,
                 )
                 codes += ledger_codes
-                # 逐笔上下文是下游缺口：账单没数据或资产表未建时先不提示，
-                # 否则用户会在空上游上白跑构建任务。
-                if (
-                    MISSING_NO_LEDGER_DATA not in ledger_codes
-                    and MISSING_NO_EXPOSURE_DATA not in codes
-                ):
-                    codes += await app_persona.trade_context_missing(
+                # 下游缺口：账单没数据时先不提示旗标/上下文，否则用户会在空上游上白跑任务。
+                if MISSING_NO_LEDGER_DATA not in ledger_codes:
+                    codes += await app_persona.trade_flags_missing(
                         session,
                         user_id=user_id,
                         period_start=period_start,
                         period_end=period_end,
                     )
+                    # 逐笔上下文还依赖资产表：资产未建时也不提示。
+                    if MISSING_NO_EXPOSURE_DATA not in codes:
+                        codes += await app_persona.trade_context_missing(
+                            session,
+                            user_id=user_id,
+                            period_start=period_start,
+                            period_end=period_end,
+                        )
             return PersonaOut(
                 snapshot=None,
                 missing=[PersonaMissingOut(code=code) for code in codes],
@@ -1585,6 +1589,12 @@ async def get_persona_endpoint(
             and period_end is not None
             and MISSING_NO_LEDGER_DATA not in ledger_codes
         ):
+            ledger_codes += await app_persona.trade_flags_missing(
+                session,
+                user_id=user_id,
+                period_start=period_start,
+                period_end=period_end,
+            )
             ledger_codes += await app_persona.trade_context_missing(
                 session,
                 user_id=user_id,

@@ -16,13 +16,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.clock import FrozenClock
 from stock_contracts.strategy_persona import PERSONA_DIMENSIONS
+from stock_ledger.models import Trade
 from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
 from stock_review.application.assets import ASSET_DEFINITION_VERSION
 from stock_review.application.persona import run_persona_job
 from stock_review.application.strategy_eval import run_evaluation_job
-from stock_review.models import TradeContext
+from stock_review.models import TradeContext, TradeFlag
 
 pytestmark = pytest.mark.api
 
@@ -417,6 +418,96 @@ async def test_api_158_trade_context_gap(
     await _seed_trade_context(owner_engine, user.user_id)
     cleared = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
     assert "PERSONA_NO_TRADE_CONTEXT" not in [item["code"] for item in cleared.json()["missing"]]
+
+
+async def _seed_analyzed_trade(engine: AsyncEngine, user_id: uuid.UUID) -> tuple[str, str]:
+    """造一条可分析流水（买卖 + 有数量），返回 `(trade_id, dedupe_key)`。"""
+    trade_id = f"trd_{uuid.uuid4().hex[:12]}"
+    dedupe_key = f"600519:{uuid.uuid4().hex[:10]}"
+    async with AsyncSession(engine) as session:
+        session.add(
+            Trade(
+                id=trade_id,
+                user_id=user_id,
+                batch_id=None,
+                trade_date=date(2026, 1, 8),
+                security_code="600519",
+                security_name="贵州茅台",
+                side="buy",
+                quantity_units=100_0000,
+                price_units=1700_000000,
+                amount_units=-170_000_00,
+                commission_units=0,
+                stamp_tax_units=0,
+                other_fee_units=0,
+                cash_balance_units=-70_000_00,
+                cash_balance_available=True,
+                category="buy",
+                occurrence_idx=0,
+                source="import",
+                version=1,
+                summary="证券买入",
+                dedupe_key=dedupe_key,
+            )
+        )
+        await session.commit()
+    return trade_id, dedupe_key
+
+
+async def _seed_trade_flag(
+    engine: AsyncEngine,
+    user_id: uuid.UUID,
+    *,
+    trade_id: str,
+    dedupe_key: str,
+    flags_hash: str,
+    definition_version: str,
+) -> None:
+    """最小旗标行（读路径只认当前口径 + hash，用于验证缺口消失）。"""
+    async with AsyncSession(engine) as session:
+        session.add(
+            TradeFlag(
+                id=f"tfl_{uuid.uuid4().hex[:32]}",
+                user_id=user_id,
+                trade_dedupe_key=dedupe_key,
+                trade_id=trade_id,
+                security_code="600519",
+                side="buy",
+                trade_date=date(2026, 1, 8),
+                flag_code="chase",
+                status="miss",
+                reason=None,
+                lookahead=False,
+                definition_version=definition_version,
+                flags_hash=flags_hash,
+                computed_at=_NOW,
+            )
+        )
+        await session.commit()
+
+
+async def test_api_158_trade_flags_gap(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """账单旗标缺口：期间有可分析流水但当前口径无旗标行时提示；补一行后消失。"""
+    trade_id, dedupe_key = await _seed_analyzed_trade(owner_engine, user.user_id)
+    gaps = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert gaps.status_code == 200, gaps.text
+    codes = [item["code"] for item in gaps.json()["missing"]]
+    assert "PERSONA_NO_TRADE_FLAGS" in codes
+
+    status = await client.get(f"{_API}/settings/trade-flags/status", headers=user.headers)
+    assert status.status_code == 200, status.text
+    await _seed_trade_flag(
+        owner_engine,
+        user.user_id,
+        trade_id=trade_id,
+        dedupe_key=dedupe_key,
+        flags_hash=status.json()["flags_hash"],
+        definition_version=status.json()["definition_version"],
+    )
+    cleared = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert "PERSONA_NO_TRADE_FLAGS" not in [item["code"] for item in cleared.json()["missing"]]
 
 
 async def test_api_158_partial_with_eval_and_neutral_tags(

@@ -1126,7 +1126,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 `cancel_requested=true` 由 worker 收口（响应回显）；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |
 | API-156 | strategy_eval_results | 200 verdict 过滤 + 游标；跨账号 404；admin 403 | fx_strategy | P1 |
 | API-157 | strategy_eval_evidence | 200 result_id 过滤 + 游标；证据 rank 日期倒序；跨账号 404、admin 403 | fx_strategy | P1 |
-| API-158 | persona_get | 200 快照/空态；空态按数据源缺口回缺失码（`PERSONA_NO_EXPOSURE_DATA` / `PERSONA_SNAPSHOT_NOT_BUILT` / `PERSONA_NO_EVAL_RUN` / `PERSONA_NO_CONFIRMED_RULES`）；指定期间追加账单缺口码（`PERSONA_NO_LEDGER_DATA` / `PERSONA_LEDGER_COVERAGE_INCOMPLETE`）；覆盖期间取最新 succeeded run；部分维度样本不足 → partial；本人百分位不展示 | fx_strategy | P1 |
+| API-158 | persona_get | 200 快照/空态；空态按数据源缺口回缺失码（`PERSONA_NO_EXPOSURE_DATA` / `PERSONA_SNAPSHOT_NOT_BUILT` / `PERSONA_NO_EVAL_RUN` / `PERSONA_NO_CONFIRMED_RULES`）；指定期间追加账单缺口码（`PERSONA_NO_LEDGER_DATA` / `PERSONA_LEDGER_COVERAGE_INCOMPLETE`）与下游数据源码（`PERSONA_NO_TRADE_FLAGS` / `PERSONA_NO_TRADE_CONTEXT`，上游缺失时不提示）；覆盖期间取最新 succeeded run；部分维度样本不足 → partial；本人百分位不展示 | fx_strategy | P1 |
 | API-159 | persona_history | 200 按 computed_at 倒序 + 游标；游标损坏 400；admin 403 | fx_strategy | P1 |
 | API-160 | persona_rebuild | 202 + Location；同期间同输入幂等；缺幂等键 422；期间倒置 422；同 scope 参数不同 409；不依赖评估（无评估只让规则维度降级，评估在途不再 409） | fx_strategy | P1 |
 | API-161 | strategy_comparison | 三种 mode；样本不足只返回 insufficient；结论只用 hhi_equity，hhi_total 仅展示；跨账号 404；参数缺失 422 | fx_strategy | P1 |

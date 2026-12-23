@@ -46,6 +46,7 @@ vi.mock("../../client", () => ({
     persona: { get: vi.fn(), history: vi.fn() },
     assets: { list: vi.fn(), build: vi.fn() },
     tradeContexts: { rebuild: vi.fn() },
+    settings: { rebuildTradeFlags: vi.fn() },
     jobs: {
       // 缺口卡点击后挂载 JobProgress：SSE 立即结束 → 兜底轮询拿到成功终态。
       events: vi.fn(async function* () {}),
@@ -67,6 +68,7 @@ const features = vi.mocked(api.features);
 const persona = vi.mocked(api.persona);
 const assetsApi = vi.mocked(api.assets);
 const tradeContextsApi = vi.mocked(api.tradeContexts);
+const settingsApi = vi.mocked(api.settings);
 
 /** API-081 资产页最小响应（缺口卡只读 `build` 摘要）。 */
 function assetPage(build: { last_status: "ok" | "degraded" | "blocked" | null; state?: "missing" | "current" | "stale" | "blocked" }) {
@@ -898,6 +900,37 @@ describe("人物画像", () => {
 
     expect(await screen.findByText(/最近构建：正常/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: "查看资产详情" })).toBeNull();
+  });
+
+  it("缺账单旗标时按选中期间同步（API-097）", async () => {
+    persona.get.mockResolvedValue({
+      snapshot: null,
+      missing: [{ code: "PERSONA_NO_EXPOSURE_DATA" }, { code: "PERSONA_NO_TRADE_FLAGS" }],
+    });
+    persona.history.mockResolvedValue({ items: [], next_cursor: null });
+    assetsApi.list.mockResolvedValue(assetPage({ last_status: "ok" }));
+    settingsApi.rebuildTradeFlags.mockResolvedValue({
+      job_id: "job_flags",
+      type: "rebuild_trade_flags",
+      status: "pending",
+      links: { self: "/api/v1/jobs/job_flags", events: "/api/v1/jobs/job_flags/events" },
+    });
+
+    renderPersona();
+
+    const button = await screen.findByText("同步账单旗标");
+    // 旗标依赖行情：资产表缺口块必须排在旗标之前。
+    const exposure = screen.getByTestId("persona-gap-exposure");
+    const flags = screen.getByTestId("persona-gap-flags");
+    expect(exposure.compareDocumentPosition(flags) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(button);
+    await waitFor(() => expect(settingsApi.rebuildTradeFlags).toHaveBeenCalledTimes(1));
+    const body = settingsApi.rebuildTradeFlags.mock.calls[0][0];
+    expect(body.scope).toBe("months");
+    expect(body.mode).toBe("full");
+    const months = body.months ?? [];
+    expect(months.length).toBeGreaterThan(0);
+    expect(months[0]).toMatch(/^\d{4}-\d{2}$/);
   });
 
   it("缺逐笔上下文时提供构建入口并调用 API-164", async () => {

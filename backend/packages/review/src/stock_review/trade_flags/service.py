@@ -142,7 +142,11 @@ async def _fetch_bars(
     return collected
 
 
-def _is_analyzed_trade(trade: Trade) -> bool:
+def is_analyzed_trade(trade: Trade) -> bool:
+    """该流水是否参与账单旗标计算（买卖 + 有数量 + 非公司行为）。
+
+    画像缺口检查（API-158）与构建端共用同一判定，避免两边口径漂移。
+    """
     return (
         trade.side in ("buy", "sell")
         and trade.quantity_units > 0
@@ -204,7 +208,7 @@ async def build_trade_flags_for_user(
     month_trades = [
         trade
         for trade in trades
-        if period.start <= trade.trade_date <= period.end and _is_analyzed_trade(trade)
+        if period.start <= trade.trade_date <= period.end and is_analyzed_trade(trade)
     ]
     if not month_trades:
         return BuildResult(trades=0, rows=0, dry_run=dry_run, status_counts={})
@@ -523,7 +527,7 @@ async def pending_flag_scope(
 async def uncovered_flag_scope(session: AsyncSession, user_id: uuid.UUID) -> IncompleteFlagScope:
     """找出有 analyzed 账单但当前口径没有任何旗标行的交易（按月聚合）。
 
-    判定口径与写入端 `build_trade_flags_for_user` 一致：仅 `_is_analyzed_trade`
+    判定口径与写入端 `build_trade_flags_for_user` 一致：仅 `is_analyzed_trade`
     的流水应产生旗标；公司行动等被排除的流水不计入未覆盖。先在 SQL 层反连接筛出
     「无当前口径旗标」的账单，再在应用层用同一过滤函数剔除公司行动，保证语义一致。
     """
@@ -543,7 +547,7 @@ async def uncovered_flag_scope(session: AsyncSession, user_id: uuid.UUID) -> Inc
     uncovered = 0
     months: set[str] = set()
     for trade in rows:
-        if not _is_analyzed_trade(trade):
+        if not is_analyzed_trade(trade):
             continue
         uncovered += 1
         months.add(_month_label(trade.trade_date))

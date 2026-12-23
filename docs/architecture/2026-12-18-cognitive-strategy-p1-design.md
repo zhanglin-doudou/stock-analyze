@@ -691,7 +691,8 @@ queued/running → cancelled（API-155）
 - **空态诊断（2026-12-23）**：GET 无快照时按数据源缺口回缺失码——期间无 exposure → `PERSONA_NO_EXPOSURE_DATA`；否则至少 `PERSONA_SNAPSHOT_NOT_BUILT`（提示点重建），再附 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 说明规则维度前置缺失；未指定期间的请求只回 `PERSONA_SNAPSHOT_NOT_BUILT`。
 - **账单缺口（2026-12-23）**：指定期间时（快照有无都检）追加账单码——`ledger.trade` 与成功导入批次 `ranges` 都为空 → `PERSONA_NO_LEDGER_DATA`；覆盖优先用批次 `ranges.from/to`（期间无交易不等于漏账单），无批次时退回流水日期区间，覆盖不到期初/期末 → `PERSONA_LEDGER_COVERAGE_INCOMPLETE`。
 - **逐笔上下文缺口（2026-12-23）**：指定期间内 `review.trade_context` 无任何行 → `PERSONA_NO_TRADE_CONTEXT`（入场/退出维度缺数据源）。它是下游缺口：账单无数据（`PERSONA_NO_LEDGER_DATA`）或资产表未建（`PERSONA_NO_EXPOSURE_DATA`）时不提示，避免用户在空上游上白跑构建。
-- **前端 CTA 优先级**：`PERSONA_NO_LEDGER_DATA` → 「去导入账单」(`/import`)；否则 `PERSONA_NO_EXPOSURE_DATA` → 「构建资产表」(`POST /assets/build`) + 构建状态回显，`last_status != ok` 时给「查看资产详情」(`/assets`)；`PERSONA_NO_TRADE_CONTEXT` → 「构建逐笔上下文」(`POST /trade-contexts/rebuild`，API-164) + 任务状态回显。
+- **账单旗标缺口（2026-12-23）**：指定期间内有可分析流水（`is_analyzed_trade`：买卖 + 有数量 + 非公司行动）但当前口径（`definition_version` + 用户生效 `flags_hash`）下无任何旗标行 → `PERSONA_NO_TRADE_FLAGS`（决策倾向/风险特征维度缺数据源）；账单无数据时不提示。
+- **前端 CTA 优先级**：`PERSONA_NO_LEDGER_DATA` → 「去导入账单」(`/import`)；否则 `PERSONA_NO_EXPOSURE_DATA` → 「构建资产表」(`POST /assets/build`) + 构建状态回显，`last_status != ok` 时给「查看资产详情」(`/assets`)；再 `PERSONA_NO_TRADE_FLAGS` → 「同步账单旗标」(`POST /settings/trade-flags/rebuild`，按选中期间展开为 `scope=months` + `mode=full`；旗标依赖行情，排在资产表之后以复用已拉取行情)；`PERSONA_NO_TRADE_CONTEXT` → 「构建逐笔上下文」(`POST /trade-contexts/rebuild`，API-164) + 任务状态回显。
 - 本人百分位仅在本人历史 ≥6 个同期快照时输出；不足不输出百分位。
 - 只读 P0/P1 数据，不重新计算持仓/上下文；`persona_build` job scope `{user}:persona`，同 period/inputs 幂等。
 

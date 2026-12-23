@@ -35,6 +35,18 @@ function currentYearToDate(): { start: string; end: string } {
   };
 }
 
+/** 期间（`YYYY-MM-DD`）→ 覆盖的自然月列表（`YYYY-MM`，左闭右闭，≤120 个月）。 */
+function periodMonths(start: string, end: string): string[] {
+  const cursor = new Date(`${start}T00:00:00`);
+  const last = new Date(`${end}T00:00:00`);
+  const months: string[] = [];
+  while (cursor <= last && months.length < 120) {
+    months.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return months;
+}
+
 /** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认年初至当日。 */
 export function StrategyPersona(): ReactElement {
   const initial = currentYearToDate();
@@ -52,6 +64,9 @@ export function StrategyPersona(): ReactElement {
   const [contextJobId, setContextJobId] = useState<string | null>(null);
   const [contextSubmitting, setContextSubmitting] = useState(false);
   const [contextError, setContextError] = useState<unknown>(null);
+  const [flagJobId, setFlagJobId] = useState<string | null>(null);
+  const [flagSubmitting, setFlagSubmitting] = useState(false);
+  const [flagError, setFlagError] = useState<unknown>(null);
 
   const personaQuery = useQuery({
     queryKey: queryKeys.persona(start, end),
@@ -64,9 +79,11 @@ export function StrategyPersona(): ReactElement {
 
   const snapshot = personaQuery.data?.snapshot ?? null;
 
-  // 缺口优先级：账单（最上游）→ 资产表 → 逐笔上下文；缺账单时不给下游构建入口。
+  // 缺口优先级：账单（最上游）→ 资产表 → 账单旗标 → 逐笔上下文；缺账单时不给下游构建入口。
+  // 旗标计算依赖行情，排在资产表之后（资产构建会拉取并缓存行情）。
   const gapCodes = new Set((personaQuery.data?.missing ?? []).map((item) => item.code));
   const needsLedger = gapCodes.has("PERSONA_NO_LEDGER_DATA");
+  const needsTradeFlags = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_FLAGS");
   const needsExposure = !needsLedger && gapCodes.has("PERSONA_NO_EXPOSURE_DATA");
   const needsTradeContext = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_CONTEXT");
 
@@ -111,6 +128,26 @@ export function StrategyPersona(): ReactElement {
       setAssetError(err);
     } finally {
       setAssetSubmitting(false);
+    }
+  }
+
+  /** API-097：按当前期间覆盖的自然月同步账单旗标（决策倾向/风险特征维度的数据源）。 */
+  async function syncTradeFlags(): Promise<void> {
+    const months = periodMonths(start, end);
+    if (months.length === 0) return;
+    setFlagSubmitting(true);
+    setFlagError(null);
+    try {
+      const accepted = await api.settings.rebuildTradeFlags(
+        { scope: "months", months, mode: "full" },
+        newIdempotencyKey(),
+      );
+      setFlagJobId(accepted.job_id);
+      toast.success("已提交账单旗标同步任务");
+    } catch (err) {
+      setFlagError(err);
+    } finally {
+      setFlagSubmitting(false);
     }
   }
 
@@ -179,13 +216,13 @@ export function StrategyPersona(): ReactElement {
         />
       ) : null}
 
-      {needsLedger || needsExposure || needsTradeContext ? (
+      {needsLedger || needsTradeFlags || needsExposure || needsTradeContext ? (
         <section className="strategy-card" aria-label="数据源缺口" data-testid="persona-gaps">
           <div className="strategy-card-head">
             <div>
               <h2>先补齐数据源</h2>
               <p className="muted">
-                画像按「账单 → 资产表 → 逐笔上下文」消费数据；补齐后点上方「重建画像」重新生成。
+                画像按「账单 → 资产表 → 账单旗标 → 逐笔上下文」消费数据；补齐后点上方「重建画像」重新生成。
               </p>
             </div>
           </div>
@@ -236,6 +273,37 @@ export function StrategyPersona(): ReactElement {
                     } else if (status === "failed") {
                       setAssetJobId(null);
                       toast.error("资产表构建失败；请到资产页查看状态与详情");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {needsTradeFlags ? (
+            <div className="strategy-gap" data-testid="persona-gap-flags">
+              <p>
+                决策倾向/风险特征维度依赖账单旗标（追高、补仓、止损等命中情况）；旗标计算依赖行情，放在资产表之后同步可复用已有行情。
+              </p>
+              <p className="muted" data-testid="persona-gap-flags-status">
+                {flagJobId ? "账单旗标同步中…" : missingCodeLabel("PERSONA_NO_TRADE_FLAGS")}
+              </p>
+              <div className="strategy-actions">
+                <Button type="button" loading={flagSubmitting} onClick={() => void syncTradeFlags()}>
+                  同步账单旗标
+                </Button>
+              </div>
+              <StrategyProblemView error={flagError} />
+              {flagJobId ? (
+                <JobProgress
+                  jobId={flagJobId}
+                  onDone={(status) => {
+                    setFlagJobId(null);
+                    if (status === "succeeded") {
+                      toast.success("账单旗标已同步；请点「重建画像」重新生成");
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      toast.error("账单旗标同步失败；请稍后重试");
                     }
                   }}
                 />

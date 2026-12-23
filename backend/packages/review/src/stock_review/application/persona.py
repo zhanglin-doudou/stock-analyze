@@ -27,6 +27,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_EXPOSURE_DATA,
     MISSING_NO_LEDGER_DATA,
     MISSING_NO_TRADE_CONTEXT,
+    MISSING_NO_TRADE_FLAGS,
     MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_ENGINE_VERSION,
 )
@@ -41,14 +42,16 @@ from stock_core.strategy_persona import (
     compute_persona_inputs_hash,
     percentile_rank,
 )
+from stock_core.trade_flags import DEFINITION_VERSION as FLAG_DEFINITION_VERSION
 from stock_ledger.models import ImportBatch, Trade
 from stock_platform.audit import record
 from stock_platform.jobs import JobQueue
 
-from stock_review.models import TradeContext
+from stock_review.models import TradeContext, TradeFlag
 from stock_review.repositories.persona import PersonaRepository
 from stock_review.repositories.strategy import StrategyRepository
 from stock_review.repositories.strategy_eval import StrategyEvalRepository
+from stock_review.trade_flags import is_analyzed_trade, load_flag_config
 
 
 def _invalid(detail: str) -> ApiError:
@@ -224,6 +227,44 @@ async def trade_context_missing(
         )
     )
     return [] if count else [MISSING_NO_TRADE_CONTEXT]
+
+
+async def trade_flags_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """账单旗标缺口（API-158）：期间内有可分析流水，但当前口径下没有任何旗标行。
+
+    判定与构建端同口径：只有 `is_analyzed_trade` 的流水才应产生旗标；读路径按
+    `definition_version` + 用户当前 `flags_hash` 过滤（与 API-095/111 一致），
+    避免用旧阈值行冒充「已同步」。
+    """
+    trades = await session.scalars(
+        select(Trade).where(
+            Trade.user_id == user_id,
+            Trade.deleted_at.is_(None),
+            Trade.trade_date >= period_start,
+            Trade.trade_date <= period_end,
+        )
+    )
+    if not any(is_analyzed_trade(trade) for trade in trades):
+        return []
+    _, flags_hash = await load_flag_config(session, user_id)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(TradeFlag)
+        .where(
+            TradeFlag.user_id == user_id,
+            TradeFlag.definition_version == FLAG_DEFINITION_VERSION,
+            TradeFlag.flags_hash == flags_hash,
+            TradeFlag.trade_date >= period_start,
+            TradeFlag.trade_date <= period_end,
+        )
+    )
+    return [] if count else [MISSING_NO_TRADE_FLAGS]
 
 
 async def build_and_store_persona(
@@ -477,4 +518,5 @@ __all__ = [
     "list_persona_history",
     "run_persona_job",
     "trade_context_missing",
+    "trade_flags_missing",
 ]
