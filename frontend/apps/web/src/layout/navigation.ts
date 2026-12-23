@@ -46,6 +46,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
+      { to: "/strategies/profile", label: "人物画像", icon: "persona" },
     ],
   },
   {
@@ -81,7 +82,11 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     return pathname.startsWith("/metrics/");
   }
   if (to === "/strategies") {
-    return pathname === "/strategies" || pathname.startsWith("/strategies/");
+    // 人物画像已提为「分析」组独立菜单项，不再算作策略中心子页，避免双高亮。
+    return (
+      pathname === "/strategies" ||
+      (pathname.startsWith("/strategies/") && pathname !== "/strategies/profile")
+    );
   }
   return false;
 }
@@ -114,6 +119,7 @@ const TOP_LEVEL_PAGES: Record<string, string> = {
   "/rounds-insights": "回合洞察",
   "/nav": "净值与收益",
   "/metrics": "指标",
+  "/strategies": "认知策略",
   "/sectors": "板块分析",
   "/attribution": "归因",
   "/assets": "资产",

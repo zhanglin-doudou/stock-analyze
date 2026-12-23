@@ -24,6 +24,7 @@ export type IconName =
   | "metrics"
   | "sectors"
   | "strategies"
+  | "persona"
   // 数据组
   | "assets"
   | "trades"
@@ -124,6 +125,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="12" cy="18" r="2.2" />
       <path d="M8.2 6h7.6" />
       <path d="M7 8.1l4 7.8M17 8.1l-4 7.8" />
+    </>
+  ),
+
+  // 人物画像：头肩人形（区别于「认知策略」的三点分支、顶栏「作者」外链框）
+  persona: (
+    <>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6" />
     </>
   ),
 

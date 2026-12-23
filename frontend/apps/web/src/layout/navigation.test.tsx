@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Icon, ICON_NAMES, type IconName } from "../ui/icons";
-import { NAV_GROUPS, SETTINGS_ITEM } from "./navigation";
+import { isNavItemActive, NAV_GROUPS, SETTINGS_ITEM, pageMeta, parentLink } from "./navigation";
 
 /** 渲染成静态 SVG 字符串，用于比较「形状是否重复」（同名不同形也会被抓到）。 */
 function shapeOf(name: IconName): string {
@@ -52,6 +52,25 @@ describe("导航图标唯一性", () => {
   });
 });
 
+describe("面包屑与返回上级", () => {
+  it("/strategies/profile 的上级用「认知策略」，不暴露裸路径", () => {
+    const meta = pageMeta("/strategies/profile");
+    expect(meta.breadcrumb.map((crumb) => crumb.label)).toEqual([
+      "交易复盘",
+      "认知策略",
+      "人物画像",
+    ]);
+    expect(meta.breadcrumb[1].to).toBe("/strategies");
+    expect(parentLink("/strategies/profile")).toEqual({ label: "认知策略", to: "/strategies" });
+  });
+
+  it("/strategies 自身是一级页：只有根与当前页，无返回按钮", () => {
+    const meta = pageMeta("/strategies");
+    expect(meta.breadcrumb.map((crumb) => crumb.label)).toEqual(["交易复盘", "认知策略"]);
+    expect(parentLink("/strategies")).toBeNull();
+  });
+});
+
 describe("导航文案", () => {
   it("一级分组为「核心 / 分析 / 数据」", () => {
     expect(NAV_GROUPS.map((group) => group.label)).toEqual(["核心", "分析", "数据"]);
@@ -60,5 +79,14 @@ describe("导航文案", () => {
   it("分组 id 与 label 对齐（core 组不再叫 overview）", () => {
     expect(NAV_GROUPS[0].id).toBe("core");
     expect(NAV_GROUPS[0].items.map((item) => item.to)).toContain("/dashboard");
+  });
+
+  it("「分析」组有「人物画像」菜单，且与策略中心菜单不双高亮", () => {
+    const analysis = NAV_GROUPS.find((group) => group.id === "analysis");
+    expect(analysis?.items.map((item) => item.to)).toContain("/strategies/profile");
+    expect(analysis?.items.find((item) => item.to === "/strategies/profile")?.label).toBe("人物画像");
+    expect(isNavItemActive("/strategies/profile", "/strategies/profile")).toBe(true);
+    expect(isNavItemActive("/strategies/profile", "/strategies")).toBe(false);
+    expect(isNavItemActive("/strategies/abc-123", "/strategies")).toBe(true);
   });
 });
