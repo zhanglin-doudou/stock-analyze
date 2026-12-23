@@ -463,6 +463,39 @@ async def run_evaluation_job(
             error={"code": error_code, "detail": detail[:500]},
         )
         return {"job_id": job_id, "status": "failed", "error_code": error_code}
+    except ValueError as exc:
+        # 规则/特征标度不可换算等数据问题（如 R08 阈值存成 0.08 天）：按校验错误收口。
+        detail = str(exc) or "评估输入不合法"
+        await _mark_failed(
+            repo, user_id, run_id, ErrorCode.VALIDATION_ERROR.value, detail, clock=now
+        )
+        await queue.finish(
+            session,
+            job_id,
+            status=JobStatus.FAILED,
+            result={"run_id": str(run_id)},
+            result_ref=str(run_id),
+            error_code=ErrorCode.VALIDATION_ERROR.value,
+            error={"code": ErrorCode.VALIDATION_ERROR.value, "detail": detail[:500]},
+        )
+        return {
+            "job_id": job_id,
+            "status": "failed",
+            "error_code": ErrorCode.VALIDATION_ERROR.value,
+        }
+    except Exception as exc:  # 未知异常也必须把 run 收口，禁止前端停在 queued/running
+        detail = str(exc) or "评估内部错误"
+        await _mark_failed(repo, user_id, run_id, ErrorCode.INTERNAL_ERROR.value, detail, clock=now)
+        await queue.finish(
+            session,
+            job_id,
+            status=JobStatus.FAILED,
+            result={"run_id": str(run_id)},
+            result_ref=str(run_id),
+            error_code=ErrorCode.INTERNAL_ERROR.value,
+            error={"code": ErrorCode.INTERNAL_ERROR.value, "detail": detail[:500]},
+        )
+        return {"job_id": job_id, "status": "failed", "error_code": ErrorCode.INTERNAL_ERROR.value}
 
     # 提交前最后检查：请求取消 → 不写结果，回滚由调用方事务边界负责。
     if await queue.is_cancel_requested(session, job_id):
@@ -639,14 +672,24 @@ async def _compute(
         spec = RULE_BY_TYPE.get(str(rule["rule_type"]))
         if spec is None:  # pragma: no cover - 规则写入已校验目录
             continue
-        evaluation, samples = _evaluate_rule(
-            rule=rule,
-            spec=spec,
-            period_kind=context.period_kind,
-            data=data,
-            period_start=period_start,
-            period_end=period_end,
-        )
+        try:
+            evaluation, samples = _evaluate_rule(
+                rule=rule,
+                spec=spec,
+                period_kind=context.period_kind,
+                data=data,
+                period_start=period_start,
+                period_end=period_end,
+            )
+        except ValueError as exc:
+            # 单条规则的数据问题也要点名到规则，用户才能定位去改哪一条。
+            raise ApiError(
+                ErrorCode.VALIDATION_ERROR,
+                detail=(
+                    f"规则「{spec.label}」（{spec.rule_type}，rule_id={rule['rule_id']}）"
+                    f"评估失败：{exc}"
+                ),
+            ) from exc
         results.append(
             {
                 "rule_id": uuid.UUID(str(rule["rule_id"])),

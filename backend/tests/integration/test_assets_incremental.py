@@ -1922,7 +1922,8 @@ async def test_holdings_exposure_snapshot_written_with_asset_consistency(
             .one()
         )
         assert state["holdings_built_through"] == date(2026, 6, 30)
-        assert state["holdings_definition_version"].startswith("1.0|")
+        # 持仓公式版本随 23a0faf 升至 1.1；这里只校验「公式版本|资产版本」的拼接形状。
+        assert state["holdings_definition_version"].startswith("1.1|")
         expected_holding_rows = len(
             [
                 row
@@ -1991,6 +1992,66 @@ async def test_soft_deleted_trade_snapshot_marked_orphan_then_restored(
             )
         ).scalar_one()
     assert restored == "ok"
+
+
+async def test_deleted_duplicate_dedupe_key_keeps_live_snapshot_ok(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any
+) -> None:
+    """整表重导入：软删旧行与新行共享 dedupe_key 时，live 快照不得被置 orphan。
+
+    回归背景：`window_soft_keys` 只按 dedupe_key 判孤儿，会把同一事务刚写入的
+    live 快照（以及随后的逐笔上下文）一并置为 orphan，导致 build_trade_context
+    读到 0 行快照、job 成功但 rows_total=0，画像一直报 `PERSONA_NO_TRADE_CONTEXT`。
+    """
+    user_id = await _insert_user(owner_engine)
+    ids = await _seed_baseline(owner_engine, user_id)
+    async with app_db.tenant_tx(user_id) as session:
+        await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+
+    # 模拟重新导入：旧行软删，新行沿用同一 dedupe_key（新 trade_id）。
+    await _soft_delete(owner_engine, ids["buy"])
+    reimported_id = f"trd_{uuid.uuid4().hex[:12]}"
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(INSERT_TRADE_SQL),
+            {
+                "id": reimported_id,
+                "user_id": user_id,
+                "trade_date": date(2026, 3, 2),
+                "security_code": "600519",
+                "security_name": "600519",
+                "summary": "buy",
+                "side": "buy",
+                "quantity_units": shares("100"),
+                "price_units": price("1700.00"),
+                "amount_units": -cents("170000.00"),
+                "cash_balance_units": -cents("70000.00"),
+                "cash_balance_available": True,
+                "category": "buy",
+                "dedupe_key": f"600519:{ids['buy']}",
+                "version": 1,
+                "line_no": 2,
+                "updated_at": LATER_UPDATED_AT,
+            },
+        )
+    async with app_db.tenant_tx(user_id) as session:
+        await build_assets(
+            session, user_id=user_id, clock=CLOCK, market_data=replay_market, mode="auto"
+        )
+
+    async with owner_engine.begin() as conn:
+        status = (
+            await conn.execute(
+                text(
+                    "select status from review.trade_position_snapshot "
+                    "where user_id = :u and trade_id = :t"
+                ),
+                {"u": user_id, "t": reimported_id},
+            )
+        ).scalar_one()
+    assert status == "ok"
 
 
 async def test_assets_build_conflict_raises_retryable_job_already_running(

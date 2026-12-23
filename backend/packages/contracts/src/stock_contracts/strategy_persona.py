@@ -16,7 +16,7 @@ from typing import Final
 #: 画像引擎版本（写入 `persona_snapshot.inputs_hash` 与响应）。
 PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.1.0"
 
-#: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 无覆盖评估）。
+#: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
 
 #: 11 个画像维度（设计与 PRD §9.2 一致）。
@@ -117,7 +117,7 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
         PersonaTagDef(
             "concentration_balanced",
             _CONCENTRATION,
-            "相对均衡",
+            "持仓均衡",
             "权益 HHI 0.10~0.25 且 Top1 15%~30%",
         ),
         PersonaTagDef("concentration_low", _CONCENTRATION, "较分散", "权益 HHI≤0.10 且 Top1≤15%"),
@@ -182,6 +182,16 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
 MISSING_NO_EVAL_RUN: Final[str] = "PERSONA_NO_EVAL_RUN"
 MISSING_NO_CONFIRMED_RULES: Final[str] = "PERSONA_NO_CONFIRMED_RULES"
 MISSING_SAMPLE_INSUFFICIENT: Final[str] = "PERSONA_SAMPLE_INSUFFICIENT"
+#: 空态诊断（2026-12-23）：区分「数据源缺失」与「只是还没重建」。
+MISSING_NO_EXPOSURE_DATA: Final[str] = "PERSONA_NO_EXPOSURE_DATA"
+MISSING_SNAPSHOT_NOT_BUILT: Final[str] = "PERSONA_SNAPSHOT_NOT_BUILT"
+#: 账单缺口（2026-12-23）：画像依赖的流水是否覆盖该期间。
+MISSING_NO_LEDGER_DATA: Final[str] = "PERSONA_NO_LEDGER_DATA"
+MISSING_LEDGER_COVERAGE_INCOMPLETE: Final[str] = "PERSONA_LEDGER_COVERAGE_INCOMPLETE"
+#: 逐笔上下文缺失（2026-12-23）：入场/退出维度没有数据源。
+MISSING_NO_TRADE_CONTEXT: Final[str] = "PERSONA_NO_TRADE_CONTEXT"
+#: 账单旗标缺失（2026-12-23）：决策倾向/风险特征维度没有旗标数据源。
+MISSING_NO_TRADE_FLAGS: Final[str] = "PERSONA_NO_TRADE_FLAGS"
 
 #: 决策倾向旗标分组（核心口径，前端不复制）。
 DISPOSITION_FLAGS: Final[frozenset[str]] = frozenset(
@@ -205,9 +215,15 @@ __all__ = [
     "ENTRY_SAMPLE_MIN",
     "EXIT_SAMPLE_MIN",
     "INTERNAL_SAMPLE_PREFIX",
+    "MISSING_LEDGER_COVERAGE_INCOMPLETE",
     "MISSING_NO_CONFIRMED_RULES",
     "MISSING_NO_EVAL_RUN",
+    "MISSING_NO_EXPOSURE_DATA",
+    "MISSING_NO_LEDGER_DATA",
+    "MISSING_NO_TRADE_CONTEXT",
+    "MISSING_NO_TRADE_FLAGS",
     "MISSING_SAMPLE_INSUFFICIENT",
+    "MISSING_SNAPSHOT_NOT_BUILT",
     "PERCENTILE_MIN_SNAPSHOTS",
     "PERSONA_DIMENSIONS",
     "PERSONA_ENGINE_VERSION",

@@ -552,6 +552,9 @@ export type PersonaPage = ApiSchemas["PersonaPageOut"];
 export type PersonaRebuildIn = ApiSchemas["PersonaRebuildIn"];
 export type PersonaRebuildAccepted = ApiSchemas["PersonaRebuildAccepted"];
 
+/** API-164：重建逐笔上下文（202 + job_id）。 */
+export type TradeContextBuildAccepted = ApiSchemas["TradeContextBuildAccepted"];
+
 /** API-161：三种对比（声明 / 期间 / 版本）。 */
 export type StrategyComparison = ApiSchemas["StrategyComparisonOut"];
 export type ComparisonItem = ApiSchemas["ComparisonItemOut"];
@@ -696,6 +699,10 @@ export type AssertTradeFlagRebuildFields = Assert<
 >;
 export type AssertAssetBuildFailedFields = Assert<
   FieldsPresent<AssetBuildFailed, "job_id" | "type" | "status" | "message" | "missing">
+>;
+/** API-164：逐笔上下文重建的 202 体与资产构建同形。 */
+export type AssertTradeContextBuildFields = Assert<
+  FieldsPresent<TradeContextBuildAccepted, "job_id" | "type" | "status" | "links">
 >;
 /** 指标批量的 envelope 字段必须仍存在于契约（items 元素因 C-31 wrap 序列化器退化，
  * 由手工接口 MetricItem 承载，见上方注释；后端 test_metrics.py 钉住元素形状）。 */

@@ -13,7 +13,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from stock_review.models import (
@@ -184,6 +184,18 @@ class PersonaRepository:
         return _snapshot_dict(row)
 
     # ── 维度取数（只读 P0/P1 本地表）────────────────────────
+    async def latest_exposure_date(
+        self, user_id: uuid.UUID, *, date_from: date, date_to: date
+    ) -> date | None:
+        """期间内已构建 exposure 的最后一个交易日（画像覆盖判定上界）。"""
+        return await self.session.scalar(
+            select(func.max(PortfolioExposureDaily.trade_date)).where(
+                PortfolioExposureDaily.user_id == user_id,
+                PortfolioExposureDaily.trade_date >= date_from,
+                PortfolioExposureDaily.trade_date <= date_to,
+            )
+        )
+
     async def load_exposures(
         self, user_id: uuid.UUID, *, date_from: date, date_to: date
     ) -> list[PortfolioExposureDaily]:

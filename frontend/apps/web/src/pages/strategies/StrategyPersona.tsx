@@ -1,16 +1,28 @@
 import { useState, type ReactElement } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { newIdempotencyKey } from "@sa/api-client";
+import { newIdempotencyKey, type AssetBuildState } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { QuestionText } from "@/components/ui/question-text";
 import { CardHelp } from "./CardHelp";
 import { Input } from "@/components/ui/input";
-import { missingCodeLabel, personaFactRows, personaSampleRows } from "./format";
+import {
+  assetBuildNeedsDetail,
+  assetBuildSummary,
+  missingCodeLabel,
+  personaFactRows,
+  personaSampleRows,
+} from "./format";
+import { personaDimensionHelp } from "./personaHelp";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
+import { FromNow } from '../../ui/FromNow';
+import { PageGuide } from "../../components/PageGuide";
+import personaGuideMarkdown from "../../../../../../docs/user-guide/cognitive-strategy-persona.md?raw";
 
 function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -18,25 +30,47 @@ function formatLocalDate(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** 默认季度（日历换算，不是业务指标计算）。 */
-function currentQuarter(): { start: string; end: string } {
+/** 默认期间：年初 ~ 当日（日历换算，不是业务指标计算）。 */
+function currentYearToDate(): { start: string; end: string } {
   const now = new Date();
-  const quarterStartMonth = Math.floor(now.getMonth() / 3) * 3;
   return {
-    start: formatLocalDate(new Date(now.getFullYear(), quarterStartMonth, 1)),
-    end: formatLocalDate(new Date(now.getFullYear(), quarterStartMonth + 3, 0)),
+    start: formatLocalDate(new Date(now.getFullYear(), 0, 1)),
+    end: formatLocalDate(now),
   };
 }
 
-/** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认季度。 */
+/** 期间（`YYYY-MM-DD`）→ 覆盖的自然月列表（`YYYY-MM`，左闭右闭，≤120 个月）。 */
+function periodMonths(start: string, end: string): string[] {
+  const cursor = new Date(`${start}T00:00:00`);
+  const last = new Date(`${end}T00:00:00`);
+  const months: string[] = [];
+  while (cursor <= last && months.length < 120) {
+    months.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return months;
+}
+
+/** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认年初至当日。 */
 export function StrategyPersona(): ReactElement {
-  const initial = currentQuarter();
+  const initial = currentYearToDate();
   const queryClient = useQueryClient();
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
   const [jobId, setJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // 数据源缺口卡：资产构建 / 逐笔上下文构建各自的任务与状态回显。
+  const [assetJobId, setAssetJobId] = useState<string | null>(null);
+  const [assetSubmitting, setAssetSubmitting] = useState(false);
+  const [assetError, setAssetError] = useState<unknown>(null);
+  const [assetNotice, setAssetNotice] = useState("");
+  const [contextJobId, setContextJobId] = useState<string | null>(null);
+  const [contextSubmitting, setContextSubmitting] = useState(false);
+  const [contextError, setContextError] = useState<unknown>(null);
+  const [flagJobId, setFlagJobId] = useState<string | null>(null);
+  const [flagSubmitting, setFlagSubmitting] = useState(false);
+  const [flagError, setFlagError] = useState<unknown>(null);
 
   const personaQuery = useQuery({
     queryKey: queryKeys.persona(start, end),
@@ -48,6 +82,21 @@ export function StrategyPersona(): ReactElement {
   });
 
   const snapshot = personaQuery.data?.snapshot ?? null;
+
+  // 缺口优先级：账单（最上游）→ 资产表 → 账单旗标 → 逐笔上下文；缺账单时不给下游构建入口。
+  // 旗标计算依赖行情，排在资产表之后（资产构建会拉取并缓存行情）。
+  const gapCodes = new Set((personaQuery.data?.missing ?? []).map((item) => item.code));
+  const needsLedger = gapCodes.has("PERSONA_NO_LEDGER_DATA");
+  const needsTradeFlags = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_FLAGS");
+  const needsExposure = !needsLedger && gapCodes.has("PERSONA_NO_EXPOSURE_DATA");
+  const needsTradeContext = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_CONTEXT");
+
+  const assetsQuery = useQuery({
+    queryKey: ["assets", "build-state"],
+    queryFn: () => api.assets.list({ limit: 1 }),
+    enabled: needsExposure,
+  });
+  const assetBuild: AssetBuildState | undefined = assetsQuery.data?.build;
 
   async function rebuild(): Promise<void> {
     setSubmitting(true);
@@ -63,6 +112,61 @@ export function StrategyPersona(): ReactElement {
       setError(err);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /** API-082：构建资产表；缺行情时后端返回 200 + `status:"failed"`（无 job）。 */
+  async function buildAssets(): Promise<void> {
+    setAssetSubmitting(true);
+    setAssetError(null);
+    setAssetNotice("");
+    try {
+      const accepted = await api.assets.build({ mode: "full" }, newIdempotencyKey());
+      if (accepted.status === "failed") {
+        setAssetNotice(accepted.message);
+        return;
+      }
+      setAssetJobId(accepted.job_id);
+      toast.success("已提交资产表构建任务");
+    } catch (err) {
+      setAssetError(err);
+    } finally {
+      setAssetSubmitting(false);
+    }
+  }
+
+  /** API-097：按当前期间覆盖的自然月同步账单旗标（决策倾向/风险特征维度的数据源）。 */
+  async function syncTradeFlags(): Promise<void> {
+    const months = periodMonths(start, end);
+    if (months.length === 0) return;
+    setFlagSubmitting(true);
+    setFlagError(null);
+    try {
+      const accepted = await api.settings.rebuildTradeFlags(
+        { scope: "months", months, mode: "full" },
+        newIdempotencyKey(),
+      );
+      setFlagJobId(accepted.job_id);
+      toast.success("已提交账单旗标同步任务");
+    } catch (err) {
+      setFlagError(err);
+    } finally {
+      setFlagSubmitting(false);
+    }
+  }
+
+  /** API-164：构建逐笔上下文（入场/退出维度的数据源）；无流水时 422 由 ProblemView 展示。 */
+  async function rebuildTradeContexts(): Promise<void> {
+    setContextSubmitting(true);
+    setContextError(null);
+    try {
+      const accepted = await api.tradeContexts.rebuild(newIdempotencyKey());
+      setContextJobId(accepted.job_id);
+      toast.success("已提交逐笔上下文构建任务");
+    } catch (err) {
+      setContextError(err);
+    } finally {
+      setContextSubmitting(false);
     }
   }
 
@@ -116,13 +220,139 @@ export function StrategyPersona(): ReactElement {
         />
       ) : null}
 
+      {needsLedger || needsTradeFlags || needsExposure || needsTradeContext ? (
+        <section className="strategy-card" aria-label="数据源缺口" data-testid="persona-gaps">
+          <div className="strategy-card-head">
+            <div>
+              <h2>先补齐数据源</h2>
+              <p className="muted">
+                画像按「账单 → 资产表 → 账单旗标 → 逐笔上下文」消费数据；补齐后点上方「重建画像」重新生成。
+              </p>
+            </div>
+          </div>
+
+          {needsLedger ? (
+            <div className="strategy-gap" data-testid="persona-gap-ledger">
+              <p>还没有账单流水，画像没有任何交易样本。</p>
+              <p className="muted">{missingCodeLabel("PERSONA_NO_LEDGER_DATA")}</p>
+              <div className="strategy-actions">
+                <Button asChild>
+                  <Link to="/import">去导入账单</Link>
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {needsExposure ? (
+            <div className="strategy-gap" data-testid="persona-gap-exposure">
+              <p>该期间还没有资产表数据，持仓/仓位/行业维度缺数据源。</p>
+              <p className="muted" data-testid="persona-gap-exposure-status">
+                {assetsQuery.isLoading
+                  ? "读取资产表构建状态…"
+                  : assetBuild
+                    ? assetBuildSummary(assetBuild)
+                    : "资产表构建状态读取失败"}
+              </p>
+              {assetNotice ? <p className="notice-warn">{assetNotice}</p> : null}
+              <div className="strategy-actions">
+                <Button type="button" loading={assetSubmitting} onClick={() => void buildAssets()}>
+                  构建资产表
+                </Button>
+                {assetBuild && assetBuildNeedsDetail(assetBuild) ? (
+                  <Button asChild variant="secondary">
+                    <Link to="/assets">查看资产详情</Link>
+                  </Button>
+                ) : null}
+              </div>
+              <StrategyProblemView error={assetError} />
+              {assetJobId ? (
+                <JobProgress
+                  jobId={assetJobId}
+                  onDone={(status) => {
+                    if (status === "succeeded") {
+                      setAssetJobId(null);
+                      toast.success("资产表已构建；请点「重建画像」重新生成");
+                      void assetsQuery.refetch();
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      setAssetJobId(null);
+                      toast.error("资产表构建失败；请到资产页查看状态与详情");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {needsTradeFlags ? (
+            <div className="strategy-gap" data-testid="persona-gap-flags">
+              <p>
+                决策倾向维度依赖账单旗标（追高、补仓、止损等命中情况）；旗标计算依赖行情，放在资产表之后同步可复用已有行情。
+              </p>
+              <p className="muted" data-testid="persona-gap-flags-status">
+                {flagJobId ? "账单旗标同步中…" : missingCodeLabel("PERSONA_NO_TRADE_FLAGS")}
+              </p>
+              <div className="strategy-actions">
+                <Button type="button" loading={flagSubmitting} onClick={() => void syncTradeFlags()}>
+                  同步账单旗标
+                </Button>
+              </div>
+              <StrategyProblemView error={flagError} />
+              {flagJobId ? (
+                <JobProgress
+                  jobId={flagJobId}
+                  onDone={(status) => {
+                    setFlagJobId(null);
+                    if (status === "succeeded") {
+                      toast.success("账单旗标已同步；请点「重建画像」重新生成");
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      toast.error("账单旗标同步失败；请稍后重试");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {needsTradeContext ? (
+            <div className="strategy-gap" data-testid="persona-gap-context">
+              <p>入场/退出/风险特征维度依赖逐笔上下文（买卖当日的仓位、行业与前期走势）。</p>
+              <p className="muted" data-testid="persona-gap-context-status">
+                {contextJobId ? "逐笔上下文构建中…" : missingCodeLabel("PERSONA_NO_TRADE_CONTEXT")}
+              </p>
+              <div className="strategy-actions">
+                <Button type="button" loading={contextSubmitting} onClick={() => void rebuildTradeContexts()}>
+                  构建逐笔上下文
+                </Button>
+              </div>
+              <StrategyProblemView error={contextError} />
+              {contextJobId ? (
+                <JobProgress
+                  jobId={contextJobId}
+                  onDone={(status) => {
+                    setContextJobId(null);
+                    if (status === "succeeded") {
+                      toast.success("逐笔上下文已构建；请点「重建画像」重新生成");
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      toast.error("逐笔上下文构建失败；请稍后重试");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {personaQuery.isLoading ? <p className="muted">加载画像…</p> : null}
 
       {!personaQuery.isLoading && !personaQuery.isError && !snapshot ? (
         <section className="strategy-empty" aria-label="画像空态">
           <h2>还没有可展示的画像</h2>
           <p>
-            画像只消费覆盖所选期间的最新成功评估；需要先完成至少一次策略评估。当前期间 {start} ~ {end}。
+            画像消费所选期间的账单、资产表与逐笔上下文；缺口与补建入口见上方「先补齐数据源」。当前期间 {start} ~ {end}。
           </p>
           {personaQuery.data?.missing?.length ? (
             <p className="muted">
@@ -143,7 +373,7 @@ export function StrategyPersona(): ReactElement {
                 </h2>
                 <p className="muted">
                   引擎 <code>{snapshot.engine_version}</code> · 特征 <code>{snapshot.features_version}</code> · 计算于{" "}
-                  {snapshot.computed_at}
+                  <FromNow value={snapshot.computed_at} />
                 </p>
               </div>
               <ToneTag tone={snapshot.status === "ok" ? "ok" : snapshot.status === "partial" ? "warn" : "muted"}>
@@ -181,7 +411,12 @@ export function StrategyPersona(): ReactElement {
                   <ToneTag tone={dimension.status === "ok" ? "ok" : "muted"}>
                     {dimension.status === "ok" ? "可展示" : "样本不足"}
                   </ToneTag>
-                  <CardHelp page="人物画像" card="维度卡" corner />
+                  <CardHelp
+                    page="人物画像"
+                    card={dimension.label}
+                    text={personaDimensionHelp(dimension.dimension)?.description ?? null}
+                    corner
+                  />
                 </div>
                 {dimension.main_tag ? <PersonaTagChip tag={dimension.main_tag} /> : <p className="muted">无主标签</p>}
                 {(dimension.aux_tags ?? []).length > 0 ? (
@@ -198,10 +433,13 @@ export function StrategyPersona(): ReactElement {
                       <code>{dimension.dimension}</code>
                     </dd>
                   </div>
-                  {personaFactRows(dimension.sample, dimension.evidence).map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value}</dd>
+                  {personaFactRows(dimension.sample, dimension.evidence).map((row) => (
+                    <div key={row.label}>
+                      <dt className={row.help ? "strategy-dt-help" : undefined}>
+                        {row.label}
+                        {row.help ? <QuestionText text={row.help} label={`${row.label}说明`} /> : null}
+                      </dt>
+                      <dd>{row.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -235,13 +473,20 @@ export function StrategyPersona(): ReactElement {
                   {item.period_start} ~ {item.period_end}
                 </button>
                 <span className="muted">
-                  {item.status} · {item.computed_at}
+                  {item.status} · <FromNow value={item.computed_at} />
                 </span>
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      <PageGuide
+        id="persona-guide"
+        title="人物画像使用指南"
+        content={personaGuideMarkdown}
+        className="strategy-guide"
+      />
     </div>
   );
 }

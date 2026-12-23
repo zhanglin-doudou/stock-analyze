@@ -401,7 +401,7 @@ async def _run_extract(
         await db.dispose()
 
 
-async def test_extraction_supersede_reconfirm_and_source_missing(
+async def test_extraction_auto_confirm_supersede_and_source_missing(
     client: httpx.AsyncClient,
     user: Any,
     settings: Settings,
@@ -425,18 +425,22 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
     ).json()["items"]
     assert len(rules) == 1
     rule_v1 = rules[0]
-    assert rule_v1["status"] == "draft" and rule_v1["rule_version"] == 1
+    # 置信度 900000 ≥ 850000：抽取后自动 confirmed，无需人工逐条确认。
+    assert rule_v1["status"] == "confirmed" and rule_v1["rule_version"] == 1
+    assert rule_v1["confirmed_at"] is not None
     assert rule_v1["source_version_id"] == doc["current_version"]["version_id"]
     assert rule_v1["source_span"] == {"start": 0, "end": 8}
     assert rule_v1["source_quote"] == text_md[0:8]
     assert rule_v1["confidence_ppm"] == 900000
 
+    # 已自动确认的规则再点确认 → 幂等 200，不报错。
     confirmed = await client.post(
         f"{_API}/strategies/{doc['strategy_id']}/rules/{rule_v1['rule_id']}/confirm",
         headers=_headers(user, key=_key("confirm-v1"), if_match='"1"'),
     )
     assert confirmed.status_code == 200, confirmed.text
 
+    # 内容变化的高置信度规则：旧行 superseded，新行同样自动确认。
     await _run_extract(settings, user, doc, _payload(text_md, value="0.2"))
     rules = (
         await client.get(
@@ -446,8 +450,8 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
     ).json()["items"]
     versions = sorted(rules, key=lambda item: item["rule_version"])
     assert versions[0]["status"] == "superseded"
-    assert versions[-1]["status"] == "draft" and versions[-1]["rule_version"] == 2
-    assert versions[-1]["reconfirm_required"] is True
+    assert versions[-1]["status"] == "confirmed" and versions[-1]["rule_version"] == 2
+    assert versions[-1]["reconfirm_required"] is False
 
     # 已取代规则再确认 → 状态冲突码（不是 If-Match 版本冲突文案）
     stale = await client.post(
@@ -458,19 +462,30 @@ async def test_extraction_supersede_reconfirm_and_source_missing(
     assert stale.json()["code"] == "STRATEGY_RULE_CONFLICT"
     assert "取代" in stale.json()["detail"]
 
-    await client.post(
-        f"{_API}/strategies/{doc['strategy_id']}/rules/{versions[-1]['rule_id']}/confirm",
-        headers=_headers(user, key=_key("confirm-v2"), if_match='"2"'),
-    )
+    # 消失 clause：最后一条 confirmed（v2）标 source_missing，不物理删除。
     empty = {"schema_version": "strategy_extract.v1", "clauses": [], "ambiguities": []}
     await _run_extract(settings, user, doc, empty)
-
     async with owner_engine.connect() as conn:
         span = await conn.scalar(
             text("select source_span from review.strategy_rule where id = :rid and user_id = :uid"),
             {"rid": uuid.UUID(versions[-1]["rule_id"]), "uid": user.user_id},
         )
     assert span and span.get("source_missing") is True
+
+    # 低置信度（600000 < 850000）：只进人工复核，留 draft 且标记 reconfirm_required。
+    low = _payload(text_md, value="0.3")
+    low["clauses"][0]["confidence_ppm"] = 600000
+    await _run_extract(settings, user, doc, low)
+    rules = (
+        await client.get(
+            f"{_API}/strategies/{doc['strategy_id']}/rules?version_id={doc['current_version']['version_id']}",
+            headers=user.headers,
+        )
+    ).json()["items"]
+    versions = sorted(rules, key=lambda item: item["rule_version"])
+    assert versions[-1]["status"] == "draft" and versions[-1]["rule_version"] == 3
+    assert versions[-1]["reconfirm_required"] is True
+    assert versions[-1]["confirmed_at"] is None
 
 
 # ── LLM 适配器失败走 job 状态（不放宽为 200）────────────────

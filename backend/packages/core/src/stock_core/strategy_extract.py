@@ -133,11 +133,20 @@ def validate_rule_threshold(
         upper = Decimal(threshold_max_units).scaleb(-threshold_max_scale)
         if lower > upper:
             raise ValueError(f"{rule_type} 上下限倒置")
+        _reject_fractional_unit(spec, "上限", upper)
     elif threshold_max_units is not None or threshold_max_scale is not None:
         raise ValueError(f"{rule_type} 不接受 threshold_max")
 
     value = Decimal(threshold_units).scaleb(-threshold_scale)
     _validate_unit_range(spec, value)
+    _reject_fractional_unit(spec, "阈值", value)
+
+
+def _reject_fractional_unit(spec: RuleTypeSpec, label: str, raw: Decimal) -> None:
+    """计数/天数特征（scale=0）只接受整数，否则评估 rescale 会因精度不足失败。"""
+    if spec.unit in {"count", "days"} and raw != raw.to_integral_value():
+        unit_text = "天" if spec.unit == "days" else "次"
+        raise ValueError(f"{spec.rule_type} 的{label}必须是整数{unit_text}")
 
 
 def _validate_unit_range(spec: RuleTypeSpec, value: Decimal) -> None:
@@ -273,9 +282,7 @@ def _parse_clause_span(raw: object, *, text: str) -> ExtractionSpan:
     return ExtractionSpan(start=found, end=found + len(quote), quote=quote)
 
 
-def _parse_clause(
-    raw: Mapping[str, Any], *, text: str
-) -> ExtractedClause:
+def _parse_clause(raw: Mapping[str, Any], *, text: str) -> ExtractedClause:
     # `sample_min` 允许缺省（模型常省略无样本要求的条款），由后端补 1；其余 8 个字段必须齐全。
     keys = set(raw)
     if keys - _CLAUSE_KEYS:
@@ -303,9 +310,7 @@ def _parse_clause(
     if threshold_max is not None:
         if not isinstance(threshold_max, Mapping) or set(threshold_max) != _SCALED_KEYS:
             raise ValueError("threshold_max 结构非法")
-        threshold_max_units = parse_scaled(
-            threshold_max.get("value"), threshold_max.get("scale")
-        )
+        threshold_max_units = parse_scaled(threshold_max.get("value"), threshold_max.get("scale"))
         threshold_max_scale = int(threshold_max.get("scale", 0))
     validate_rule_threshold(
         spec.rule_type,
@@ -406,8 +411,7 @@ def parse_extraction(payload: Mapping[str, Any], *, content_md: str) -> ParsedEx
     needs_review = sum(
         1
         for clause in deduped
-        if clause.confidence_ppm is None
-        or clause.confidence_ppm < EXTRACTION_REVIEW_CONFIDENCE_PPM
+        if clause.confidence_ppm is None or clause.confidence_ppm < EXTRACTION_REVIEW_CONFIDENCE_PPM
     )
     return ParsedExtraction(
         clauses=tuple(deduped),

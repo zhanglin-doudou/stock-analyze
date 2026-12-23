@@ -917,3 +917,41 @@ async def test_api_162_concurrent_manual_rule_one_created_one_conflict(
     assert statuses == [201, 409], [response.text for response in responses]
     conflict = next(response for response in responses if response.status_code == 409)
     assert conflict.json()["code"] == "STRATEGY_RULE_CONFLICT"
+
+
+async def test_eval_bad_rule_threshold_fails_run_instead_of_stuck_queued(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """R08 阈值被写成小数天 → 评估按校验错误收口，run 不得停在 queued（前端轮询死循环）。"""
+    doc = await _active_stop_rule_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(
+        owner_engine, user.user_id, [(date(2026, 1, 8), "600519", "贵州茅台", 100_000_000)]
+    )
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update review.strategy_rule set threshold_units=8, threshold_scale=2 "
+                "where id=:rid and user_id=:uid"
+            ),
+            {"rid": uuid.UUID(doc["rule_id"]), "uid": user.user_id},
+        )
+
+    created = await _create_eval(client, user, doc["strategy_id"], key="bad-threshold-eval")
+    assert created.status_code == 202, created.text
+    run = created.json()
+    outcome = await _run_eval_job(settings, user, run)
+    assert outcome["status"] == "failed", outcome
+
+    detail = (
+        await client.get(f"{_API}/strategy-evaluations/{run['run_id']}", headers=user.headers)
+    ).json()
+    assert detail["status"] == "failed"
+    assert detail["error_code"] == "VALIDATION_ERROR"
+    # 失败原因要点名到具体规则，用户才知道去改哪条。
+    assert "stop_loss_execution" in (detail["error_detail"] or "")
+    assert doc["rule_id"] in (detail["error_detail"] or "")
+    assert "精度" in (detail["error_detail"] or "")

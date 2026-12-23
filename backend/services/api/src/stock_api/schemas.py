@@ -3633,6 +3633,15 @@ class PersonaRebuildAccepted(StrictModel):
     links: JobLinks
 
 
+class TradeContextBuildAccepted(StrictModel):
+    """API-164：重建逐笔上下文的 202 响应（单飞复用/幂等重放语义同其它构建任务）。"""
+
+    job_id: str
+    type: Literal["build_trade_context"] = "build_trade_context"
+    status: Literal["pending"] = "pending"
+    links: JobLinks
+
+
 class ComparisonSideOut(StrictModel):
     verdict: str | None
     measured: ScaledOut | None

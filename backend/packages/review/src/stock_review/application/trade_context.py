@@ -1046,7 +1046,13 @@ async def build_trade_context(
     all_trades = await asset_repo.load_trades_including_deleted(user_id)
     live = [trade for trade in all_trades if trade.deleted_at is None]
     trades_by_key = {trade.dedupe_key: trade for trade in live}
-    deleted_keys = {trade.dedupe_key for trade in all_trades if trade.deleted_at is not None}
+    # 整表重导入会让软删行与 live 行共享 dedupe_key：只有「已无 live 行」的键才置 orphan，
+    # 否则本轮刚算出的上下文会被立刻翻成 orphan（rows_total>0 但全部不可用）。
+    deleted_keys = {
+        trade.dedupe_key
+        for trade in all_trades
+        if trade.deleted_at is not None and trade.dedupe_key not in trades_by_key
+    }
 
     if state is None or state.last_built_through is None or not snapshots:
         orphaned = await context_repo.mark_orphans(user_id, dedupe_keys=tuple(deleted_keys))

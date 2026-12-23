@@ -1,7 +1,8 @@
 """人物画像应用层（P1，T-CS-17a，设计 v1.5 §9）。
 
-- 取「覆盖画像期间的最新 succeeded run」，不拼接多个 run；
-- 无覆盖 run / 无 confirmed 规则 → `insufficient`；部分维度样本不足 → `partial`；
+- 取「覆盖画像期间的最新 succeeded run」，不拼接多个 run；覆盖上界取请求期末与
+  本人已构建 exposure 末日中的较小值（当日数据未同步时不判成无覆盖）；
+- 无覆盖 run / 无 confirmed 规则只让 rule_consistency 降级（缺失码进 missing[]），其余维度照常计算；
 - 维度纯计算在 `stock_core.strategy_persona`；本层只取数、幂等与落库；
 - 本人百分位仅在同期历史 ≥6 期时内部计算并写入 `sample._percentile`，API 不返回。
 """
@@ -13,13 +14,21 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.enums import ImportBatchStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_contracts.features import FEATURE_VERSION
 from stock_contracts.strategy_eval import classify_period
 from stock_contracts.strategy_persona import (
+    MISSING_LEDGER_COVERAGE_INCOMPLETE,
     MISSING_NO_CONFIRMED_RULES,
     MISSING_NO_EVAL_RUN,
+    MISSING_NO_EXPOSURE_DATA,
+    MISSING_NO_LEDGER_DATA,
+    MISSING_NO_TRADE_CONTEXT,
+    MISSING_NO_TRADE_FLAGS,
+    MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_ENGINE_VERSION,
 )
 from stock_core.strategy_persona import (
@@ -33,12 +42,16 @@ from stock_core.strategy_persona import (
     compute_persona_inputs_hash,
     percentile_rank,
 )
+from stock_core.trade_flags import DEFINITION_VERSION as FLAG_DEFINITION_VERSION
+from stock_ledger.models import ImportBatch, Trade
 from stock_platform.audit import record
 from stock_platform.jobs import JobQueue
 
+from stock_review.models import TradeContext, TradeFlag
 from stock_review.repositories.persona import PersonaRepository
 from stock_review.repositories.strategy import StrategyRepository
 from stock_review.repositories.strategy_eval import StrategyEvalRepository
+from stock_review.trade_flags import is_analyzed_trade, load_flag_config
 
 
 def _invalid(detail: str) -> ApiError:
@@ -96,33 +109,162 @@ def _exit_point(row: Any) -> ExitPoint:
     )
 
 
-async def ensure_persona_buildable(
+async def _coverage_end(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
     period_start: date,
     period_end: date,
-) -> None:
-    """画像前置校验：无已完成覆盖 run 且存在 queued/running 评估 → 409。
+) -> date:
+    """覆盖判定用的期末：请求期末与本人已构建日频数据的末日取较小值。
 
-    避免「评估刚入队就重建画像」写出 insufficient 空快照；已有 completed run 时
-    正常放行，后续取最新 completed run（不等待在途评估）。
+    评估 run 的 `period_end` 只会到最近一次评估时的数据日；默认期间「年初~当日」
+    在当日行情/账单尚未同步时会永远差一天，若严格要求 `run.period_end >= 请求期末`
+    就会被判成无覆盖（`PERSONA_NO_EVAL_RUN`），与实际样本充足矛盾。
     """
-    eval_repo = StrategyEvalRepository(session)
-    run = await eval_repo.latest_succeeded_run_covering(
+    data_end = await PersonaRepository(session).latest_exposure_date(
+        user_id, date_from=period_start, date_to=period_end
+    )
+    return period_end if data_end is None else min(period_end, data_end)
+
+
+async def diagnose_persona_gap(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """空态诊断（API-158）：区分「数据源缺失」与「只差一次重建」。
+
+    - 期间内没有 exposure → `PERSONA_NO_EXPOSURE_DATA`（先重建资产）；
+    - 否则至少要 `PERSONA_SNAPSHOT_NOT_BUILT`（点重建即出图）；
+    - 再附上规则维度的前置缺失（无覆盖评估 / 无 confirmed 规则）。
+    """
+    data_end = await PersonaRepository(session).latest_exposure_date(
+        user_id, date_from=period_start, date_to=period_end
+    )
+    if data_end is None:
+        return [MISSING_NO_EXPOSURE_DATA]
+    codes = [MISSING_SNAPSHOT_NOT_BUILT]
+    run = await StrategyEvalRepository(session).latest_succeeded_run_covering(
         user_id,
         strategy_id=None,
         period_start=period_start,
-        period_end=period_end,
+        period_end=min(period_end, data_end),
     )
-    if run is not None:
-        return
-    active = await eval_repo.find_active_run(user_id)
-    if active is not None:
-        raise ApiError(
-            ErrorCode.STRATEGY_EVAL_IN_PROGRESS,
-            detail="存在排队/执行中的策略评估，请完成后再重建画像",
+    if run is None:
+        codes.append(MISSING_NO_EVAL_RUN)
+        return codes
+    rules = await StrategyRepository(session).rules_for_version(
+        user_id, run["strategy_id"], run["strategy_version_id"]
+    )
+    if not any(rule["status"] == "confirmed" and not _source_missing(rule) for rule in rules):
+        codes.append(MISSING_NO_CONFIRMED_RULES)
+    return codes
+
+
+async def ledger_coverage_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """账单缺口检查（API-158）：画像依赖的流水是否覆盖该期间。
+
+    覆盖优先取成功导入批次的 `ranges.from/to`（期间内没交易并不等于漏账单）；
+    没有任何批次时退回 `ledger.trade` 的日期区间。任一边界未覆盖 → 覆盖不全；
+    完全没有流水也没有批次 → 没有账单。
+    """
+    batch_from, batch_to = (
+        await session.execute(
+            select(
+                func.min(ImportBatch.ranges["from"].astext),
+                func.max(ImportBatch.ranges["to"].astext),
+            ).where(
+                ImportBatch.user_id == user_id,
+                ImportBatch.status == ImportBatchStatus.SUCCEEDED.value,
+                ImportBatch.revoked_at.is_(None),
+            )
         )
+    ).one()
+    if batch_to is None:
+        trade_from, trade_to, trade_count = (
+            await session.execute(
+                select(
+                    func.min(Trade.trade_date),
+                    func.max(Trade.trade_date),
+                    func.count(),
+                ).where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
+            )
+        ).one()
+        if not trade_count:
+            return [MISSING_NO_LEDGER_DATA]
+        batch_from, batch_to = trade_from, trade_to
+    covered_from = date.fromisoformat(str(batch_from or batch_to))
+    covered_to = date.fromisoformat(str(batch_to))
+    if covered_to < period_end or covered_from > period_start:
+        return [MISSING_LEDGER_COVERAGE_INCOMPLETE]
+    return []
+
+
+async def trade_context_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """逐笔上下文缺口（API-158）：该期间没有任何 `review.trade_context` 行。"""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(TradeContext)
+        .where(
+            TradeContext.user_id == user_id,
+            TradeContext.trade_date >= period_start,
+            TradeContext.trade_date <= period_end,
+        )
+    )
+    return [] if count else [MISSING_NO_TRADE_CONTEXT]
+
+
+async def trade_flags_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """账单旗标缺口（API-158）：期间内有可分析流水，但当前口径下没有任何旗标行。
+
+    判定与构建端同口径：只有 `is_analyzed_trade` 的流水才应产生旗标；读路径按
+    `definition_version` + 用户当前 `flags_hash` 过滤（与 API-095/111 一致），
+    避免用旧阈值行冒充「已同步」。
+    """
+    trades = await session.scalars(
+        select(Trade).where(
+            Trade.user_id == user_id,
+            Trade.deleted_at.is_(None),
+            Trade.trade_date >= period_start,
+            Trade.trade_date <= period_end,
+        )
+    )
+    if not any(is_analyzed_trade(trade) for trade in trades):
+        return []
+    _, flags_hash = await load_flag_config(session, user_id)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(TradeFlag)
+        .where(
+            TradeFlag.user_id == user_id,
+            TradeFlag.definition_version == FLAG_DEFINITION_VERSION,
+            TradeFlag.flags_hash == flags_hash,
+            TradeFlag.trade_date >= period_start,
+            TradeFlag.trade_date <= period_end,
+        )
+    )
+    return [] if count else [MISSING_NO_TRADE_FLAGS]
 
 
 async def build_and_store_persona(
@@ -138,16 +280,14 @@ async def build_and_store_persona(
     if period_start > period_end:
         raise _invalid("period_start 不能晚于 period_end")
 
-    await ensure_persona_buildable(
-        session, user_id=user_id, period_start=period_start, period_end=period_end
-    )
-
     eval_repo = StrategyEvalRepository(session)
     run = await eval_repo.latest_succeeded_run_covering(
         user_id,
         strategy_id=None,
         period_start=period_start,
-        period_end=period_end,
+        period_end=await _coverage_end(
+            session, user_id=user_id, period_start=period_start, period_end=period_end
+        ),
     )
     coverage_missing: str | None = None
     rule_summary: RuleSummary | None = None
@@ -167,31 +307,14 @@ async def build_and_store_persona(
             rule_summary = _rule_summary(run)
 
     persona_repo = PersonaRepository(session)
-    exposures = (
-        await persona_repo.load_exposures(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
+    # 解耦：无覆盖评估/无确认规则只影响 rule_consistency，其余维度照常按本地数据计算。
+    exposures = await persona_repo.load_exposures(
+        user_id, date_from=period_start, date_to=period_end
     )
-    entries = (
-        await persona_repo.load_entries(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    exits = (
-        await persona_repo.load_exits(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    rounds = (
-        await persona_repo.load_rounds(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    flags = (
-        await persona_repo.load_flag_hits(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
+    entries = await persona_repo.load_entries(user_id, date_from=period_start, date_to=period_end)
+    exits = await persona_repo.load_exits(user_id, date_from=period_start, date_to=period_end)
+    rounds = await persona_repo.load_rounds(user_id, date_from=period_start, date_to=period_end)
+    flags = await persona_repo.load_flag_hits(user_id, date_from=period_start, date_to=period_end)
 
     result: PersonaResult = build_persona(
         exposures=[_exposure_day(row) for row in exposures],
@@ -389,7 +512,11 @@ async def run_persona_job(
 
 __all__ = [
     "build_and_store_persona",
+    "diagnose_persona_gap",
     "get_persona",
+    "ledger_coverage_missing",
     "list_persona_history",
     "run_persona_job",
+    "trade_context_missing",
+    "trade_flags_missing",
 ]

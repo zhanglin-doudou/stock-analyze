@@ -22,7 +22,7 @@
 | P-02 | 样本/总体符合度/四态优先级 | 月/季/年自适应；`N/M + rule_coverage + data_coverage + M≥3`；优先级 `not_applicable → insufficient → violation → pass` | §7.5~§7.7 |
 | P-03 | `If-Match`/错误码 | 缺头 422，冲突 409；只新增 4 个码，复用既有码；无 428；抽取失败用 job 状态表达 | §10.4/§10.6 |
 | P-04 | LLM 端口/审计/span | 端口入 contracts、适配器入 delivery、review 不引 chat provider；记录 provider/model/prompt_version；NFC code point span；禁工具/联网/复用会话 | §6.2/§6.3 |
-| P-05 | 画像口径 | 取覆盖画像期间的最新 run；无评估/样本不足为 `partial/insufficient`；本人百分位 ≥6 期；中性标签；对比三种模式 | §9 |
+| P-05 | 画像口径 | 取覆盖画像期间的最新 run；无评估只降级规则维度（`partial`/`insufficient` 见 §9.1）；本人百分位 ≥6 期；中性标签；对比三种模式 | §9 |
 | P-06 | IA 以 `/strategies` 为中心 | `/strategies` 中心页 + 详情内文档/规则/评估/版本；评估路由挂策略下；补对比页 | §11 |
 | P-07 | 迁移缺列/唯一键/FK/schema_version | `change_note`、`extraction_summary/meta`、`missing`、`features_version/force`、persona 唯一键含 `inputs_hash`、current_version_id deferrable FK；0035~0037 升降级；7 张 RLS | §4 |
 | P-08 | 验收不足 | AC-01~AC-12 映射、7 表 RLS、hash 跨期/跨引擎、重抽取、激活、blocked 只降覆盖、性能目标 | §12 |
@@ -142,7 +142,7 @@
 3. `rule_type` 必须在 12 类固定目录；不接受 LLM 输出 `feature_key/operator/scope`。
 4. 阈值/样本门槛在目录范围；`between` 必须有上下限。
 5. 未注册类型、模糊条款、span 不一致 → 不生成可执行规则。
-6. 所有抽取规则初始 `draft`，未确认不执行。
+6. 抽取规则按置信度落库（2026-12-23 修订）：`confidence_ppm ≥ 850000` 直接 `confirmed`，低于门槛（或缺失）留 `draft` 等人工确认；未确认不执行。
 
 ## 4. 数据模型与迁移 0035~0037
 
@@ -486,9 +486,9 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 1. schema 校验（strict，额外字段拒绝；`sample_min` 允许缺省，后端补 1，其余 8 个字段必须齐全）。
 2. span/quote 校验：`text[start:end] == quote` 直接采纳；偏移不可信但 quote 逐字且在正文中唯一时，用 quote 的真实区间重定位（quote 是唯一可信定位）；quote 为空、找不到或不唯一记 `SPAN_MISMATCH`。
 3. `rule_type` 在 12 类目录；映射得到 feature/operator/scope。
-4. 阈值/样本范围校验；`between` 必须有上下限；`rule_params` 仅 R08 允许且三字段齐全，其他规则必须 null。
+4. 阈值/样本范围校验；`between` 必须有上下限；`rule_params` 仅 R08 允许且三字段齐全，其他规则必须 null；**计数/天数类特征（R06/R08/R10/R12 等，scale=0）的阈值必须是整数**（2026-12-23 修订：R08 存 `0.08` 天会让评估 rescale 精度失败）。
 5. 同 `clause_key` 去重；冲突取置信度高者，其余进 `ambiguities`。
-6. 写 draft；`source_span` 存 `{start,end}`，`source_quote` 截断≤120 code points，`source_quote_sha256` 存完整 quote 哈希。
+6. 写规则：`confidence_ppm ≥ 850000` 直接 `confirmed`（`confirmed_at=now`、`reconfirm_required=false`），其余写 `draft`；`source_span` 存 `{start,end}`，`source_quote` 截断≤120 code points，`source_quote_sha256` 存完整 quote 哈希。
 7. `extraction_summary` 记 `clauses_total/accepted/rejected/needs_review`。
 8. 进度上报（`JobQueue.progress_committed` 独立短事务提交，SSE 实时可见）：`preparing(5%)` → `llm(15%~70%，每 5s 心跳并带已等待秒数)` → `validating(80%)` → `persisting(95%)` → `done(100%)`；LLM 调用是主要耗时（单次 30~60s），进度事件让等待过程可见。
 
@@ -686,8 +686,13 @@ queued/running → cancelled（API-155）
 
 ### 9.1 数据来源与门槛
 
-- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= 画像结束` 的**最新 succeeded run**；不拼接多个 run。无该 run 或无 confirmed 规则 → `insufficient`；有覆盖 run 但部分维度样本不足 → `partial`。
+- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 10 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
 - 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
+- **空态诊断（2026-12-23）**：GET 无快照时按数据源缺口回缺失码——期间无 exposure → `PERSONA_NO_EXPOSURE_DATA`；否则至少 `PERSONA_SNAPSHOT_NOT_BUILT`（提示点重建），再附 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 说明规则维度前置缺失；未指定期间的请求只回 `PERSONA_SNAPSHOT_NOT_BUILT`。
+- **账单缺口（2026-12-23）**：指定期间时（快照有无都检）追加账单码——`ledger.trade` 与成功导入批次 `ranges` 都为空 → `PERSONA_NO_LEDGER_DATA`；覆盖优先用批次 `ranges.from/to`（期间无交易不等于漏账单），无批次时退回流水日期区间，覆盖不到期初/期末 → `PERSONA_LEDGER_COVERAGE_INCOMPLETE`。
+- **逐笔上下文缺口（2026-12-23）**：指定期间内 `review.trade_context` 无任何行 → `PERSONA_NO_TRADE_CONTEXT`（入场/退出维度缺数据源）。它是下游缺口：账单无数据（`PERSONA_NO_LEDGER_DATA`）或资产表未建（`PERSONA_NO_EXPOSURE_DATA`）时不提示，避免用户在空上游上白跑构建。
+- **账单旗标缺口（2026-12-23）**：指定期间内有可分析流水（`is_analyzed_trade`：买卖 + 有数量 + 非公司行动）但当前口径（`definition_version` + 用户生效 `flags_hash`）下无任何旗标行 → `PERSONA_NO_TRADE_FLAGS`（决策倾向/风险特征维度缺数据源）；账单无数据时不提示。
+- **前端 CTA 优先级**：`PERSONA_NO_LEDGER_DATA` → 「去导入账单」(`/import`)；否则 `PERSONA_NO_EXPOSURE_DATA` → 「构建资产表」(`POST /assets/build`) + 构建状态回显，`last_status != ok` 时给「查看资产详情」(`/assets`)；再 `PERSONA_NO_TRADE_FLAGS` → 「同步账单旗标」(`POST /settings/trade-flags/rebuild`，按选中期间展开为 `scope=months` + `mode=full`；旗标依赖行情，排在资产表之后以复用已拉取行情)；`PERSONA_NO_TRADE_CONTEXT` → 「构建逐笔上下文」(`POST /trade-contexts/rebuild`，API-164) + 任务状态回显。
 - 本人百分位仅在本人历史 ≥6 个同期快照时输出；不足不输出百分位。
 - 只读 P0/P1 数据，不重新计算持仓/上下文；`persona_build` job scope `{user}:persona`，同 period/inputs 幂等。
 
@@ -696,7 +701,7 @@ queued/running → cancelled（API-155）
 | 维度 | 数据源 | 中性标签示例 | 默认样本 |
 |---|---|---|---|
 | `position_level` | `exposure.position_ratio` | 仓位偏高/适中/偏低 | 月≥10 日；季≥20 日 |
-| `concentration` | `exposure.top1/top3`、`hhi_equity` | 较集中/相对均衡/较分散 | 季≥20 日 |
+| `concentration` | `exposure.top1/top3`、`hhi_equity` | 较集中/持仓均衡/较分散 | 季≥20 日 |
 | `industry_structure` | `exposure.industry_top1`、行业覆盖 | 行业集中/分散/未覆盖 | 季≥20 日 + coverage ok/degraded |
 | `cash_buffer` | `exposure.cash_ratio` | 充足/一般/偏低 | 季≥20 日 |
 | `entry_timing` | `entry.ret_20d_pre/up_streak_pre/dist_high_20` | 回调买入/接近阶段高点/混合 | 季≥10 笔买入 |
@@ -843,7 +848,7 @@ If-Match: "3"
 
 ### 11.1 导航
 
-- 「分析」组新增「认知策略」`/strategies`；不新增独立全局“规则与评估”。
+- 「核心」组含「认知策略」`/strategies`；「分析」组含「人物画像」`/strategies/profile`（2026-12-23 调整：画像不依赖评估，单独入口）；不新增独立全局“规则与评估”。
 - 面包屑：`分析 / 认知策略 / 策略名 / 评估`。
 - 评审决议：PRD 原文 `/strategy` 统一改为 `/strategies`，与 API 路径一致。
 
@@ -859,7 +864,7 @@ If-Match: "3"
 | `/strategies/:id/versions` | 版本列表 | 版本号/时间/抽取状态；只读历史/diff |
 | `/strategies/:id/evaluations` | 评估列表 | 期间/状态/N/M/覆盖；新建 |
 | `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条/暴露/入场/退出/规则/偏差/证据 |
-| `/strategies/profile` | 人物画像 | 维度卡/标签/样本/证据；默认季度 |
+| `/strategies/profile` | 人物画像 | 维度卡/标签/样本/证据；默认年初至当日 |
 | `/strategies/compare` | 对比 | 声明 vs 实际、期间 A/B、版本 A/B |
 
 ### 11.3 零口径与降级

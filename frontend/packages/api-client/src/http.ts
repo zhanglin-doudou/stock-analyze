@@ -58,6 +58,7 @@ import type {
   PersonaPage,
   PersonaRebuildAccepted,
   PersonaRebuildIn,
+  TradeContextBuildAccepted,
   Preview,
   PreviewOptions,
   Problem,
@@ -1742,6 +1743,17 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-164：重建逐笔上下文（202 + job_id）；无流水 422，同参单飞复用。 */
+  const tradeContexts = {
+    rebuild(idempotencyKey: string) {
+      return send<TradeContextBuildAccepted>({
+        path: "/trade-contexts/rebuild",
+        method: "POST",
+        idempotencyKey,
+      }).then((r) => r.data);
+    },
+  };
+
   return {
     auth,
     session,
@@ -1767,6 +1779,7 @@ export function createClient(options: ClientOptions) {
     strategyTemplates,
     strategyEvaluations,
     persona,
+    tradeContexts,
     strategyComparisons,
     metrics: metricsApi,
     ops,

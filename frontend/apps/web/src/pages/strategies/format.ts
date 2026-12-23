@@ -1,4 +1,5 @@
 import type {
+  AssetBuildState,
   ComparisonSide,
   PersonaSummary,
   ScaledValue,
@@ -10,6 +11,7 @@ import type {
   StrategyRuleStatus,
   StrategyVerdict,
 } from "@sa/api-client";
+import { personaEvidenceHelp } from "./personaHelp";
 
 /**
  * 认知策略页面的纯展示辅助。
@@ -267,30 +269,6 @@ export function personaSampleRows(sample: PersonaSummary["sample"]): Array<[stri
   ];
 }
 
-/** 画像维度证据字段的中文标签（后端键名固定；未知键不展示，避免裸 snake_case）。 */
-const PERSONA_FACT_LABELS: Record<string, string> = {
-  avg_position_ratio_units: "平均仓位（比例）",
-  avg_hhi_equity_units: "平均 HHI（权益）",
-  avg_top1_equity_units: "平均第一大持仓权重",
-  avg_industry_top1_units: "平均第一大行业权重",
-  industry_rows: "行业有效行数",
-  avg_cash_ratio_units: "平均现金比例",
-  avg_ret_20d_pre_units: "买入前 20 日平均涨跌",
-  avg_dist_high_20_units: "买入时距 20 日高点",
-  avg_up_streak_pre: "买入前平均连涨天数",
-  median_days_to_stop: "止损延迟中位数（天）",
-  loss_n: "亏损卖出样本",
-  target_hits: "目标价命中笔数",
-  early_hits: "提前止盈笔数",
-  profit_n: "盈利卖出样本",
-  median_holding_days: "持有天数中位数",
-  M: "可判定规则 M",
-  N: "符合规则 N",
-  pass_pct: "规则符合率",
-  rule_coverage: "规则覆盖率",
-  data_coverage: "数据覆盖率",
-};
-
 /** 后端已是整数百分比的键；展示时只补 `%`，不做换算。 */
 const PERSONA_PERCENT_KEYS = new Set(["pass_pct", "rule_coverage", "data_coverage"]);
 
@@ -313,26 +291,45 @@ function personaFactValue(key: string, value: unknown, scale: number): string {
   return "—";
 }
 
-/** 画像维度样本/证据 → 可读键值行；只渲染已知字段。 */
+/** 画像维度卡的一行：展示名 + 已格式化值 + 可选说明（QuestionText）。 */
+export interface PersonaFactRow {
+  label: string;
+  value: string;
+  /** 文档「卡片问号」为「是」时的口径说明；其余行为 null。 */
+  help: string | null;
+}
+
+/**
+ * 画像维度样本/证据 → 可读键值行。
+ *
+ * evidence 的展示名与口径说明来自 `docs/user-guide/cognitive-strategy-persona.md`
+ * （`personaHelp.ts` 解析），前端不维护第二份文案；文档缺行时该行不渲染。
+ */
 export function personaFactRows(
   sample: Record<string, unknown>,
   evidence: Record<string, unknown>,
-): Array<[string, string]> {
+): PersonaFactRow[] {
   const scale = typeof evidence["scale"] === "number" ? evidence["scale"] : 8;
-  const rows: Array<[string, string]> = [];
+  const rows: PersonaFactRow[] = [];
   for (const [key, value] of Object.entries(sample)) {
     const label = PERSONA_SAMPLE_LABELS[key];
-    if (label) rows.push([label, personaFactValue(key, value, scale)]);
+    if (label) rows.push({ label, value: personaFactValue(key, value, scale), help: null });
   }
   for (const [key, value] of Object.entries(evidence)) {
     if (key === "scale") continue;
-    const label = PERSONA_FACT_LABELS[key];
-    if (label) rows.push([label, personaFactValue(key, value, scale)]);
+    const doc = personaEvidenceHelp(key);
+    if (!doc) continue;
+    rows.push({
+      label: doc.name,
+      value: personaFactValue(key, value, scale),
+      help: doc.question ? doc.description : null,
+    });
   }
   return rows;
 }
 
-/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */export function evidenceLink(type: string, sourceId: string): string | null {
+/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */
+export function evidenceLink(type: string, sourceId: string): string | null {
   if (type === "round") return `/rounds/${encodeURIComponent(sourceId)}`;
   if (type === "metric") return `/metrics/${encodeURIComponent(sourceId)}`;
   if (type === "holding" || type === "exposure") return "/assets";
@@ -342,14 +339,50 @@ export function personaFactRows(
   return null;
 }
 
+const ASSET_BUILD_STATE_LABELS: Record<string, string> = {
+  missing: "未构建",
+  current: "最新",
+  stale: "待更新",
+  blocked: "阻断",
+};
+
+const ASSET_BUILD_LAST_STATUS_LABELS: Record<string, string> = {
+  ok: "正常",
+  degraded: "降级",
+  blocked: "阻断",
+};
+
+/** 资产构建状态回显（画像页数据源缺口卡；完整版在 `/assets`）。只搬运后端字段。 */
+export function assetBuildSummary(build: AssetBuildState): string {
+  const state = ASSET_BUILD_STATE_LABELS[build.state] ?? build.state;
+  const parts = [`资产表状态：${state}`];
+  if (build.last_built_through) parts.push(`数据截至 ${build.last_built_through}`);
+  const lastStatus = build.last_status
+    ? ASSET_BUILD_LAST_STATUS_LABELS[build.last_status] ?? build.last_status
+    : "未构建";
+  parts.push(`最近构建：${lastStatus}`);
+  return parts.join(" · ");
+}
+
+/** 最近构建状态非 `ok`（未构建也算）时需要引导到资产页看详情。 */
+export function assetBuildNeedsDetail(build: AssetBuildState): boolean {
+  return build.last_status !== "ok";
+}
+
 /** 缺失码文案（响应字段，不是错误码）。 */
 export function missingCodeLabel(code: string): string {
   const labels: Record<string, string> = {
     BUY_REASON_MISSING: "买入理由缺失（ledger.trade.note 为空）",
     HOLDINGS_STALE: "持仓数据非最新",
     SECTOR_COVERAGE_INSUFFICIENT: "行业映射覆盖不足",
-    PERSONA_NO_EVAL_RUN: "缺少覆盖该期间的评估",
+    PERSONA_NO_EVAL_RUN: "缺少覆盖该期间的认知策略规则评估",
     PERSONA_NO_CONFIRMED_RULES: "没有已确认的规则",
+    PERSONA_NO_EXPOSURE_DATA: "该期间还没有资产/持仓数据，请先重建资产",
+    PERSONA_SNAPSHOT_NOT_BUILT: "该期间还没有画像快照，请点「重建」生成",
+    PERSONA_NO_LEDGER_DATA: "还没有账单流水，画像缺少交易样本",
+    PERSONA_LEDGER_COVERAGE_INCOMPLETE: "账单未覆盖整个期间，画像可能缺样本",
+    PERSONA_NO_TRADE_CONTEXT: "逐笔上下文还没有构建，入场/退出/风险特征维度缺数据源",
+    PERSONA_NO_TRADE_FLAGS: "该期间还没有账单旗标，决策倾向维度缺数据源",
     PERSONA_SAMPLE_INSUFFICIENT: "画像样本不足",
     SECTOR_CLASSIFICATION_LOOKAHEAD: "行业分类使用了最早可用快照",
   };

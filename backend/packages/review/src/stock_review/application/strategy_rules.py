@@ -4,8 +4,8 @@
 - 抽取端口由 worker 注入（`StrategyExtractionPort`）；本层不 import delivery/provider。
 - 所有写操作同事务落审计（`strategy.extract` / `strategy.rule.*`），不写正文。
 - 重抽取身份 `(source_version_id, clause_key)`：confirmed 内容变化 → 旧行 superseded，
-  新行 draft + `reconfirm_required=true`；消失的 confirmed 在 `source_span.source_missing`
-  标记并暂停参与评估（16c 消费），draft 直接清理。
+  新行按置信度自动确认（≥850000）或留 draft + `reconfirm_required=true`；消失的 confirmed
+  在 `source_span.source_missing` 标记并暂停参与评估（16c 消费），draft 直接清理。
 - 数值全部走 core 纯函数校验；本层只做事务、身份与状态机。
 """
 
@@ -30,6 +30,7 @@ from stock_contracts.strategy import (
     EXTRACTION_ERROR_INVALID_SCHEMA,
     EXTRACTION_ERROR_VERSION_MISSING,
     EXTRACTION_QUOTE_MAX_CODEPOINTS,
+    EXTRACTION_REVIEW_CONFIDENCE_PPM,
     EXTRACTION_SCHEMA_VERSION,
     ExtractedClause,
     ExtractionResponse,
@@ -189,6 +190,7 @@ def _rule_insert_fields(
     source_quote: str | None,
     manual_edited: bool,
     reconfirm_required: bool,
+    confirmed_at: datetime | None = None,
 ) -> dict[str, Any]:
     spec = get_rule_type(rule_type)
     params = dict(rule_params or {})
@@ -208,6 +210,7 @@ def _rule_insert_fields(
         "unit": spec.unit,
         "sample_min": sample_min,
         "status": status,
+        "confirmed_at": confirmed_at,
         "confidence_ppm": confidence_ppm,
         "source_span": dict(source_span) if source_span is not None else None,
         "source_quote": (quote[:EXTRACTION_QUOTE_MAX_CODEPOINTS] if quote else None),
@@ -397,7 +400,14 @@ async def run_extraction_job(
         actor_id=user_id,
         target_type="strategy_document_version",
         target_id=str(version_id),
-        meta={"accepted": summary.get("accepted", 0), "rejected": summary.get("rejected", 0)},
+        meta={
+            "accepted": summary.get("accepted", 0),
+            "rejected": summary.get("rejected", 0),
+            "auto_confirmed": max(
+                0, int(summary.get("accepted", 0)) - int(summary.get("needs_review", 0))
+            ),
+            "needs_review": summary.get("needs_review", 0),
+        },
     )
     await queue.finish(
         session,
@@ -535,6 +545,11 @@ async def _persist_rules(
                 )
             elif previous["status"] == "draft":
                 await repo.delete_rule(user_id, strategy_id, previous["rule_id"])
+        # 设计 §6.2：置信度 ≥ 850000 自动确认，低于门槛留 draft 等人工复核。
+        auto_confirm = (
+            clause.confidence_ppm is not None
+            and clause.confidence_ppm >= EXTRACTION_REVIEW_CONFIDENCE_PPM
+        )
         await repo.insert_rule(
             **_rule_insert_fields(
                 user_id=user_id,
@@ -550,12 +565,13 @@ async def _persist_rules(
                 sample_min=clause.sample_min,
                 rule_params=clause.rule_params,
                 explanation=clause.explanation,
-                status="draft",
+                status="confirmed" if auto_confirm else "draft",
                 confidence_ppm=clause.confidence_ppm,
                 source_span={"start": clause.span.start, "end": clause.span.end},
                 source_quote=clause.span.quote,
                 manual_edited=False,
-                reconfirm_required=reconfirm,
+                reconfirm_required=False if auto_confirm else reconfirm,
+                confirmed_at=now if auto_confirm else None,
             )
         )
 
