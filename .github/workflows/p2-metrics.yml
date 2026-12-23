@@ -42,7 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # 迁移 0039（帮助文档检索）需要 vector 扩展：与 infra/compose dev 镜像一致。
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -68,6 +69,8 @@ jobs:
           enable-cache: true
       - run: uv sync
       - run: make db-bootstrap
+      # 以超级用户预装扩展：stock_owner 非超级用户，不依赖 vector 扩展的 trusted 标记。
+      - run: psql -v ON_ERROR_STOP=1 -d "$DB_NAME" -c 'CREATE EXTENSION IF NOT EXISTS vector'
       - run: make migrate
       - run: make test-p2
 

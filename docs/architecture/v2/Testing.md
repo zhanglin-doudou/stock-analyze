@@ -434,7 +434,7 @@ backend/tests/fixtures/
 | 项 | 策略 | 理由 |
 |---|---|---|
 | Python / Node | 仅 3.12 / 仅 22 | 技术栈固定（C1/C2），多版本只烧时间 |
-| PG | `postgres:16` service container（tmpfs） | 与生产同版本；RLS/分区行为一致 |
+| PG | `pgvector/pgvector:pg16` service container（tmpfs） | 与生产同版本；RLS/分区一致；迁移 0039 需 `vector` 扩展 |
 | 缓存 | `uv`（key=`uv.lock`）/ `pnpm`（key=`pnpm-lock.yaml`）/ `.mutmut-cache`（key=core 源码 hash）/ Playwright browsers | 首跑 4min → 热跑 50s |
 | 并行 | `pytest -n 4`（每 worker 一库）；`vitest --pool=forks`；Playwright `workers:2` | §8 U8 |
 | 隔离 | PR 用独立 PG service；nightly 用独立 volume；不共享 DB | 防上游失败污染下游 |

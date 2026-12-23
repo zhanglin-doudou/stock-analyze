@@ -22,8 +22,8 @@
 make db-up        # 等价于 docker compose -f infra/compose/docker-compose.dev.yml up -d db
 ```
 
-- 镜像 `postgres:16`，宿主机端口 **5433**，数据卷 `sa-dev-pgdata`
-- 首次启动自动执行 [infra/postgres/init/00-bootstrap.sql](../infra/postgres/init/00-bootstrap.sql)：装 `citext`/`pgcrypto` 扩展、创建 `stock_owner`/`stock_app` 角色、建库 `stock_analyze`（owner 为 `stock_owner`）
+- 镜像 `pgvector/pgvector:pg16`（迁移 0039 需 `vector` 扩展），宿主机端口 **5433**，数据卷 `sa-dev-pgdata`
+- 首次启动自动执行 [infra/postgres/init/00-bootstrap.sql](../infra/postgres/init/00-bootstrap.sql)：装 `citext`/`pgcrypto`/`vector` 扩展、创建 `stock_owner`/`stock_app` 角色、建库 `stock_analyze`（owner 为 `stock_owner`）
 - 已开启 `pg_stat_statements` 与慢查询日志（>200ms）
 
 验证：
