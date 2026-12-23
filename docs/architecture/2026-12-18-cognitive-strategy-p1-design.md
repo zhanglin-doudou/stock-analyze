@@ -22,7 +22,7 @@
 | P-02 | 样本/总体符合度/四态优先级 | 月/季/年自适应；`N/M + rule_coverage + data_coverage + M≥3`；优先级 `not_applicable → insufficient → violation → pass` | §7.5~§7.7 |
 | P-03 | `If-Match`/错误码 | 缺头 422，冲突 409；只新增 4 个码，复用既有码；无 428；抽取失败用 job 状态表达 | §10.4/§10.6 |
 | P-04 | LLM 端口/审计/span | 端口入 contracts、适配器入 delivery、review 不引 chat provider；记录 provider/model/prompt_version；NFC code point span；禁工具/联网/复用会话 | §6.2/§6.3 |
-| P-05 | 画像口径 | 取覆盖画像期间的最新 run；无评估/样本不足为 `partial/insufficient`；本人百分位 ≥6 期；中性标签；对比三种模式 | §9 |
+| P-05 | 画像口径 | 取覆盖画像期间的最新 run；无评估只降级规则维度（`partial`/`insufficient` 见 §9.1）；本人百分位 ≥6 期；中性标签；对比三种模式 | §9 |
 | P-06 | IA 以 `/strategies` 为中心 | `/strategies` 中心页 + 详情内文档/规则/评估/版本；评估路由挂策略下；补对比页 | §11 |
 | P-07 | 迁移缺列/唯一键/FK/schema_version | `change_note`、`extraction_summary/meta`、`missing`、`features_version/force`、persona 唯一键含 `inputs_hash`、current_version_id deferrable FK；0035~0037 升降级；7 张 RLS | §4 |
 | P-08 | 验收不足 | AC-01~AC-12 映射、7 表 RLS、hash 跨期/跨引擎、重抽取、激活、blocked 只降覆盖、性能目标 | §12 |
@@ -686,7 +686,7 @@ queued/running → cancelled（API-155）
 
 ### 9.1 数据来源与门槛
 
-- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。无该 run 或无 confirmed 规则 → `insufficient`；有覆盖 run 但部分维度样本不足 → `partial`。
+- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 10 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
 - 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
 - 本人百分位仅在本人历史 ≥6 个同期快照时输出；不足不输出百分位。
 - 只读 P0/P1 数据，不重新计算持仓/上下文；`persona_build` job scope `{user}:persona`，同 period/inputs 幂等。
@@ -843,7 +843,7 @@ If-Match: "3"
 
 ### 11.1 导航
 
-- 「分析」组新增「认知策略」`/strategies`；不新增独立全局“规则与评估”。
+- 「核心」组含「认知策略」`/strategies`；「分析」组含「人物画像」`/strategies/profile`（2026-12-23 调整：画像不依赖评估，单独入口）；不新增独立全局“规则与评估”。
 - 面包屑：`分析 / 认知策略 / 策略名 / 评估`。
 - 评审决议：PRD 原文 `/strategy` 统一改为 `/strategies`，与 API 路径一致。
 

@@ -458,6 +458,25 @@ def test_decision_bias_and_risk_branches() -> None:
     assert controlled.dimensions["risk_profile"]["main_tag"]["code"] == "risk_controlled"
 
 
+def test_coverage_missing_only_degrades_rule_dimension() -> None:
+    """解耦：无评估只让 rule_consistency 缺失，其它维度照常计算，不整体清零。"""
+    persona = build_persona(
+        exposures=_quarter_exposures(),
+        entries=[],
+        exits=[],
+        rounds=_rounds(10),
+        flags=[],
+        rule_summary=None,
+        period_kind="quarter",
+        coverage_missing=MISSING_NO_EVAL_RUN,
+    )
+    assert persona.status == "partial"
+    assert persona.dimensions["position_level"]["status"] == "ok"
+    assert persona.dimensions["rule_consistency"]["status"] == "insufficient"
+    assert {"code": MISSING_NO_EVAL_RUN} in persona.missing
+    assert all(item.get("dimension") != "rule_consistency" for item in persona.missing)
+
+
 def test_overall_status_and_missing_codes() -> None:
     insufficient = build_persona(
         exposures=[],

@@ -16,7 +16,7 @@ from typing import Final
 #: 画像引擎版本（写入 `persona_snapshot.inputs_hash` 与响应）。
 PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.1.0"
 
-#: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 无覆盖评估）。
+#: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
 
 #: 11 个画像维度（设计与 PRD §9.2 一致）。

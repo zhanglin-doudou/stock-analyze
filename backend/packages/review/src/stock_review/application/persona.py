@@ -2,7 +2,7 @@
 
 - 取「覆盖画像期间的最新 succeeded run」，不拼接多个 run；覆盖上界取请求期末与
   本人已构建 exposure 末日中的较小值（当日数据未同步时不判成无覆盖）；
-- 无覆盖 run / 无 confirmed 规则 → `insufficient`；部分维度样本不足 → `partial`；
+- 无覆盖 run / 无 confirmed 规则只让 rule_consistency 降级（缺失码进 missing[]），其余维度照常计算；
 - 维度纯计算在 `stock_core.strategy_persona`；本层只取数、幂等与落库；
 - 本人百分位仅在同期历史 ≥6 期时内部计算并写入 `sample._percentile`，API 不返回。
 """
@@ -116,37 +116,6 @@ async def _coverage_end(
     return period_end if data_end is None else min(period_end, data_end)
 
 
-async def ensure_persona_buildable(
-    session: AsyncSession,
-    *,
-    user_id: uuid.UUID,
-    period_start: date,
-    period_end: date,
-) -> None:
-    """画像前置校验：无已完成覆盖 run 且存在 queued/running 评估 → 409。
-
-    避免「评估刚入队就重建画像」写出 insufficient 空快照；已有 completed run 时
-    正常放行，后续取最新 completed run（不等待在途评估）。
-    """
-    eval_repo = StrategyEvalRepository(session)
-    run = await eval_repo.latest_succeeded_run_covering(
-        user_id,
-        strategy_id=None,
-        period_start=period_start,
-        period_end=await _coverage_end(
-            session, user_id=user_id, period_start=period_start, period_end=period_end
-        ),
-    )
-    if run is not None:
-        return
-    active = await eval_repo.find_active_run(user_id)
-    if active is not None:
-        raise ApiError(
-            ErrorCode.STRATEGY_EVAL_IN_PROGRESS,
-            detail="存在排队/执行中的策略评估，请完成后再重建画像",
-        )
-
-
 async def build_and_store_persona(
     session: AsyncSession,
     *,
@@ -159,10 +128,6 @@ async def build_and_store_persona(
     """组装并幂等落库一张画像快照（同期间/同输入复用同一行）。"""
     if period_start > period_end:
         raise _invalid("period_start 不能晚于 period_end")
-
-    await ensure_persona_buildable(
-        session, user_id=user_id, period_start=period_start, period_end=period_end
-    )
 
     eval_repo = StrategyEvalRepository(session)
     run = await eval_repo.latest_succeeded_run_covering(
@@ -191,31 +156,14 @@ async def build_and_store_persona(
             rule_summary = _rule_summary(run)
 
     persona_repo = PersonaRepository(session)
-    exposures = (
-        await persona_repo.load_exposures(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
+    # 解耦：无覆盖评估/无确认规则只影响 rule_consistency，其余维度照常按本地数据计算。
+    exposures = await persona_repo.load_exposures(
+        user_id, date_from=period_start, date_to=period_end
     )
-    entries = (
-        await persona_repo.load_entries(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    exits = (
-        await persona_repo.load_exits(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    rounds = (
-        await persona_repo.load_rounds(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
-    flags = (
-        await persona_repo.load_flag_hits(user_id, date_from=period_start, date_to=period_end)
-        if coverage_missing is None
-        else []
-    )
+    entries = await persona_repo.load_entries(user_id, date_from=period_start, date_to=period_end)
+    exits = await persona_repo.load_exits(user_id, date_from=period_start, date_to=period_end)
+    rounds = await persona_repo.load_rounds(user_id, date_from=period_start, date_to=period_end)
+    flags = await persona_repo.load_flag_hits(user_id, date_from=period_start, date_to=period_end)
 
     result: PersonaResult = build_persona(
         exposures=[_exposure_day(row) for row in exposures],

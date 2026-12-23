@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -182,15 +182,22 @@ async def _active_strategy(client: httpx.AsyncClient, account: Any) -> dict[str,
     return doc
 
 
-async def _run_job(settings: Settings, user: Any, job_id: str, params: dict[str, Any]) -> Any:
+async def _run_job(
+    settings: Settings,
+    user: Any,
+    job_id: str,
+    params: dict[str, Any],
+    *,
+    now: datetime = _NOW,
+) -> Any:
     db = Database(settings, role="app")
-    queue = JobQueue(db, FrozenClock(_NOW))
+    queue = JobQueue(db, FrozenClock(now))
     try:
         async with db.session(user_id=user.user_id, begin=True) as session:
             job = {"id": job_id, "user_id": str(user.user_id), "params": params}
             if params.get("run_id"):
-                return await run_evaluation_job(queue, session, job, FrozenClock(_NOW))
-            return await run_persona_job(queue, session, job, FrozenClock(_NOW))
+                return await run_evaluation_job(queue, session, job, FrozenClock(now))
+            return await run_persona_job(queue, session, job, FrozenClock(now))
     finally:
         await db.dispose()
 
@@ -417,16 +424,24 @@ async def test_persona_covers_trailing_day_when_eval_ends_at_last_data_day(
     assert payload["sample"]["days"] == 20
 
 
-async def test_persona_rebuild_blocks_while_eval_in_flight(
+async def test_persona_rebuild_allowed_while_eval_in_flight(
     client: httpx.AsyncClient,
     user: Any,
     settings: Settings,
     owner_engine: AsyncEngine,
 ) -> None:
-    """评估刚入队时重建画像 → 409；有 completed run 后正常并取最新 completed。"""
+    """解耦回归：评估在途也可重建；仅规则维度缺失，评估完成后重建补齐。"""
     doc = await _active_strategy(client, user)
     await _seed_built_state(owner_engine, user.user_id)
     await _seed_holdings(owner_engine, user.user_id)
+    for day in range(1, 21):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=15_000_000,
+            hhi_total=35_000_000,
+        )
 
     created = await client.post(
         f"{_API}/strategy-evaluations",
@@ -434,13 +449,30 @@ async def test_persona_rebuild_blocks_while_eval_in_flight(
         headers=_headers(user, key="persona-race-eval"),
     )
     assert created.status_code == 202, created.text
-    blocked = await client.post(
+
+    # 评估在途不再 409：其余维度照常按本地数据构建。
+    allowed = await client.post(
         f"{_API}/persona/rebuild",
         json=_PERIOD,
-        headers=_headers(user, key="persona-race-blocked"),
+        headers=_headers(user, key="persona-race-allowed"),
     )
-    assert blocked.status_code == 409, blocked.text
-    assert blocked.json()["code"] == "STRATEGY_EVAL_IN_PROGRESS"
+    assert allowed.status_code == 202, allowed.text
+    first_outcome = await _run_job(
+        settings,
+        user,
+        allowed.json()["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert first_outcome["status"] == "succeeded", first_outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    payload = snapshot.json()["snapshot"]
+    dims = {item["dimension"]: item for item in payload["dimensions"]}
+    assert payload["status"] != "insufficient"
+    assert dims["position_level"]["status"] == "ok"
+    assert dims["rule_consistency"]["status"] == "insufficient"
+    assert {"code": "PERSONA_NO_EVAL_RUN", "dimension": None} in payload["missing"]
+    assert all(item["dimension"] != "rule_consistency" for item in payload["missing"])
 
     run = created.json()
     outcome = await _run_job(
@@ -476,6 +508,7 @@ async def test_persona_rebuild_blocks_while_eval_in_flight(
         user,
         body["job_id"],
         {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+        now=_NOW + timedelta(minutes=1),
     )
     assert persona_outcome["status"] == "succeeded", persona_outcome
 

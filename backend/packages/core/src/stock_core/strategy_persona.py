@@ -28,7 +28,6 @@ from stock_contracts.strategy_persona import (
     EXIT_SAMPLE_MIN,
     MISSING_SAMPLE_INSUFFICIENT,
     PERCENTILE_MIN_SNAPSHOTS,
-    PERSONA_DIMENSIONS,
     RULE_CONSISTENCY_MIN_COVERAGE,
     RULE_CONSISTENCY_MIN_RULES,
     RULE_CONSISTENCY_PASS_PCT,
@@ -460,7 +459,7 @@ def build_persona(
     period_kind: str,
     coverage_missing: str | None = None,
 ) -> PersonaResult:
-    """组装 11 个维度；`coverage_missing` 非空表示无覆盖评估（整体 insufficient）。"""
+    """组装 11 个维度；`coverage_missing` 只说明规则维度为何缺失，不清零其它维度。"""
     builders = {
         "position_level": _position_dimension(exposures, period_kind),
         "concentration": _concentration_dimension(exposures, period_kind),
@@ -474,20 +473,25 @@ def build_persona(
         "decision_bias": _bias_dimension(rounds, flags, period_kind),
         "risk_profile": _risk_dimension(exits, period_kind),
     }
+    dimensions = builders
+    ok_count = sum(1 for dim in dimensions.values() if dim["status"] == "ok")
+    missing: list[dict[str, Any]] = []
     if coverage_missing is not None:
-        for key in PERSONA_DIMENSIONS:
-            builders[key] = _dimension(key, sample_n=0, sample_min=1)
-        dimensions = builders
+        missing.append({"code": coverage_missing})
+    if ok_count == 0:
+        # 所有维度都取不到样本：这期画像不成立，只保留整体原因，不逐维重复刷屏。
+        if not missing:
+            missing.append({"code": MISSING_SAMPLE_INSUFFICIENT})
         status = "insufficient"
-        missing: list[dict[str, Any]] = [{"code": coverage_missing}]
     else:
-        dimensions = builders
-        status = "ok" if all(dim["status"] == "ok" for dim in dimensions.values()) else "partial"
-        missing = [
+        status = "ok" if ok_count == len(dimensions) else "partial"
+        # 无覆盖评估只解释 rule_consistency，不再重复标一条「样本不足」。
+        explained = {"rule_consistency"} if coverage_missing is not None else set()
+        missing.extend(
             {"code": MISSING_SAMPLE_INSUFFICIENT, "dimension": key}
             for key, dim in dimensions.items()
-            if dim["status"] != "ok"
-        ]
+            if dim["status"] != "ok" and key not in explained
+        )
 
     tags: list[dict[str, Any]] = []
     scalars: dict[str, int] = {}
