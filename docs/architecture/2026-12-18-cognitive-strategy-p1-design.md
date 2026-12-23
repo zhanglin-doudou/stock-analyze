@@ -142,7 +142,7 @@
 3. `rule_type` 必须在 12 类固定目录；不接受 LLM 输出 `feature_key/operator/scope`。
 4. 阈值/样本门槛在目录范围；`between` 必须有上下限。
 5. 未注册类型、模糊条款、span 不一致 → 不生成可执行规则。
-6. 所有抽取规则初始 `draft`，未确认不执行。
+6. 抽取规则按置信度落库（2026-12-23 修订）：`confidence_ppm ≥ 850000` 直接 `confirmed`，低于门槛（或缺失）留 `draft` 等人工确认；未确认不执行。
 
 ## 4. 数据模型与迁移 0035~0037
 
@@ -486,9 +486,9 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 1. schema 校验（strict，额外字段拒绝；`sample_min` 允许缺省，后端补 1，其余 8 个字段必须齐全）。
 2. span/quote 校验：`text[start:end] == quote` 直接采纳；偏移不可信但 quote 逐字且在正文中唯一时，用 quote 的真实区间重定位（quote 是唯一可信定位）；quote 为空、找不到或不唯一记 `SPAN_MISMATCH`。
 3. `rule_type` 在 12 类目录；映射得到 feature/operator/scope。
-4. 阈值/样本范围校验；`between` 必须有上下限；`rule_params` 仅 R08 允许且三字段齐全，其他规则必须 null。
+4. 阈值/样本范围校验；`between` 必须有上下限；`rule_params` 仅 R08 允许且三字段齐全，其他规则必须 null；**计数/天数类特征（R06/R08/R10/R12 等，scale=0）的阈值必须是整数**（2026-12-23 修订：R08 存 `0.08` 天会让评估 rescale 精度失败）。
 5. 同 `clause_key` 去重；冲突取置信度高者，其余进 `ambiguities`。
-6. 写 draft；`source_span` 存 `{start,end}`，`source_quote` 截断≤120 code points，`source_quote_sha256` 存完整 quote 哈希。
+6. 写规则：`confidence_ppm ≥ 850000` 直接 `confirmed`（`confirmed_at=now`、`reconfirm_required=false`），其余写 `draft`；`source_span` 存 `{start,end}`，`source_quote` 截断≤120 code points，`source_quote_sha256` 存完整 quote 哈希。
 7. `extraction_summary` 记 `clauses_total/accepted/rejected/needs_review`。
 8. 进度上报（`JobQueue.progress_committed` 独立短事务提交，SSE 实时可见）：`preparing(5%)` → `llm(15%~70%，每 5s 心跳并带已等待秒数)` → `validating(80%)` → `persisting(95%)` → `done(100%)`；LLM 调用是主要耗时（单次 30~60s），进度事件让等待过程可见。
 

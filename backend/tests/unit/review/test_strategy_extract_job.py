@@ -86,7 +86,13 @@ class _FakeQueue:
         message: str | None = None,
     ) -> bool:
         self.progresses.append(
-            {"user_id": user_id, "job_id": job_id, "percent": percent, "stage": stage, "message": message}
+            {
+                "user_id": user_id,
+                "job_id": job_id,
+                "percent": percent,
+                "stage": stage,
+                "message": message,
+            }
         )
         return True
 
@@ -191,7 +197,7 @@ async def test_worker_llm_disabled_marks_version_and_job_failed(
     assert result["status"] == "failed"
 
 
-async def test_worker_fake_llm_success_persists_draft(
+async def test_worker_fake_llm_success_auto_confirms_draft(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     queue, state = _install(monkeypatch)
@@ -204,7 +210,10 @@ async def test_worker_fake_llm_success_persists_draft(
     )
 
     insert = state["inserts"][-1]
-    assert insert["status"] == "draft"
+    # 置信度 900000 ≥ 850000：抽取后直接 confirmed，无需人工再确认。
+    assert insert["status"] == "confirmed"
+    assert insert["confirmed_at"] == _NOW
+    assert insert["reconfirm_required"] is False
     assert insert["rule_type"] == "min_cash_ratio"
     assert insert["source_span"] == {"start": 0, "end": len(_CONTENT)}
     assert insert["source_quote"] == _CONTENT
@@ -219,6 +228,27 @@ async def test_worker_fake_llm_success_persists_draft(
     assert job_id == "job-strategy-extract"
     assert finished["status"].value == "succeeded"
     assert result["summary"]["accepted"] == 1
+
+
+async def test_worker_low_confidence_rule_stays_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """置信度 < 850000 只进人工复核，不自动确认（设计 §6.2）。"""
+    queue, state = _install(monkeypatch)
+    payload = _payload()
+    payload["clauses"][0]["confidence_ppm"] = 600000
+    services = _services(
+        _settings(LLM_PROVIDER="auto"), llm=_FakeLlm(json.dumps(payload, ensure_ascii=False))
+    )
+
+    await _strategy_extract(
+        cast(Any, queue), cast(Any, object()), _job(), FrozenClock(_NOW), services
+    )
+
+    insert = state["inserts"][-1]
+    assert insert["status"] == "draft"
+    assert insert["confirmed_at"] is None
+    assert insert["confidence_ppm"] == 600000
 
 
 async def test_worker_unknown_exception_marks_version_failed_not_pending(

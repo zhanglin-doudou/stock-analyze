@@ -83,6 +83,25 @@ def test_parse_scaled_rejects(value: object, scale: object) -> None:
         parse_scaled(value, scale)
 
 
+def test_validate_threshold_rejects_fractional_days() -> None:
+    """R08 阈值单位是天：0.08 天这类小数会让评估 rescale 精度失败，必须在抽取期拒绝。"""
+    validate_rule_threshold(
+        "stop_loss_execution",
+        threshold_units=2,
+        threshold_scale=0,
+        threshold_max_units=None,
+        threshold_max_scale=None,
+    )
+    with pytest.raises(ValueError, match="整数天"):
+        validate_rule_threshold(
+            "stop_loss_execution",
+            threshold_units=8,
+            threshold_scale=2,
+            threshold_max_units=None,
+            threshold_max_scale=None,
+        )
+
+
 def test_validate_threshold_between_and_ranges() -> None:
     validate_rule_threshold(
         "position_ratio_range",
@@ -223,7 +242,9 @@ def test_parse_extraction_happy_path_and_dedupe() -> None:
     high = _clause(confidence_ppm=990000)
     low = _clause(threshold={"value": "0.2", "scale": 2}, confidence_ppm=100)
     parsed = parse_extraction(
-        _payload(clauses=[low, high], ambiguities=[{"span": {"start": 0, "end": 2}, "reason": "口径"}]),
+        _payload(
+            clauses=[low, high], ambiguities=[{"span": {"start": 0, "end": 2}, "reason": "口径"}]
+        ),
         content_md=TEXT,
     )
     assert len(parsed.clauses) == 1
@@ -235,9 +256,7 @@ def test_parse_extraction_happy_path_and_dedupe() -> None:
 
 
 def test_parse_extraction_needs_review() -> None:
-    parsed = parse_extraction(
-        _payload(clauses=[_clause(confidence_ppm=None)]), content_md=TEXT
-    )
+    parsed = parse_extraction(_payload(clauses=[_clause(confidence_ppm=None)]), content_md=TEXT)
     assert parsed.summary["needs_review"] == 1
 
 
