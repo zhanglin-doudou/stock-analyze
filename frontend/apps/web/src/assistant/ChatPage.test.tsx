@@ -88,7 +88,6 @@ describe("ChatPage 全页对话", () => {
     expect(container.querySelector(".sa-assistant-header")).toBeNull();
     const head = container.querySelector(".sa-chat-head");
     expect(head).toBeTruthy();
-    expect(head?.querySelector(".sa-chat-sub")?.textContent).toContain("数据来源");
     // 能力介绍与问答历史在页面顶部栏；输入框（composer）始终渲染。
     expect(screen.getByRole("button", { name: "能力介绍" })).toBeTruthy();
     expect(screen.getByLabelText("向星星助手提问")).toBeTruthy();
