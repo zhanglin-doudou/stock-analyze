@@ -230,7 +230,8 @@ async def test_api_158_empty_state_and_insufficient(
     empty = await client.get(f"{_API}/persona", headers=user.headers)
     assert empty.status_code == 200, empty.text
     assert empty.json()["snapshot"] is None
-    assert empty.json()["missing"][0]["code"] == "PERSONA_NO_EVAL_RUN"
+    # 未指定期间：只说明「还没生成快照」，不冒充「没评估」。
+    assert [item["code"] for item in empty.json()["missing"]] == ["PERSONA_SNAPSHOT_NOT_BUILT"]
 
     rebuilt = await client.post(
         f"{_API}/persona/rebuild",
@@ -266,6 +267,73 @@ async def test_api_158_empty_state_and_insufficient(
         headers=user.headers,
     )
     assert bad.status_code == 422
+
+
+async def test_api_158_empty_state_diagnoses_data_sources(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """空态要能指出缺哪一环：无 exposure → 先重建资产；有 exposure 无评估 → 重建+评估。"""
+    no_data = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert no_data.status_code == 200, no_data.text
+    assert [item["code"] for item in no_data.json()["missing"]] == [
+        "PERSONA_NO_EXPOSURE_DATA",
+        "PERSONA_NO_LEDGER_DATA",
+    ]
+
+    for day in range(1, 6):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=15_000_000,
+            hhi_total=35_000_000,
+        )
+    gaps = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert gaps.status_code == 200, gaps.text
+    assert [item["code"] for item in gaps.json()["missing"]] == [
+        "PERSONA_SNAPSHOT_NOT_BUILT",
+        "PERSONA_NO_EVAL_RUN",
+        "PERSONA_NO_LEDGER_DATA",
+    ]
+
+
+async def test_api_158_ledger_coverage_gaps(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """账单检查：批次覆盖不到期末 → 覆盖不全；覆盖完整 → 不再报账单缺失。"""
+
+    async def _seed_batch(day_from: str, day_to: str) -> None:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "insert into ledger.import_batch (id, user_id, status, mode, broker, "
+                    " file_name, file_sha256, file_bytes, parsed_count, inserted_count, "
+                    " skipped_count, quarantined_count, columns, assumptions, warnings, ranges) "
+                    "values (:id, :uid, 'succeeded', 'append', 'generic', 'demo.xlsx', :sha, 10, "
+                    " 1, 1, 0, 0, '{}'::jsonb, '{}'::jsonb, '[]'::jsonb, "
+                    " jsonb_build_object('from', (:f)::text, 'to', (:t)::text))"
+                ),
+                {
+                    "id": f"imp_{uuid.uuid4().hex[:32]}",
+                    "uid": user.user_id,
+                    "sha": uuid.uuid4().hex * 2,
+                    "f": day_from,
+                    "t": day_to,
+                },
+            )
+
+    await _seed_batch("2026-01-01", "2026-01-15")
+    partial = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert "PERSONA_LEDGER_COVERAGE_INCOMPLETE" in [
+        item["code"] for item in partial.json()["missing"]
+    ]
+
+    await _seed_batch("2026-01-16", "2026-01-31")
+    covered = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert not {
+        "PERSONA_NO_LEDGER_DATA",
+        "PERSONA_LEDGER_COVERAGE_INCOMPLETE",
+    } & {item["code"] for item in covered.json()["missing"]}
 
 
 async def test_api_158_partial_with_eval_and_neutral_tags(

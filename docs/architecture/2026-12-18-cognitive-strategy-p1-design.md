@@ -688,6 +688,8 @@ queued/running → cancelled（API-155）
 
 - 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 10 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
 - 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
+- **空态诊断（2026-12-23）**：GET 无快照时按数据源缺口回缺失码——期间无 exposure → `PERSONA_NO_EXPOSURE_DATA`；否则至少 `PERSONA_SNAPSHOT_NOT_BUILT`（提示点重建），再附 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 说明规则维度前置缺失；未指定期间的请求只回 `PERSONA_SNAPSHOT_NOT_BUILT`。
+- **账单缺口（2026-12-23）**：指定期间时（快照有无都检）追加账单码——`ledger.trade` 与成功导入批次 `ranges` 都为空 → `PERSONA_NO_LEDGER_DATA`；覆盖优先用批次 `ranges.from/to`（期间无交易不等于漏账单），无批次时退回流水日期区间，覆盖不到期初/期末 → `PERSONA_LEDGER_COVERAGE_INCOMPLETE`。
 - 本人百分位仅在本人历史 ≥6 个同期快照时输出；不足不输出百分位。
 - 只读 P0/P1 数据，不重新计算持仓/上下文；`persona_build` job scope `{user}:persona`，同 period/inputs 幂等。
 

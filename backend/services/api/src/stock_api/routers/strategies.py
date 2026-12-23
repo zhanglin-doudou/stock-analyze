@@ -28,7 +28,7 @@ from stock_contracts.features import (
     FeatureSource,
     list_features,
 )
-from stock_contracts.strategy_persona import MISSING_NO_EVAL_RUN
+from stock_contracts.strategy_persona import MISSING_SNAPSHOT_NOT_BUILT
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
 from stock_platform.cursor import decode_cursor, encode_cursor
@@ -1532,9 +1532,41 @@ async def get_persona_endpoint(
             period_start=period_start,
             period_end=period_end,
         )
-    if snapshot is None:
-        return PersonaOut(snapshot=None, missing=[PersonaMissingOut(code=MISSING_NO_EVAL_RUN)])
-    return PersonaOut(snapshot=_persona_summary_out(snapshot))
+        if snapshot is None:
+            # 空态不下笼统结论：按实际数据源缺口回缺失码（无快照≠没评估）。
+            if period_start is None or period_end is None:
+                codes = [MISSING_SNAPSHOT_NOT_BUILT]
+            else:
+                codes = await app_persona.diagnose_persona_gap(
+                    session,
+                    user_id=user_id,
+                    period_start=period_start,
+                    period_end=period_end,
+                )
+                codes += await app_persona.ledger_coverage_missing(
+                    session,
+                    user_id=user_id,
+                    period_start=period_start,
+                    period_end=period_end,
+                )
+            return PersonaOut(
+                snapshot=None,
+                missing=[PersonaMissingOut(code=code) for code in codes],
+            )
+        ledger_gaps = (
+            await app_persona.ledger_coverage_missing(
+                session,
+                user_id=user_id,
+                period_start=period_start,
+                period_end=period_end,
+            )
+            if period_start is not None and period_end is not None
+            else []
+        )
+    return PersonaOut(
+        snapshot=_persona_summary_out(snapshot),
+        missing=[PersonaMissingOut(code=code) for code in ledger_gaps],
+    )
 
 
 # ── API-159 画像历史 ─────────────────────────────────────

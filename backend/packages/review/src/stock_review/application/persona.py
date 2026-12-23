@@ -14,13 +14,19 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.enums import ImportBatchStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_contracts.features import FEATURE_VERSION
 from stock_contracts.strategy_eval import classify_period
 from stock_contracts.strategy_persona import (
+    MISSING_LEDGER_COVERAGE_INCOMPLETE,
     MISSING_NO_CONFIRMED_RULES,
     MISSING_NO_EVAL_RUN,
+    MISSING_NO_EXPOSURE_DATA,
+    MISSING_NO_LEDGER_DATA,
+    MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_ENGINE_VERSION,
 )
 from stock_core.strategy_persona import (
@@ -34,6 +40,7 @@ from stock_core.strategy_persona import (
     compute_persona_inputs_hash,
     percentile_rank,
 )
+from stock_ledger.models import ImportBatch, Trade
 from stock_platform.audit import record
 from stock_platform.jobs import JobQueue
 
@@ -114,6 +121,87 @@ async def _coverage_end(
         user_id, date_from=period_start, date_to=period_end
     )
     return period_end if data_end is None else min(period_end, data_end)
+
+
+async def diagnose_persona_gap(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """空态诊断（API-158）：区分「数据源缺失」与「只差一次重建」。
+
+    - 期间内没有 exposure → `PERSONA_NO_EXPOSURE_DATA`（先重建资产）；
+    - 否则至少要 `PERSONA_SNAPSHOT_NOT_BUILT`（点重建即出图）；
+    - 再附上规则维度的前置缺失（无覆盖评估 / 无 confirmed 规则）。
+    """
+    data_end = await PersonaRepository(session).latest_exposure_date(
+        user_id, date_from=period_start, date_to=period_end
+    )
+    if data_end is None:
+        return [MISSING_NO_EXPOSURE_DATA]
+    codes = [MISSING_SNAPSHOT_NOT_BUILT]
+    run = await StrategyEvalRepository(session).latest_succeeded_run_covering(
+        user_id,
+        strategy_id=None,
+        period_start=period_start,
+        period_end=min(period_end, data_end),
+    )
+    if run is None:
+        codes.append(MISSING_NO_EVAL_RUN)
+        return codes
+    rules = await StrategyRepository(session).rules_for_version(
+        user_id, run["strategy_id"], run["strategy_version_id"]
+    )
+    if not any(rule["status"] == "confirmed" and not _source_missing(rule) for rule in rules):
+        codes.append(MISSING_NO_CONFIRMED_RULES)
+    return codes
+
+
+async def ledger_coverage_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """账单缺口检查（API-158）：画像依赖的流水是否覆盖该期间。
+
+    覆盖优先取成功导入批次的 `ranges.from/to`（期间内没交易并不等于漏账单）；
+    没有任何批次时退回 `ledger.trade` 的日期区间。任一边界未覆盖 → 覆盖不全；
+    完全没有流水也没有批次 → 没有账单。
+    """
+    batch_from, batch_to = (
+        await session.execute(
+            select(
+                func.min(ImportBatch.ranges["from"].astext),
+                func.max(ImportBatch.ranges["to"].astext),
+            ).where(
+                ImportBatch.user_id == user_id,
+                ImportBatch.status == ImportBatchStatus.SUCCEEDED.value,
+                ImportBatch.revoked_at.is_(None),
+            )
+        )
+    ).one()
+    if batch_to is None:
+        trade_from, trade_to, trade_count = (
+            await session.execute(
+                select(
+                    func.min(Trade.trade_date),
+                    func.max(Trade.trade_date),
+                    func.count(),
+                ).where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
+            )
+        ).one()
+        if not trade_count:
+            return [MISSING_NO_LEDGER_DATA]
+        batch_from, batch_to = trade_from, trade_to
+    covered_from = date.fromisoformat(str(batch_from or batch_to))
+    covered_to = date.fromisoformat(str(batch_to))
+    if covered_to < period_end or covered_from > period_start:
+        return [MISSING_LEDGER_COVERAGE_INCOMPLETE]
+    return []
 
 
 async def build_and_store_persona(
@@ -361,7 +449,9 @@ async def run_persona_job(
 
 __all__ = [
     "build_and_store_persona",
+    "diagnose_persona_gap",
     "get_persona",
+    "ledger_coverage_missing",
     "list_persona_history",
     "run_persona_job",
 ]

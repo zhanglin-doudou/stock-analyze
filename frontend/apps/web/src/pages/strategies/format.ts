@@ -350,6 +350,10 @@ export function missingCodeLabel(code: string): string {
     SECTOR_COVERAGE_INSUFFICIENT: "行业映射覆盖不足",
     PERSONA_NO_EVAL_RUN: "缺少覆盖该期间的评估",
     PERSONA_NO_CONFIRMED_RULES: "没有已确认的规则",
+    PERSONA_NO_EXPOSURE_DATA: "该期间还没有资产/持仓数据，请先重建资产",
+    PERSONA_SNAPSHOT_NOT_BUILT: "该期间还没有画像快照，请点「重建」生成",
+    PERSONA_NO_LEDGER_DATA: "还没有账单流水，画像缺少交易样本",
+    PERSONA_LEDGER_COVERAGE_INCOMPLETE: "账单未覆盖整个期间，画像可能缺样本",
     PERSONA_SAMPLE_INSUFFICIENT: "画像样本不足",
     SECTOR_CLASSIFICATION_LOOKAHEAD: "行业分类使用了最早可用快照",
   };
