@@ -21,7 +21,7 @@
 
 - 单会话对话记录、上下文管理、压缩、回放。
 - 语义理解（意图/期间/标的/指代）+ 规则兜底。
-- 13 个内置只读工具（**11 个启用**：资产表、流水/回合/回合详情旗标、资产快照、期间资产摘要、净值、指标、质量、解释、上期报告；`attribution_summary`/`sector_exposure` 于 2026-12-15 下线，实现与契约保留；**2026-12-22 起新增 `docs_search`，现为 14 个内置 / 12 个启用**，见 [帮助中心文档检索](2026-12-22-help-center-doc-rag-design.md)）。
+- 13 个内置只读工具（**11 个启用**：资产表、流水/回合/回合详情旗标、资产快照、期间资产摘要、净值、指标、质量、解释、上期报告；`attribution_summary`/`sector_exposure` 于 2026-12-15 下线，实现与契约保留；**2026-12-22 起新增 `docs_search`，2026-12-23 起新增 `benchmark_summary`，现为 15 个内置 / 13 个启用**，见 [帮助中心文档检索](2026-12-22-help-center-doc-rag-design.md)）。
 - GLM-4.7-Flash provider（OpenAI-compatible），免费额度验证。
 - API-077/078 + 新增 112~115。
 - 数据模型、RLS、迁移、测试、观测。
@@ -453,6 +453,7 @@ llm = ChatOpenAI(
 | `performance_metrics` | 18 指标 | `period/ids/domain` | `batch_metrics` | 18 |
 | `attribution_summary` | 五因子归因 | `period/benchmark?` | `build_attribution` | 1 |
 | `nav_summary` | TWR/XIRR/回撤 | `period?` | `compute_nav_points` | 1 |
+| `benchmark_summary` | 基准期间涨跌幅/最大回撤（`symbol` 只读缓存） | `period?/benchmark?/symbol?` | `resolve_benchmark` / 本地 `market.daily_bar` + drawdown | 1 |
 | `sector_exposure` | 行业/概念暴露 | `taxonomy/period?` | `build_sector_overview` | 50 行业 |
 | `data_quality` | 对账/构建/行情/口径 | `period?` | reconciliation + asset state | 1 |
 

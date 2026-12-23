@@ -5,7 +5,7 @@
 - ``INTENT_CATALOG``：15 个意图（含 unknown）的定义/边界/正反例/槽位/关联能力（§1）。
 - ``CAPABILITY_CATALOG``：14 个能力标签的定义/粒度/提供方/回退（§2）。
 - ``CONSTRAINTS_SCHEMA``：结构化槽位白名单与值域（§3）。
-- ``TOOL_CONTRACTS``：14 个内置工具的数据契约（输入参数语义 + 输出字段语义），见同模块下的 data contract 部分（§4）；本文件先放 catalog，契约在 ``contracts.py``。
+- ``TOOL_CONTRACTS``：15 个内置工具的数据契约（输入参数语义 + 输出字段语义），见同模块下的 data contract 部分（§4）；本文件先放 catalog，契约在 ``contracts.py``。
 
 metric catalog **不在此硬编码**：``MetricCatalogEntry`` 是纯数据结构，运行时由
 ``stock_review.metrics.registry`` 生成 entries（见 P1-1 设计决议：不硬编码、防漂移），
@@ -361,9 +361,9 @@ CAPABILITY_CATALOG: tuple[CapabilitySpec, ...] = (
     CapabilitySpec(
         code="nav.read",
         label="净值摘要",
-        definition="TWR/XIRR/净值回撤。",
+        definition="TWR/XIRR/净值回撤，以及期间基准涨跌幅与回撤。",
         unit_of_data="序列/汇总",
-        providers=("builtin.nav_summary",),
+        providers=("builtin.nav_summary", "builtin.benchmark_summary"),
         fallback=None,
     ),
     CapabilitySpec(
@@ -673,7 +673,7 @@ def render_constraints_for_prompt() -> str:
     return "\n".join(lines)
 
 
-# ── Tool Data Contract（§4，11 个内置工具）─────────────────────────
+# ── Tool Data Contract（§4，15 个内置工具）─────────────────────────
 #
 # 输出字段路径统一以工具返回 data 为根；citable 标注是否可作回答引用数字。
 # 新增工具只需在此补 contract + 注册到 BUILTIN_SPECS，Planner/理解/能力发现自动可见。
@@ -1096,6 +1096,70 @@ TOOL_CONTRACTS: dict[str, ToolDataContract] = {
             FieldSpec("points", "json", "净值序列点（view=report 时关闭）", citable=False),
         ),
         key_fields=("summary.twr_pct", "summary.max_drawdown_pct", "summary.pnl"),
+    ),
+    "builtin.benchmark_summary": _contract(
+        answers="某期基准（用户设置或显式传入股票代码指定）的区间涨跌幅与最大回撤；也可传入 symbol，只读本地行情缓存做纯计算。",
+        excludes="组合自身 TWR/回撤（用 nav_summary）、指标数值（用 performance_metrics）；symbol 模式不联网取数。",
+        user_examples=("这个月沪深300涨了多少", "本期基准最大回撤多少", "算一下 510300 本月涨跌"),
+        params=(
+            ParamSpec(
+                "period",
+                "string",
+                "期间 YYYY / YYYY-MM / YYYY-MM-DD..YYYY-MM-DD（缺省=当月）",
+                examples=("2026-11",),
+            ),
+            ParamSpec(
+                "benchmark",
+                "string",
+                "基准 id（缺省跟随用户设置；不静默回退默认基准）",
+                examples=("idx:000300",),
+            ),
+            ParamSpec(
+                "symbol",
+                "string",
+                "手动行情 symbol（如 idx:000300 / etf:510300 / 600000）；只读本地缓存，不联网取数",
+                examples=("idx:000300",),
+            ),
+        ),
+        outputs=(
+            FieldSpec("period", "text", "期间", citable=False),
+            FieldSpec("symbol", "text", "实际读取的行情 symbol", citable=False),
+            FieldSpec("benchmark_id", "text", "生效基准 id", citable=False),
+            FieldSpec("benchmark_name", "text", "基准名称", citable=False),
+            FieldSpec("return_basis", "text", "收益口径（价格/全收益代理）", citable=False),
+            FieldSpec(
+                "begin_as_of", "date", "期初基准日（期间开始前最后一个交易日）", citable=False
+            ),
+            FieldSpec("end_as_of", "date", "期末基准日", citable=False),
+            FieldSpec(
+                "period_return_pct",
+                "pct",
+                "期间涨跌幅（期末收盘 / 期初收盘 − 1）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "max_drawdown_pct",
+                "pct",
+                "期间最大回撤（基准收盘序列峰谷）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "max_drawdown_peak_date",
+                "date",
+                "回撤峰值日（回撤为 0 时为空）",
+                nullable=True,
+            ),
+            FieldSpec(
+                "max_drawdown_trough_date",
+                "date",
+                "回撤谷值日（回撤为 0 时为空）",
+                nullable=True,
+            ),
+            FieldSpec("trading_days", "count", "期间基准交易日数"),
+            FieldSpec("benchmark_status", "text", "基准行情状态", citable=False),
+            FieldSpec("missing", "json", "缺失项", citable=False),
+        ),
+        key_fields=("period_return_pct", "max_drawdown_pct"),
     ),
     "builtin.sector_exposure": _contract(
         answers="行业/概念分布与集中度。",

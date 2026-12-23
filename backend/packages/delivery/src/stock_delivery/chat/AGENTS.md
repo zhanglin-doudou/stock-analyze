@@ -92,7 +92,7 @@ fallback → persist → END
 | `ATTRIBUTION` | —（2026-12-15 起 `attribution_summary` 下线） |
 | `ROUNDS` / `ROUND_DETAIL` | `rounds_query` / `round_detail` |
 | `TRADES` | `trades_query` |
-| `NAV` | `nav_summary` |
+| `NAV` | `nav_summary`（同期基准用 `benchmark_summary`） |
 | `SECTORS` | —（2026-12-15 起 `sector_exposure` 下线） |
 | `DATA_QUALITY` | `data_quality` |
 | `METRIC_EXPLAIN` | `metric_explain` |

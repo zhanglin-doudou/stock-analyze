@@ -1,4 +1,4 @@
-"""内置工具 Provider：14 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
+"""内置工具 Provider：15 个只读 ToolSpec + 统一 ChatQueryFacade 适配。
 
 本模块是工具元数据的单一来源；MCP Server 复用同一批 ToolSpec，新增工具只需
 在这里加 spec + handler（handler 可继续复用 ChatQueryFacade）。
@@ -213,6 +213,26 @@ BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         "用户问净值、年化、TWR、XIRR、某期净赚多少时使用；回撤按日收益计算，已剔除银证转入转出。",
         ("nav.read",),
         _schema({"period": _PERIOD, "view": _VIEW}),
+        max_calls_per_turn=2,
+    ),
+    _spec(
+        "benchmark_summary",
+        "基准摘要",
+        "返回某期基准（用户设置或显式通过股票代码指定）的区间涨跌幅与最大回撤；也可传入 symbol 只读本地行情缓存计算。",
+        "月报/年报对比、问基准这期涨了多少或基准回撤时使用；symbol 模式不联网取数（需已同步行情缓存）。",
+        ("nav.read",),
+        _schema(
+            {
+                "period": _PERIOD,
+                "benchmark": {"type": "string"},
+                "symbol": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "pattern": r"^[0-9A-Za-z:._-]+$",
+                },
+            }
+        ),
         max_calls_per_turn=2,
     ),
     _spec(

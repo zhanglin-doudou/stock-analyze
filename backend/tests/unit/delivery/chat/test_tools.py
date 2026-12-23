@@ -299,7 +299,8 @@ async def test_disabled_tools_absent_from_catalog_and_rejected() -> None:
     assert "builtin.sector_exposure" not in ids
     assert "builtin.attribution_summary" not in ids
     assert "builtin.docs_search" in ids
-    assert len(ids) == 12
+    assert "builtin.benchmark_summary" in ids
+    assert len(ids) == 13
 
     results = await ToolExecutor().execute(
         (ToolCall(call_id="c1", tool_id="builtin.sector_exposure", args={}),),

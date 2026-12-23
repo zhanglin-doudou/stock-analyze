@@ -625,12 +625,14 @@ async def test_llm_retry_and_error_are_traced(settings: Settings) -> None:
 
 
 def test_plan_prompt_prioritizes_previous_report() -> None:
-    """报告 plan 提示词：需要对比时优先读上期报告。"""
+    """报告 plan 提示词：需要对比时优先读上期报告；规划上限 10 个工具。"""
     from stock_delivery.reports.prompts import PLAN_SYSTEM
 
     assert "builtin.load_report" in PLAN_SYSTEM
     assert "优先" in PLAN_SYSTEM
     assert "与上期报告的对比" in PLAN_SYSTEM
+    assert '"maxItems": 10' in PLAN_SYSTEM
+    assert "最多选择 10 个工具" in PLAN_SYSTEM
 
 
 # ── 2026-12-15：tool_skipped 根因回归 + 实时进度出口 ──────────────────────
