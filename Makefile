@@ -165,7 +165,10 @@ db-version-guard:
 dev: db-version-guard
 	@echo "→ api:    http://127.0.0.1:8000/api/v1/openapi.json"
 	@echo "→ web:    http://127.0.0.1:5173"
-	@$(MAKE) -j3 api worker web
+	@+$(MAKE) -j3 api worker web & \
+	child=$$!; \
+	trap 'kill -TERM $$child 2>/dev/null' INT TERM HUP; \
+	wait $$child
 
 .PHONY: api
 api:

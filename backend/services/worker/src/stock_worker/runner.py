@@ -58,6 +58,8 @@ class WorkerRunner:
         self.queue = JobQueue(self.db, self.clock)
         self.concurrency = concurrency
         self._stopping = False
+        # `stop()` 立即唤醒所有等待中的循环（等 15s/900s 的 sleep 不再阻塞退出）。
+        self._stop_event = asyncio.Event()
         self.worker_id = f"w{os.getpid()}"
 
     @property
@@ -98,6 +100,12 @@ class WorkerRunner:
 
     async def stop(self) -> None:
         self._stopping = True
+        self._stop_event.set()
+
+    async def _sleep(self, seconds: float) -> None:
+        """可被 `stop()` 立即唤醒的等待（Ctrl+C 后进程秒退，不等 tick 睡满）。"""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
 
     async def close(self) -> None:
         """释放两套连接池（测试/短生命周期入口用）。"""
@@ -121,7 +129,7 @@ class WorkerRunner:
     async def _reaper(self) -> None:
         """租约回收：崩溃/被杀的任务不悬挂（§5.1）。队列控制面走 owner。"""
         while not self._stopping:
-            await asyncio.sleep(15)
+            await self._sleep(15)
             async with self.queue_db.session(begin=True) as session:
                 reaped = await self.queue.reap_expired_leases(session)
             if reaped:
@@ -151,7 +159,7 @@ class WorkerRunner:
                 raise
             except Exception as exc:  # pragma: no cover - 调度失败不影响消费
                 log.error("worker.scheduler_failed", error=str(exc))
-            await asyncio.sleep(max(1, self.settings.auto_report_tick_seconds))
+            await self._sleep(max(1, self.settings.auto_report_tick_seconds))
 
     async def _loop(self) -> None:
         while not self._stopping:
@@ -159,10 +167,10 @@ class WorkerRunner:
                 claimed = await self._claim_one()
             except Exception as exc:  # pragma: no cover - 池故障
                 log.error("worker.claim_failed", error=str(exc))
-                await asyncio.sleep(2)
+                await self._sleep(2)
                 continue
             if not claimed:
-                await asyncio.sleep(0.4)
+                await self._sleep(0.4)
                 continue
             try:
                 await self._execute(claimed)

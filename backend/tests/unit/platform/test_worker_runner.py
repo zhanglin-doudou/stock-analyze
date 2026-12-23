@@ -303,3 +303,12 @@ async def test_report_terminal_failure_marks_pending_report_failed(
 async def test_frozen_clock_type_is_clock() -> None:
     """防止 conftest 时钟夹具与端口脱节（Clock Protocol 需 runtime_checkable）。"""
     assert isinstance(FrozenClock("2026-06-30T09:00:00+00:00"), Clock)
+
+
+async def test_stop_wakes_long_sleep_immediately(runner: WorkerRunner) -> None:
+    """Ctrl+C 后不得等 tick 睡满：stop() 立即唤醒 900s 级别的等待。"""
+    waiter = asyncio.create_task(runner._sleep(900))
+    await asyncio.sleep(0.05)
+    await runner.stop()
+    await asyncio.wait_for(waiter, timeout=1.0)
+    assert runner._stopping is True
