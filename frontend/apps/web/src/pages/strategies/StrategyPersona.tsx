@@ -7,6 +7,7 @@ import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import { QuestionText } from "@/components/ui/question-text";
 import { CardHelp } from "./CardHelp";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,9 +17,12 @@ import {
   personaFactRows,
   personaSampleRows,
 } from "./format";
+import { personaDimensionHelp } from "./personaHelp";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 import { FromNow } from '../../ui/FromNow';
+import { PageGuide } from "../../components/PageGuide";
+import personaGuideMarkdown from "../../../../../../docs/user-guide/cognitive-strategy-persona.md?raw";
 
 function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -283,7 +287,7 @@ export function StrategyPersona(): ReactElement {
           {needsTradeFlags ? (
             <div className="strategy-gap" data-testid="persona-gap-flags">
               <p>
-                决策倾向/风险特征维度依赖账单旗标（追高、补仓、止损等命中情况）；旗标计算依赖行情，放在资产表之后同步可复用已有行情。
+                决策倾向维度依赖账单旗标（追高、补仓、止损等命中情况）；旗标计算依赖行情，放在资产表之后同步可复用已有行情。
               </p>
               <p className="muted" data-testid="persona-gap-flags-status">
                 {flagJobId ? "账单旗标同步中…" : missingCodeLabel("PERSONA_NO_TRADE_FLAGS")}
@@ -313,7 +317,7 @@ export function StrategyPersona(): ReactElement {
 
           {needsTradeContext ? (
             <div className="strategy-gap" data-testid="persona-gap-context">
-              <p>入场/退出维度依赖逐笔上下文（买卖当日的仓位、行业与前期走势）。</p>
+              <p>入场/退出/风险特征维度依赖逐笔上下文（买卖当日的仓位、行业与前期走势）。</p>
               <p className="muted" data-testid="persona-gap-context-status">
                 {contextJobId ? "逐笔上下文构建中…" : missingCodeLabel("PERSONA_NO_TRADE_CONTEXT")}
               </p>
@@ -407,7 +411,12 @@ export function StrategyPersona(): ReactElement {
                   <ToneTag tone={dimension.status === "ok" ? "ok" : "muted"}>
                     {dimension.status === "ok" ? "可展示" : "样本不足"}
                   </ToneTag>
-                  <CardHelp page="人物画像" card="维度卡" corner />
+                  <CardHelp
+                    page="人物画像"
+                    card={dimension.label}
+                    text={personaDimensionHelp(dimension.dimension)?.description ?? null}
+                    corner
+                  />
                 </div>
                 {dimension.main_tag ? <PersonaTagChip tag={dimension.main_tag} /> : <p className="muted">无主标签</p>}
                 {(dimension.aux_tags ?? []).length > 0 ? (
@@ -424,10 +433,13 @@ export function StrategyPersona(): ReactElement {
                       <code>{dimension.dimension}</code>
                     </dd>
                   </div>
-                  {personaFactRows(dimension.sample, dimension.evidence).map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value}</dd>
+                  {personaFactRows(dimension.sample, dimension.evidence).map((row) => (
+                    <div key={row.label}>
+                      <dt className={row.help ? "strategy-dt-help" : undefined}>
+                        {row.label}
+                        {row.help ? <QuestionText text={row.help} label={`${row.label}说明`} /> : null}
+                      </dt>
+                      <dd>{row.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -468,6 +480,13 @@ export function StrategyPersona(): ReactElement {
           </ul>
         )}
       </section>
+
+      <PageGuide
+        id="persona-guide"
+        title="人物画像使用指南"
+        content={personaGuideMarkdown}
+        className="strategy-guide"
+      />
     </div>
   );
 }

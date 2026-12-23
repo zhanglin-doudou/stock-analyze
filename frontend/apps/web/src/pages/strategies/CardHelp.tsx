@@ -37,20 +37,25 @@ export function strategyHelpText(page: HelpPage, card: string): string | null {
 
 export interface CardHelpProps {
   page: HelpPage;
-  /** tooltips 表里的「卡片标题」，必须逐字一致。 */
+  /** tooltips 表里的「卡片标题」，必须逐字一致；同时也是问号的可访问名称来源。 */
   card: string;
   /** 卡片右上角：绝对定位；KPI/行内说明用默认 inline。 */
   corner?: boolean;
+  /**
+   * 直接指定说明文案：用于文案来自其它产品文档的场景（如人物画像维度卡读
+   * `cognitive-strategy-persona.md`）。提供时不再查 tooltips 表。
+   */
+  text?: string | null;
 }
 
 /**
  * 卡片右上角问号：hover/focus 由 Radix 打开，移动端点击切换；
  * 触发按钮可 Tab 聚焦、Enter/Space 打开，不依赖 hover。
  */
-export function CardHelp({ page, card, corner = false }: CardHelpProps): ReactElement | null {
+export function CardHelp({ page, card, corner = false, text: override }: CardHelpProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const text = strategyHelpText(page, card);
+  const text = override ?? strategyHelpText(page, card);
   if (!text) return null;
   return (
     <Tooltip open={open} onOpenChange={setOpen} delayDuration={150}>

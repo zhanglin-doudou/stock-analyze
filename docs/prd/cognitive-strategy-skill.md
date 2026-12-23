@@ -378,7 +378,7 @@
 | 维度 | 数据来源 | 中性标签（示例） | 默认样本（示例/可调） |
 |---|---|---|---|
 | `position_level` 仓位水平 | `exposure.position_ratio` | 仓位偏高 / 仓位适中 / 仓位偏低 | 月度 ≥10 日；季度 ≥20 日 |
-| `concentration` 持仓集中度 | `top1/top3/hhi_equity` | 持仓较集中 / 相对均衡 / 较分散 | 季度 ≥20 日 |
+| `concentration` 持仓集中度 | `top1/top3/hhi_equity` | 持仓较集中 / 持仓均衡 / 较分散 | 季度 ≥20 日 |
 | `industry_structure` 行业结构 | `weight_industry`（E_map）、行业覆盖 | 行业集中 / 行业分散 / 行业未覆盖 | 季度 ≥20 日且覆盖 ok/degraded |
 | `cash_buffer` 现金缓冲 | `cash_ratio` | 现金缓冲充足 / 一般 / 偏低 | 季度 ≥20 日 |
 | `entry_timing` 入场时机 | `ret_20d_pre`、`up_streak_pre`、`dist_high_20` | 回调买入 / 接近阶段高点买入 / 混合 | 季度 ≥10 笔买入 |

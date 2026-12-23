@@ -563,7 +563,7 @@ async def test_api_158_partial_with_eval_and_neutral_tags(
     for field in ("days", "entries", "exits", "rounds", "flags", "rule_measurable"):
         assert isinstance(sample[field], int), (field, sample[field])
     labels = {tag["label"] for tag in payload["tags"]}
-    assert "仓位适中" in labels or "相对均衡" in labels
+    assert "仓位适中" in labels or "持仓均衡" in labels
     forbidden = {"优秀", "差", "韭菜", "赌徒", "纪律差", "能力弱"}
     assert not (labels & forbidden)
     assert "percentile" not in snapshot.text

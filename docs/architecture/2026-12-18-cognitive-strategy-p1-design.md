@@ -701,7 +701,7 @@ queued/running → cancelled（API-155）
 | 维度 | 数据源 | 中性标签示例 | 默认样本 |
 |---|---|---|---|
 | `position_level` | `exposure.position_ratio` | 仓位偏高/适中/偏低 | 月≥10 日；季≥20 日 |
-| `concentration` | `exposure.top1/top3`、`hhi_equity` | 较集中/相对均衡/较分散 | 季≥20 日 |
+| `concentration` | `exposure.top1/top3`、`hhi_equity` | 较集中/持仓均衡/较分散 | 季≥20 日 |
 | `industry_structure` | `exposure.industry_top1`、行业覆盖 | 行业集中/分散/未覆盖 | 季≥20 日 + coverage ok/degraded |
 | `cash_buffer` | `exposure.cash_ratio` | 充足/一般/偏低 | 季≥20 日 |
 | `entry_timing` | `entry.ret_20d_pre/up_streak_pre/dist_high_20` | 回调买入/接近阶段高点/混合 | 季≥10 笔买入 |

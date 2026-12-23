@@ -302,6 +302,13 @@
   flex: 1;
 }
 
+/* 带口径说明的行：文字与问号同一行，问号不撑高行高。 */
+.strategy-dl dt.strategy-dt-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .strategy-dl dd {
   margin: 0;
   font-variant-numeric: tabular-nums;

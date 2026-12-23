@@ -117,7 +117,7 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
         PersonaTagDef(
             "concentration_balanced",
             _CONCENTRATION,
-            "相对均衡",
+            "持仓均衡",
             "权益 HHI 0.10~0.25 且 Top1 15%~30%",
         ),
         PersonaTagDef("concentration_low", _CONCENTRATION, "较分散", "权益 HHI≤0.10 且 Top1≤15%"),
