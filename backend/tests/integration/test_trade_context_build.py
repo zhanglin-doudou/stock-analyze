@@ -321,6 +321,70 @@ async def test_context_build_incremental_orphan_and_trade_id_backfill(
     assert (await _contexts(app_db, user_id))[0].trade_id == new_id
 
 
+async def test_context_not_orphaned_when_deleted_row_shares_dedupe_key(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """整表重导入：软删行与 live 行同 dedupe_key 时，新算出的上下文不得被置 orphan。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2025, 12, 31),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("100000.00"),
+        line_no=1,
+        updated_at=datetime.fromisoformat("2026-05-01T00:00:00+08:00"),
+    )
+    old_id = await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 3, 2),
+        code="300001",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("10.00"),
+        amount_units=-cents("1000.00"),
+        cash_balance_units=cents("99000.00"),
+        line_no=2,
+        updated_at=datetime.fromisoformat("2026-05-15T00:00:00+08:00"),
+        dedupe_key="dk-buy",
+    )
+    market = _market()
+    await _build(app_db, user_id, market)
+
+    # 模拟重新导入：旧行软删，新行沿用同一 dedupe_key（新 trade_id）。
+    await _soft_delete(owner_engine, old_id)
+    new_id = f"trd_{uuid.uuid4().hex[:12]}"
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 3, 2),
+        code="300001",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("10.00"),
+        amount_units=-cents("1000.00"),
+        cash_balance_units=cents("99000.00"),
+        line_no=2,
+        updated_at=LATER_UPDATED_AT,
+        trade_id=new_id,
+        dedupe_key="dk-buy",
+    )
+    await _build(app_db, user_id, market)
+
+    summary = await _build_context(app_db, user_id, market)
+    assert summary.computed == 1, summary
+    rows = await _contexts(app_db, user_id)
+    assert len(rows) == 1
+    assert rows[0].trade_id == new_id
+    assert rows[0].status != "orphan"
+
+
 async def test_context_lock_blocks_concurrent_builder(
     owner_engine: AsyncEngine, app_db: Database
 ) -> None:

@@ -1599,16 +1599,20 @@ async def build_assets(
     context_repo = TradeContextRepository(session)
     window_from = start if full else rebuild_from
     window_to = end
+    live_dedupe_keys = {trade.dedupe_key for trade in live if trade.dedupe_key}
     soft_deleted_keys = {
         trade.dedupe_key
         for trade in trades_all
         if trade.deleted_at is not None and trade.dedupe_key
     }
+    # 整表重导入会让软删行与新行共享 dedupe_key：只有「不存在 live 行」的键才算孤儿，
+    # 否则会把本轮刚写入的 live 快照/上下文重新置 orphan（构建后 0 行、上下文一直 missing）。
     window_soft_keys = {
         trade.dedupe_key
         for trade in trades_all
         if trade.deleted_at is not None
         and trade.dedupe_key
+        and trade.dedupe_key not in live_dedupe_keys
         and window_from <= trade.trade_date <= window_to
     }
     orphan_snapshot_rows = await snapshot_repo.load_orphans(
@@ -1639,7 +1643,6 @@ async def build_assets(
     await exposure_repo.insert_rows(valuations.exposure_rows)
     await snapshot_repo.insert_rows(valuations.snapshot_rows)
 
-    live_dedupe_keys = {trade.dedupe_key for trade in live if trade.dedupe_key}
     preserved: dict[str, dict[str, object]] = {}
     for row in [*orphan_snapshot_rows, *soft_snapshot_rows]:
         dedupe_key = str(row.get("trade_dedupe_key") or "")
