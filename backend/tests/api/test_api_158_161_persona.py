@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_contracts.clock import FrozenClock
 from stock_contracts.strategy_persona import PERSONA_DIMENSIONS
 from stock_platform.config import Settings
@@ -22,6 +22,7 @@ from stock_platform.jobs import JobQueue
 from stock_review.application.assets import ASSET_DEFINITION_VERSION
 from stock_review.application.persona import run_persona_job
 from stock_review.application.strategy_eval import run_evaluation_job
+from stock_review.models import TradeContext
 
 pytestmark = pytest.mark.api
 
@@ -334,6 +335,88 @@ async def test_api_158_ledger_coverage_gaps(
         "PERSONA_NO_LEDGER_DATA",
         "PERSONA_LEDGER_COVERAGE_INCOMPLETE",
     } & {item["code"] for item in covered.json()["missing"]}
+
+
+async def _seed_ledger_batch(
+    engine: AsyncEngine, user_id: uuid.UUID, *, day_from: str, day_to: str
+) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into ledger.import_batch (id, user_id, status, mode, broker, "
+                " file_name, file_sha256, file_bytes, parsed_count, inserted_count, "
+                " skipped_count, quarantined_count, columns, assumptions, warnings, ranges) "
+                "values (:id, :uid, 'succeeded', 'append', 'generic', 'demo.xlsx', :sha, 10, "
+                " 1, 1, 0, 0, '{}'::jsonb, '{}'::jsonb, '[]'::jsonb, "
+                " jsonb_build_object('from', (:f)::text, 'to', (:t)::text))"
+            ),
+            {
+                "id": f"imp_{uuid.uuid4().hex[:32]}",
+                "uid": user_id,
+                "sha": uuid.uuid4().hex * 2,
+                "f": day_from,
+                "t": day_to,
+            },
+        )
+
+
+async def _seed_trade_context(engine: AsyncEngine, user_id: uuid.UUID) -> None:
+    """最小可用上下文行（只用于缺口判定：该期间至少一行）。"""
+    async with AsyncSession(engine) as session:
+        session.add(
+            TradeContext(
+                id=f"ctx_{uuid.uuid4().hex[:32]}",
+                user_id=user_id,
+                trade_dedupe_key=f"600519:{uuid.uuid4().hex[:10]}",
+                trade_id=f"trd_{uuid.uuid4().hex[:12]}",
+                trade_version=1,
+                side="buy",
+                trade_date=date(2026, 1, 8),
+                security_code="600519",
+                security_name="贵州茅台",
+                definition_version="1.0",
+                asset_definition_version=ASSET_DEFINITION_VERSION,
+                scenario_code="default",
+                scenario_source="default",
+                scenario_hash="0" * 64,
+                stop_pct_bps=-800,
+                target_pct_bps=2000,
+                horizon_bars=60,
+                industry_status_before="missing",
+                industry_status_after="missing",
+                status="ok",
+                bars_fingerprint="0" * 64,
+                holding_definition_version=f"1.0|{ASSET_DEFINITION_VERSION}",
+                holdings_built_through=date(2026, 1, 31),
+                computed_at=_NOW,
+            )
+        )
+        await session.commit()
+
+
+async def test_api_158_trade_context_gap(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """逐笔上下文缺口：账单+资产齐全时才提示；补一行上下文后不再报。"""
+    await _seed_ledger_batch(owner_engine, user.user_id, day_from="2026-01-01", day_to="2026-01-31")
+    await _seed_exposure(
+        owner_engine,
+        user.user_id,
+        day=date(2026, 1, 8),
+        hhi_equity=15_000_000,
+        hhi_total=35_000_000,
+    )
+
+    gaps = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert gaps.status_code == 200, gaps.text
+    codes = [item["code"] for item in gaps.json()["missing"]]
+    assert "PERSONA_NO_TRADE_CONTEXT" in codes
+    assert "PERSONA_NO_LEDGER_DATA" not in codes
+    assert "PERSONA_NO_EXPOSURE_DATA" not in codes
+
+    await _seed_trade_context(owner_engine, user.user_id)
+    cleared = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    assert "PERSONA_NO_TRADE_CONTEXT" not in [item["code"] for item in cleared.json()["missing"]]
 
 
 async def test_api_158_partial_with_eval_and_neutral_tags(

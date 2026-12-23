@@ -2259,6 +2259,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/trade-contexts/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Build Trade Contexts Endpoint
+         * @description API-164：入队重建逐笔上下文（202）；无流水 422，同参单飞复用。
+         */
+        post: operations["buildTradeContexts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/trades": {
         parameters: {
             query?: never;
@@ -8863,6 +8883,27 @@ export interface components {
             priority?: number | null;
             /** Side */
             side?: ("buy" | "sell" | "both") | null;
+        };
+        /**
+         * TradeContextBuildAccepted
+         * @description API-164：重建逐笔上下文的 202 响应（单飞复用/幂等重放语义同其它构建任务）。
+         */
+        TradeContextBuildAccepted: {
+            /** Job Id */
+            job_id: string;
+            links: components["schemas"]["JobLinks"];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Type
+             * @default build_trade_context
+             * @constant
+             */
+            type: "build_trade_context";
         };
         /**
          * TradeContextOut
@@ -17654,6 +17695,58 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    buildTradeContexts: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TradeContextBuildAccepted"];
                 };
             };
             /** @description 未认证或凭证无效 */

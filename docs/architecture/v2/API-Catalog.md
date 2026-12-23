@@ -48,7 +48,7 @@
 - ETag `W/"<version>"`（列表含查询指纹），写响应返新 ETag；`If-Match` 不匹配 → 409 `VERSION_CONFLICT`（遵循 PRD FR-L4，不采用 412）。
 - 格式：金额**定点字符串 2 位** `"1234.56"`；价格 6 位、数量 4 位；比率十进制小数；时间 ISO 8601 UTC；业务日 `YYYY-MM-DD`（Asia/Shanghai）；`blocked` 时 `value` **字段缺省**。软删默认过滤 `deleted_at NULL`，`include_deleted=true` 仅本人；注销物理级联删除，审计留事件元数据。
 
-## §1 端点总表（160 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；API-158~161 为 2026-12-19 认知策略 P1 画像与对比；API-163 为 2026-12-20 基准目录搜索；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
+## §1 端点总表（161 个；API-089 预留不计数、API-042 移除不计数；API-090~095、API-055/096/097、API-098~106、API-107~111、API-077/078/112~121 均已实现；API-125~128 为 2026-12-13 报告设计登记；API-129 为 2026-12-15 报告生成进度 SSE；API-130 为 2026-12-18 报告分享回显；API-131/132/134/135/136 为 2026-12-18 认知策略 P0；API-137~145/151 为 2026-12-18 认知策略 P1 文档层；API-146~150/162 为 2026-12-19 认知策略 P1 抽取与规则；API-152~157 为 2026-12-19 认知策略 P1 评估；API-158~161 为 2026-12-19 认知策略 P1 画像与对比；API-163 为 2026-12-20 基准目录搜索；API-164 为 2026-12-23 逐笔上下文重建；Path 省略公共前缀 `/api/v1`，标注「根」者不在前缀下）
 | API-ID | Method | Path | 用途 | FR | 认证/scope | 幂等 | 同步/异步 | 优先级 | 主要成功码 |
 |---|---|---|---|---|---|---|---|---|---|
 | API-001 | POST | `/auth/register` | 注册账号 | L2 | 公开 | 支持 | 同步 | P0 | 201 |
@@ -211,6 +211,7 @@
 | API-161 | GET | `/strategy-comparisons` | 策略对比（`mode=declared/period/version`） | R1 | read | — | 同步 | P1 | 200 |
 | API-162 | POST | `/strategies/{strategy_id}/rules` | 手工创建规则（`manual-*`，同版本同类型唯一） | R1 | write | 必需 | 同步 | P1 | 201 |
 | API-163 | GET | `/benchmarks/search` | 基准搜索（目录内指数/ETF/个股 + 覆盖/降级状态；历史别名不参与） | R5 | read | — | 同步 | P1 | 200 |
+| API-164 | POST | `/trade-contexts/rebuild` | 重建逐笔上下文（job `build_trade_context`；无流水 422；单飞复用/幂等重放） | R1/D1 | write | 必需 | 异步 | P1 | 202 |
 
 
 
@@ -1103,6 +1104,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-134 | holdings_rebuild_sector | 非 sector body 422；未构建 409 HOLDINGS_BASE_NOT_READY；202+Location；同参复用/异参 409；admin 403 | fx_holdings | P0 |
 | API-135 | trade_context_detail | 200 含场景/feature_status/missing；未构建 200+status=missing；跨账号 404；admin 403 | fx_holdings | P0 |
 | API-136 | trade_context_list | 200 期间/证券/方向过滤；默认排除 orphan；游标损坏 400；跨账号空列表；admin 403 | fx_holdings | P0 |
+| API-164 | build_trade_contexts | 202 job_id+links；同参复用 `X-Job-Reused`；幂等重放 `Idempotency-Replayed`；无流水 422；缺幂等键 422；admin 403 | fx_holdings | P1 |
 | API-137 | features_catalog | 200 特征目录 + 12 类 rule_types；include_lookahead 默认过滤；未知 scope/source 422；admin 403 | fx_strategy | P1 |
 | API-138 | strategy_list | 200 本人文档按 updated_at 倒序；status 过滤；游标损坏 400；跨账号空列表；admin 403 | fx_strategy | P1 |
 | API-139 | strategy_create_template | 201 + v1 正文；模板复制不改模板；缺幂等键 422；同键同体重放 201；未知模板 422；超 64 KiB 413 | fx_strategy | P1 |

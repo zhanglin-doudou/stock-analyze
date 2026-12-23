@@ -1,4 +1,5 @@
 import type {
+  AssetBuildState,
   ComparisonSide,
   PersonaSummary,
   ScaledValue,
@@ -332,7 +333,8 @@ export function personaFactRows(
   return rows;
 }
 
-/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */export function evidenceLink(type: string, sourceId: string): string | null {
+/** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */
+export function evidenceLink(type: string, sourceId: string): string | null {
   if (type === "round") return `/rounds/${encodeURIComponent(sourceId)}`;
   if (type === "metric") return `/metrics/${encodeURIComponent(sourceId)}`;
   if (type === "holding" || type === "exposure") return "/assets";
@@ -342,18 +344,49 @@ export function personaFactRows(
   return null;
 }
 
+const ASSET_BUILD_STATE_LABELS: Record<string, string> = {
+  missing: "未构建",
+  current: "最新",
+  stale: "待更新",
+  blocked: "阻断",
+};
+
+const ASSET_BUILD_LAST_STATUS_LABELS: Record<string, string> = {
+  ok: "正常",
+  degraded: "降级",
+  blocked: "阻断",
+};
+
+/** 资产构建状态回显（画像页数据源缺口卡；完整版在 `/assets`）。只搬运后端字段。 */
+export function assetBuildSummary(build: AssetBuildState): string {
+  const state = ASSET_BUILD_STATE_LABELS[build.state] ?? build.state;
+  const parts = [`资产表状态：${state}`];
+  if (build.last_built_through) parts.push(`数据截至 ${build.last_built_through}`);
+  const lastStatus = build.last_status
+    ? ASSET_BUILD_LAST_STATUS_LABELS[build.last_status] ?? build.last_status
+    : "未构建";
+  parts.push(`最近构建：${lastStatus}`);
+  return parts.join(" · ");
+}
+
+/** 最近构建状态非 `ok`（未构建也算）时需要引导到资产页看详情。 */
+export function assetBuildNeedsDetail(build: AssetBuildState): boolean {
+  return build.last_status !== "ok";
+}
+
 /** 缺失码文案（响应字段，不是错误码）。 */
 export function missingCodeLabel(code: string): string {
   const labels: Record<string, string> = {
     BUY_REASON_MISSING: "买入理由缺失（ledger.trade.note 为空）",
     HOLDINGS_STALE: "持仓数据非最新",
     SECTOR_COVERAGE_INSUFFICIENT: "行业映射覆盖不足",
-    PERSONA_NO_EVAL_RUN: "缺少覆盖该期间的评估",
+    PERSONA_NO_EVAL_RUN: "缺少覆盖该期间的认知策略规则评估",
     PERSONA_NO_CONFIRMED_RULES: "没有已确认的规则",
     PERSONA_NO_EXPOSURE_DATA: "该期间还没有资产/持仓数据，请先重建资产",
     PERSONA_SNAPSHOT_NOT_BUILT: "该期间还没有画像快照，请点「重建」生成",
     PERSONA_NO_LEDGER_DATA: "还没有账单流水，画像缺少交易样本",
     PERSONA_LEDGER_COVERAGE_INCOMPLETE: "账单未覆盖整个期间，画像可能缺样本",
+    PERSONA_NO_TRADE_CONTEXT: "逐笔上下文还没有构建，入场/退出维度缺数据源",
     PERSONA_SAMPLE_INSUFFICIENT: "画像样本不足",
     SECTOR_CLASSIFICATION_LOOKAHEAD: "行业分类使用了最早可用快照",
   };

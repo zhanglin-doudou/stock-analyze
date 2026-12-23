@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { newIdempotencyKey } from "@sa/api-client";
+import { newIdempotencyKey, type AssetBuildState } from "@sa/api-client";
 import { api } from "../../client";
 import { queryKeys } from "../../data/queryClient";
 import { JobProgress } from "../../ui/JobProgress";
@@ -8,7 +9,13 @@ import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
 import { CardHelp } from "./CardHelp";
 import { Input } from "@/components/ui/input";
-import { missingCodeLabel, personaFactRows, personaSampleRows } from "./format";
+import {
+  assetBuildNeedsDetail,
+  assetBuildSummary,
+  missingCodeLabel,
+  personaFactRows,
+  personaSampleRows,
+} from "./format";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
 import { FromNow } from '../../ui/FromNow';
@@ -37,6 +44,14 @@ export function StrategyPersona(): ReactElement {
   const [jobId, setJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // 数据源缺口卡：资产构建 / 逐笔上下文构建各自的任务与状态回显。
+  const [assetJobId, setAssetJobId] = useState<string | null>(null);
+  const [assetSubmitting, setAssetSubmitting] = useState(false);
+  const [assetError, setAssetError] = useState<unknown>(null);
+  const [assetNotice, setAssetNotice] = useState("");
+  const [contextJobId, setContextJobId] = useState<string | null>(null);
+  const [contextSubmitting, setContextSubmitting] = useState(false);
+  const [contextError, setContextError] = useState<unknown>(null);
 
   const personaQuery = useQuery({
     queryKey: queryKeys.persona(start, end),
@@ -48,6 +63,19 @@ export function StrategyPersona(): ReactElement {
   });
 
   const snapshot = personaQuery.data?.snapshot ?? null;
+
+  // 缺口优先级：账单（最上游）→ 资产表 → 逐笔上下文；缺账单时不给下游构建入口。
+  const gapCodes = new Set((personaQuery.data?.missing ?? []).map((item) => item.code));
+  const needsLedger = gapCodes.has("PERSONA_NO_LEDGER_DATA");
+  const needsExposure = !needsLedger && gapCodes.has("PERSONA_NO_EXPOSURE_DATA");
+  const needsTradeContext = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_CONTEXT");
+
+  const assetsQuery = useQuery({
+    queryKey: ["assets", "build-state"],
+    queryFn: () => api.assets.list({ limit: 1 }),
+    enabled: needsExposure,
+  });
+  const assetBuild: AssetBuildState | undefined = assetsQuery.data?.build;
 
   async function rebuild(): Promise<void> {
     setSubmitting(true);
@@ -63,6 +91,41 @@ export function StrategyPersona(): ReactElement {
       setError(err);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /** API-082：构建资产表；缺行情时后端返回 200 + `status:"failed"`（无 job）。 */
+  async function buildAssets(): Promise<void> {
+    setAssetSubmitting(true);
+    setAssetError(null);
+    setAssetNotice("");
+    try {
+      const accepted = await api.assets.build({ mode: "full" }, newIdempotencyKey());
+      if (accepted.status === "failed") {
+        setAssetNotice(accepted.message);
+        return;
+      }
+      setAssetJobId(accepted.job_id);
+      toast.success("已提交资产表构建任务");
+    } catch (err) {
+      setAssetError(err);
+    } finally {
+      setAssetSubmitting(false);
+    }
+  }
+
+  /** API-164：构建逐笔上下文（入场/退出维度的数据源）；无流水时 422 由 ProblemView 展示。 */
+  async function rebuildTradeContexts(): Promise<void> {
+    setContextSubmitting(true);
+    setContextError(null);
+    try {
+      const accepted = await api.tradeContexts.rebuild(newIdempotencyKey());
+      setContextJobId(accepted.job_id);
+      toast.success("已提交逐笔上下文构建任务");
+    } catch (err) {
+      setContextError(err);
+    } finally {
+      setContextSubmitting(false);
     }
   }
 
@@ -116,13 +179,108 @@ export function StrategyPersona(): ReactElement {
         />
       ) : null}
 
+      {needsLedger || needsExposure || needsTradeContext ? (
+        <section className="strategy-card" aria-label="数据源缺口" data-testid="persona-gaps">
+          <div className="strategy-card-head">
+            <div>
+              <h2>先补齐数据源</h2>
+              <p className="muted">
+                画像按「账单 → 资产表 → 逐笔上下文」消费数据；补齐后点上方「重建画像」重新生成。
+              </p>
+            </div>
+          </div>
+
+          {needsLedger ? (
+            <div className="strategy-gap" data-testid="persona-gap-ledger">
+              <p>还没有账单流水，画像没有任何交易样本。</p>
+              <p className="muted">{missingCodeLabel("PERSONA_NO_LEDGER_DATA")}</p>
+              <div className="strategy-actions">
+                <Button asChild>
+                  <Link to="/import">去导入账单</Link>
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {needsExposure ? (
+            <div className="strategy-gap" data-testid="persona-gap-exposure">
+              <p>该期间还没有资产表数据，持仓/仓位/行业维度缺数据源。</p>
+              <p className="muted" data-testid="persona-gap-exposure-status">
+                {assetsQuery.isLoading
+                  ? "读取资产表构建状态…"
+                  : assetBuild
+                    ? assetBuildSummary(assetBuild)
+                    : "资产表构建状态读取失败"}
+              </p>
+              {assetNotice ? <p className="notice-warn">{assetNotice}</p> : null}
+              <div className="strategy-actions">
+                <Button type="button" loading={assetSubmitting} onClick={() => void buildAssets()}>
+                  构建资产表
+                </Button>
+                {assetBuild && assetBuildNeedsDetail(assetBuild) ? (
+                  <Button asChild variant="secondary">
+                    <Link to="/assets">查看资产详情</Link>
+                  </Button>
+                ) : null}
+              </div>
+              <StrategyProblemView error={assetError} />
+              {assetJobId ? (
+                <JobProgress
+                  jobId={assetJobId}
+                  onDone={(status) => {
+                    if (status === "succeeded") {
+                      setAssetJobId(null);
+                      toast.success("资产表已构建；请点「重建画像」重新生成");
+                      void assetsQuery.refetch();
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      setAssetJobId(null);
+                      toast.error("资产表构建失败；请到资产页查看状态与详情");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {needsTradeContext ? (
+            <div className="strategy-gap" data-testid="persona-gap-context">
+              <p>入场/退出维度依赖逐笔上下文（买卖当日的仓位、行业与前期走势）。</p>
+              <p className="muted" data-testid="persona-gap-context-status">
+                {contextJobId ? "逐笔上下文构建中…" : missingCodeLabel("PERSONA_NO_TRADE_CONTEXT")}
+              </p>
+              <div className="strategy-actions">
+                <Button type="button" loading={contextSubmitting} onClick={() => void rebuildTradeContexts()}>
+                  构建逐笔上下文
+                </Button>
+              </div>
+              <StrategyProblemView error={contextError} />
+              {contextJobId ? (
+                <JobProgress
+                  jobId={contextJobId}
+                  onDone={(status) => {
+                    setContextJobId(null);
+                    if (status === "succeeded") {
+                      toast.success("逐笔上下文已构建；请点「重建画像」重新生成");
+                      void personaQuery.refetch();
+                    } else if (status === "failed") {
+                      toast.error("逐笔上下文构建失败；请稍后重试");
+                    }
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {personaQuery.isLoading ? <p className="muted">加载画像…</p> : null}
 
       {!personaQuery.isLoading && !personaQuery.isError && !snapshot ? (
         <section className="strategy-empty" aria-label="画像空态">
           <h2>还没有可展示的画像</h2>
           <p>
-            画像只消费覆盖所选期间的最新成功评估；需要先完成至少一次策略评估。当前期间 {start} ~ {end}。
+            画像消费所选期间的账单、资产表与逐笔上下文；缺口与补建入口见上方「先补齐数据源」。当前期间 {start} ~ {end}。
           </p>
           {personaQuery.data?.missing?.length ? (
             <p className="muted">

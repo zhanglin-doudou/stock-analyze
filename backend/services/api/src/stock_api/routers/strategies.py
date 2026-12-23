@@ -28,7 +28,11 @@ from stock_contracts.features import (
     FeatureSource,
     list_features,
 )
-from stock_contracts.strategy_persona import MISSING_SNAPSHOT_NOT_BUILT
+from stock_contracts.strategy_persona import (
+    MISSING_NO_EXPOSURE_DATA,
+    MISSING_NO_LEDGER_DATA,
+    MISSING_SNAPSHOT_NOT_BUILT,
+)
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
 from stock_platform.cursor import decode_cursor, encode_cursor
@@ -1543,17 +1547,30 @@ async def get_persona_endpoint(
                     period_start=period_start,
                     period_end=period_end,
                 )
-                codes += await app_persona.ledger_coverage_missing(
+                ledger_codes = await app_persona.ledger_coverage_missing(
                     session,
                     user_id=user_id,
                     period_start=period_start,
                     period_end=period_end,
                 )
+                codes += ledger_codes
+                # 逐笔上下文是下游缺口：账单没数据或资产表未建时先不提示，
+                # 否则用户会在空上游上白跑构建任务。
+                if (
+                    MISSING_NO_LEDGER_DATA not in ledger_codes
+                    and MISSING_NO_EXPOSURE_DATA not in codes
+                ):
+                    codes += await app_persona.trade_context_missing(
+                        session,
+                        user_id=user_id,
+                        period_start=period_start,
+                        period_end=period_end,
+                    )
             return PersonaOut(
                 snapshot=None,
                 missing=[PersonaMissingOut(code=code) for code in codes],
             )
-        ledger_gaps = (
+        ledger_codes = (
             await app_persona.ledger_coverage_missing(
                 session,
                 user_id=user_id,
@@ -1563,9 +1580,20 @@ async def get_persona_endpoint(
             if period_start is not None and period_end is not None
             else []
         )
+        if (
+            period_start is not None
+            and period_end is not None
+            and MISSING_NO_LEDGER_DATA not in ledger_codes
+        ):
+            ledger_codes += await app_persona.trade_context_missing(
+                session,
+                user_id=user_id,
+                period_start=period_start,
+                period_end=period_end,
+            )
     return PersonaOut(
         snapshot=_persona_summary_out(snapshot),
-        missing=[PersonaMissingOut(code=code) for code in ledger_gaps],
+        missing=[PersonaMissingOut(code=code) for code in ledger_codes],
     )
 
 

@@ -168,6 +168,19 @@
   font-size: var(--fs-sm);
 }
 
+/** 画像页「先补齐数据源」卡片内每个缺口块：与上一条以虚线分隔。 */
+.strategy-gap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.strategy-gap p {
+  margin: 0;
+}
+
 .strategy-extraction-result {
   display: flex;
   flex-direction: column;

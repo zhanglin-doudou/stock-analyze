@@ -1,31 +1,44 @@
-"""逐笔上下文端点（认知策略 P0，API-135/136，T-CS-11）。
+"""逐笔上下文端点（认知策略 P0，API-135/136/164，T-CS-11）。
 
 * `GET /trades/{trade_id}/context`（`getTradeContext`）：先校验流水归属（跨账号 404），
   再按场景返回上下文；未构建 → 200 + `status="missing"` + `HOLDINGS_NOT_BUILT`。
 * `GET /trade-contexts`（`listTradeContexts`）：期间/证券/方向/场景过滤，默认排除
   `orphan`（软删/撤销）行；游标分页，不返回 count。
+* `POST /trade-contexts/rebuild`（`buildTradeContexts`，API-164）：入队 `build_trade_context`
+  job → 202 + Location/Retry-After；无流水 422；单飞复用 `X-Job-Reused`，幂等重放
+  `Idempotency-Replayed`。
 """
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
-from stock_contracts.errors import ApiError, ErrorCode
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
+from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_core.values import Money, Price, Qty, Ratio
+from stock_ledger.models import Trade
+from stock_platform.idempotency import IdempotencyStore
 from stock_platform.tenant import TenantContext
 
 from stock_api.deps import get_state, get_tenant
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
     HoldingsMissingOut,
+    JobLinks,
+    TradeContextBuildAccepted,
     TradeContextOut,
     TradeContextPageOut,
     TradeContextScenarioOut,
 )
 
 router = APIRouter(tags=["trade-contexts"], route_class=StrictQueryRoute)
+
+_JOBS_PREFIX = "/api/v1/jobs"
+_ENDPOINT_BUILD = "POST /trade-contexts/rebuild"
 
 _CONTEXT_STATUSES = frozenset({"ok", "degraded", "insufficient", "blocked", "orphan"})
 _SIDES = frozenset({"buy", "sell"})
@@ -103,8 +116,12 @@ def _context_out(detail: Any) -> TradeContextOut:
         measure_end_date=row.measure_end_date,
         entry_net_price=_price(row.entry_net_price_units),
         avg_cost_before=_money(row.avg_cost_before_units),
-        position_before=None if row.position_before_units is None else str(Qty(row.position_before_units)),
-        position_after=None if row.position_after_units is None else str(Qty(row.position_after_units)),
+        position_before=None
+        if row.position_before_units is None
+        else str(Qty(row.position_before_units)),
+        position_after=None
+        if row.position_after_units is None
+        else str(Qty(row.position_after_units)),
         weight_mv_total_before=_ratio(row.weight_mv_total_before_units),
         weight_mv_total_after=_ratio(row.weight_mv_total_after_units),
         weight_cost_total_before=_ratio(row.weight_cost_total_before_units),
@@ -223,6 +240,102 @@ async def list_trade_contexts_endpoint(
         next_cursor=page.next_cursor,
         has_more=page.next_cursor is not None,
     )
+
+
+@router.post(
+    "/trade-contexts/rebuild",
+    status_code=202,
+    response_model=TradeContextBuildAccepted,
+    operation_id="buildTradeContexts",
+)
+async def build_trade_contexts_endpoint(
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> TradeContextBuildAccepted | JSONResponse:
+    """API-164：入队重建逐笔上下文（202）；无流水 422，同参单飞复用。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    if not idempotency_key or not 16 <= len(idempotency_key) <= 128:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            errors=[FieldError("Idempotency-Key", "required", "该操作必须携带幂等键(16~128)")],
+        )
+    state = get_state(request)
+    request_hash = hashlib.sha256(b"trade-contexts.rebuild:v1").hexdigest()
+
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        trade_count = await session.scalar(
+            select(func.count())
+            .select_from(Trade)
+            .where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
+        )
+        if not trade_count:
+            raise ApiError(
+                ErrorCode.VALIDATION_ERROR,
+                detail="还没有账单流水，请先导入账单再重建逐笔上下文",
+            )
+        try:
+            record = await state.idempotency.begin(
+                session,
+                user_id=user_id,
+                endpoint=_ENDPOINT_BUILD,
+                key=idempotency_key,
+                request_hash=request_hash,
+            )
+        except ApiError as exc:
+            if exc.code is ErrorCode.IDEMPOTENCY_IN_PROGRESS:
+                job_ref = exc.metadata.get("job_id")
+                raise ApiError(
+                    ErrorCode.IDEMPOTENCY_IN_PROGRESS,
+                    detail="该幂等键正在处理中",
+                    headers={"X-Job-Id": str(job_ref)} if job_ref else {},
+                ) from exc
+            raise
+
+        if record is not None:
+            replayed = IdempotencyStore.payload_of(record)
+            if replayed is not None:
+                return JSONResponse(
+                    content=replayed,
+                    status_code=IdempotencyStore.status_of(record),
+                    headers={
+                        "Idempotency-Replayed": "true",
+                        "Location": f"{_JOBS_PREFIX}/{replayed.get('job_id')}",
+                        "Retry-After": "1",
+                    },
+                )
+
+        job_id, reused = await state.queue.enqueue(
+            session,
+            kind="build_trade_context",
+            user_id=user_id,
+            scope_key=f"{user_id}:trade_context",
+            params={},
+        )
+        accepted = TradeContextBuildAccepted(
+            job_id=job_id,
+            links=JobLinks(
+                self=f"{_JOBS_PREFIX}/{job_id}",
+                events=f"{_JOBS_PREFIX}/{job_id}/events",
+            ),
+        )
+        await state.idempotency.complete(
+            session,
+            user_id=user_id,
+            endpoint=_ENDPOINT_BUILD,
+            key=idempotency_key,
+            status_code=202,
+            body=accepted.model_dump(mode="json"),
+            job_id=job_id,
+        )
+
+    response.headers["Location"] = f"{_JOBS_PREFIX}/{job_id}"
+    response.headers["Retry-After"] = "1"
+    if reused:
+        response.headers["X-Job-Reused"] = "true"
+    return accepted
 
 
 def _row_out(row: Any) -> TradeContextOut:

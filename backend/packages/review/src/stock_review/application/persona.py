@@ -26,6 +26,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_EVAL_RUN,
     MISSING_NO_EXPOSURE_DATA,
     MISSING_NO_LEDGER_DATA,
+    MISSING_NO_TRADE_CONTEXT,
     MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_ENGINE_VERSION,
 )
@@ -44,6 +45,7 @@ from stock_ledger.models import ImportBatch, Trade
 from stock_platform.audit import record
 from stock_platform.jobs import JobQueue
 
+from stock_review.models import TradeContext
 from stock_review.repositories.persona import PersonaRepository
 from stock_review.repositories.strategy import StrategyRepository
 from stock_review.repositories.strategy_eval import StrategyEvalRepository
@@ -202,6 +204,26 @@ async def ledger_coverage_missing(
     if covered_to < period_end or covered_from > period_start:
         return [MISSING_LEDGER_COVERAGE_INCOMPLETE]
     return []
+
+
+async def trade_context_missing(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> list[str]:
+    """逐笔上下文缺口（API-158）：该期间没有任何 `review.trade_context` 行。"""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(TradeContext)
+        .where(
+            TradeContext.user_id == user_id,
+            TradeContext.trade_date >= period_start,
+            TradeContext.trade_date <= period_end,
+        )
+    )
+    return [] if count else [MISSING_NO_TRADE_CONTEXT]
 
 
 async def build_and_store_persona(
@@ -454,4 +476,5 @@ __all__ = [
     "ledger_coverage_missing",
     "list_persona_history",
     "run_persona_job",
+    "trade_context_missing",
 ]
