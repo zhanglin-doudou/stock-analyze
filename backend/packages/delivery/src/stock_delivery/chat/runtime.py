@@ -617,6 +617,7 @@ class ChatRuntime:
             "status": ChatStatus.OK.value,
             "degrade_reason": None,
             "validation_errors": [],
+            "validation_warnings": [],
             "retry_count": 0,
         }
 
@@ -881,17 +882,31 @@ class ChatRuntime:
             ),
         }
         system_prompt = ANSWER_SYSTEM
-        if self._understanding.needs_citations:
+        if self._understanding.needs_citations and self._citations:
             citations, sources = _citations_for_llm(self._citations)
             evidence["citations"] = citations
             evidence["citation_sources"] = sources
         else:
-            # 纯计数/次数类问题：引用对回答无价值，只增加 token 与歧义。
+            # 语义上无需引用，或证据包没有可引用值（如指标样本不足 value=None 时
+            # 工具返回 citations=[]）：一律按无引用作答，避免模型编造 [[n]] 后
+            # 被校验判为 unknown_citation 而必然重试失败。
             system_prompt += ANSWER_NO_CITATIONS
         repair = state.get("validation_errors") or []
+        warnings = state.get("validation_warnings") or []
         user = json.dumps(evidence, ensure_ascii=False)
         if repair:
-            user += "\n上次输出未通过校验：" + "; ".join(repair) + "\n请修正后重试。"
+            # 重试时把全部校验结果（错误 + 警告）交给模型，一次性修正后重写回答。
+            user += (
+                "\n\n上次输出未通过校验，全部校验结果如下："
+                f"\n校验错误（{len(repair)} 项）："
+                "\n- "
+                + "\n- ".join(repair)
+                + f"\n校验警告（{len(warnings)} 项）："
+                "\n- "
+                + ("\n- ".join(warnings) if warnings else "（无）")
+                + "\n请逐条修正后重新输出完整回答：只能使用证据包中的数字；"
+                "引用标记必须是证据 citations 中的编号；不要删除证据里的关键数字。"
+            )
         try:
             result = await self._complete_with_retry(
                 purpose="answer",
@@ -1047,6 +1062,7 @@ class ChatRuntime:
                 # 永远判定「仍需重试」，图内死循环（2026-12-17 排障）。
                 "status": answer.get("status") or ChatStatus.OK.value,
                 "validation_errors": [],
+                "validation_warnings": [],
             }
         can_retry = (
             retries == 0
@@ -1068,7 +1084,11 @@ class ChatRuntime:
                 retry_count=retries,
                 will_retry=True,
             )
-            return {"validation_errors": result.errors, "retry_count": 1}
+            return {
+                "validation_errors": result.errors,
+                "validation_warnings": result.warnings,
+                "retry_count": 1,
+            }
         self._emit(
             "validation.failed",
             "validate",
@@ -1085,6 +1105,7 @@ class ChatRuntime:
         )
         return {
             "validation_errors": result.errors,
+            "validation_warnings": result.warnings,
             "retry_count": retries + 1,
             "status": ChatStatus.DEGRADED.value,
             # 校验失败≠模型格式异常：单独归因，避免误提示「切换模型」。

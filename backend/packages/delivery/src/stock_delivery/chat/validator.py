@@ -212,4 +212,5 @@ def validate(
                 claim_id = getattr(claim, "claim_id", "?")
             if _NUMBER.search(text) and not ids:
                 warnings.append(f"claim_without_citation:{claim_id}")
-    return ValidationResult(ok=not errors, errors=errors[:10], warnings=warnings[:10])
+    # 结果不做截断：调用方（事件/日志）自行截断展示，重试时要把全部结果交给模型。
+    return ValidationResult(ok=not errors, errors=errors, warnings=warnings)

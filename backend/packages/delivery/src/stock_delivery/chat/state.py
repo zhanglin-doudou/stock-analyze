@@ -15,6 +15,8 @@ class ChatState(TypedDict, total=False):
     status: str
     degrade_reason: str | None
     validation_errors: list[str]
+    #: 校验警告（符号/四舍五入/非财务数字/缺引用等）；重试时与错误一起回传模型。
+    validation_warnings: list[str]
     retry_count: int
     #: answer 节点（LLM 作答）实际调用次数，用于硬性限制重试（防校验脏状态导致死循环）。
     answer_attempts: int

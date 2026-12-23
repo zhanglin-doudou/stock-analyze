@@ -197,6 +197,9 @@ fallback → persist → END
 `runtime.answer()`：
 
 - 只使用证据包中的数字；`validator.py` 做数字白名单。
+- 语义上需要引用（`needs_citations=True`）但工具结果 `citations` 为空时（如指标样本不足
+  `value=None`），按 `ANSWER_NO_CITATIONS` 作答、证据包不带 `citations` 字段，禁止强制模型编
+  `[[n]]`（否则必然 `unknown_citation` 重试失败，2026-12-23 修复）。
 - 引用标记统一 `[[n]]`，`n` 为 `citations[].number`；不要把 `citation_id` 当正文。
 - 若模型只填 `claims`、`answer_markdown` 为空，允许从有实质内容的 claims 组装答案；不要把用户问题本身当答案。
 - LLM 输出 HTML 必须清洗；禁止外链/图片。
@@ -220,7 +223,8 @@ fallback → persist → END
 
 失败处理：
 
-- 首次校验失败可重试一次 `answer`；第二次仍失败 → `fallback`，降级原因记
+- 首次校验失败可重试一次 `answer`；重试时把**全部**校验结果（`validation_errors` +
+  `validation_warnings`，校验器不再截断 10 条）结构化回传模型修正；第二次仍失败 → `fallback`，降级原因记
   `ANSWER_VALIDATION_FAILED`（与 `LLM_BAD_RESPONSE` 解析失败分开，**不得**据此提示切换模型）。
 - 校验通过必须 emit `validation.passed` 并清空 `validation_errors`；`turn.completed` 带
   `answer_attempts`，指标 `sa_chat_answer_calls`（正常 1，重试 2，>2 视为异常）。
