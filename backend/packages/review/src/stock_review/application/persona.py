@@ -1,6 +1,7 @@
 """人物画像应用层（P1，T-CS-17a，设计 v1.5 §9）。
 
-- 取「覆盖画像期间的最新 succeeded run」，不拼接多个 run；
+- 取「覆盖画像期间的最新 succeeded run」，不拼接多个 run；覆盖上界取请求期末与
+  本人已构建 exposure 末日中的较小值（当日数据未同步时不判成无覆盖）；
 - 无覆盖 run / 无 confirmed 规则 → `insufficient`；部分维度样本不足 → `partial`；
 - 维度纯计算在 `stock_core.strategy_persona`；本层只取数、幂等与落库；
 - 本人百分位仅在同期历史 ≥6 期时内部计算并写入 `sample._percentile`，API 不返回。
@@ -96,6 +97,25 @@ def _exit_point(row: Any) -> ExitPoint:
     )
 
 
+async def _coverage_end(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+) -> date:
+    """覆盖判定用的期末：请求期末与本人已构建日频数据的末日取较小值。
+
+    评估 run 的 `period_end` 只会到最近一次评估时的数据日；默认期间「年初~当日」
+    在当日行情/账单尚未同步时会永远差一天，若严格要求 `run.period_end >= 请求期末`
+    就会被判成无覆盖（`PERSONA_NO_EVAL_RUN`），与实际样本充足矛盾。
+    """
+    data_end = await PersonaRepository(session).latest_exposure_date(
+        user_id, date_from=period_start, date_to=period_end
+    )
+    return period_end if data_end is None else min(period_end, data_end)
+
+
 async def ensure_persona_buildable(
     session: AsyncSession,
     *,
@@ -113,7 +133,9 @@ async def ensure_persona_buildable(
         user_id,
         strategy_id=None,
         period_start=period_start,
-        period_end=period_end,
+        period_end=await _coverage_end(
+            session, user_id=user_id, period_start=period_start, period_end=period_end
+        ),
     )
     if run is not None:
         return
@@ -147,7 +169,9 @@ async def build_and_store_persona(
         user_id,
         strategy_id=None,
         period_start=period_start,
-        period_end=period_end,
+        period_end=await _coverage_end(
+            session, user_id=user_id, period_start=period_start, period_end=period_end
+        ),
     )
     coverage_missing: str | None = None
     rule_summary: RuleSummary | None = None

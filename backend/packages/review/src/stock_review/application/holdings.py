@@ -63,6 +63,9 @@ HOLDING_VALUATION_BLOCKED = "HOLDING_VALUATION_BLOCKED"
 
 _SCALE_RATIO = 10**8
 DEFAULT_CLASSIFICATION_VERSION = "THS"
+# `market.sector`/`sector_member` 的行业 taxonomy 取值（写入端 `TAXONOMY_INDUSTRY`）；
+# 对外 API 公开名是 `industry`，两者不可混用，查缓存必须用 DB 值。
+_DB_TAXONOMY_INDUSTRY = "industry_sw"
 _SNAPSHOT_CLASSES = frozenset({"stock", "fund"})
 
 
@@ -180,10 +183,12 @@ async def load_industry_context(
     不影响现金/仓位/权益字段。
     """
     repo = SectorRepository(session)
-    catalog = await repo.list_catalog(taxonomy="industry", active_only=False)
+    catalog = await repo.list_catalog(taxonomy=_DB_TAXONOMY_INDUSTRY, active_only=False)
     names = {item.sector_code: item.name for item in catalog}
     if symbols:
-        timeline = await repo.membership_timeline(taxonomy="industry", symbols=tuple(symbols))
+        timeline = await repo.membership_timeline(
+            taxonomy=_DB_TAXONOMY_INDUSTRY, symbols=tuple(symbols)
+        )
     else:
         timeline = {}
     state = await repo.sync_state(dataset_key="sector_all")

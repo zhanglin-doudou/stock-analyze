@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { missingCodeLabel, personaFactRows, personaSampleRows } from "./format";
 import { PersonaTagChip, StrategyDisclaimer, StrategyProblemView, ToneTag } from "./shared";
 import "./strategies.css";
+import { FromNow } from '../../ui/FromNow';
 
 function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -18,19 +19,18 @@ function formatLocalDate(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** 默认季度（日历换算，不是业务指标计算）。 */
-function currentQuarter(): { start: string; end: string } {
+/** 默认期间：年初 ~ 当日（日历换算，不是业务指标计算）。 */
+function currentYearToDate(): { start: string; end: string } {
   const now = new Date();
-  const quarterStartMonth = Math.floor(now.getMonth() / 3) * 3;
   return {
-    start: formatLocalDate(new Date(now.getFullYear(), quarterStartMonth, 1)),
-    end: formatLocalDate(new Date(now.getFullYear(), quarterStartMonth + 3, 0)),
+    start: formatLocalDate(new Date(now.getFullYear(), 0, 1)),
+    end: formatLocalDate(now),
   };
 }
 
-/** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认季度。 */
+/** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认年初至当日。 */
 export function StrategyPersona(): ReactElement {
-  const initial = currentQuarter();
+  const initial = currentYearToDate();
   const queryClient = useQueryClient();
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
@@ -143,7 +143,7 @@ export function StrategyPersona(): ReactElement {
                 </h2>
                 <p className="muted">
                   引擎 <code>{snapshot.engine_version}</code> · 特征 <code>{snapshot.features_version}</code> · 计算于{" "}
-                  {snapshot.computed_at}
+                  <FromNow value={snapshot.computed_at} />
                 </p>
               </div>
               <ToneTag tone={snapshot.status === "ok" ? "ok" : snapshot.status === "partial" ? "warn" : "muted"}>
@@ -235,7 +235,7 @@ export function StrategyPersona(): ReactElement {
                   {item.period_start} ~ {item.period_end}
                 </button>
                 <span className="muted">
-                  {item.status} · {item.computed_at}
+                  {item.status} · <FromNow value={item.computed_at} />
                 </span>
               </li>
             ))}

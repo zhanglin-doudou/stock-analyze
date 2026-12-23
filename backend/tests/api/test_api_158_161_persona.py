@@ -196,11 +196,16 @@ async def _run_job(settings: Settings, user: Any, job_id: str, params: dict[str,
 
 
 async def _create_and_run_eval(
-    client: httpx.AsyncClient, user: Any, settings: Settings, strategy_id: str
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    strategy_id: str,
+    *,
+    period: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     created = await client.post(
         f"{_API}/strategy-evaluations",
-        json={"strategy_id": strategy_id, **_PERIOD, "force": False},
+        json={"strategy_id": strategy_id, **(period or _PERIOD), "force": False},
         headers=_headers(user, key=f"persona-eval-{uuid.uuid4().hex[:8]}"),
     )
     assert created.status_code == 202, created.text
@@ -358,6 +363,58 @@ async def test_api_158_concentration_uses_hhi_equity_not_total(
     assert "concentration_low" in codes, dimension
     assert "concentration_high" not in codes
     assert dimension["evidence"]["avg_hhi_equity_units"] == 5_000_000
+
+
+async def test_persona_covers_trailing_day_when_eval_ends_at_last_data_day(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """评估只到最近数据日（1/20）时，请求期末 1/31 仍视为覆盖。
+
+    默认期间「年初~当日」在当日数据未同步时必然比最近一次评估多一天，
+    回归保护：不得再判成 PERSONA_NO_EVAL_RUN。
+    """
+    doc = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(owner_engine, user.user_id)
+    for day in range(1, 21):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=15_000_000,
+            hhi_total=35_000_000,
+        )
+    await _create_and_run_eval(
+        client,
+        user,
+        settings,
+        doc["strategy_id"],
+        period={"period_start": "2026-01-01", "period_end": "2026-01-20"},
+    )
+
+    rebuilt = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-trailing-day"),
+    )
+    assert rebuilt.status_code == 202, rebuilt.text
+    body = rebuilt.json()
+    outcome = await _run_job(
+        settings,
+        user,
+        body["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert outcome["status"] == "succeeded", outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    payload = snapshot.json()["snapshot"]
+    assert payload["status"] != "insufficient"
+    assert all(item["code"] != "PERSONA_NO_EVAL_RUN" for item in payload["missing"])
+    assert payload["sample"]["days"] == 20
 
 
 async def test_persona_rebuild_blocks_while_eval_in_flight(

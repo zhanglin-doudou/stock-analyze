@@ -306,7 +306,7 @@ export function StrategyCenter(): ReactElement {
       <section className="strategy-entry-grid" aria-label="分析入口">
         <Link to="/strategies/profile" className="strategy-entry">
           <h3>人物画像</h3>
-          <p>按中性标签看仓位、集中度、行业结构、现金缓冲等维度；默认季度，样本不足只显示空态。</p>
+          <p>按中性标签看仓位、集中度、行业结构、现金缓冲等维度；默认年初至今，样本不足只显示空态。</p>
         </Link>
         <Link to="/strategies/compare" className="strategy-entry">
           <h3>三种对比</h3>

@@ -686,7 +686,7 @@ queued/running → cancelled（API-155）
 
 ### 9.1 数据来源与门槛
 
-- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= 画像结束` 的**最新 succeeded run**；不拼接多个 run。无该 run 或无 confirmed 规则 → `insufficient`；有覆盖 run 但部分维度样本不足 → `partial`。
+- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。无该 run 或无 confirmed 规则 → `insufficient`；有覆盖 run 但部分维度样本不足 → `partial`。
 - 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
 - 本人百分位仅在本人历史 ≥6 个同期快照时输出；不足不输出百分位。
 - 只读 P0/P1 数据，不重新计算持仓/上下文；`persona_build` job scope `{user}:persona`，同 period/inputs 幂等。
@@ -859,7 +859,7 @@ If-Match: "3"
 | `/strategies/:id/versions` | 版本列表 | 版本号/时间/抽取状态；只读历史/diff |
 | `/strategies/:id/evaluations` | 评估列表 | 期间/状态/N/M/覆盖；新建 |
 | `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条/暴露/入场/退出/规则/偏差/证据 |
-| `/strategies/profile` | 人物画像 | 维度卡/标签/样本/证据；默认季度 |
+| `/strategies/profile` | 人物画像 | 维度卡/标签/样本/证据；默认年初至当日 |
 | `/strategies/compare` | 对比 | 声明 vs 实际、期间 A/B、版本 A/B |
 
 ### 11.3 零口径与降级

@@ -279,13 +279,13 @@
 
 .strategy-dl > div {
   display: flex;
-  flex-direction: column;
   gap: 2px;
 }
 
 .strategy-dl dt {
   color: var(--muted);
   font-size: var(--fs-sm);
+  flex: 1;
 }
 
 .strategy-dl dd {

@@ -580,7 +580,7 @@
 | `/strategies/:id/versions` | 版本列表 | 版本号、时间、抽取状态；只读历史；版本并排（前端 diff） |
 | `/strategies/:id/evaluations` | 评估列表 | 期间、状态、N/M、覆盖、样本不足；新建评估 |
 | `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条、组合暴露、入场、退出、规则明细、偏差解释、证据抽屉 |
-| `/strategies/profile` | 人物画像 | 维度卡、中性标签、样本、证据；默认季度；切换期间 |
+| `/strategies/profile` | 人物画像 | 维度卡、中性标签、样本、证据；默认年初至当日；切换期间 |
 | `/strategies/compare` | 对比 | 声明 vs 实际；期间 A/B；版本 A/B；口径差异提示 |
 
 ### 11.3 关键交互
