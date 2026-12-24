@@ -255,6 +255,7 @@ make index-docs ARGS='--dry-run'      # 帮助文档索引自检（不联网不�
 
 | 子系统 | AGENTS.md 位置 |
 |---|---|
+| **backend 跨包统一规范（新增接口三处门禁数据、分层/标度/租户/错误/迁移/门禁命令）** | `backend/AGENTS.md` |
 | contracts（DTO / 枚举 / 错误码 / 常量 / Clock） | `backend/packages/contracts/AGENTS.md` |
 | core（纯计算 / Scaled 族 / 零 I/O 零时间） | `backend/packages/core/AGENTS.md` |
 | platform（DB / 配置 / JobQueue / 幂等 / TenantContext / 板块数据源） | `backend/packages/platform/AGENTS.md` |
