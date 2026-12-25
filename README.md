@@ -1,10 +1,10 @@
 # stock-analyze — 个人交易复盘平台
 
-面向个人 A 股投资者的交易复盘系统：导入券商对账单，自动解析、对账并落库，生成资产持仓、FIFO 回合、净值收益、18 项行为指标与五因子归因，并通过看板与智能问答助手完成复盘分析。
+面向个人 A 股投资者的交易复盘系统：导入券商对账单，自动解析、对账并落库，生成资产持仓、FIFO 回合、净值收益、18 项行为指标、五因子归因与基准三线看板，支持认知策略评估与人物画像、LLM 可定制报告与匿名分享，并通过智能问答助手完成复盘分析。
 
 **线上地址**：<https://www.xingst.site>
 
-> **当前阶段（2026-12-16）**
+> **当前阶段（2026-12-24）**
 >
 > - **一期**：已完成（认证/多租户/RLS、导入、任务队列、流水维护、契约链路），30/30 端点有验收。
 > - **二期核心**：已完成验收或已落地——FIFO 回合、`GET /nav`、资产表、18 指标引擎与 `/metrics`、**Dashboard 两板块（API-084）**、`POST /jobs/rebuild-period`（API-083）、**板块数据底座（API-087/088 + `/sectors`）**。
@@ -13,22 +13,28 @@
 > - **Period2-19 用户偏好配置**：**P0 + P1-1 + P1-2 + P1-3 已交付（2026-11-13）**——迁移 `0014_user_setting_preferences`、`GET /settings`（API-055）与 `PATCH /settings`（API-096）、`POST /settings/trade-flags/rebuild`（API-097）；账单旗标阈值/窗口参数化并带 `flags_hash` 过期识别与「立即重算」、看板/回合 stale 横幅；概念过滤 `off/hide/exclude` 接入 API-087（additive `concept.filters`/`filtered_*`/条件 ETag 与 `Cache-Control`）。设计见 [2026-11-11-user-preferences.md](docs/architecture/2026-11-11-user-preferences.md)。
 > - **Period2-20 导入映射重构（2026-11-13）**：迁移 `0015_import_mapping_v2`，两阶段导入确认（列映射 API-098 → 账单类型 API-099 → 提交 API-011）、预览刷新 API-106、列映射模板 API-100/101、管理员列规则 API-102~105；追加平安证券预设 `sys:pingan`、券商模板锁定与预设类型复制。2026-12-08 起 legacy 单步链路已下线（迁移 `0028`），所有客户端统一走「映射 → 类型 → 就绪 → 提交」。
 > - **2026-11-15~19 增量（未在原 DEV-PLAN 任务表内）**：超卖卖出人工修订 API-107~109（注入资金腿+买入腿、可撤回、重算回合/资产）；账单数据治理 API-110（重置本人账单数据）与 API-111（旗标重建状态/未覆盖原因）；前端 Tailwind + Radix 组件层**全局化**（取代导入页 H-1 限定域）；行情 `sync-market` 改增量同步并输出未到当日证券；货基口径收口至 2.4、送股/转增并入 `rights`。
-> - **智能分析助手（2026-11-20，前后端已落地）**：迁移 `0020_chat_assistant` + `0021_chat_message_status_width`（单会话/消息/轮次/工具/LLM 调用 5 表 + RLS）；GLM-4.7-Flash / GLM-4-Flash provider（2026-11-22 扩展为多供应商）；`ChatQueryFacade` 13 个内置只读工具（**11 个启用**：资产、流水、回合、回合详情、资产快照、期间资产摘要、净值、指标、质量、解释、上期报告；`attribution_summary` 与 `sector_exposure` 于 2026-12-15 下线，实现与契约保留）；10 轮/160K 压缩；语义理解/指代；LangGraph 单轮编排；API-077/078/112~116；回放 deterministic/llm/full；前端悬浮窗「星星助手」+ 数据菜单「问答历史」已接入 assistant-ui；回答通过 SSE 增量显示。设计见 [完整开发设计](docs/architecture/2026-11-20-intelligent-assistant-design.md)。
-> - **模型供应商与 Planner（2026-11-22/25）**：`config/llm_providers.json` 支持智谱（`glm-4.7-flash`/`glm-4-flash`）与小米（`mimo-v2.6-flash`/`mimo-v2.6-pro`）动态切换（迁移 `0024_user_llm_prefs`，设置页切换无需重启）；`chat.plan.v3` LLM Planner（`CHAT_PLANNER_MODE=auto/rules/llm`，迁移 `0025_llm_planner_plan`）与能力发现 API-120；前端能力介绍弹窗与空态建议同源。
+> - **智能分析助手（2026-11-20 起，持续增强）**：迁移 `0020_chat_assistant` + `0021_chat_message_status_width`（单会话/消息/轮次/工具/LLM 调用 5 表 + RLS）；GLM-4.7-Flash / GLM-4-Flash provider（2026-11-22 扩展为多供应商）；`ChatQueryFacade` **15 个内置只读工具、13 个启用**（资产、流水、回合、回合详情、资产快照、期间资产摘要、净值、基准摘要、指标、质量、解释、上期报告、帮助文档检索；`attribution_summary` 与 `sector_exposure` 于 2026-12-15 下线，实现与契约保留）；10 轮/800K 压缩；语义理解/指代；LangGraph 单轮编排；API-077/078/112~116；回放 deterministic/llm/full；前端悬浮窗「星星助手」+ 数据菜单「问答历史」已接入 assistant-ui；回答通过 SSE 增量显示。设计见 [完整开发设计](docs/architecture/2026-11-20-intelligent-assistant-design.md)。
+> - **模型供应商与 Planner（2026-11-22/25）**：`config/llm_providers.json` 支持智谱（`glm-4.7-flash`/`glm-4-flash`）与小米（`mimo-v2.6-flash`/`mimo-v2.6-pro`）动态切换（迁移 `0024_user_llm_prefs`，设置页切换无需重启）；LLM Planner（`chat.plan.v4`，`CHAT_PLANNER_MODE=auto/rules/llm`，迁移 `0025_llm_planner_plan`）与能力发现 API-120；前端能力介绍弹窗与空态建议同源。
 > - **星星助手暂停/恢复与澄清等待（2026-12-06/07）**：停止改为可恢复暂停（API-122）、断点续跑（API-123）、澄清补充（API-124）；LangGraph checkpointer 默认开启（迁移 `0027_chat_pause_resume`），新 turn 会作废旧 pending turn，重开对话自动续接待澄清输入；另有 API-121 昵称更新与在途闸门 `CHAT_MAX_INFLIGHT`。
 > - **邮箱验证码 + 忘记密码（2026-11-22）**：迁移 `0023_email_verification`，新增 API-117/118/119：注册邮箱验证码、认证验证策略、找回密码（全量 refresh/PAT 撤销）；阿里云 DM 默认凭据、精确 60s IP/邮箱冷却、10 分钟 TTL、10 次失败锁定；前端注册页验证码、登录页找回入口与 `/forgot-password`。设计见 [2026-11-22-email-verification](docs/architecture/2026-11-22-email-verification.md)。
 > - **LLM 可定制报告（2026-12-13 交付，2026-12-15/16 收口）**：`review.report`/`report_template`/`report_schedule_event`（迁移 `0029_report`/`0030_report_auto_prefs`）；LLM 按用户可编辑 skill.md 模板 + 只读工具生成 Markdown，正文存报告专用会话（不进问答历史、清空对话仍可读）；worker `report_generate`（plan-execute→至多一轮 replan→compose→validate）+ 自动调度（最后交易日 16:30、宽限 3 天、超窗 missed、部分唯一索引硬去重）；API-039~041（生成/列表/详情）、**API-129 生成进度 SSE**、API-125~128（模板 + 自动状态），**原 HTML/PDF 下载 API-042 已移除**；前端 [`/reports`](http://127.0.0.1:5173/reports) 真实页（月/年报 Tab、期间选择、SSE 生成状态、Markdown 详情 + trace 时间线 + 模板编辑器）与设置「自动报告」开关。默认模板首屏固定四段（一句话结论 / 4 KPI / 2 好 2 改 / 3 个下月动作），字段路径/截断/缺失/口径集中进附录；收益桥接用 `period_summary.net_transfer` + `nav_summary.summary.pnl`（公式 `期末−期初−净转入−其他外部资金流`，并与区间 TWR 做方向校验）。生成前强制 `data_quality` 覆盖闸门（本期无账单失败、部分覆盖按账单止日降级），正文未知数字触发 `unknown_number` 重试 1 次。设计见 [2026-12-13-llm-skill-md-reports.md](docs/architecture/2026-12-13-llm-skill-md-reports.md)。
-> - **二期剩余（5 项）**：导出（2-10）、设置基准/隐私 API-056/057（2-11 收尾）、导出前端页（2-13 剩余）、`verify-p2` 与越权全量（2-14）、前端零口径完整规则（2-15，基础数值门禁已启用）。`/exports` 仍是占位入口，验收按缺失清单 SKIP，不伪造数据。
+> - **报告分享（2026-12-18）**：迁移 `0032_report_share`，API-043/044/045/130——成功报告可生成匿名只读链接（快照固定分享时点、永久到撤销、一报告一活跃链接），匿名 `GET /shares/{token}` 只按 token 哈希命中、410 `SHARE_EXPIRED`、双桶限流、`noindex`/`no-store`；前端匿名页 `/s/<token>`。设计见 [2026-12-18-report-share.md](docs/architecture/2026-12-18-report-share.md)。
+> - **本人审计日志（2026-12-17）**：迁移 `0031_audit_append_only`（只追加），API-065 + `/audit` 页——本人登录/Token/导入撤销/流水修改删除等事件，action/target_type/时间筛选 + 服务端游标分页；admin 聚合 API-066 仍为 API-only。设计见 [2026-12-17-audit-log-read-design.md](docs/architecture/2026-12-17-audit-log-read-design.md)。
+> - **认知策略 P0（2026-12-18）**：迁移 `0033_holding_daily`/`0034_trade_context`，API-131/132/134/135/136/164——每日持仓与组合暴露（`exposure` 镜像资产日、blocked 显式降级）、逐笔入场/退出上下文（streak、MFE/MAE、前瞻、`feature_status/missing`）与后台重建（job `build_trade_context`）；`build_assets` 是持仓/金额唯一写入者。设计见 [P0 数据设计](docs/architecture/2026-12-18-cognitive-strategy-data-design.md)。
+> - **认知策略 P1 + 人物画像（2026-12-18）**：迁移 `0035_strategy_docs`/`0036_strategy_eval`/`0037_persona`，API-137~162——策略文档版本化（`If-Match` 乐观锁、激活/归档）、LLM 抽取 12 类规则并逐条确认/拒绝、按期间评估（`inputs_hash` 复用/force、取消、证据）、声明/期间/版本三模式对比，人物画像与认知策略/评估解耦并支持历史；前端 `/strategies`（中心页、模板、画像 `/strategies/profile`、对比 `/strategies/compare`、详情/规则/版本/评估）。设计见 [P1 设计 v1.5](docs/architecture/2026-12-18-cognitive-strategy-p1-design.md)、[任务](docs/tasks/2026-12-18-cognitive-strategy-tasks.md)、[用户指南](docs/user-guide/cognitive-strategy.md)。
+> - **基准目录与三线看板（2026-12-20）**：迁移 `0038_benchmark_instrument` 建 `market.instrument`（类型化 id `idx:/etf:/stock:` + 历史别名，无 RLS）与 `instrument_sync_state`，`user_setting` 增 `benchmark_source/benchmark_set_at`；`make sync-instruments` 与 CLI `sync-benchmark`（80% 实体闸门、连续 2 次缺席才墓碑、别名豁免）；API-163 基准搜索、API-056 `PUT /settings/benchmark`（CAS/幂等/覆盖校验，`null` 恢复默认）、API-085 扩为总资产/累积收益/基准三线基期 100 + 原始值表 + `status=ok/degraded/empty`，`/nav` 基准缺省跟随用户设置且**不静默回退** `hs300_tr`。设计见 [2026-12-20-benchmark-instrument-and-base100-chart-v1.3.md](docs/architecture/2026-12-20-benchmark-instrument-and-base100-chart-v1.3.md)。
+> - **帮助中心文档检索（2026-12-22）**：迁移 `0039_kb_helpdocs` 建 `platform.kb_document/kb_chunk/kb_ingest_run`（公共数据、无 RLS）并 `CREATE EXTENSION vector`；内置只读工具 `builtin.docs_search`（单轮最多 2 次）把 `docs/user-guide` 切片、硅基流动 `bge-m3` 向量召回 + `bge-reranker-v2-m3` 重排后带出处作答；离线 `make index-docs`（checksum 增量、`--dry-run` 不联网不写库）；未配 `SILICONFLOW_API_KEY` 或索引为空时降级（`EMBEDDING_NOT_CONFIGURED`/`INDEX_EMPTY`）不阻断对话。设计见 [2026-12-22-help-center-doc-rag-design.md](docs/architecture/2026-12-22-help-center-doc-rag-design.md)，任务见 [tasks](docs/tasks/2026-12-22-help-center-doc-rag-tasks.md)。**生产库装 pgvector 属 DBA 批准项（H-3），未批准不得部署 prod**。
+> - **二期剩余**：导出（2-10，API-059/060）、隐私 API-057 与行为规则 API-058、导出前端页（2-13 剩余）、`verify-p2` 与越权全量（2-14）、前端零口径完整规则（2-15，基础数值门禁已启用）。`/exports` 仍是占位入口，验收按缺失清单 SKIP，不伪造数据。
 > - **三期 / 交付**：三期未开始；交付阶段进行中（Docker + nginx/Caddy 编排与部署准入清单已落地，8 项完成、9 项待运行验收，见 [部署准入清单](docs/DEPLOYMENT.md)）。
-> - **进度口径**：原始规划 55 项任务中，32 项完成、2 项部分完成（2-11 设置收尾、2-15 完整规则待补）、21 项未开始；Period3-07 后端已落地但前端/完整验收未完成，暂不计入完成。按 DEV-PLAN 估时剩余约 **36 人日**（二期 5 + 三期 23 + 交付 8），约占最初 96 人日基线的 **38%**。端点：API-Catalog 登记 127 个，已实现 102 个，未实现 25 个（二期 5 + 三期 20）。[DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
+> - **进度口径**：原始 55 项任务口径见 [DEV-PLAN §0.6](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)（2026-12-13 快照：32 完成 / 2 部分 / 21 未完成）；2026-12-17~22 的审计读取、报告分享、认知策略 P0/P1、人物画像、基准与三线看板、帮助文档 RAG 属快照后增量，未回填任务表与估时。端点：API-Catalog 登记 **157** 个，已实现 **138** 个，未实现 19 个（二期 4 + 三期 15）。
 >
-> 设计与验收记录见 [Dashboard 设计](docs/architecture/2026-10-28-dashboard.md)、[LLM 可定制报告设计](docs/architecture/2026-12-13-llm-skill-md-reports.md)、[S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)、[回合洞察设计](docs/architecture/2026-11-04-fifo-round-insights.md)。
+> 设计与验收记录见 [Dashboard 设计](docs/architecture/2026-10-28-dashboard.md)、[LLM 可定制报告设计](docs/architecture/2026-12-13-llm-skill-md-reports.md)、[认知策略 P1 设计](docs/architecture/2026-12-18-cognitive-strategy-p1-design.md)、[基准与三线看板设计](docs/architecture/2026-12-20-benchmark-instrument-and-base100-chart-v1.3.md)、[帮助文档检索设计](docs/architecture/2026-12-22-help-center-doc-rag-design.md)、[S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)、[回合洞察设计](docs/architecture/2026-11-04-fifo-round-insights.md)。
 
 ## 架构一览
 
 ![stock-analyze 运行时架构](.archify/architecture-stock-analyze-runtime-20261201-215905/visual-check/stock-analyze-runtime.visual-check.2048x1320.light.png)
 
-主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命。助手对话走 API `/chat`（SSE）→ LangGraph 编排 → 智谱 / 小米 LLM（出站 HTTPS），11 个启用中的只读工具（13 个内置，归因/板块已下线）经 review 应用层查询、不直连 SQL。行情 / 板块源只在 `MARKET_MODE=live` 时经 CLI 同步进 `market.*` 缓存，API 读路径不联网。
+主链路：浏览器 SPA → FastAPI（中间件 / 路由）→ 应用层（review · ledger 用例）→ PostgreSQL（RLS 多租户）；`core` 是零 I/O 纯计算内核，由应用层单向调用；长任务由 API 写 `platform.job`（202 + `Location`），worker 以 `SKIP LOCKED` 认领并靠租约 / 心跳续命（含报告生成 `report_generate` 与自动调度协程）。助手对话走 API `/chat`（SSE）→ LangGraph 编排 → 智谱 / 小米 LLM（出站 HTTPS），13 个启用中的只读工具（15 个内置，归因/板块已下线；含基准摘要与帮助文档检索）经 review 应用层查询、不直连 SQL；帮助文档检索走 `platform.kb`（pgvector）+ 硅基流动 embedding/rerank，索引由离线 CLI `make index-docs` 维护。行情 / 板块 / 基准目录只在 `MARKET_MODE=live`（目录同步）时经 CLI 同步进 `market.*` 缓存，API 读路径不联网。
 
 > 图由 [Archify](https://github.com/tt-a1i/archify) 依据代码生成，绑定提交 `7d4f567`（17 处源码证据）。[交互版](.archify/architecture-stock-analyze-runtime-20261201-215905/stock-analyze-runtime.html)（明暗主题 / 查找 / 路径 / 导出）
 
@@ -44,12 +50,17 @@
 - **资产快照**：`review.asset_daily` 逐日现金/市值/成本/浮盈；`GET /assets`、`POST /assets/build`。
 - **三域指标**：18 个指标（核心 10 + 探索 8）、DAG/`definition_version`/CI/门禁状态机、`/metrics` 与三段式解释/下钻；月度一键构建（API-083）rounds→assets→nav→metrics。
 - **五因子归因**：`GET /attribution`（API-036）+ `/attribution` 页——选股/板块/买点/卖点/费用五因子，`Σ因子 + 残差 = 区间损益`；残差七桶（公司行动/未归因价格/无持仓股息/利息/打新收益/其他/估值差）。`new_stock` 按本期窗口判定，打新损益进账户级 `ipo_pnl`；降级只由「未归因标的损益」超容差（期末总资产 0.2%）触发，其余桶与 `VALUATION_GAP_ABOVE_TOLERANCE`（info）只披露；期初缺板块指数 bar 可回退节后首根并标 `SECTOR_BAR_FALLBACK`（info）；lookahead 仅在 `SECTOR_LOOKAHEAD_ENABLED=true` + 请求 `classification_lookahead=allow` 时启用（info 披露）。
-- **Dashboard 看板**：`/dashboard` 两个板块——资产概览（持仓/现金/仓位/总收益/峰值成本/费用 + 板块配置子块）与历史概览（平仓统计/盈亏占比/最大收益/最大回撤）；旧五卡以子块合并；未完成功能有占位入口。
+- **Dashboard 看板**：`/dashboard` 两个板块——资产概览（持仓/现金/仓位/总收益/峰值成本/费用 + 板块配置子块）与历史概览（平仓统计/盈亏占比/最大收益/最大回撤）；旧五卡以子块合并；另有总资产 · 累积收益 · 基准三线图（API-085）；未完成功能有占位入口。
+- **基准与三线看板**：`market.instrument` 类型化目录（指数/ETF/个股 + 历史别名）+ `make sync-instruments` / CLI `sync-benchmark`（80% 实体闸门、连续 2 次缺席才墓碑）；`GET /benchmarks/search`（API-163）搜索与覆盖校验、`PUT /settings/benchmark`（API-056，CAS/幂等/`null` 恢复默认）；`GET /assets/chart`（API-085）返回总资产 / 累积收益 / 基准三线（基期=100）+ 原始值表 + `status=ok/degraded/empty`，blocked 行可见但不入轴，基准缺失显式降级、**不静默回退** `hs300_tr`。
+- **持仓与逐笔上下文**：`GET /holdings/daily`（API-131）、`GET /portfolio/exposure`（API-132）每日持仓与组合暴露（`exposure` 镜像资产日、blocked 金额显式 null、`HOLDINGS_STALE`/未构建 `state=missing`），`POST /holdings/rebuild`（API-134，仅刷新行业列）；`GET /trades/{id}/context`（API-135）、`GET /trade-contexts`（API-136）、`POST /trade-contexts/rebuild`（API-164）提供 streak、MFE/MAE、前瞻收益与 `feature_status/missing`；`build_assets` 是持仓/金额唯一写入者。
+- **认知策略**：`/strategies` 中心页 + 模板（API-151）——策略文档版本化（API-138~141，`If-Match` 乐观锁、内容不变不建版本）、激活/归档（API-142/143）需 ≥1 条已确认规则；LLM 按策略正文抽取 12 类规则（API-146），规则逐条编辑/确认/拒绝（API-147~150、手工 API-162），保留 `source_span/source_quote/confidence`；按期间评估（API-152~157，`inputs_hash` 复用 200 / `force` 202、`cancelled`、证据清单），三模式对比（API-161）；样本不足/不适用/违反/通过四态与覆盖度全部由后端判定。
+- **人物画像**：`GET /persona`（API-158）、`GET /persona/history`（API-159）、`POST /persona/rebuild`（API-160）+ `/strategies/profile`——基于期间暴露/回合/规则结果给出行为标签与维度说明，与认知策略/评估解耦；空态按数据源诊断缺失并给出重建入口。
+- **LLM 报告与分享**：`/reports`（API-039~041）LLM 按可编辑模板生成月报/年报，SSE 进度（API-129）、模板 GET/PUT/revert（API-125~127）、自动报告状态（API-128）；`POST /reports/{id}/shares`（API-043）生成匿名只读链接、`GET /shares/{token}`（API-044）渲染分享时点快照、`DELETE`（API-045）撤销即 410，`GET /reports/{id}/share`（API-130）刷新回显完整 URL，前端 `/s/<token>`。
 - **板块数据**：同花顺 THS 行业（扁平一级，互斥，Σ权重=1，分母 `E_map`）+ 概念板块（THS，多归属，不可加总）；`GET /sectors/overview`（集中度 HHI/TopK/主动权重/概念暴露 + `caveat`）、`GET /sectors`（公共目录树）；Dashboard 子块 + `/sectors` 详情页（行业一级、概念警示）；公共缓存落 `market.sector*`，replay 夹具 `fixtures/market/sectors.json`。
 - **用户偏好**：`/settings` 配置账单贴近阈值/追涨止损阈值/短线窗口、市场时段偏好与概念过滤；保存偏好**不会自动重算**历史账单旗标——新偏好写入独立 `flags_hash`，旧行由 `stale_months` 标为过期，需在设置页点「立即重算」（API-097）重建；API-111 提供「是否需要重建 + 未覆盖月份/原因」的状态查询；概念过滤在读路径生效（`off` 严格零变化，`hide/exclude` 只裁剪行/TopN 并显式披露 `filters`/`filtered_*`）；前端只渲染后端结论。
 - **数据治理**：设置页支持重置本人账单数据（API-110，不可撤销、需二次确认），清空 `ledger`/`review` 业务数据（含导入批次/模板/列规则、回合/资产/指标/旗标等）以便从头重导；保留账号、用户偏好与审计。
 - **本人审计日志**：`/audit` 页（API-065）只读展示本人登录、Token、导入/撤销、流水修改/删除等审计事件；支持 action/target_type/from/to 筛选与服务端游标分页，时间统一 UTC；本期不含 admin 聚合视图（API-066 仍为 API-only）、导出与图表。设计见 [审计读取设计](docs/architecture/2026-12-17-audit-log-read-design.md)，任务见 [实施任务](docs/tasks/2026-12-17-audit-log-read-tasks.md)。
-- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner（`chat.plan.v3`，报告类问题优先 `load_report`）+ 能力发现；11 个启用中的只读工具（13 个内置；含资产快照 `portfolio_snapshot` 与期间资产摘要 `period_summary`；`trades_query` 默认 `summary`、`rounds_query` 仅 7 个展示字段 + 顶层旗标聚合；归因/板块 2026-12-15 下线）覆盖资产表、流水/回合旗标及解释；10 轮窗口 + 800K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。
+- **智能分析助手**：单会话问答；智谱 / 小米多模型动态切换（GLM-4.7-Flash、GLM-4-Flash、mimo-v2.6-flash/pro）；LLM Planner（`chat.plan.v4`，报告类问题优先 `load_report`）+ 能力发现；**13 个启用中的只读工具（15 个内置）**，含资产快照 `portfolio_snapshot`、期间资产摘要 `period_summary`、基准摘要 `benchmark_summary` 与帮助文档检索 `docs_search`（RAG over pgvector，单轮最多 2 次）；`trades_query` 默认 `summary`、`rounds_query` 仅 7 个展示字段 + 顶层旗标聚合；归因/板块 2026-12-15 下线；10 轮窗口 + 800K 压缩；停止=可恢复暂停、断点续跑与澄清等待；工具/LLM 调用入库并可回放；前端悬浮窗「星星助手」、问答历史与能力介绍已接入 assistant-ui。帮助文档检索设计见 [RAG 设计](docs/architecture/2026-12-22-help-center-doc-rag-design.md)（需 `SILICONFLOW_API_KEY` + `make index-docs`，缺配时降级不阻断）。
 - **质量与契约**：OpenAPI 快照 → `api-check` → 前端 SDK；标度整数零 float；RLS/越权/端点/租户/金标门禁；pytest/vitest。
 
 ## 技术栈
@@ -57,8 +68,9 @@
 | 层 | 技术 |
 |---|---|
 | 后端 | Python ≥ 3.12 · uv workspace · FastAPI · SQLAlchemy 2.0 async · asyncpg · Alembic |
-| 数据库 | PostgreSQL 16（多 schema + RLS） |
-| 任务 | PG 队列 + 独立 worker（SKIP LOCKED / 租约 / 心跳 / 单飞） |
+| 数据库 | PostgreSQL 16（多 schema + RLS）· pgvector（帮助文档检索，dev/prod 镜像 `pgvector/pgvector:pg16`） |
+| 任务 | PG 队列 + 独立 worker（SKIP LOCKED / 租约 / 心跳 / 单飞；含报告自动调度协程） |
+| AI / 检索 | LangGraph 编排 + 多供应商 LLM（智谱 GLM / 小米 MiMo）· 硅基流动 `bge-m3` embedding / `bge-reranker-v2-m3` rerank |
 | 前端 | Vite · React 18 · TypeScript（strict）· React Router · TanStack Query · Tailwind 3.4（`tw-` 前缀 / `preflight:false`）· Radix 包装层 · Nivo 0.99（图表）· assistant-ui（星星助手）· Vitest/RTL |
 | 明确未引入 | ECharts、Playwright（无直接依赖，不要假设已安装）；MSW 仅作为 assistant-ui 的可选 peer 出现在 lock，不用于本项目测试 |
 | 质量 | ruff · mypy strict · import-linter · pytest · vitest · tsc |
@@ -120,6 +132,13 @@ make sync-market
 # 4c) live 模式再同步板块公共数据（SECTOR_MODE=replay 默认可跳过）
 make sync-sectors
 
+# 4d) live 模式同步基准目录与基准行情（看板三线需要；replay 可跳过）
+make sync-instruments
+uv run python -m stock_api.cli sync-benchmark
+
+# 4e) 帮助文档检索索引（可选；需 SILICONFLOW_API_KEY，缺配时助手自动降级）
+make index-docs
+
 # 5) 起服务（api + worker + web；不会自动起 DB）
 make dev
 ```
@@ -131,6 +150,9 @@ make dev
 | **线上地址** | https://www.xingst.site |
 | **Dashboard** | http://127.0.0.1:5173/dashboard |
 | **归因** | http://127.0.0.1:5173/attribution |
+| **报告** | http://127.0.0.1:5173/reports |
+| **认知策略** | http://127.0.0.1:5173/strategies |
+| **人物画像** | http://127.0.0.1:5173/strategies/profile |
 | **审计** | http://127.0.0.1:5173/audit |
 | Web | http://127.0.0.1:5173 |
 | API | http://127.0.0.1:8000/api/v1 |
@@ -223,6 +245,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/jobs/rebuild-period \
 ```
 
 > 默认全新 seed 的演示流水为 2026-04~06（`DEMO_CLOCK=2026-10-01`，行情截至 2026-09-30）；**实际构建月以 `GET /api/v1/dashboard` 返回的 `legacy_period` 为准**。若资产未构建，Dashboard 会显示 `missing` +「去构建」入口。
+>
+> API-083 同时写入资产/持仓/暴露（`build_assets` 是唯一写入者）。看板三线中的基准线跟随用户设置（`PUT /settings/benchmark`，缺省默认基准）；live 模式需先 `make sync-instruments` + `uv run python -m stock_api.cli sync-benchmark`，缺行情时该线显式降级、不回退 `hs300_tr`。逐笔上下文用 `POST /trade-contexts/rebuild`（API-164）或人物画像页的空态入口重建。
 
 ## 常用命令
 
@@ -242,6 +266,9 @@ make sync-sectors      # live：同步板块公共数据（ARGS='--dry-run' 只�
 make sync-sector-industry  # live：只同步行业板块（THS）
 make sync-sector-concept   # live：只同步概念板块（THS）
 make sync-sector-bars  # live：只回填行业指数日线（ARGS='--start 2026-04-01'）
+make sync-instruments  # live：同步基准目录 market.instrument（指数/ETF/个股）
+# 基准行情：uv run python -m stock_api.cli sync-benchmark（当前无 make 目标）
+make index-docs        # 帮助文档切片索引（ARGS='--dry-run' 只检查；正式跑需 SILICONFLOW_API_KEY）
 
 # 质量
 make lint              # ruff + eslint + 前端 tsc
@@ -291,7 +318,7 @@ pnpm -r test                 # vitest
 ```
 
 - API client：`packages/api-client/src/http.ts`（手写传输层）+ `packages/api-client/src/api/generated/schema.d.ts`（契约生成，勿手改）；改接口后 `make api-snapshot && make sdk`。
-- 页面：登录/注册、**Dashboard**、交易流水、回合/详情、**回合洞察**、净值、资产、指标/详情/目录、**板块（`/sectors`）**、**归因（`/attribution`）**、**报告（`/reports`）**、**审计（`/audit`）**、**问答历史**、导入/导入记录、设置；`/exports` 为未完成功能占位页（可见、不返回假数据）。
+- 页面：登录/注册/找回密码、**Dashboard**（含三线图）、交易流水、回合/详情、**回合洞察**、净值、资产、指标/详情/目录、**板块（`/sectors`）**、**归因（`/attribution`）**、**报告（`/reports`）**、匿名分享页（`/s/<token>`）、**认知策略（`/strategies` 中心/模板/画像/对比/详情/规则/版本/评估）**、**审计（`/audit`）**、**问答历史**、导入/导入记录、设置；`/exports` 为未完成功能占位页（可见、不返回假数据）。
 
 ## 测试说明
 
@@ -322,8 +349,9 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 
 ## 已知未完成（二期暂停项）
 
-- Period2-10 导出、Period2-11 剩余的基准/隐私 API-056/057、Period2-13 导出页、Period2-14 `verify-p2` 与越权全量、Period2-15 前端零口径完整规则——共 5 项，约 5 人日。其中 2-15 已有 `parseFloat/parseInt/Number/toFixed` 基础规则与全 src 扫描，尚缺禁算术/禁结论拼接/禁裸 fetch/禁裸术语与 AST 断言。
-- G8 金标结构门禁（`make gate-golden-structure`）已绿；审批门禁仍有 **23 项红灯**（22 个 COVERAGE 夹具缺失 + `perf.fee_breakeven.blocked` 状态不符），`make gate-golden` 会红。
+- Period2-10 导出（API-059/060）、Period2-11 剩余的隐私 API-057 与行为规则 API-058、Period2-13 导出页、Period2-14 `verify-p2` 与越权全量、Period2-15 前端零口径完整规则——共 5 项，约 5 人日。其中 2-15 已有 `parseFloat/parseInt/Number/toFixed` 基础规则与全 src 扫描，尚缺禁算术/禁结论拼接/禁裸 fetch/禁裸术语与 AST 断言。
+- **生产 pgvector（H-3）**：帮助文档检索依赖 `vector` 扩展，dev 镜像已内置；生产库安装属 DBA 批准项，未获批不得部署 prod。
+- G8 金标结构门禁（`make gate-golden-structure`）已绿；审批门禁（`make gate-golden`）仍需人工收尾（COVERAGE 夹具缺失与 `perf.fee_breakeven.blocked` 状态不符）。
 - 三期（12 项、约 23 人日）未开始；其中 Period3-07 后端已落地，前端 P3 与完整验收待做。交付阶段进行中：Docker + nginx/Caddy 编排与部署准入清单已落地（8 项完成、9 项待运行验收），进度见 [部署准入清单](docs/DEPLOYMENT.md)。
 - 具体缺失/占位/验收 SKIP 见 [Dashboard 设计 §7](docs/architecture/2026-10-28-dashboard.md) 与 [DEV-PLAN 进度快照](docs/DEV-PLAN-v2.md#06-2026-12-13-进度快照)。
 
@@ -348,6 +376,10 @@ STOCK_DB_PORT=5433 make test-p2     # 显式指向 Docker 库（不改 .env 的 
 - [账单导入用户指南（2026-11-18，现行口径）](docs/user-guide/2026-11-18-bill-import-guide.md)
 - [LLM 可定制报告设计（Period2-09/13，已交付 2026-12-13）](docs/architecture/2026-12-13-llm-skill-md-reports.md) · [旧月度报告设计（superseded）](docs/architecture/2026-10-28-monthly-report.md)
 - [审计读取设计（API-065/066）](docs/architecture/2026-12-17-audit-log-read-design.md) · [实施任务拆分](docs/tasks/2026-12-17-audit-log-read-tasks.md)
+- [报告分享设计（API-043~045/130，2026-12-18）](docs/architecture/2026-12-18-report-share.md)
+- [认知策略 P0 数据设计（持仓/暴露/逐笔上下文，2026-12-18）](docs/architecture/2026-12-18-cognitive-strategy-data-design.md) · [P1 设计 v1.5（策略文档/规则评估/画像）](docs/architecture/2026-12-18-cognitive-strategy-p1-design.md) · [实施任务](docs/tasks/2026-12-18-cognitive-strategy-tasks.md) · [用户指南](docs/user-guide/cognitive-strategy.md)
+- [基准目录与三线基期=100 设计（2026-12-20）](docs/architecture/2026-12-20-benchmark-instrument-and-base100-chart-v1.3.md)
+- [帮助中心文档检索设计（RAG over pgvector，2026-12-22）](docs/architecture/2026-12-22-help-center-doc-rag-design.md) · [实施任务](docs/tasks/2026-12-22-help-center-doc-rag-tasks.md)
 - [S10 验收记录](docs/reviews/2026-10-27-p207-S10-acceptance.md)
 - [Period2-01/02 实施日志](docs/reviews/Period2-01-02-Implementation-Log.md)
 - [开发计划与进度快照](docs/DEV-PLAN-v2.md) · [PRD](docs/prd/PRD-v2.md)
