@@ -574,6 +574,8 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/holdings/rebuild"),
     ("get", "/trades/{trade_id}/context"),
     ("get", "/trade-contexts"),
+    # 2026-12-23（API-164）：重建逐笔上下文属业务数据（身份越权 → 403）
+    ("post", "/trade-contexts/rebuild"),
     # 2026-12-18（API-137~145/151）：认知策略 P1（身份越权 → 403）
     ("get", "/features"),
     ("get", "/strategies"),
@@ -765,6 +767,8 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/holdings/rebuild"),
     ("get", "/trades/{trade_id}/context"),
     ("get", "/trade-contexts"),
+    # 2026-12-23（API-164）
+    ("post", "/trade-contexts/rebuild"),
     # 2026-12-18（API-137~145/151 认知策略 P1）
     ("get", "/features"),
     ("get", "/strategies"),
@@ -980,6 +984,8 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/persona/rebuild":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
         kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
+    elif template == "/trade-contexts/rebuild":
+        kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
     return kwargs
 
 

@@ -7,6 +7,8 @@
 > 配图：archify 静态图 / 可交互 HTML（2026-12-08 重新生成，已含暂停/恢复与 checkpointer，见 §2）；本文另附 mermaid 图（GitHub / VSCode 原生渲染）。
 
 > 配套阅读：[面向 Agent 入门者的学习文档](02-agent-learning-guide.md)——由浅入深，以本系统为例讲怎么从零搭一个 Agent。
+>
+> **2026-12-25 更新**：新增 §4「ChatState 字段与落盘边界」与 §8.1「checkpoint 生产化待办」；工具口径改为 **15 内置 / 13 启用**且为单一路径（`TOOL_PLATFORM_ENABLED` 已下线）；Planner/理解/作答 prompt 版本对齐 `chat.plan.v4` / `chat.understand.v4` / `chat.answer.v4`。
 
 ---
 
@@ -18,7 +20,7 @@
 
 > **编排在 delivery，业务取数在 review，协议/SSE 在 api，展示在 web。**
 
-它**故意不是**一个自由 Agent：没有 `AgentExecutor`、没有 RAG/向量检索、没有任意工具调用（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L24-L39)）。**checkpointer 只用于执行断点**（暂停/恢复/澄清挂起），不存业务事实，也不替代 `chat_*` 业务表与回放。正确性靠「固定拓扑 + 白名单 + 校验降级 + 全量留痕可回放」保证，而不是靠模型自律。
+它**故意不是**一个自由 Agent：没有 `AgentExecutor`、没有任意工具调用（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L24-L39)）。唯一例外是 2026-12-22 落地的受控检索工具 `docs_search`（帮助文档 RAG：pgvector + 硅基流动 embedding/rerank，检索与向量 SQL 在 review/platform，delivery 只做规划路由），**不扩到对话历史或跨会话记忆**。**checkpointer 只用于执行断点**（暂停/恢复/澄清挂起），不存业务事实，也不替代 `chat_*` 业务表与回放。正确性靠「固定拓扑 + 白名单 + 校验降级 + 全量留痕可回放」保证，而不是靠模型自律。
 
 ---
 
@@ -51,7 +53,7 @@ flowchart TB
 
     subgraph RV["业务取数 stock_review（实现端口）"]
         FACADE["ChatQueryFacade implements ChatDataPort"]
-        BUILTIN["provider.py BUILTIN_SPECS 11 个内置只读工具"]
+        BUILTIN["provider.py BUILTIN_SPECS 15 个内置只读工具（13 启用）"]
     end
 
     subgraph PF["平台层 stock_platform"]
@@ -325,7 +327,7 @@ erDiagram
 | `purpose` | String(24) | 用途：`understanding` / `planning` / `answer` / `compression` 等 |
 | `provider` | String(24) | 供应商 id（`zhipu` / `xiaomi`） |
 | `model` | String(80) | 模型名 |
-| `prompt_version` | String(40) | Prompt 版本号（如 `chat.plan.v2`） |
+| `prompt_version` | String(40) | Prompt 版本号（如 `chat.plan.v4`） |
 | `request` | JSONB | 请求体（**已剔除密钥**） |
 | `response` | JSONB | 响应体 |
 | `prompt_tokens` | Integer | 输入 token |
@@ -357,6 +359,44 @@ erDiagram
 - 单例与连接池在 [chat_checkpointer.py](../../../backend/packages/platform/src/stock_platform/chat_checkpointer.py)：`CHAT_CHECKPOINTER_ENABLED` 控制启用，`CHAT_CHECKPOINTER_DSN` 缺省复用 owner DSN。
 - TTL `CHAT_CHECKPOINT_TTL_DAYS=7`；API 启动期 best-effort `gc()`：超时仍为 `paused`/`awaiting_input` 的 turn 置 `abort`，并删除过期 `thread_id` 断点。
 - checkpoint 只存执行态（`ChatState`），**不存业务事实**；业务数据仍以 `chat_*` 表为唯一来源。
+
+### ChatState 字段与落盘边界（2026-12-25 核对）
+
+`ChatState` 的每个键都是 `StateGraph(ChatState)` 的通道（[state.py L8-L38](../../../backend/packages/delivery/src/stock_delivery/chat/state.py#L8-L38)）：节点返回的 patch 写入通道后，由 `AsyncPostgresSaver` 在**每个 super-step 全量快照**落盘；`total=False` 只表示某些分支不写（该轮该键缺省），不代表“不落盘”。`graph.py` 的 `_node` 包装在每个节点出口额外写回 `events / event_seq / graph_version`（[graph.py L25-L35](../../../backend/packages/delivery/src/stock_delivery/chat/graph.py#L25-L35)）。
+
+| 字段 | 含义（写入节点） | 是否落 checkpoint | 原因 |
+|---|---|---|---|
+| `question` | 本轮问题；澄清补充后合并为新文本（入口 / `await_clarification`） | 存 | 恢复后要重跑 `understand`，必须还原“补充后的问题” |
+| `conversation` | 会话对象（id / 历史 / 摘要） | **不存**（通道从未写入） | 会话与历史是跨轮业务数据，只在 `chat_conversation/chat_message`；放 checkpoint 会重复存大对象并破坏“业务数据只在表”的边界 |
+| `context` | 上下文用量快照（`load_context`） | 存 | 体积小，`persist`/前端要展示占用；恢复后不必重建 |
+| `understanding` | 语义理解结果（意图/期间/实体/指代） | 存 | 恢复后 `compose/answer` 复用，避免二次调 LLM 导致同轮漂移 |
+| `results` | 工具结果 JSON（`execute_tools`） | 存 | 校验/作答的证据包；恢复后不重复取数，保证暂停前后一致 |
+| `answer` | 作答草稿 `AnswerDraft`（`compose/answer/await_clarification`） | 存 | `validate/persist` 与 SSE `done` 都读它；已生成答案不能因暂停丢失 |
+| `status` | 轮次状态（ok / degraded / aborted…） | 存 | 路由依赖它（澄清超限 `abort` → 直接 `persist`） |
+| `degrade_reason` | 降级原因码 | 存 | 恢复后继续降级分支，并原样落 `chat_turn.degrade_reason` |
+| `validation_errors` | 校验错误列表（`validate`） | 存 | 重试要把全部错误回传模型；恢复后清零会把“已失败”洗成“通过” |
+| `validation_warnings` | 校验警告列表 | 存 | 与错误一起回传，重试/落库需要完整告警 |
+| `retry_count` | 已重试次数 | 存 | 硬性限制只重试 1 次，恢复后归零会无限重试 |
+| `answer_attempts` | `answer` 实际调用次数 | 存 | `>=2` 强制 `fallback`，防校验脏状态死循环（2026-12-17 修复） |
+| `bundle` | 上下文装配结果（focus、压缩摘要等） | 存 | 恢复后避免重跑历史装配/压缩（可能触发 LLM），保证确定性与预算 |
+| `citations` | 引用列表（编号/来源） | 存 | `validate` 校验 `[[n]]`、最终回答与 trace 都依赖 |
+| `template` | 确定性模板答案（`compose`） | 存 | LLM 失败/零工具时直接持久化；恢复后仍要能输出兜底答案 |
+| `last_plan` | 最近一次 Planner 计划 | 存 | `persist` 要写 `chat_turn.plan`，trace 要展示规划决策 |
+| `last_planner` | 计划来源（`rules` / `llm`） | 存 | 与 plan 一起落库/展示 |
+| `llm_used` | 本轮是否成功调用过 LLM | 存 | 持久化、回放与统计的语义依据 |
+| `tool_logs` | 工具调用留痕（seq/args/结果） | 存 | 恢复后 `persist` 直接写 `chat_tool_call`，不重放工具；seq 保序 |
+| `llm_logs` | LLM 调用留痕（含 `request`/`response`/usage） | 存 | 写 `chat_llm_call`、预算与重试计数；**注意会带入完整 prompt 与原始响应（见 §8.1）** |
+| `events` | 执行时间线快照（每节点出口） | 存 | 恢复后 SSE 按 `from_seq` 续传，暂停前后时间线不丢 |
+| `event_seq` | 事件序号游标（每节点出口） | 存 | 去重与续传的唯一依据 |
+| `graph_version` | 图版本（每节点出口） | 存 | 版本不匹配拒绝恢复，避免新拓扑套旧断点 |
+| `clarify_count` | 已追问轮数 | 存 | 追问上限 `CHAT_CLARIFY_MAX_ROUNDS=2`，恢复后必须延续 |
+| `pending_prompt` | 澄清挂起提示 | 字段本身恒写 `None`（形式上有通道） | 真实提示在 `interrupt(prompt)` 的断点载荷 + `chat_turn.pending_prompt`，再存一份会形成第二真相来源 |
+
+补充：
+
+- **未启用 checkpointer**（`CHAT_CHECKPOINTER_ENABLED=false`）时以上字段全部不落盘；澄清走一次性回答，停止即终结。
+- **始终不进 checkpoint** 的内容：完整 prompt 之外的密钥、runtime 实例对象（锁/信号量/仓储）、业务表数据（消息/轮次/留痕本身）。但注意 `llm_logs`/`tool_logs` 目前会把请求与结果一并带入断点（见 §8.1）。
+- `resume/clarify` 的入口是 API 先按 `user_id` 取到该 turn，再用 `thread_id=turn_id` 读断点；checkpoint 表本身没有 `user_id` 列、不走 RLS。
 
 RLS 谓词统一为 `user_id = NULLIF(current_setting('app.user_id', true), '')::uuid`，由 API 层 `state.db.session(user_id=uid)` 在事务内 `SET LOCAL`（[platform/AGENTS.md §1](../../../backend/packages/platform/AGENTS.md)）。即使仓储漏过滤也不会串号，但**仓储方法仍必须显式收 `user_id`**（根 AGENTS.md 坑 3）。
 
@@ -427,19 +467,19 @@ sequenceDiagram
 
 | 契约 | 内容 | 消费者 |
 |---|---|---|
-| `INTENT_CATALOG` | 13 个意图的定义/正反例/槽位/关联能力 | understand prompt、能力发现 |
-| `CAPABILITY_CATALOG` | 12 个能力标签的定义/粒度/提供方/回退 | Planner prompt、能力发现 |
+| `INTENT_CATALOG` | 15 个意图的定义/正反例/槽位/关联能力 | understand prompt、能力发现 |
+| `CAPABILITY_CATALOG` | 14 个能力标签的定义/粒度/提供方/回退 | Planner prompt、能力发现 |
 | `CONSTRAINTS_SCHEMA` | 结构化槽位白名单与值域 | 理解/规划校验 |
-| `TOOL_CONTRACTS` | 11 个内置工具的输入/输出字段语义 | Planner、执行器 schema 校验 |
+| `TOOL_CONTRACTS` | 15 个内置工具（13 启用）的输入/输出字段语义 | Planner、执行器 schema 校验 |
 
-`LlmPlanner`（[tools/planner.py L443-L504](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L443-L504)）渲染目录调 LLM 出 `chat.plan.v1`，由 `CHAT_PLANNER_MODE=auto|rules|llm`（[config.py L193](../../../backend/packages/platform/src/stock_platform/config.py#L193)）切换；`llm` 模式失败**不回落规则**（设计决议）。规划结果落 `chat_turn.plan`/`planner`，供回放。能力发现 `GET /chat/capabilities`（API-120，[router L82](../../../backend/services/api/src/stock_api/routers/chat.py#L82)）把同一份目录渲染给前端「能力介绍」弹窗（[CapabilityDialog.tsx](../../../frontend/apps/web/src/assistant/capabilities/CapabilityDialog.tsx)）。
+`LlmPlanner`（[tools/planner.py L443-L504](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L443-L504)）渲染目录调 LLM 出 `chat.plan.v4`，由 `CHAT_PLANNER_MODE=auto|rules|llm`（[config.py L193](../../../backend/packages/platform/src/stock_platform/config.py#L193)）切换；`llm` 模式失败**不回落规则**（设计决议）。规划结果落 `chat_turn.plan`/`planner`，供回放。能力发现 `GET /chat/capabilities`（API-120，[router L82](../../../backend/services/api/src/stock_api/routers/chat.py#L82)）把同一份目录渲染给前端「能力介绍」弹窗（[CapabilityDialog.tsx](../../../frontend/apps/web/src/assistant/capabilities/CapabilityDialog.tsx)）。
 
 #### 5.4.1 规则引擎与 LLM Planner 的降级策略
 
 工具选择由两个 Planner 产出统一的 `ToolPlan`（`action ∈ call|answer|clarify` + `calls`），再交给 `ToolExecutor` 执行：
 
 - **`RulePlanner`（规则引擎，确定性兜底，不调 LLM）**：按 `INTENT_ROUTES`（意图→能力路由表，内存常量、不落库，[planner.py L50-L78](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L50-L78)）把理解出的意图映射到能力，再在工具目录里选内置工具；每条路由可配 `fallback_capability`（如 `round_detail` 缺 `round_id` 时回退 `rounds.read`），必需参数仍缺失也走回退；对 `tool_id` 去重、单轮最多 3 个；完全无匹配 → `clarify`（「当前工具目录没有匹配的能力」），否则 `reason=rule_fallback`（[planner.py L81-L130](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L81-L130)）。
-- **`LlmPlanner`（LLM 规划）**：渲染工具目录给 LLM，要求输出 JSON 计划（`prompt_version=chat.plan.v3`；v3 起要求报告类问题优先调 `load_report` 做上期对比）；解析先用 `json_repair` 容错，再做结构校验、工具必须在目录内、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py L381-L436](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L381-L436)）。
+- **`LlmPlanner`（LLM 规划）**：渲染工具目录给 LLM，要求输出 JSON 计划（`prompt_version=chat.plan.v4`；v4 起要求报告类问题优先调 `load_report` 做上期对比）；解析先用 `json_repair` 容错，再做结构校验、工具必须在目录内、不可重复、参数过 schema、单轮 ≤ `MAX_PLAN_CALLS=3`（[planner.py L381-L436](../../../backend/packages/delivery/src/stock_delivery/chat/tools/planner.py#L381-L436)）。
 
 **选择逻辑**由 `CHAT_PLANNER_MODE` 决定（`runtime._select_and_plan`，[runtime.py L357-L402](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L357-L402)）：
 
@@ -458,16 +498,15 @@ sequenceDiagram
 
 **可观测**：`plan.started` / `plan.repair` / `plan.fallback` / `plan.created` 事件写入 `chat_turn_event`；最终 `planner`（rules/llm）、`repairs`、`fallback` 落到 `chat_turn.plan`/`planner`，并计入指标 `CHAT_PLANNER_TOTAL{mode,result}`，`result ∈ success|repaired|fallback|rules`（[runtime.py L404-L414](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L404-L414)）。
 
-### 5.5 工具白名单（双路径，不允许任意工具调用）
+### 5.5 工具白名单（单一路径，不允许任意工具调用）
 
-14 个内置只读工具（**12 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / attribution_summary / nav_summary / sector_exposure / data_quality / metric_explain / load_report / docs_search`。**2026-12-15 起 `attribution_summary` 与 `sector_exposure` 下线**（`enabled=false`，实现与契约保留）；**2026-12-22 新增 `docs_search`**（帮助文档检索，仅内置、不暴露 MCP、单轮最多 2 次，检索与向量 SQL 在 review/platform，delivery 只做规划路由）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个下线工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
+15 个内置只读工具（**13 个启用**）定义在 [provider.py 的 BUILTIN_SPECS](../../../backend/packages/review/src/stock_review/application/chat/provider.py)：`assets_query / trades_query / rounds_query / round_detail / portfolio_snapshot / period_summary / performance_metrics / nav_summary / benchmark_summary / data_quality / metric_explain / load_report / docs_search`（13 启用）+ `attribution_summary / sector_exposure`（`enabled=false` 下线，实现与契约保留）。**2026-12-15 下线归因/板块工具**；**2026-12-23 新增 `benchmark_summary`**（同期间基准涨跌/回撤）；**2026-12-22 新增 `docs_search`**（帮助文档检索，仅内置、不暴露 MCP、单轮最多 2 次，检索与向量 SQL 在 review/platform，delivery 只做规划路由）：`ToolRegistry.snapshot()`、Planner 目录、`GET /chat/capabilities` 与 legacy `_tools_for()` 都不再暴露这两个下线工具，执行器对残留调用返回 `TOOL_NOT_ALLOWED`。
 
-两条路径并存（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L62-L97)）：
+**唯一路径**（[chat/AGENTS.md §1/§2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L42-L97)）：`ToolRegistry.snapshot()` → `RulePlanner`/`LlmPlanner` → `ToolExecutor.execute()`。执行器（[executor.py L30-L70](../../../backend/packages/delivery/src/stock_delivery/chat/tools/executor.py#L30-L70)）统一做：`side_effect != "read"` 拒绝、schema 校验、去重缓存、超时、预算 `CHAT_MAX_TOOL_CALLS`（默认 6，[config.py L197](../../../backend/packages/platform/src/stock_platform/config.py#L197)）。
 
-- `TOOL_PLATFORM_ENABLED=false`（默认）：`runtime._tools_for()` 按意图映射 + 去重，每轮 ≤3 个不同工具。
-- `TOOL_PLATFORM_ENABLED=true`：`ToolRegistry.snapshot()` → `RulePlanner`/`LlmPlanner` → `ToolExecutor.execute()`。执行器（[executor.py L30-L70](../../../backend/packages/delivery/src/stock_delivery/chat/tools/executor.py#L30-L70)）统一做：`side_effect != "read"` 拒绝、schema 校验、去重缓存、超时、预算 `CHAT_MAX_TOOL_CALLS`（默认 6，[config.py L197](../../../backend/packages/platform/src/stock_platform/config.py#L197)）。
+> `TOOL_PLATFORM_ENABLED` 已于 2026-12-18 下线（2026-12-19 曾整份回滚导致报告生成必然失败，现由 `test_tool_platform_flag_guard` 锁死）；`runtime._tools_for()` 仅作未注入 registry 的测试兜底，不是可切换的产品路径，**禁止加回开关**。
 
-内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`ChatQueryFacade` 是唯一数据入口。**两条路径都要保持可用，改工具不能只改一条。**
+内置工具元数据在 `stock_review/application/chat/provider.py` 的 `BUILTIN_SPECS` + handler；`ChatQueryFacade` 是唯一数据入口。
 `builtin.trades_query` 自 2026-12-15 起默认 `mode=summary`（汇总 + `category_label_summary`，无逐笔 items/citations），仅 `mode=full` 返回逐笔明细；报告编排显式注入 `mode=full`。
 
 ### 5.6 校验与降级
@@ -516,8 +555,8 @@ sequenceDiagram
 | # | 现状（事实） | 影响 | 建议方向（未做） |
 |---|---|---|---|
 | 1 | `ChatInflightRegistry` 是**单进程内存**态（[chat_inflight.py](../../../backend/packages/platform/src/stock_platform/chat_inflight.py)），部署为单进程 uvicorn | 多副本部署时每副本各自计数，`CHAT_MAX_INFLIGHT` 退化为 best-effort；停止 `task.cancel()` 也只在命中副本生效 | 若要多副本，需把 in-flight 与取消信号外移到 Redis/PG（行锁 + `SKIP LOCKED`），或前端 sticky session |
-| 2 | 工具双路径（legacy `_tools_for` + 新 ToolRegistry 平台）长期并存 | 新增工具必须两处都改 + 两套测试，易漏；行为可能漂移 | 评估是否把 `TOOL_PLATFORM_ENABLED` 永久切 true、删除 legacy 路径（需回归全部意图） |
-| 3 | checkpoint 只存**执行断点**（`thread_id=turn_id`，TTL 7 天），不存业务事实；仍**无 RAG/向量检索**（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39) 明确禁止 RAG） | 长会话仍靠 10 轮窗口 + 滚动摘要；无法跨会话检索历史或接入外部知识库 | 当前是**有意取舍**（确定性 > 灵活性）。checkpoint 解决的是暂停/恢复与澄清挂起，不是知识检索；若要 RAG 需先过设计，且不能破坏「数字必须来自工具证据」的校验前提 |
+| 2 | 工具双路径**已收口**：`TOOL_PLATFORM_ENABLED` 2026-12-18 下线，唯一路径是 `ToolRegistry → Planner → ToolExecutor`；`runtime._tools_for()` 仅测试兜底 | 若后续有人误加回开关会分叉；已由 `test_tool_platform_flag_guard` 锁死 | 保持单一实现；legacy `_tools_for()` 可在测试迁移完成后评估删除 |
+| 3 | checkpoint 只存**执行断点**（`thread_id=turn_id`，TTL 7 天），不存业务事实；对话历史**无 RAG/跨会话记忆**，仅有 `docs_search` 的帮助文档受控检索（[chat/AGENTS.md §依赖铁律](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L33-L39) 仍禁止 delivery 内做 RAG） | 长会话仍靠 10 轮窗口 + 滚动摘要；无法跨会话检索个人历史 | 当前是**有意取舍**（确定性 > 灵活性）。checkpoint 解决暂停/恢复与澄清挂起；若要做个人历史检索需先过设计，且不能破坏「数字必须来自工具证据」的校验前提 |
 | 4 | 供应商目录改动需重启 API；`llm_enabled` 在进程启动时解析 | 加新模型/换 key 不能热更新；用户偏好可热切但 provider 目录不行 | 目录可做配置中心热加载（注意 key 不落库、不打日志） |
 | 5 | 压缩摘要串行写回 `chat_conversation.summary`，无并发合并保护 | 同一用户并发 turn（虽被 in-flight 限到 1）写 summary 可能后写覆盖先写 | in-flight=1 已规避；若放开并发需加乐观锁 / 版本列（已有 `summary_version`） |
 | 6 | LLM 重试 `_complete_with_retry` 只在 runtime 层处理 429/超时/5xx/坏 JSON；`AUTH`/`CONTENT_FILTER`/`NOT_CONFIGURED` 不重试 | 符合预期，但 429 退避是 `LLM_RETRY_BACKOFF_SECONDS × 2^attempt`（默认 2s），高并发下可能放大流量 | 已有 `LLM_DAILY_TOKEN_BUDGET`、`CHAT_RPM` 兜底；监控 token/失败率即可 |
@@ -529,9 +568,22 @@ sequenceDiagram
 
 - **能力发现未做项**：能力点击埋点、输入联想 / 追问 / tooltip、「问得最多的问题」聚类（根 [AGENTS.md §0](../../../AGENTS.md) LLM Planner 段落）。
 - **多副本 / 水平扩展**：in-flight 与取消未跨进程同步（见 §7.1）。
-- **RAG / 跨会话记忆 / 向量检索**：当前刻意不做（见 §7.3）。
+- **跨会话记忆 / 对话历史向量检索**：刻意不做；帮助文档检索已由 `docs_search` 落地（2026-12-22），范围仅 `docs/user-guide`（见 §7.3）。
 - **写操作工具**：工具只能只读，写操作 / 任务提交不属于聊天工具（[chat/AGENTS.md §2](../../../backend/packages/delivery/src/stock_delivery/chat/AGENTS.md#L87-L97)）。
 - 其余二期项（月报同源接入等）暂停，见根 [AGENTS.md §0](../../../AGENTS.md)。
+
+### 8.1 checkpoint 生产化待办（2026-12-25 评估）
+
+> 结论：分层边界、状态内聚、幂等与版本校验符合框架规范；但作为**多租户生产**能力仍有下列缺口。以下均为**未做项**，落地前先过设计。
+
+| 级别 | 现状（事实） | 影响 | 建议方向（未做） |
+|---|---|---|---|
+| P0 | `ChatState.llm_logs` 落盘 `request`（完整 messages）与 `response`（原始返回），`tool_logs` 落盘完整 `args` 与 `result`（[runtime.py L1570-L1635](../../../backend/packages/delivery/src/stock_delivery/chat/runtime.py#L1570-L1635)），并随每步快照进断点表 | 断点表**无 `user_id`、无 RLS**，DB / DBA / 备份可读全部用户的提问、持仓金额与工具结果，与「密钥不入库、留痕最小化」原则冲突 | 落盘前裁剪：只留 hash/摘要/字段名/行数；完整请求响应仍归 `chat_llm_call`，两处职责分开 |
+| P0 | 每个 super-step 全量快照一次（8 个节点 ≈ 8 份状态副本），工具结果内部上限 1000 行 × 最多 3 个工具 | checkpoint 写放大与存储成本随轮次/结果线性膨胀，缺单轮 payload 上限与体积指标 | 加单轮 state 体积上限（超限置 `truncated`）与每轮体积/写入耗时指标 |
+| P1 | `gc()` 只在 API 启动期 best-effort 执行（[chat_checkpointer.py L84-L121](../../../backend/packages/platform/src/stock_platform/chat_checkpointer.py#L84-L121)） | 长期不重启则断点表持续膨胀；清理失败无告警 | 改为 worker 定时任务，并加「表大小 / 最老断点龄期 / 清理失败」监控 |
+| P1 | 超 TTL、GC 误删或 saver 不可用时 `resume`/`clarify` 失败，无专用错误码 | 断点失效只能表现为泛化 4xx/5xx，前端无法提示「断点已失效，请重新提问」 | 新增 `CHECKPOINT_EXPIRED`/`CHECKPOINT_UNAVAILABLE` 错误码 + 前端兜底文案，并补降级测试 |
+| P2 | `ChatState.conversation` 声明但从不写入；`pending_prompt` 恒为 `None`，真实提示在 interrupt 载荷与 `chat_turn.pending_prompt` | 形成第二真相来源，后续开发者易误用 | 删除两个无效通道，或在 `state.py` 注明「已废弃 / 仅占位」 |
+| P2 | 缺 checkpoint 维度可观测：写入耗时、失败率、断点命中率、连接池使用率 | 容量规划与故障定位只能靠猜；多副本时更明显 | 补 Prometheus 指标与日志；把 saver 连接池规格写入部署容量假设 |
 
 ---
 
