@@ -51,7 +51,7 @@ function periodMonths(start: string, end: string): string[] {
   return months;
 }
 
-/** 人物画像（/strategies/profile）：维度卡、中性标签、样本、证据；默认年初至当日。 */
+/** 人物画像（/persona）：维度卡、中性标签、样本、证据；默认年初至当日。 */
 export function StrategyPersona(): ReactElement {
   const initial = currentYearToDate();
   const queryClient = useQueryClient();
@@ -350,7 +350,7 @@ export function StrategyPersona(): ReactElement {
 
       {!personaQuery.isLoading && !personaQuery.isError && !snapshot ? (
         <section className="strategy-empty" aria-label="画像空态">
-          <h2>还没有可展示的画像</h2>
+          <h2>所选时间窗口还没有可展示的画像</h2>
           <p>
             画像消费所选期间的账单、资产表与逐笔上下文；缺口与补建入口见上方「先补齐数据源」。当前期间 {start} ~ {end}。
           </p>

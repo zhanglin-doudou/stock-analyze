@@ -848,7 +848,7 @@ If-Match: "3"
 
 ### 11.1 导航
 
-- 「核心」组含「认知策略」`/strategies`；「分析」组含「人物画像」`/strategies/profile`（2026-12-23 调整：画像不依赖评估，单独入口）；不新增独立全局“规则与评估”。
+- 「核心」组含「认知策略」`/strategies`；「分析」组含「人物画像」`/persona`（2026-12-26 调整：人物画像从认知策略剥离为独立一级页）；不新增独立全局“规则与评估”。
 - 面包屑：`分析 / 认知策略 / 策略名 / 评估`。
 - 评审决议：PRD 原文 `/strategy` 统一改为 `/strategies`，与 API 路径一致。
 
@@ -864,7 +864,7 @@ If-Match: "3"
 | `/strategies/:id/versions` | 版本列表 | 版本号/时间/抽取状态；只读历史/diff |
 | `/strategies/:id/evaluations` | 评估列表 | 期间/状态/N/M/覆盖；新建 |
 | `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条/暴露/入场/退出/规则/偏差/证据 |
-| `/strategies/profile` | 人物画像 | 维度卡/标签/样本/证据；默认年初至当日 |
+| `/persona` | 人物画像 | 维度卡/标签/样本/证据；默认年初至当日；独立一级页 |
 | `/strategies/compare` | 对比 | 声明 vs 实际、期间 A/B、版本 A/B |
 
 ### 11.3 零口径与降级

@@ -244,7 +244,7 @@ test("人物画像与三种对比", async ({ page, request }) => {
   const strategy = await seedStrategy(request, token);
 
   await loginAsSeed(page);
-  await page.goto("/strategies/profile");
+  await page.goto("/persona");
   await page.getByLabel("开始日期").fill("2025-08-01");
   await page.getByLabel("结束日期").fill("2026-06-30");
   const positionCard = page.locator(".strategy-dimension-grid article").filter({ hasText: "仓位水平" });
@@ -280,7 +280,7 @@ test("403 文案与空账号空态", async ({ page }) => {
   await expect(page.getByRole("region", { name: "空策略" })).toContainText("还没有策略", {
     timeout: 20_000,
   });
-  await page.goto("/strategies/profile");
+  await page.goto("/persona");
   await expect(page.getByRole("region", { name: "画像空态" })).toContainText("还没有可展示的画像", {
     timeout: 20_000,
   });

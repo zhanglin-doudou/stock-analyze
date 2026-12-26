@@ -852,7 +852,7 @@ describe("人物画像", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("还没有可展示的画像")).toBeTruthy();
+    expect(await screen.findByText("所选时间窗口还没有可展示的画像")).toBeTruthy();
     expect(await screen.findByText(/缺少覆盖该期间的认知策略规则评估/)).toBeTruthy();
   });
 
@@ -979,7 +979,7 @@ describe("人物画像", () => {
     );
 
     expect(await screen.findByText("画像加载失败。", {}, { timeout: 3000 })).toBeTruthy();
-    expect(screen.queryByText("还没有可展示的画像")).toBeNull();
+    expect(screen.queryByText("所选时间窗口还没有可展示的画像")).toBeNull();
   });
 
   it("维度值按 *_units 的 scale 展示，不出现裸整数/null/snake_case", () => {

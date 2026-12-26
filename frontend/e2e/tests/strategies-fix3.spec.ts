@@ -121,7 +121,7 @@ test("文档保存 409：VERSION_CONFLICT 提示可重新加载最新版本", as
 
 test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", async ({ page }) => {
   await loginAsSeed(page);
-  await page.goto("/strategies/profile");
+  await page.goto("/persona");
   await page.getByLabel("开始日期").fill("2025-08-01");
   await page.getByLabel("结束日期").fill("2026-06-30");
   const overview = page.getByRole("region", { name: "画像概览" });

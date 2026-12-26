@@ -139,10 +139,11 @@ export const appRoutes: RouteObject[] = [
       { path: "assets", element: <Assets /> },
       { path: "metrics", element: <Metrics /> },
       { path: "sectors", element: <Sectors /> },
-      // 认知策略：/strategies/profile 与 /strategies/compare 必须先于 /strategies/:strategyId。
+      // 人物画像是独立一级页。
+      { path: "persona", element: <StrategyPersona /> },
+      // 认知策略：/strategies/compare 必须先于 /strategies/:strategyId。
       { path: "strategies", element: <StrategyCenter /> },
       { path: "strategies/templates", element: <StrategyTemplates /> },
-      { path: "strategies/profile", element: <StrategyPersona /> },
       { path: "strategies/compare", element: <StrategyCompare /> },
       {
         path: "strategies/:strategyId",
