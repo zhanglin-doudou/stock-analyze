@@ -151,6 +151,7 @@ pytest_add_cli_args = ["-x", "-q", "-p", "no:cacheprovider"]
 also_copy = [
     "pyproject.toml",
     "backend/tests",
+    "docs/user-guide",
 ]
 
 [tool.importlinter]
