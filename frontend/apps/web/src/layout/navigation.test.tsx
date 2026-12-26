@@ -77,8 +77,8 @@ describe("导航文案", () => {
     expect(NAV_GROUPS[0].items.map((item) => item.to)).toContain("/dashboard");
   });
 
-  it("「分析」组有「人物画像」一级菜单，且与策略中心菜单不双高亮", () => {
-    const analysis = NAV_GROUPS.find((group) => group.id === "analysis");
+  it("「核心」组有「人物画像」一级菜单，且与策略中心菜单不双高亮", () => {
+    const analysis = NAV_GROUPS.find((group) => group.id === "core");
     expect(analysis?.items.map((item) => item.to)).toContain("/persona");
     expect(analysis?.items.find((item) => item.to === "/persona")?.label).toBe("人物画像");
     expect(isNavItemActive("/persona", "/persona")).toBe(true);

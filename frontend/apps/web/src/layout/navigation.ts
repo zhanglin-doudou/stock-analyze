@@ -33,6 +33,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/rounds-insights", label: "回合洞察", icon: "insights" },
       { to: "/attribution", label: "归因", icon: "attribution" },
       { to: "/reports", label: "报告", icon: "report" },
+      { to: "/persona", label: "人物画像", icon: "persona" },
       { to: "/chat", label: "星星助手", icon: "star", },
     ],
   },
@@ -46,7 +47,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
-      { to: "/persona", label: "人物画像", icon: "persona" },
     ],
   },
   {
