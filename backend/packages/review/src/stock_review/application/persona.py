@@ -81,7 +81,6 @@ def _rule_summary(run: Mapping[str, Any] | None) -> RuleSummary | None:
 def _exposure_day(row: Any) -> ExposureDay:
     return ExposureDay(
         position_ratio_units=row.position_ratio_units,
-        cash_ratio_units=row.cash_ratio_units,
         top1_equity_units=row.top1_mv_equity_units,
         top3_equity_units=row.top3_mv_equity_units,
         hhi_equity_units=row.hhi_equity_units,

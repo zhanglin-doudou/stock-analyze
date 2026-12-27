@@ -8,6 +8,7 @@ from typing import Any
 from stock_contracts.strategy_persona import (
     MISSING_NO_EVAL_RUN,
     MISSING_SAMPLE_INSUFFICIENT,
+    PERSONA_DIMENSIONS,
 )
 from stock_core.strategy_persona import (
     ClosedRound,
@@ -24,7 +25,6 @@ from stock_core.strategy_persona import (
 def _exposure(
     *,
     position: int | None = 50_000_000,
-    cash: int | None = 50_000_000,
     top1: int | None = 20_000_000,
     hhi: int | None = 15_000_000,
     industry_top1: int | None = 30_000_000,
@@ -32,7 +32,6 @@ def _exposure(
 ) -> ExposureDay:
     return ExposureDay(
         position_ratio_units=position,
-        cash_ratio_units=cash,
         top1_equity_units=top1,
         top3_equity_units=None,
         hhi_equity_units=hhi,
@@ -209,24 +208,6 @@ def test_industry_branches() -> None:
         period_kind="quarter",
     )
     assert balanced.dimensions["industry_structure"]["main_tag"]["code"] == "industry_balanced"
-
-
-def test_cash_branches() -> None:
-    for cash, code in (
-        (40_000_000, "cash_high"),
-        (20_000_000, "cash_mid"),
-        (5_000_000, "cash_low"),
-    ):
-        result = build_persona(
-            exposures=_quarter_exposures(cash=cash),
-            entries=[],
-            exits=[],
-            rounds=[],
-            flags=[],
-            rule_summary=None,
-            period_kind="quarter",
-        )
-        assert result.dimensions["cash_buffer"]["main_tag"]["code"] == code
 
 
 def test_entry_timing_branches() -> None:
@@ -502,6 +483,9 @@ def test_overall_status_and_missing_codes() -> None:
         period_kind="quarter",
     )
     assert partial.status == "partial"
+    assert list(partial.dimensions) == list(PERSONA_DIMENSIONS)
+    assert "cash_buffer" not in partial.dimensions
+    assert len(partial.dimensions) == 10
     assert any(item["code"] == MISSING_SAMPLE_INSUFFICIENT for item in partial.missing)
     assert "avg_position_ratio_units" in partial.dimensions["position_level"]["evidence"]
     assert partial.internal_scalars["position_level"] == 50_000_000

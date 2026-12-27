@@ -686,7 +686,7 @@ queued/running → cancelled（API-155）
 
 ### 9.1 数据来源与门槛
 
-- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 10 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
+- 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 9 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
 - 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
 - **空态诊断（2026-12-23）**：GET 无快照时按数据源缺口回缺失码——期间无 exposure → `PERSONA_NO_EXPOSURE_DATA`；否则至少 `PERSONA_SNAPSHOT_NOT_BUILT`（提示点重建），再附 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 说明规则维度前置缺失；未指定期间的请求只回 `PERSONA_SNAPSHOT_NOT_BUILT`。
 - **账单缺口（2026-12-23）**：指定期间时（快照有无都检）追加账单码——`ledger.trade` 与成功导入批次 `ranges` 都为空 → `PERSONA_NO_LEDGER_DATA`；覆盖优先用批次 `ranges.from/to`（期间无交易不等于漏账单），无批次时退回流水日期区间，覆盖不到期初/期末 → `PERSONA_LEDGER_COVERAGE_INCOMPLETE`。
@@ -703,14 +703,15 @@ queued/running → cancelled（API-155）
 | `position_level` | `exposure.position_ratio` | 仓位偏高/适中/偏低 | 月≥10 日；季≥20 日 |
 | `concentration` | `exposure.top1/top3`、`hhi_equity` | 较集中/持仓均衡/较分散 | 季≥20 日 |
 | `industry_structure` | `exposure.industry_top1`、行业覆盖 | 行业集中/分散/未覆盖 | 季≥20 日 + coverage ok/degraded |
-| `cash_buffer` | `exposure.cash_ratio` | 充足/一般/偏低 | 季≥20 日 |
 | `entry_timing` | `entry.ret_20d_pre/up_streak_pre/dist_high_20` | 回调买入/接近阶段高点/混合 | 季≥10 笔买入 |
+| `decision_bias` | 旗标（处置/摊平/追涨） | 有…倾向/无明显倾向 | 季≥10 回合；可多标签 |
 | `loss_exit_style` | `first_hit/days_to_stop/ret_vs_cost` | 触达后较快退出/持有等待/混合 | 季≥5 笔亏损清仓 |
 | `profit_exit_style` | `mfe/mae/days_to_target/first_hit` | 达到目标后退出/提前止盈/持有至回撤 | 季≥5 笔盈利清仓 |
 | `holding_patience` | `holding_trading_days` 中位数 | 短线/中短线/中长线 | 季≥10 笔清仓 |
-| `rule_consistency` | 最新评估 N/M | 一致性较高/存在偏离/样本不足 | M≥3 且覆盖≥50% |
-| `decision_bias` | 旗标（处置/摊平/追涨） | 有…倾向/无明显倾向 | 季≥10 回合；可多标签 |
 | `risk_profile` | `mae_pct`、最大回撤 | 回撤接近上限/可控/样本不足 | 季≥10 笔清仓 |
+| `rule_consistency` | 最新评估 N/M | 一致性较高/存在偏离/样本不足 | M≥3 且覆盖≥50% |
+
+- 展示顺序按相关性相邻，`rule_consistency` 置末；`cash_buffer` 与仓位水平重复，已移除（2026-12-27）。
 
 - 标签必须有 `code/中文名/定义/阈值/样本/证据`；同一维度 1 主标签 + 0~2 辅助。
 - 禁止“优秀/差/韭菜/赌徒/纪律差/能力弱”；不输出 0~100 分、不排名。

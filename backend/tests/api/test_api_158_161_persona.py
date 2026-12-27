@@ -548,10 +548,11 @@ async def test_api_158_partial_with_eval_and_neutral_tags(
     assert snapshot.status_code == 200, snapshot.text
     payload = snapshot.json()["snapshot"]
     assert payload["status"] == "partial"
-    # 11 维口径：key 与契约冻结顺序一致，每维带状态/样本/标签/证据
+    # 10 维口径：key 与契约冻结顺序一致，每维带状态/样本/标签/证据
     dimensions = payload["dimensions"]
-    assert len(dimensions) == 11
-    assert {item["dimension"] for item in dimensions} == set(PERSONA_DIMENSIONS)
+    assert len(dimensions) == 10
+    assert [item["dimension"] for item in dimensions] == list(PERSONA_DIMENSIONS)
+    assert "cash_buffer" not in {item["dimension"] for item in dimensions}
     for dimension in dimensions:
         assert dimension["status"] in {"ok", "insufficient"}
         assert isinstance(dimension["sample"], dict)

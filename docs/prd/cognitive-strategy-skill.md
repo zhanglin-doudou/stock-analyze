@@ -380,14 +380,15 @@
 | `position_level` 仓位水平 | `exposure.position_ratio` | 仓位偏高 / 仓位适中 / 仓位偏低 | 月度 ≥10 日；季度 ≥20 日 |
 | `concentration` 持仓集中度 | `top1/top3/hhi_equity` | 持仓较集中 / 持仓均衡 / 较分散 | 季度 ≥20 日 |
 | `industry_structure` 行业结构 | `weight_industry`（E_map）、行业覆盖 | 行业集中 / 行业分散 / 行业未覆盖 | 季度 ≥20 日且覆盖 ok/degraded |
-| `cash_buffer` 现金缓冲 | `cash_ratio` | 现金缓冲充足 / 一般 / 偏低 | 季度 ≥20 日 |
 | `entry_timing` 入场时机 | `ret_20d_pre`、`up_streak_pre`、`dist_high_20` | 回调买入 / 接近阶段高点买入 / 混合 | 季度 ≥10 笔买入 |
+| `decision_bias` 决策偏差 | 旗标：处置效应/摊平/追涨 | 有处置效应倾向 / 有摊平倾向 / 有追涨倾向 / 无明显倾向 | 季度 ≥10 笔回合；可多标签 |
 | `loss_exit_style` 亏损退出方式 | `first_hit`、`days_to_stop`、`ret_vs_cost` | 触达后较快退出 / 持有等待回本 / 混合 | 季度 ≥5 笔亏损清仓 |
 | `profit_exit_style` 盈利退出方式 | `mfe/mae`、`days_to_target`、`first_hit` | 达到目标后退出 / 提前止盈 / 持有至回撤 | 季度 ≥5 笔盈利清仓 |
 | `holding_patience` 持有周期 | `holding_trading_days` 中位数 | 短线 / 中短线 / 中长线 | 季度 ≥10 笔清仓 |
-| `rule_consistency` 规则一致性 | 最新评估 `N/M` | 一致性较高 / 存在偏离 / 样本不足 | `M≥3` 且覆盖 ≥50% |
-| `decision_bias` 决策偏差 | 旗标：处置效应/摊平/追涨 | 有处置效应倾向 / 有摊平倾向 / 有追涨倾向 / 无明显倾向 | 季度 ≥10 笔回合；可多标签 |
 | `risk_profile` 风险特征 | `mae_pct`、最大回撤 | 回撤接近上限 / 回撤可控 / 样本不足 | 季度 ≥10 笔清仓 |
+| `rule_consistency` 规则一致性 | 最新评估 `N/M` | 一致性较高 / 存在偏离 / 样本不足 | `M≥3` 且覆盖 ≥50% |
+
+> 展示顺序按相关性相邻，`rule_consistency` 置末；「现金缓冲」与仓位水平重复，已移除。
 
 ### 9.3 标签规则
 

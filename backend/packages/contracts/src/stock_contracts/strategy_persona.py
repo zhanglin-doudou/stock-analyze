@@ -1,7 +1,7 @@
 """认知策略人物画像契约（P1，T-CS-17a，设计 v1.5 §9）。
 
 零依赖、零 I/O：
-- 11 个维度的 key/中性标签/样本门槛在契约层冻结，纯计算在
+- 10 个维度的 key/中性标签/样本门槛在契约层冻结，纯计算在
   `stock_core.strategy_persona`，取数落库在 `stock_review.application.persona`。
 - 标签只做中性描述（偏高/适中/偏低、集中/均衡/分散等），禁止评分、排名与污名化。
 - 本人百分位仅在历史快照 ≥6 期时**内部计算**，API 响应不展示（设计 §9.1）。
@@ -19,33 +19,31 @@ PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.1.0"
 #: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
 
-#: 11 个画像维度（设计与 PRD §9.2 一致）。
+#: 10 个画像维度（设计与 PRD §9.2 一致）；顺序即展示顺序，规则一致性置末。
 PERSONA_DIMENSIONS: Final[tuple[str, ...]] = (
     "position_level",
     "concentration",
     "industry_structure",
-    "cash_buffer",
     "entry_timing",
+    "decision_bias",
     "loss_exit_style",
     "profit_exit_style",
     "holding_patience",
-    "rule_consistency",
-    "decision_bias",
     "risk_profile",
+    "rule_consistency",
 )
 
 DIMENSION_LABELS: Final[dict[str, str]] = {
     "position_level": "仓位水平",
     "concentration": "持仓集中度",
     "industry_structure": "行业结构",
-    "cash_buffer": "现金缓冲",
     "entry_timing": "入场时机",
+    "decision_bias": "决策倾向",
     "loss_exit_style": "亏损退出风格",
     "profit_exit_style": "盈利退出风格",
     "holding_patience": "持有耐心",
-    "rule_consistency": "规则一致性",
-    "decision_bias": "决策倾向",
     "risk_profile": "风险特征",
+    "rule_consistency": "规则一致性",
 }
 
 #: 日频维度样本门槛（按期间类型）。
@@ -98,7 +96,6 @@ class PersonaTagDef:
 _POSITION = "position_level"
 _CONCENTRATION = "concentration"
 _INDUSTRY = "industry_structure"
-_CASH = "cash_buffer"
 _ENTRY = "entry_timing"
 _LOSS_EXIT = "loss_exit_style"
 _PROFIT_EXIT = "profit_exit_style"
@@ -127,9 +124,6 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
         PersonaTagDef(
             "industry_uncovered", _INDUSTRY, "行业未覆盖", "期间无可用行业分类（pit=false）"
         ),
-        PersonaTagDef("cash_high", _CASH, "现金充足", "期间平均现金比例≥30%"),
-        PersonaTagDef("cash_mid", _CASH, "现金一般", "期间平均现金比例 10%~30%"),
-        PersonaTagDef("cash_low", _CASH, "现金偏低", "期间平均现金比例<10%"),
         PersonaTagDef("entry_pullback", _ENTRY, "回调买入", "买入前 20 日收益≤0 且距高点≤-5%"),
         PersonaTagDef(
             "entry_near_high",

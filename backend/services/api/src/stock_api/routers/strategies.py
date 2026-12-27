@@ -32,6 +32,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_EXPOSURE_DATA,
     MISSING_NO_LEDGER_DATA,
     MISSING_SNAPSHOT_NOT_BUILT,
+    PERSONA_DIMENSIONS,
 )
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
@@ -429,18 +430,25 @@ def _evidence_out(row: dict[str, Any]) -> StrategyEvalEvidenceOut:
 # ── 画像与对比出参（API-158~161）─────────────────────────────
 def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
     sample = row["sample"] or {}
+    dimension_map = row["dimensions"] or {}
     dimensions = [
         PersonaDimensionOut(
-            dimension=item["dimension"],
-            label=item["label"],
-            status=item["status"],
-            sample=item.get("sample") or {},
-            main_tag=PersonaTagOut(**item["main_tag"]) if item.get("main_tag") else None,
-            aux_tags=[PersonaTagOut(**tag) for tag in item.get("aux_tags") or []],
-            evidence=item.get("evidence") or {},
+            dimension=dimension_map[key]["dimension"],
+            label=dimension_map[key]["label"],
+            status=dimension_map[key]["status"],
+            sample=dimension_map[key].get("sample") or {},
+            main_tag=(
+                PersonaTagOut(**dimension_map[key]["main_tag"])
+                if dimension_map[key].get("main_tag")
+                else None
+            ),
+            aux_tags=[PersonaTagOut(**tag) for tag in dimension_map[key].get("aux_tags") or []],
+            evidence=dimension_map[key].get("evidence") or {},
         )
-        for item in (row["dimensions"] or {}).values()
+        for key in PERSONA_DIMENSIONS
+        if key in dimension_map
     ]
+    known_dimensions = set(PERSONA_DIMENSIONS)
     return PersonaSummaryOut(
         persona_id=row["persona_id"],
         period_start=row["period_start"],
@@ -460,10 +468,15 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
             rule_data_coverage=int(sample.get("rule_data_coverage") or 0),
         ),
         dimensions=dimensions,
-        tags=[PersonaTagOut(**tag) for tag in row["tags"] or []],
+        tags=[
+            PersonaTagOut(**tag)
+            for tag in row["tags"] or []
+            if tag.get("dimension") in known_dimensions
+        ],
         missing=[
             PersonaMissingOut(code=item["code"], dimension=item.get("dimension"))
             for item in row["missing"] or []
+            if item.get("dimension") is None or item.get("dimension") in known_dimensions
         ],
         computed_at=row["computed_at"],
     )

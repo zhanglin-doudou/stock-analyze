@@ -6,19 +6,18 @@ import {
   personaEvidenceHelp,
 } from "./personaHelp";
 
-/** 与 `stock_core.strategy_persona` 的 11 个维度代码一致；新增维度必须同步文档。 */
+/** 与 `stock_contracts.strategy_persona.PERSONA_DIMENSIONS` 的 10 个维度及展示顺序一致。 */
 const DIMENSION_CODES = [
   "position_level",
   "concentration",
   "industry_structure",
-  "cash_buffer",
   "entry_timing",
+  "decision_bias",
   "loss_exit_style",
   "profit_exit_style",
   "holding_patience",
-  "rule_consistency",
-  "decision_bias",
   "risk_profile",
+  "rule_consistency",
 ];
 
 /** 后端会写进 `evidence` 的全部字段；缺文档行会让维度卡少一行。 */
@@ -28,7 +27,6 @@ const EVIDENCE_KEYS = [
   "avg_top1_equity_units",
   "avg_industry_top1_units",
   "industry_rows",
-  "avg_cash_ratio_units",
   "avg_ret_20d_pre_units",
   "avg_dist_high_20_units",
   "avg_up_streak_pre",
@@ -62,12 +60,14 @@ const QUESTION_KEYS = [
 ];
 
 describe("人物画像帮助文档", () => {
-  it("11 个维度代码都有展示名与说明", () => {
+  it("10 个维度代码按展示顺序都有展示名与说明", () => {
     for (const code of DIMENSION_CODES) {
       const help = personaDimensionHelp(code);
       expect(help, `缺少维度 ${code}`).toBeTruthy();
       expect(help?.description.length).toBeGreaterThan(0);
     }
+    expect([...PERSONA_HELP_TABLES.dimensions.keys()]).toEqual(DIMENSION_CODES);
+    expect(PERSONA_HELP_TABLES.dimensions.has("cash_buffer")).toBe(false);
   });
 
   it("后端 evidence 字段全部有展示名与口径说明", () => {

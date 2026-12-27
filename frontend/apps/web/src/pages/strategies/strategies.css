@@ -95,6 +95,14 @@
   font-size: var(--fs-h3);
 }
 
+.strategy-dimension-code {
+  margin-left: 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .strategy-section {
   display: flex;
   flex-direction: column;

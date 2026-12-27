@@ -272,11 +272,6 @@ export function personaSampleRows(sample: PersonaSummary["sample"]): Array<[stri
 /** 后端已是整数百分比的键；展示时只补 `%`，不做换算。 */
 const PERSONA_PERCENT_KEYS = new Set(["pass_pct", "rule_coverage", "data_coverage"]);
 
-const PERSONA_SAMPLE_LABELS: Record<string, string> = {
-  n: "样本数",
-  min: "最小样本",
-};
-
 /** 画像维度值：`*_units` 按 evidence.scale 格式化为小数；null 显式 `—`，不展示裸整数。 */
 function personaFactValue(key: string, value: unknown, scale: number): string {
   if (value === null || value === undefined) return "—";
@@ -299,22 +294,25 @@ export interface PersonaFactRow {
   help: string | null;
 }
 
+/** 维度卡样本标签：可展示时只给样本数，样本不足时同时给出门槛下限。 */
+export function personaSampleLabel(
+  sample: Record<string, unknown>,
+  status: "ok" | "insufficient",
+): string {
+  const n = typeof sample["n"] === "number" ? String(sample["n"]) : "—";
+  const min = typeof sample["min"] === "number" ? String(sample["min"]) : "—";
+  return status === "ok" ? `样本数${n}` : `样本数${n}，不足${min}`;
+}
+
 /**
- * 画像维度样本/证据 → 可读键值行。
+ * 画像维度证据 → 可读键值行（样本数放在维度卡 ToneTag，不进入明细行）。
  *
  * evidence 的展示名与口径说明来自 `docs/user-guide/cognitive-strategy-persona.md`
  * （`personaHelp.ts` 解析），前端不维护第二份文案；文档缺行时该行不渲染。
  */
-export function personaFactRows(
-  sample: Record<string, unknown>,
-  evidence: Record<string, unknown>,
-): PersonaFactRow[] {
+export function personaFactRows(evidence: Record<string, unknown>): PersonaFactRow[] {
   const scale = typeof evidence["scale"] === "number" ? evidence["scale"] : 8;
   const rows: PersonaFactRow[] = [];
-  for (const [key, value] of Object.entries(sample)) {
-    const label = PERSONA_SAMPLE_LABELS[key];
-    if (label) rows.push({ label, value: personaFactValue(key, value, scale), help: null });
-  }
   for (const [key, value] of Object.entries(evidence)) {
     if (key === "scale") continue;
     const doc = personaEvidenceHelp(key);

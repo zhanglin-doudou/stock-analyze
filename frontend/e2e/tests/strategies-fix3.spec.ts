@@ -127,10 +127,12 @@ test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", asy
   const overview = page.getByRole("region", { name: "画像概览" });
   await expect(overview).toBeVisible({ timeout: 30_000 });
 
-  const cashCard = page
+  const positionCard = page
     .locator("article.strategy-card")
-    .filter({ has: page.getByRole("heading", { name: "现金缓冲" }) });
-  const row = cashCard.locator("dl.strategy-dl-compact > div").filter({ hasText: "平均现金比例" });
+    .filter({ has: page.getByRole("heading", { name: "仓位水平" }) });
+  const row = positionCard
+    .locator("dl.strategy-dl-compact > div")
+    .filter({ hasText: "平均仓位（比例）" });
   await expect(row).toHaveCount(1);
   const value = (await row.locator("dd").innerText()).trim();
   expect(value).toMatch(/^0\.\d+$/);
@@ -138,5 +140,5 @@ test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", asy
 
   const body = await page.locator("main, .strategy-page").first().innerText();
   expect(body).not.toContain("_units");
-  expect(body).not.toContain("avg_cash_ratio_units");
+  expect(body).not.toContain("avg_position_ratio_units");
 });

@@ -19,7 +19,7 @@ import { StrategyPersona } from "./StrategyPersona";
 import { StrategyTemplates } from "./StrategyTemplates";
 import { StrategyCompare } from "./StrategyCompare";
 import { diffRows } from "./diff";
-import { formatScaled, personaFactRows } from "./format";
+import { formatScaled, personaFactRows, personaSampleLabel } from "./format";
 import { StrategyProblemView, ExtractionResultPanel } from "./shared";
 import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
@@ -983,49 +983,40 @@ describe("人物画像", () => {
   });
 
   it("维度值按 *_units 的 scale 展示，不出现裸整数/null/snake_case", () => {
-    expect(
-      personaFactRows(
-        { n: 20, min: 10 },
-        { avg_cash_ratio_units: 15_000_000, scale: 8 },
-      ),
-    ).toEqual([
-      { label: "样本数", value: "20", help: null },
-      { label: "最小样本", value: "10", help: null },
-      { label: "平均现金比例", value: "0.15", help: null },
+    expect(personaFactRows({ avg_position_ratio_units: 15_000_000, scale: 8 })).toEqual([
+      { label: "平均仓位（比例）", value: "0.15", help: null },
     ]);
-    expect(personaFactRows({}, { avg_top1_equity_units: null, scale: 8 })).toEqual([
+    expect(personaFactRows({ avg_top1_equity_units: null, scale: 8 })).toEqual([
       { label: "平均第一大持仓权重（比例）", value: "—", help: null },
     ]);
-    expect(personaFactRows({}, { mystery_key: 1 })).toEqual([]);
+    expect(personaFactRows({ mystery_key: 1 })).toEqual([]);
+  });
+
+  it("样本数不进入 personaFactRows，改由 ToneTag 文案展示", () => {
+    expect(personaSampleLabel({ n: 20, min: 10 }, "ok")).toBe("样本数20");
+    expect(personaSampleLabel({ n: 3, min: 10 }, "insufficient")).toBe("样本数3，不足10");
   });
 
   it("单位与标签分开，带问号的指标从文档读取说明", () => {
-    const bias = personaFactRows(
-      { n: 95, min: 3 },
-      { disposition_hits: 65, average_down_hits: 178, chase_hits: 22 },
-    );
+    const bias = personaFactRows({ disposition_hits: 65, average_down_hits: 178, chase_hits: 22 });
     expect(bias.map((row) => [row.label, row.value])).toEqual([
-      ["样本数", "95"],
-      ["最小样本", "3"],
       ["处置类旗标命中（次）", "65"],
       ["摊平类旗标命中（次）", "178"],
       ["追涨类旗标命中（次）", "22"],
     ]);
-    for (const row of bias.slice(2)) {
+    for (const row of bias) {
       expect(row.help, `${row.label} 缺少问号说明`).toBeTruthy();
     }
 
-    const risk = personaFactRows({ n: 129, min: 3 }, { avg_mae_pct_units: -5_581_535, scale: 8 });
+    const risk = personaFactRows({ avg_mae_pct_units: -5_581_535, scale: 8 });
     expect(risk.map((row) => [row.label, row.value])).toEqual([
-      ["样本数", "129"],
-      ["最小样本", "3"],
       ["平均最大不利偏移（比例）", "-0.05581535"],
     ]);
-    expect(risk[2].help).toBeTruthy();
+    expect(risk[0].help).toBeTruthy();
 
     // 未勾选「卡片问号」的指标只展示数值，不挂说明。
     expect(
-      personaFactRows({}, { median_holding_days: 12 }).find((row) => row.label.startsWith("持有期"))?.help,
+      personaFactRows({ median_holding_days: 12 }).find((row) => row.label.startsWith("持有期"))?.help,
     ).toBeNull();
   });
 });

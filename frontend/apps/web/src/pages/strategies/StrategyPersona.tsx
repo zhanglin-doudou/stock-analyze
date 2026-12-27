@@ -15,6 +15,7 @@ import {
   assetBuildSummary,
   missingCodeLabel,
   personaFactRows,
+  personaSampleLabel,
   personaSampleRows,
 } from "./format";
 import { personaDimensionHelp } from "./personaHelp";
@@ -407,9 +408,12 @@ export function StrategyPersona(): ReactElement {
             {snapshot.dimensions.map((dimension) => (
               <article key={dimension.dimension} className="strategy-card">
                 <div className="strategy-card-head">
-                  <h3>{dimension.label}</h3>
+                  <h3>
+                    {dimension.label}
+                    <code className="strategy-dimension-code">{dimension.dimension}</code>
+                  </h3>
                   <ToneTag tone={dimension.status === "ok" ? "ok" : "muted"}>
-                    {dimension.status === "ok" ? "可展示" : "样本不足"}
+                    {personaSampleLabel(dimension.sample, dimension.status)}
                   </ToneTag>
                   <CardHelp
                     page="人物画像"
@@ -427,13 +431,7 @@ export function StrategyPersona(): ReactElement {
                   </div>
                 ) : null}
                 <dl className="strategy-dl strategy-dl-compact">
-                  <div>
-                    <dt>维度代码</dt>
-                    <dd>
-                      <code>{dimension.dimension}</code>
-                    </dd>
-                  </div>
-                  {personaFactRows(dimension.sample, dimension.evidence).map((row) => (
+                  {personaFactRows(dimension.evidence).map((row) => (
                     <div key={row.label}>
                       <dt className={row.help ? "strategy-dt-help" : undefined}>
                         {row.label}
