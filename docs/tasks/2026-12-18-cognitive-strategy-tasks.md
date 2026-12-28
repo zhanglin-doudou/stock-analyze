@@ -5,6 +5,8 @@
 > 设计依据：[认知策略 P0 技术设计 v1.3](../architecture/2026-12-18-cognitive-strategy-data-design.md)、[认知策略 P1 开发设计 v1.5](../architecture/2026-12-18-cognitive-strategy-p1-design.md)。本文不再单独解释口径，公式/列清单以设计为准。
 >
 > 阶段：P0 本期必须；P1 同批可后置；P2 后续。执行：串行=等前置；并行=可同时。
+>
+> 2026-12-28 注：人物画像重构（期间仅半年度/年度/自定义、LLM 短评入快照、通用 `prompt_template`、页面 4 模块/年度卡片、`PeriodInput` 半年度）已单独拆分为 [2026-12-28-persona-redesign-tasks.md](2026-12-28-persona-redesign-tasks.md)（T-PR-00~11）；原 T-CS-17a/19 中画像相关范围由该文件承接，评估/规则/对比（T-CS-16*/17b）不变。
 > 本文只做拆分；不改代码、不 commit。T-CS-00 复审通过前，01/03 暂停，02 保持未启动（仅条件放行）。
 
 ## 1. 总表

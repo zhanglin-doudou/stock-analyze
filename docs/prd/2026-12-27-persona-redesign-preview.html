@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>人物画像 · 页面重构设计预览 v2（Mock 数据）</title>
+<style>
+/* ── 设计 tokens（对齐 frontend/apps/web/src/styles/tokens.css）──────── */
+:root {
+  color-scheme: light;
+  --bg: #f6f5f0;
+  --surface: #fbfaf6;
+  --surface-2: #f1efe8;
+  --surface-raised: #ffffff;
+  --text: #1b1d19;
+  --text-2: #3c4038;
+  --muted: #5b6057;
+  --faint: #686d63;
+  --line: #e3e1d6;
+  --line-strong: #d3d1c4;
+  --accent: #3b5f4b;
+  --accent-soft: #ecefe8;
+  --accent-contrast: #ffffff;
+  --status-ok: #2f6b4f;
+  --status-ok-soft: rgba(47, 107, 79, 0.10);
+  --status-insufficient: #94703a;
+  --status-insufficient-soft: rgba(148, 112, 58, 0.10);
+  --status-blocked: #a8483a;
+  --status-blocked-soft: rgba(168, 72, 58, 0.10);
+  --status-missing: #7d8278;
+  --status-missing-soft: rgba(125, 130, 120, 0.12);
+  --font-ui: -apple-system, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Menlo, ui-monospace, monospace;
+  --fs-h2: 21px;
+  --fs-h3: 15px;
+  --fs-body: 14px;
+  --fs-sm: 12.5px;
+  --fs-xs: 11px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgba(27, 29, 25, 0.04);
+  --shadow-2: 0 8px 24px rgba(27, 29, 25, 0.06);
+  --shadow-hover: 0 10px 24px rgba(27, 29, 25, 0.10);
+  --focus-ring: 0 0 0 3px rgba(59, 95, 75, 0.28);
+  --rail-width: 220px;
+  --topbar-h: 58px;
+  --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+  --dur: 160ms;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0e12;
+  --surface: #10151b;
+  --surface-2: #151b23;
+  --surface-raised: #161d26;
+  --text: #d7e0ea;
+  --text-2: #aab7c7;
+  --muted: #8a97a8;
+  --faint: #738193;
+  --line: #1f2933;
+  --line-strong: #2e3a47;
+  --accent: #9fbfae;
+  --accent-soft: rgba(159, 191, 174, 0.14);
+  --accent-contrast: #0b0e12;
+  --status-ok: #4ec9a0;
+  --status-ok-soft: rgba(78, 201, 160, 0.14);
+  --status-insufficient: #e3aa52;
+  --status-insufficient-soft: rgba(227, 170, 82, 0.14);
+  --status-blocked: #f0716f;
+  --status-blocked-soft: rgba(240, 113, 111, 0.14);
+  --status-missing: #8a97a8;
+  --status-missing-soft: rgba(138, 151, 168, 0.16);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-hover: 0 10px 24px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 3px rgba(159, 191, 174, 0.35);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--fs-body)/1.55 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.muted { color: var(--muted); }
+
+/* ── App shell ─────────────────────────────────────────────── */
+.app-shell { display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr); min-height: 100vh; }
+.rail {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 14px 12px; background: var(--surface); border-right: 1px solid var(--line);
+}
+.rail-brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 12px; border-bottom: 1px solid var(--line); }
+.brand-mark {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: var(--r-sm); background: var(--accent); color: var(--accent-contrast);
+  font-family: var(--font-display); font-size: 17px; font-weight: 600;
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.brand-text strong { font-size: 14px; letter-spacing: 0.02em; }
+.brand-text small { color: var(--muted); font-size: var(--fs-xs); }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-group-title {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 8px 2px; color: var(--muted); font-size: var(--fs-xs); letter-spacing: 0.08em;
+}
+.nav-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-2); font-size: 13px; text-align: left;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.nav-item:hover { background: var(--surface-2); color: var(--text); }
+.nav-item .bullet { flex: none; width: 5px; height: 5px; border-radius: 50%; border: 1px solid var(--faint); }
+.nav-item.is-active { background: var(--accent-soft); color: var(--text); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+.nav-item.is-active .bullet { border-color: var(--accent); background: var(--accent); }
+.rail-bottom { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
+
+.shell-body { min-width: 0; display: flex; flex-direction: column; }
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  height: var(--topbar-h); padding: 0 28px; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.crumbs { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
+.crumb-sep { color: var(--line-strong); }
+.crumb-current { color: var(--text); font-weight: 500; }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.preview-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 50%, var(--line)); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--accent); font-size: var(--fs-xs); white-space: nowrap;
+}
+.preview-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.preview-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+.preview-state select {
+  height: 28px; padding: 0 6px; border: 1px dashed var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text-2); font-size: var(--fs-xs);
+}
+
+.main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 22px 28px 72px; display: flex; flex-direction: column; gap: 16px; }
+#page-body { display: flex; flex-direction: column; gap: 16px; }
+
+/* ── 通用 ─────────────────────────────────────────────────── */
+.page-head { display: flex; flex-direction: column; gap: 4px; }
+.page-head h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--font-display); font-size: var(--fs-h2); letter-spacing: 0.02em; }
+.page-sub { margin: 0; color: var(--muted); font-size: var(--fs-sm); max-width: 900px; }
+.disclaimer {
+  margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm);
+}
+.eyebrow { display: inline-block; color: var(--muted); font-size: var(--fs-xs); letter-spacing: 0.12em; }
+.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.period-control { display: flex; flex-direction: column; gap: 3px; }
+.period-control > .field-label { font-size: var(--fs-sm); color: var(--muted); }
+.period-input { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.period-fields { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.period-input select, .period-input input[type="date"] {
+  height: 34px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface-raised); color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.period-input .range-sep { color: var(--muted); font-size: var(--fs-sm); }
+.period-error { color: var(--status-blocked); font-size: var(--fs-xs); }
+.controls-note { align-self: center; font-size: var(--fs-xs); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface-raised); color: var(--text); font-size: 13px; white-space: nowrap;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.btn:hover { background: var(--surface-2); border-color: var(--muted); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.btn.icon { width: 34px; padding: 0; font-size: 16px; }
+.btn-text {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0;
+  background: transparent; color: var(--accent); font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+.btn-text:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.tag {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 2px 9px;
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-2);
+  color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; white-space: nowrap;
+}
+.tag-main {
+  padding: 3px 10px; border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: var(--accent-soft); color: var(--text); font-weight: 500;
+}
+.tag-aux { border-style: dashed; background: transparent; color: var(--text-2); }
+.tag-insufficient {
+  border-color: color-mix(in srgb, var(--status-insufficient) 38%, transparent);
+  background: var(--status-insufficient-soft); color: var(--status-insufficient);
+}
+.tone {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
+  border: 1px solid transparent; border-radius: var(--r-pill);
+  font-size: var(--fs-sm); line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tone.ok { border-color: color-mix(in srgb, var(--status-ok) 34%, transparent); background: var(--status-ok-soft); color: var(--status-ok); }
+.tone.warn { border-color: color-mix(in srgb, var(--status-insufficient) 34%, transparent); background: var(--status-insufficient-soft); color: var(--status-insufficient); }
+.tone.muted { border-color: color-mix(in srgb, var(--status-missing) 30%, transparent); background: var(--status-missing-soft); color: var(--status-missing); }
+.q-help {
+  display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px;
+  border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface);
+  color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 1; cursor: help;
+}
+.q-help:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ── 卡片 ─────────────────────────────────────────────────── */
+.card {
+  display: flex; flex-direction: column; gap: 12px; padding: 18px 20px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); box-shadow: var(--shadow-1);
+}
+.card h2, .card h3 { margin: 0; }
+.section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.section-head h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: var(--fs-h3); }
+.section-head .range { color: var(--muted); font-size: var(--fs-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+.section-head .meta { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+.section-head .head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ── 模块 1：总体概览 ─────────────────────────────────────── */
+.overview-card { border-top: 2px solid var(--accent); padding: 20px 22px; }
+.overview-tags {
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+}
+.ov-row {
+  display: grid; grid-template-columns: 156px minmax(0, 1fr); align-items: center; gap: 8px 14px;
+  padding: 11px 14px;
+}
+.ov-row + .ov-row { border-top: 1px dashed var(--line); }
+.ov-group { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ov-group .trait-icon { width: 28px; height: 28px; }
+.ov-group h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.ov-tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.ov-tag {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line)); border-radius: var(--r-pill);
+  background: var(--surface-raised); color: var(--text); font-size: 13px; line-height: 1.5;
+}
+.ov-tag .ov-dim { color: var(--muted); font-size: var(--fs-xs); }
+.ov-tag.aux { border-style: dashed; background: transparent; color: var(--text-2); }
+.ov-tag.na { border-color: color-mix(in srgb, var(--status-insufficient) 38%, transparent); background: var(--status-insufficient-soft); color: var(--status-insufficient); }
+.llm-box {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2);
+}
+.llm-box[data-state="off"] { border-style: dashed; }
+.llm-box[data-state="down"] { border-color: color-mix(in srgb, var(--status-insufficient) 45%, var(--line)); }
+.llm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.llm-badge {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--surface); color: var(--accent); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.02em;
+}
+.llm-hint { color: var(--muted); font-size: var(--fs-xs); }
+.llm-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-left: auto; }
+.llm-text {
+  margin: 0; padding-left: 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 50%, var(--line));
+  font-family: var(--font-display); font-size: 16.5px; line-height: 1.8; letter-spacing: 0.01em; text-wrap: pretty;
+}
+.llm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: var(--fs-xs); }
+.llm-placeholder, .llm-empty p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.7; }
+.llm-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.llm-empty p { flex-basis: 100%; }
+.llm-degraded {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 10px 12px; border-left: 3px solid var(--status-insufficient); border-radius: var(--r-sm);
+  background: var(--status-insufficient-soft);
+}
+.llm-degraded-mark {
+  display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--status-insufficient); color: var(--surface); font-size: 12px; font-weight: 700;
+}
+.llm-degraded strong { display: block; font-size: 13.5px; }
+.llm-degraded p { margin: 2px 0 0; color: var(--text-2); font-size: var(--fs-sm); }
+.llm-degraded > div { flex: 1 1 220px; }
+
+/* ── 模块 2：数据源统计 + 证据 ────────────────────────────── */
+.block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 4px 2px -2px; }
+.block-head h2 { margin: 0; font-size: var(--fs-h3); }
+.block-head p { margin: 0; font-size: var(--fs-sm); }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
+.stat-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow-1);
+}
+.stat-card .stat-label { color: var(--muted); font-size: var(--fs-xs); }
+.stat-card .stat-value { font-size: 17px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.stat-card .stat-value small { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; }
+.trait-icon {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+}
+.trait-icon svg { width: 17px; height: 17px; display: block; }
+.evidence-head { margin-top: 4px; }
+.evidence-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(256px, 100%), 1fr)); gap: 12px; }
+.evidence-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 13px 14px 11px;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+  box-shadow: var(--shadow-1);
+  transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.evidence-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-2px);
+}
+.evidence-card.is-insufficient { border-style: dashed; }
+.ev-dim-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ev-dim-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; min-width: 0; }
+.ev-dim-name .dim-label { font-size: 13.5px; font-weight: 600; }
+.ev-dim-name .dim-code { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; }
+.ev-dim-head .q-help { margin-left: 1px; }
+.ev-dim-head .tone { margin-left: auto; }
+.evidence-grid { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; }
+.evidence-grid .ev-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 5px 0; border-bottom: 1px dashed color-mix(in srgb, var(--line) 82%, transparent);
+}
+.evidence-grid .ev-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.evidence-grid .ev-row dt { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-sm); }
+.evidence-grid .ev-row dd { margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.evidence-empty { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; }
+.evidence-tip { margin: 0; color: var(--status-insufficient); font-size: var(--fs-sm); line-height: 1.6; }
+.ev-tags {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px;
+  margin-top: auto; padding-top: 9px; border-top: 1px dashed var(--line);
+}
+.ev-tags .tag { font-size: 12px; }
+
+/* ── 模块 3：与上期对比 ───────────────────────────────────── */
+.prev-period { color: var(--muted); font-weight: 400; font-size: 13px; }
+.change-list { display: flex; flex-direction: column; }
+.change-row {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-areas: "dim flow badge"; align-items: center; gap: 8px 12px;
+  padding: 9px 0; border-top: 1px dashed var(--line);
+}
+.change-row:first-child { border-top: 0; padding-top: 2px; }
+.change-dim { grid-area: dim; font-size: 13px; color: var(--text-2); }
+.change-flow { grid-area: flow; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.change-flow .arrow { color: var(--muted); padding: 0 2px; }
+.tag-before { background: var(--surface-2); color: var(--text-2); }
+.tag-after {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: var(--accent-soft); color: var(--text); font-weight: 500;
+}
+.delta-badge {
+  grid-area: badge; justify-self: end; padding: 2px 9px; border: 1px solid transparent;
+  border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 1.55; white-space: nowrap;
+}
+.delta-badge.change { border-color: color-mix(in srgb, var(--accent) 36%, transparent); background: var(--accent-soft); color: var(--accent); }
+.delta-badge.warn { border-color: color-mix(in srgb, var(--status-insufficient) 34%, transparent); background: var(--status-insufficient-soft); color: var(--status-insufficient); }
+.same-line { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; }
+.same-line strong { color: var(--text-2); font-weight: 500; margin-right: 6px; }
+.prev-empty { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.7; }
+
+/* ── 模块 4：历史（年度卡片）──────────────────────────────── */
+.year-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.year-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-1);
+}
+.year-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.year-head h3 { font-size: var(--fs-h3); }
+.year-head .muted { font-size: var(--fs-xs); }
+.year-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.year-item {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--surface-raised); text-align: left;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.year-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+.year-item.is-active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.item-top { display: flex; align-items: center; gap: 6px; }
+.chip-glyph { font-size: 11.5px; line-height: 1; }
+.chip-glyph.ok { color: var(--status-ok); }
+.chip-glyph.warn { color: var(--status-insufficient); }
+.chip-glyph.muted { color: var(--status-missing); }
+.item-label { font-size: 13px; font-weight: 500; }
+.item-range { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.more-link { align-self: flex-start; font-size: var(--fs-sm); }
+
+/* ── 空态 ─────────────────────────────────────────────────── */
+.empty-card { align-items: flex-start; padding: 24px 22px; }
+.empty-card h2 { font-size: var(--fs-h3); }
+.empty-card p { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.7; }
+
+/* ── Modal ────────────────────────────────────────────────── */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(15, 18, 15, 0.42);
+}
+.modal {
+  width: min(580px, 100%); max-height: min(82vh, 720px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); box-shadow: var(--shadow-2);
+}
+.modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.modal-head h3 { font-size: var(--fs-h3); }
+.modal-head p { margin: 3px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+.modal-list { display: flex; flex-direction: column; gap: 6px; }
+.modal-item {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-raised); text-align: left;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.modal-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+.modal-item.is-active { border-color: var(--accent); background: var(--accent-soft); }
+.modal-item .mi-label { font-size: 13px; font-weight: 500; display: block; }
+.modal-item .mi-range { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.modal-item .mi-meta { color: var(--muted); font-size: var(--fs-xs); text-align: right; }
+.prompt-field { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-sm); color: var(--text-2); }
+.prompt-field pre, .prompt-field textarea {
+  margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--text-2); font-family: var(--font-ui); font-size: var(--fs-sm); line-height: 1.65;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.prompt-field textarea { width: 100%; min-height: 170px; resize: vertical; background: var(--surface-raised); color: var(--text); }
+.prompt-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.prompt-foot .actions { display: inline-flex; gap: 8px; margin-left: auto; }
+.placeholder-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.placeholder-chips code { padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+/* ── 设计说明 / Toast ─────────────────────────────────────── */
+.spec-notes { padding: 0; gap: 0; }
+.spec-notes summary { padding: 12px 20px; color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; }
+.spec-notes summary::-webkit-details-marker { display: none; }
+.spec-notes summary::before { content: "▸ "; color: var(--muted); }
+.spec-notes details[open] summary::before { content: "▾ "; }
+.spec-body { padding: 0 20px 16px; border-top: 1px dashed var(--line); }
+.spec-body ul { margin: 12px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.65; }
+.spec-body code { font-family: var(--font-mono); font-size: 11.5px; }
+.toast {
+  position: fixed; left: 50%; bottom: 28px; z-index: 90; transform: translateX(-50%);
+  padding: 8px 16px; border-radius: var(--r-sm); background: var(--text); color: var(--bg);
+  font-size: 13px; box-shadow: var(--shadow-2); white-space: nowrap;
+}
+
+/* ── 补充组件 ─────────────────────────────────────────────── */
+.section-block { display: flex; flex-direction: column; gap: 12px; }
+.empty-actions { display: flex; gap: 8px; margin-top: 4px; }
+.switch { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-ui {
+  position: relative; flex: none; width: 32px; height: 18px; border-radius: var(--r-pill);
+  background: var(--line-strong); transition: background var(--dur) var(--ease);
+}
+.switch-ui::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--surface-raised); box-shadow: var(--shadow-1);
+  transition: transform var(--dur) var(--ease);
+}
+.switch input:checked + .switch-ui { background: var(--accent); }
+.switch input:checked + .switch-ui::after { transform: translateX(14px); }
+.switch input:focus-visible + .switch-ui { box-shadow: var(--focus-ring); }
+
+/* ── 响应式 ───────────────────────────────────────────────── */
+@media (max-width: 980px) {
+  .app-shell { grid-template-columns: 1fr; }
+  .rail { display: none; }
+  .topbar { padding: 0 16px; }
+  .main { padding: 18px 16px 56px; }
+}
+@media (max-width: 760px) {
+  .topbar { height: auto; min-height: var(--topbar-h); padding: 10px 16px; flex-wrap: wrap; }
+  .preview-pill { display: none; }
+  .overview-card { padding: 16px 14px; }
+  .llm-actions { margin-left: 0; flex-basis: 100%; }
+  .llm-text { font-size: 15.5px; }
+  .ov-row { grid-template-columns: 1fr; align-items: start; gap: 8px; }
+  .change-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "dim badge" "flow flow";
+  }
+  .year-items { grid-template-columns: 1fr; }
+  .modal { padding: 16px 14px; }
+}
+@media (max-width: 420px) {
+  .card { padding: 14px 14px; }
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+  .controls .btn { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="rail" aria-label="主导航（示意）">
+    <div class="rail-brand">
+      <span class="brand-mark" aria-hidden="true">复</span>
+      <span class="brand-text"><strong>交易复盘</strong><small>行为复盘工作台</small></span>
+    </div>
+    <nav class="nav-group" aria-label="核心">
+      <div class="nav-group-title"><span>核心</span><span aria-hidden="true">▾</span></div>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>看板</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>认知策略</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>回合洞察</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>归因</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>报告</button>
+      <button type="button" class="nav-item is-active" aria-current="page"><span class="bullet" aria-hidden="true"></span>人物画像</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>星星助手</button>
+    </nav>
+    <nav class="nav-group" aria-label="分析">
+      <div class="nav-group-title"><span>分析</span><span aria-hidden="true">▾</span></div>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>资产</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>回合</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>净值与收益</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>指标</button>
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>板块</button>
+    </nav>
+    <nav class="nav-group" aria-label="数据">
+      <div class="nav-group-title"><span>数据</span><span aria-hidden="true">▸</span></div>
+    </nav>
+    <div class="rail-bottom">
+      <button type="button" class="nav-item" data-action="mock"><span class="bullet" aria-hidden="true"></span>设置</button>
+    </div>
+  </aside>
+
+  <div class="shell-body">
+    <header class="topbar">
+      <div class="crumbs" aria-label="面包屑">
+        <span>交易复盘</span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">人物画像</span>
+      </div>
+      <div class="topbar-right">
+        <span class="preview-pill"><span class="preview-dot" aria-hidden="true"></span>设计预览 v2 · Mock 数据</span>
+        <label class="preview-state" title="仅用于预览 LLM 短评的三种状态">
+          <span>短评状态</span>
+          <select id="llm-mode-preview" aria-label="预览 LLM 短评状态">
+            <option value="ok">已生成</option>
+            <option value="empty">未生成</option>
+            <option value="down">服务不可用</option>
+          </select>
+        </label>
+        <button type="button" class="btn" id="theme-toggle" data-action="toggle-theme" aria-label="切换到深色模式">深色模式</button>
+      </div>
+    </header>
+
+    <main class="main" id="main">
+      <header class="page-head">
+        <h1>人物画像
+          <span class="q-help" role="img" aria-label="人物画像使用指南" title="用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、规则一致性；并可按需生成 LLM 短评。">?</span>
+        </h1>
+        <p class="page-sub">用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、规则一致性。这是行为描述，不是能力评价。</p>
+      </header>
+      <p class="disclaimer">认知策略用于复盘「声明 vs 实际」，规则、画像与 LLM 短评只描述事实与证据，不构成投资建议；平台不提供买入/卖出指令、目标价或收益预测。</p>
+
+      <div class="controls" aria-label="期间与操作">
+        <div class="period-control">
+          <span class="field-label">期间</span>
+          <span class="period-input" id="period-input" aria-label="期间选择（PeriodInput 示意）"></span>
+        </div>
+        <button type="button" class="btn" data-action="mock">刷新</button>
+        <button type="button" class="btn primary" data-action="mock">重建画像</button>
+        <span class="controls-note muted">PeriodInput：半年度 / 年度 / 自定义</span>
+      </div>
+
+      <div id="page-body"></div>
+
+      <section class="card spec-notes" aria-label="设计说明">
+        <details>
+          <summary>设计说明 · v2（2026-12-28 需求变更 · Mock 数据）</summary>
+          <div class="spec-body">
+            <ul>
+              <li><strong>4 个模块（自上而下）</strong>：① 总体概览（四行标签列表 + LLM 短评）；② 数据源统计 + 证据（平铺证据卡片，标签展示在每张卡片底部）；③ 与上期对比（位于证据之后）；④ 历史（年度卡片）。</li>
+              <li><strong>期间类型</strong>：仅半年度（上半年、下半年）、年度、自定义；期间使用 <code>PeriodInput</code>（示意：类型 + 年份 + 上/下半年，或自定义起止日期）；不再新建月度/季度画像。</li>
+              <li><strong>LLM 短评</strong>：重建画像时由接口参数 <code>use_llm</code>（不传时后端默认 <code>false</code>）控制调用 LLM，短评写入 <code>persona_snapshot</code> 行内并随 <code>persona_snapshot_id</code> 唯一（API-159 历史列表不返回）；开关默认值/修改由前端设置；不可用时降级为「LLM 服务不可用」并保留确定性标签与证据；未生成时展示友好提示与生成入口（触发重建）；系统提示词固定 + 用户提示词可改（带默认用户提示词，复用通用 <code>prompt_template</code> 与 <code>/prompt-templates/persona/comment</code> 接口）。右上角「短评状态」仅用于预览三种状态。</li>
+              <li><strong>历史年度卡片</strong>：每年一张卡，按「上半年、下半年、年度、自定义期间 1..N」固定顺序取前 4 个展示（缺少不显示、允许补位）；总数超过 4 期时通过「查看全部」弹窗展示全部（自定义期间含遗留月/季，按期间结束时间倒序编号）。同期间多次重建只展示最新，点击期次切换并同步期间选择。</li>
+              <li><strong>排版</strong>：总体概览的标签按「仓位与结构 / 入场与决策 / 退出与持有 / 规则一致性」四行列表排列（每行各自 SVG 图标，标签容器 flex row wrap，10 个主标签 + N 个辅助标签分类归行），取消页面内跳转链接；证据卡片平铺展示全部维度证据（不再折叠），卡片底部展示该维度标签，悬停有阴影；与上期对比放在证据之后。</li>
+              <li><strong>Mock 快照</strong>：2026 年（上半年 / 下半年 / 年度 / 自定义期间 1 / 自定义期间 2）、2025 年（上半年 / 年度 / 自定义期间 1 / 自定义期间 2）、2024 年（年度）。切换期间可查看空态、无同类型上一期等状态。</li>
+            </ul>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- 年度全部画像弹窗 -->
+<div class="modal-backdrop" id="year-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="year-modal-title">
+    <div id="year-modal-content"></div>
+  </div>
+</div>
+
+<!-- 编辑短评提示词弹窗 -->
+<div class="modal-backdrop" id="prompt-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="prompt-modal-title">
+    <div class="modal-head">
+      <div>
+        <h3 id="prompt-modal-title">编辑短评提示词</h3>
+        <p>仅影响你自己的 LLM 短评；系统提示词固定不可修改，短评在重建画像时写入 persona_snapshot 并随 persona_snapshot_id 唯一；复用通用 prompt_template（purpose=persona）接口。</p>
+      </div>
+      <button type="button" class="btn icon" data-action="close-modal" aria-label="关闭">×</button>
+    </div>
+    <label class="prompt-field">
+      <span>系统提示词（固定）</span>
+      <pre>你是交易行为复盘助手。只依据提供的画像标签、样本与证据生成中性概述；禁止评分、排名、收益预测与买卖建议；样本不足必须明示；输出不超过 200 字。</pre>
+    </label>
+    <label class="prompt-field">
+      <span>用户提示词（仅本人生效，可修改；带默认用户提示词）</span>
+      <textarea id="prompt-input" aria-label="短评提示词模板" spellcheck="false"></textarea>
+    </label>
+    <div class="placeholder-chips" aria-label="可用占位符">
+      <code>{{period}}</code><code>{{tags}}</code><code>{{sample}}</code><code>{{evidence}}</code><code>{{missing}}</code>
+    </div>
+    <div class="prompt-foot">
+      <button type="button" class="btn-text" data-action="reset-prompt">恢复默认</button>
+      <div class="actions">
+        <button type="button" class="btn" data-action="close-modal">取消</button>
+        <button type="button" class="btn primary" data-action="save-prompt">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script>
+(function () {
+  "use strict";
+
+  var ICON_STRUCTURE = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h14M3 10h14M3 15.5h14"/><circle cx="7" cy="4.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="13" cy="10" r="1.7" fill="currentColor" stroke="none"/><circle cx="9" cy="15.5" r="1.7" fill="currentColor" stroke="none"/></svg>';
+  var ICON_ENTRY = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="5.8"/><path d="M10 2.2v2.8M10 15v2.8M2.2 10H5M15 10h2.8"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/></svg>';
+  var ICON_EXIT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5H4.5v13H8"/><path d="M8.5 10h8"/><path d="M13.5 6.5 17 10l-3.5 3.5"/></svg>';
+  var ICON_RULE = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 16 4.5v5c0 4-2.6 6.6-6 8-3.4-1.4-6-4-6-8v-5L10 2.5Z"/><path d="m7.2 9.8 2 2 3.6-3.8"/></svg>';
+
+  /* ── 维度与分组（与契约 PERSONA_DIMENSIONS 顺序一致）────────────── */
+  var GROUPS = [
+    { id: "structure", title: "仓位与结构", icon: ICON_STRUCTURE, dims: ["position_level", "concentration", "industry_structure"] },
+    { id: "entry", title: "入场与决策", icon: ICON_ENTRY, dims: ["entry_timing", "decision_bias"] },
+    { id: "exit", title: "退出与持有", icon: ICON_EXIT, dims: ["loss_exit_style", "profit_exit_style", "holding_patience", "risk_profile"] },
+    { id: "rule", title: "规则一致性", icon: ICON_RULE, dims: ["rule_consistency"] }
+  ];
+
+  var DIM_META = {
+    position_level: { label: "仓位水平", description: "期间每日仓位比例（持仓市值 ÷ 总资产）的均值：≥80% 偏高、40%~80% 适中、<40% 偏低。" },
+    concentration: { label: "持仓集中度", description: "用权益 HHI 与第一大权益持仓权重判定较集中、持仓均衡或较分散；现金不参与标签。" },
+    industry_structure: { label: "行业结构", description: "按行业分类可用（时点一致）的每日第一大行业权重判定行业集中、行业均衡或行业分散；行业不可用时标「行业未覆盖」。" },
+    entry_timing: { label: "入场时机", description: "看买入前 20 日涨跌与买入时距 20 日高点的位置，区分回调买入、接近阶段高点与混合。" },
+    decision_bias: { label: "决策倾向", description: "看处置、摊平、追涨三类账单旗标的命中次数，≥3 次即给出对应倾向标签；可同时有多个标签，没有达标旗标时显示无明显倾向。" },
+    loss_exit_style: { label: "亏损退出风格", description: "看止损触达后到实际卖出的天数：≤3 个交易日为较快退出，>5 个交易日或未触达为持有等待。" },
+    profit_exit_style: { label: "盈利退出风格", description: "看盈利清仓的首个触发条件与最大浮盈差：达到目标后退出、提前止盈、持有至回撤或混合。" },
+    holding_patience: { label: "持有耐心", description: "已平仓回合的持有交易日中位数：≤10 短线、11~30 中短线、>30 中长线。" },
+    risk_profile: { label: "风险特征", description: "看盈利与亏损清仓样本的最大不利偏移均值：≤-10% 为回撤接近上限，其余为回撤可控。" },
+    rule_consistency: { label: "规则一致性", description: "最新一次覆盖该期间的成功评估里，可判定规则 M≥3 且数据覆盖率 ≥50% 才判定；符合度 ≥70% 为一致性较高。" }
+  };
+
+  var TAGS = {
+    position_high: { code: "position_high", dimension: "position_level", label: "仓位偏高", definition: "期间平均仓位≥80%" },
+    position_mid: { code: "position_mid", dimension: "position_level", label: "仓位适中", definition: "期间平均仓位 40%~80%" },
+    position_low: { code: "position_low", dimension: "position_level", label: "仓位偏低", definition: "期间平均仓位<40%" },
+    concentration_high: { code: "concentration_high", dimension: "concentration", label: "较集中", definition: "权益 HHI≥0.25 或 Top1≥30%" },
+    concentration_balanced: { code: "concentration_balanced", dimension: "concentration", label: "持仓均衡", definition: "权益 HHI 0.10~0.25 且 Top1 15%~30%" },
+    concentration_low: { code: "concentration_low", dimension: "concentration", label: "较分散", definition: "权益 HHI≤0.10 且 Top1≤15%" },
+    industry_concentrated: { code: "industry_concentrated", dimension: "industry_structure", label: "行业集中", definition: "Top1 行业权重≥50%" },
+    industry_balanced: { code: "industry_balanced", dimension: "industry_structure", label: "行业均衡", definition: "Top1 行业权重 25%~50%" },
+    industry_diversified: { code: "industry_diversified", dimension: "industry_structure", label: "行业分散", definition: "Top1 行业权重≤25%" },
+    entry_pullback: { code: "entry_pullback", dimension: "entry_timing", label: "回调买入", definition: "买入前 20 日收益≤0 且距高点≤-5%" },
+    entry_near_high: { code: "entry_near_high", dimension: "entry_timing", label: "接近阶段高点", definition: "距前 20 日高点≥-2% 且买入前连涨≥2 天" },
+    entry_mixed: { code: "entry_mixed", dimension: "entry_timing", label: "混合", definition: "其余入场形态" },
+    loss_exit_fast: { code: "loss_exit_fast", dimension: "loss_exit_style", label: "触达后较快退出", definition: "止损触达后≤3 个交易日退出" },
+    loss_exit_wait: { code: "loss_exit_wait", dimension: "loss_exit_style", label: "持有等待", definition: "止损触达后>5 个交易日或未触达" },
+    loss_exit_mixed: { code: "loss_exit_mixed", dimension: "loss_exit_style", label: "混合", definition: "其余亏损退出形态" },
+    profit_exit_target: { code: "profit_exit_target", dimension: "profit_exit_style", label: "达到目标后退出", definition: "多数盈利卖出先触发目标价" },
+    profit_exit_early: { code: "profit_exit_early", dimension: "profit_exit_style", label: "提前止盈", definition: "多数盈利卖出已实现收益低于最大浮盈 5 个百分点以上" },
+    profit_exit_drawdown: { code: "profit_exit_drawdown", dimension: "profit_exit_style", label: "持有至回撤", definition: "多数盈利卖出在回撤后离场（非目标触发、非明显提前）" },
+    patience_short: { code: "patience_short", dimension: "holding_patience", label: "短线", definition: "清仓持有期中位数≤10 个交易日" },
+    patience_mid_short: { code: "patience_mid_short", dimension: "holding_patience", label: "中短线", definition: "清仓持有期中位数 11~30 个交易日" },
+    patience_mid_long: { code: "patience_mid_long", dimension: "holding_patience", label: "中长线", definition: "清仓持有期中位数>30 个交易日" },
+    rule_consistent: { code: "rule_consistent", dimension: "rule_consistency", label: "一致性较高", definition: "M≥3 且覆盖率≥50%、符合度≥70%" },
+    rule_deviated: { code: "rule_deviated", dimension: "rule_consistency", label: "存在偏离", definition: "M≥3 且覆盖率≥50%、符合度低于阈值" },
+    bias_disposition: { code: "bias_disposition", dimension: "decision_bias", label: "有处置倾向", definition: "亏损卖出/止损/回撤卖出命中≥3 次" },
+    bias_average_down: { code: "bias_average_down", dimension: "decision_bias", label: "有摊平倾向", definition: "补仓/抄底类旗标命中≥3 次" },
+    bias_chase: { code: "bias_chase", dimension: "decision_bias", label: "有追涨倾向", definition: "追涨类旗标命中≥3 次" },
+    bias_none: { code: "bias_none", dimension: "decision_bias", label: "无明显倾向", definition: "期间无达标决策旗标" },
+    risk_near_limit: { code: "risk_near_limit", dimension: "risk_profile", label: "回撤接近上限", definition: "清仓最大浮亏均值≤-10%" },
+    risk_controlled: { code: "risk_controlled", dimension: "risk_profile", label: "回撤可控", definition: "清仓最大浮亏均值>-10%" }
+  };
+
+  var EVIDENCE_META = {
+    avg_position_ratio_units: { name: "平均仓位（比例）" },
+    avg_hhi_equity_units: { name: "平均 HHI（权益）", help: "权益持仓集中度的日频均值（Σ权重²），只用权益计算，现金不参与；HHI 越高越集中。" },
+    avg_top1_equity_units: { name: "平均第一大持仓权重（比例）" },
+    avg_industry_top1_units: { name: "平均第一大行业权重（比例）" },
+    industry_rows: { name: "行业有效行（行数）" },
+    avg_ret_20d_pre_units: { name: "买入前 20 日平均涨跌（比例）" },
+    avg_dist_high_20_units: { name: "买入时距 20 日高点（比例）" },
+    avg_up_streak_pre: { name: "买入前平均连涨（天）" },
+    median_days_to_stop: { name: "止损延迟中位数（天）", help: "止损触达后到实际卖出的交易日数中位数；≤3 天判为较快退出，>5 天或未触达判为持有等待。" },
+    loss_n: { name: "亏损卖出（笔数）" },
+    target_hits: { name: "目标价命中（笔数）", help: "盈利清仓中，首个触发条件为目标价（first_hit=target）的笔数。" },
+    early_hits: { name: "提前止盈（笔数）", help: "盈利清仓中，最大浮盈比已实现收益高出 5 个百分点以上的笔数。" },
+    profit_n: { name: "盈利卖出（笔数）" },
+    median_holding_days: { name: "持有期中位数（天）" },
+    M: { name: "可判定规则 M" },
+    N: { name: "符合规则 N" },
+    pass_pct: { name: "规则符合率" },
+    rule_coverage: { name: "规则覆盖率" },
+    data_coverage: { name: "数据覆盖率" },
+    disposition_hits: { name: "处置类旗标命中（次）", help: "亏损卖出、止损、回撤卖出、亏损清仓四类旗标的命中合计；≥3 次给出「有处置倾向」。" },
+    average_down_hits: { name: "摊平类旗标命中（次）", help: "补仓、抄底、急跌买入三类旗标的命中合计；≥3 次给出「有摊平倾向」。" },
+    chase_hits: { name: "追涨类旗标命中（次）", help: "追高、追高补仓两类旗标的命中合计；≥3 次给出「有追涨倾向」。" },
+    avg_mae_pct_units: { name: "平均最大不利偏移（比例）", help: "清仓样本持有窗口内收盘价相对买入成本的最差幅度均值，负数表示浮亏；≤-10% 判为回撤接近上限。" }
+  };
+
+  var PERCENT_KEYS = { pass_pct: true, rule_coverage: true, data_coverage: true };
+  var PERIOD_KIND_LABEL = { half: "半年度", year: "年度", custom: "自定义" };
+  var STATUS = {
+    ok: { label: "完整", glyph: "●", tone: "ok" },
+    partial: { label: "部分维度样本不足", glyph: "◐", tone: "warn" },
+    insufficient: { label: "样本不足", glyph: "○", tone: "muted" }
+  };
+
+  /* ── Mock 快照构造（结构对齐 API-158/159 响应）────────────────────── */
+  function tag(code) {
+    var t = TAGS[code];
+    return { code: t.code, dimension: t.dimension, label: t.label, definition: t.definition };
+  }
+  function ok(dimension, n, min, codes, evidence) {
+    return {
+      dimension: dimension,
+      label: DIM_META[dimension].label,
+      status: "ok",
+      sample: { n: n, min: min },
+      main_tag: tag(codes[0]),
+      aux_tags: codes.slice(1).map(tag),
+      evidence: evidence || {}
+    };
+  }
+  function insufficient(dimension, n, min) {
+    return {
+      dimension: dimension,
+      label: DIM_META[dimension].label,
+      status: "insufficient",
+      sample: { n: n, min: min },
+      main_tag: null,
+      aux_tags: [],
+      evidence: {}
+    };
+  }
+
+  var SNAPSHOTS = [
+    {
+      id: "2026-year", year: 2026, slot: "year",
+      periodStart: "2026-01-01", periodEnd: "2026-12-31", periodKind: "year",
+      status: "partial", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2026-12-27 10:12", rebuildCount: 2,
+      sample: { period_kind: "year", days: 239, entries: 34, exits: 33, rounds: 33, flags: 48, rule_measurable: 2, rule_data_coverage: 55 },
+      llmComment: "本期（2026 年度）画像显示：仓位适中、持仓均衡、行业均衡，入场以回调买入为主；决策倾向出现摊平与追涨两类旗标；退出侧偏向持有等待与达到目标后退出，持有耐心为中短线，最大不利偏移整体可控。规则一致性本期样本数 2、不足 3，暂无法判断执行一致性。",
+      dimensions: [
+        ok("position_level", 236, 60, ["position_mid"], { avg_position_ratio_units: 62000000, scale: 8 }),
+        ok("concentration", 236, 60, ["concentration_balanced"], { avg_hhi_equity_units: 18200000, avg_top1_equity_units: 22400000, scale: 8 }),
+        ok("industry_structure", 234, 60, ["industry_balanced"], { avg_industry_top1_units: 36800000, industry_rows: 234, scale: 8 }),
+        ok("entry_timing", 34, 20, ["entry_pullback"], { avg_ret_20d_pre_units: -3100000, avg_dist_high_20_units: -6400000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 33, 20, ["bias_average_down", "bias_chase"], { disposition_hits: 1, average_down_hits: 5, chase_hits: 4 }),
+        ok("loss_exit_style", 16, 10, ["loss_exit_wait"], { median_days_to_stop: 7, loss_n: 16 }),
+        ok("profit_exit_style", 17, 10, ["profit_exit_target"], { target_hits: 10, early_hits: 3, profit_n: 17 }),
+        ok("holding_patience", 33, 20, ["patience_mid_short"], { median_holding_days: 18 }),
+        ok("risk_profile", 30, 20, ["risk_controlled"], { avg_mae_pct_units: -6200000, scale: 8 }),
+        insufficient("rule_consistency", 2, 3)
+      ]
+    },
+    {
+      id: "2026-h1", year: 2026, slot: "h1",
+      periodStart: "2026-01-01", periodEnd: "2026-06-30", periodKind: "half",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2026-07-03 09:20", rebuildCount: 1,
+      sample: { period_kind: "half", days: 119, entries: 18, exits: 16, rounds: 16, flags: 26, rule_measurable: 5, rule_data_coverage: 62 },
+      dimensions: [
+        ok("position_level", 118, 40, ["position_mid"], { avg_position_ratio_units: 58000000, scale: 8 }),
+        ok("concentration", 118, 40, ["concentration_balanced"], { avg_hhi_equity_units: 19600000, avg_top1_equity_units: 23800000, scale: 8 }),
+        ok("industry_structure", 116, 40, ["industry_balanced"], { avg_industry_top1_units: 37100000, industry_rows: 116, scale: 8 }),
+        ok("entry_timing", 18, 15, ["entry_pullback"], { avg_ret_20d_pre_units: -3300000, avg_dist_high_20_units: -6600000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 16, 15, ["bias_average_down"], { disposition_hits: 1, average_down_hits: 5, chase_hits: 2 }),
+        ok("loss_exit_style", 8, 8, ["loss_exit_wait"], { median_days_to_stop: 7, loss_n: 8 }),
+        ok("profit_exit_style", 8, 8, ["profit_exit_target"], { target_hits: 5, early_hits: 2, profit_n: 8 }),
+        ok("holding_patience", 16, 15, ["patience_mid_short"], { median_holding_days: 16 }),
+        ok("risk_profile", 16, 15, ["risk_controlled"], { avg_mae_pct_units: -6400000, scale: 8 }),
+        ok("rule_consistency", 5, 3, ["rule_consistent"], { M: 5, N: 4, pass_pct: 80, rule_coverage: 70, data_coverage: 62 })
+      ]
+    },
+    {
+      id: "2026-h2", year: 2026, slot: "h2",
+      periodStart: "2026-07-01", periodEnd: "2026-12-31", periodKind: "half",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2027-01-05 09:10", rebuildCount: 1,
+      sample: { period_kind: "half", days: 120, entries: 16, exits: 17, rounds: 17, flags: 24, rule_measurable: 4, rule_data_coverage: 58 },
+      dimensions: [
+        ok("position_level", 119, 40, ["position_high"], { avg_position_ratio_units: 86000000, scale: 8 }),
+        ok("concentration", 119, 40, ["concentration_high"], { avg_hhi_equity_units: 27200000, avg_top1_equity_units: 33100000, scale: 8 }),
+        ok("industry_structure", 118, 40, ["industry_balanced"], { avg_industry_top1_units: 36200000, industry_rows: 118, scale: 8 }),
+        ok("entry_timing", 16, 15, ["entry_near_high"], { avg_ret_20d_pre_units: 2100000, avg_dist_high_20_units: -1200000, avg_up_streak_pre: 3, scale: 8 }),
+        ok("decision_bias", 17, 15, ["bias_chase"], { disposition_hits: 1, average_down_hits: 2, chase_hits: 5 }),
+        ok("loss_exit_style", 9, 8, ["loss_exit_fast"], { median_days_to_stop: 2, loss_n: 9 }),
+        ok("profit_exit_style", 8, 8, ["profit_exit_early"], { target_hits: 2, early_hits: 5, profit_n: 8 }),
+        ok("holding_patience", 17, 15, ["patience_mid_short"], { median_holding_days: 22 }),
+        ok("risk_profile", 16, 15, ["risk_controlled"], { avg_mae_pct_units: -7300000, scale: 8 }),
+        ok("rule_consistency", 4, 3, ["rule_consistent"], { M: 4, N: 3, pass_pct: 75, rule_coverage: 66, data_coverage: 58 })
+      ]
+    },
+    {
+      id: "2026-custom-1", year: 2026, slot: "custom",
+      periodStart: "2026-08-01", periodEnd: "2026-09-30", periodKind: "custom",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2026-10-08 09:30", rebuildCount: 1,
+      sample: { period_kind: "custom", days: 43, entries: 6, exits: 5, rounds: 5, flags: 8, rule_measurable: 4, rule_data_coverage: 55 },
+      dimensions: [
+        ok("position_level", 42, 5, ["position_mid"], { avg_position_ratio_units: 61000000, scale: 8 }),
+        ok("concentration", 42, 5, ["concentration_high"], { avg_hhi_equity_units: 27600000, avg_top1_equity_units: 32500000, scale: 8 }),
+        ok("industry_structure", 41, 5, ["industry_balanced"], { avg_industry_top1_units: 35500000, industry_rows: 41, scale: 8 }),
+        ok("entry_timing", 6, 3, ["entry_pullback"], { avg_ret_20d_pre_units: -3600000, avg_dist_high_20_units: -6800000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 5, 3, ["bias_chase"], { disposition_hits: 1, average_down_hits: 1, chase_hits: 4 }),
+        ok("loss_exit_style", 3, 2, ["loss_exit_mixed"], { median_days_to_stop: 4, loss_n: 3 }),
+        ok("profit_exit_style", 2, 2, ["profit_exit_early"], { target_hits: 0, early_hits: 2, profit_n: 2 }),
+        ok("holding_patience", 5, 3, ["patience_mid_short"], { median_holding_days: 19 }),
+        ok("risk_profile", 5, 3, ["risk_near_limit"], { avg_mae_pct_units: -10100000, scale: 8 }),
+        ok("rule_consistency", 4, 3, ["rule_deviated"], { M: 4, N: 2, pass_pct: 50, rule_coverage: 55, data_coverage: 55 })
+      ]
+    },
+    {
+      id: "2026-custom-2", year: 2026, slot: "custom",
+      periodStart: "2026-02-01", periodEnd: "2026-04-30", periodKind: "custom",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2026-05-06 09:15", rebuildCount: 1,
+      sample: { period_kind: "custom", days: 59, entries: 9, exits: 7, rounds: 8, flags: 10, rule_measurable: 4, rule_data_coverage: 57 },
+      dimensions: [
+        ok("position_level", 58, 5, ["position_low"], { avg_position_ratio_units: 37000000, scale: 8 }),
+        ok("concentration", 58, 5, ["concentration_balanced"], { avg_hhi_equity_units: 15100000, avg_top1_equity_units: 19200000, scale: 8 }),
+        ok("industry_structure", 57, 5, ["industry_diversified"], { avg_industry_top1_units: 22400000, industry_rows: 57, scale: 8 }),
+        ok("entry_timing", 9, 3, ["entry_pullback"], { avg_ret_20d_pre_units: -4100000, avg_dist_high_20_units: -6900000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 8, 3, ["bias_none"], { disposition_hits: 1, average_down_hits: 1, chase_hits: 1 }),
+        ok("loss_exit_style", 3, 2, ["loss_exit_fast"], { median_days_to_stop: 2, loss_n: 3 }),
+        ok("profit_exit_style", 4, 2, ["profit_exit_drawdown"], { target_hits: 1, early_hits: 1, profit_n: 4 }),
+        ok("holding_patience", 8, 3, ["patience_short"], { median_holding_days: 8 }),
+        ok("risk_profile", 6, 3, ["risk_controlled"], { avg_mae_pct_units: -6600000, scale: 8 }),
+        ok("rule_consistency", 4, 3, ["rule_consistent"], { M: 4, N: 3, pass_pct: 75, rule_coverage: 62, data_coverage: 57 })
+      ]
+    },
+    {
+      id: "2025-year", year: 2025, slot: "year",
+      periodStart: "2025-01-01", periodEnd: "2025-12-31", periodKind: "year",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2026-01-05 09:30", rebuildCount: 1,
+      sample: { period_kind: "year", days: 242, entries: 30, exits: 33, rounds: 33, flags: 48, rule_measurable: 6, rule_data_coverage: 72 },
+      dimensions: [
+        ok("position_level", 240, 60, ["position_low"], { avg_position_ratio_units: 36000000, scale: 8 }),
+        ok("concentration", 240, 60, ["concentration_balanced"], { avg_hhi_equity_units: 20500000, avg_top1_equity_units: 24100000, scale: 8 }),
+        ok("industry_structure", 238, 60, ["industry_balanced"], { avg_industry_top1_units: 35200000, industry_rows: 238, scale: 8 }),
+        ok("entry_timing", 30, 20, ["entry_pullback"], { avg_ret_20d_pre_units: -2800000, avg_dist_high_20_units: -5800000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 33, 20, ["bias_none"], { disposition_hits: 1, average_down_hits: 2, chase_hits: 2 }),
+        ok("loss_exit_style", 16, 10, ["loss_exit_wait"], { median_days_to_stop: 8, loss_n: 16 }),
+        ok("profit_exit_style", 17, 10, ["profit_exit_target"], { target_hits: 11, early_hits: 3, profit_n: 17 }),
+        ok("holding_patience", 33, 20, ["patience_short"], { median_holding_days: 9 }),
+        ok("risk_profile", 30, 20, ["risk_controlled"], { avg_mae_pct_units: -7100000, scale: 8 }),
+        ok("rule_consistency", 6, 3, ["rule_consistent"], { M: 6, N: 5, pass_pct: 83, rule_coverage: 75, data_coverage: 72 })
+      ]
+    },
+    {
+      id: "2025-h1", year: 2025, slot: "h1",
+      periodStart: "2025-01-01", periodEnd: "2025-06-30", periodKind: "half",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2025-07-03 09:05", rebuildCount: 1,
+      sample: { period_kind: "half", days: 118, entries: 15, exits: 16, rounds: 16, flags: 24, rule_measurable: 5, rule_data_coverage: 63 },
+      dimensions: [
+        ok("position_level", 117, 40, ["position_low"], { avg_position_ratio_units: 33000000, scale: 8 }),
+        ok("concentration", 117, 40, ["concentration_balanced"], { avg_hhi_equity_units: 14900000, avg_top1_equity_units: 18800000, scale: 8 }),
+        ok("industry_structure", 115, 40, ["industry_diversified"], { avg_industry_top1_units: 21900000, industry_rows: 115, scale: 8 }),
+        ok("entry_timing", 15, 15, ["entry_pullback"], { avg_ret_20d_pre_units: -4200000, avg_dist_high_20_units: -7000000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 16, 15, ["bias_none"], { disposition_hits: 1, average_down_hits: 1, chase_hits: 1 }),
+        ok("loss_exit_style", 8, 8, ["loss_exit_wait"], { median_days_to_stop: 8, loss_n: 8 }),
+        ok("profit_exit_style", 8, 8, ["profit_exit_target"], { target_hits: 5, early_hits: 2, profit_n: 8 }),
+        ok("holding_patience", 16, 15, ["patience_mid_short"], { median_holding_days: 19 }),
+        ok("risk_profile", 16, 15, ["risk_controlled"], { avg_mae_pct_units: -6000000, scale: 8 }),
+        ok("rule_consistency", 5, 3, ["rule_consistent"], { M: 5, N: 4, pass_pct: 80, rule_coverage: 68, data_coverage: 63 })
+      ]
+    },
+    {
+      id: "2025-custom-1", year: 2025, slot: "custom",
+      periodStart: "2025-10-01", periodEnd: "2025-11-30", periodKind: "custom",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2025-12-04 09:20", rebuildCount: 1,
+      sample: { period_kind: "custom", days: 40, entries: 5, exits: 4, rounds: 4, flags: 6, rule_measurable: 3, rule_data_coverage: 58 },
+      dimensions: [
+        ok("position_level", 39, 5, ["position_mid"], { avg_position_ratio_units: 55000000, scale: 8 }),
+        ok("concentration", 39, 5, ["concentration_high"], { avg_hhi_equity_units: 26200000, avg_top1_equity_units: 31400000, scale: 8 }),
+        ok("industry_structure", 38, 5, ["industry_concentrated"], { avg_industry_top1_units: 51800000, industry_rows: 38, scale: 8 }),
+        ok("entry_timing", 5, 3, ["entry_near_high"], { avg_ret_20d_pre_units: 1900000, avg_dist_high_20_units: -1500000, avg_up_streak_pre: 3, scale: 8 }),
+        ok("decision_bias", 4, 3, ["bias_chase"], { disposition_hits: 1, average_down_hits: 1, chase_hits: 4 }),
+        ok("loss_exit_style", 2, 2, ["loss_exit_mixed"], { median_days_to_stop: 4, loss_n: 2 }),
+        ok("profit_exit_style", 2, 2, ["profit_exit_early"], { target_hits: 0, early_hits: 2, profit_n: 2 }),
+        ok("holding_patience", 4, 3, ["patience_short"], { median_holding_days: 7 }),
+        ok("risk_profile", 4, 3, ["risk_near_limit"], { avg_mae_pct_units: -10400000, scale: 8 }),
+        ok("rule_consistency", 3, 3, ["rule_deviated"], { M: 3, N: 2, pass_pct: 67, rule_coverage: 60, data_coverage: 58 })
+      ]
+    },
+    {
+      id: "2025-custom-2", year: 2025, slot: "custom",
+      periodStart: "2025-03-01", periodEnd: "2025-04-30", periodKind: "custom",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2025-05-07 09:10", rebuildCount: 1,
+      sample: { period_kind: "custom", days: 40, entries: 6, exits: 5, rounds: 5, flags: 7, rule_measurable: 4, rule_data_coverage: 63 },
+      dimensions: [
+        ok("position_level", 39, 5, ["position_low"], { avg_position_ratio_units: 35000000, scale: 8 }),
+        ok("concentration", 39, 5, ["concentration_balanced"], { avg_hhi_equity_units: 16000000, avg_top1_equity_units: 20500000, scale: 8 }),
+        ok("industry_structure", 38, 5, ["industry_diversified"], { avg_industry_top1_units: 23000000, industry_rows: 38, scale: 8 }),
+        ok("entry_timing", 6, 3, ["entry_pullback"], { avg_ret_20d_pre_units: -3900000, avg_dist_high_20_units: -6700000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 5, 3, ["bias_average_down"], { disposition_hits: 1, average_down_hits: 4, chase_hits: 1 }),
+        ok("loss_exit_style", 2, 2, ["loss_exit_fast"], { median_days_to_stop: 2, loss_n: 2 }),
+        ok("profit_exit_style", 3, 2, ["profit_exit_drawdown"], { target_hits: 1, early_hits: 1, profit_n: 3 }),
+        ok("holding_patience", 5, 3, ["patience_short"], { median_holding_days: 8 }),
+        ok("risk_profile", 5, 3, ["risk_controlled"], { avg_mae_pct_units: -5700000, scale: 8 }),
+        ok("rule_consistency", 4, 3, ["rule_consistent"], { M: 4, N: 3, pass_pct: 75, rule_coverage: 63, data_coverage: 63 })
+      ]
+    },
+    {
+      id: "2024-year", year: 2024, slot: "year",
+      periodStart: "2024-01-01", periodEnd: "2024-12-31", periodKind: "year",
+      status: "ok", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
+      computedAt: "2025-01-06 09:15", rebuildCount: 1,
+      sample: { period_kind: "year", days: 242, entries: 20, exits: 20, rounds: 20, flags: 30, rule_measurable: 4, rule_data_coverage: 60 },
+      dimensions: [
+        ok("position_level", 240, 60, ["position_low"], { avg_position_ratio_units: 32000000, scale: 8 }),
+        ok("concentration", 240, 60, ["concentration_balanced"], { avg_hhi_equity_units: 14400000, avg_top1_equity_units: 18500000, scale: 8 }),
+        ok("industry_structure", 238, 60, ["industry_balanced"], { avg_industry_top1_units: 34500000, industry_rows: 238, scale: 8 }),
+        ok("entry_timing", 20, 20, ["entry_pullback"], { avg_ret_20d_pre_units: -3500000, avg_dist_high_20_units: -6100000, avg_up_streak_pre: 1, scale: 8 }),
+        ok("decision_bias", 20, 20, ["bias_none"], { disposition_hits: 1, average_down_hits: 1, chase_hits: 2 }),
+        ok("loss_exit_style", 10, 10, ["loss_exit_wait"], { median_days_to_stop: 6, loss_n: 10 }),
+        ok("profit_exit_style", 10, 10, ["profit_exit_target"], { target_hits: 6, early_hits: 2, profit_n: 10 }),
+        ok("holding_patience", 20, 20, ["patience_mid_short"], { median_holding_days: 13 }),
+        ok("risk_profile", 20, 20, ["risk_controlled"], { avg_mae_pct_units: -6800000, scale: 8 }),
+        ok("rule_consistency", 4, 3, ["rule_consistent"], { M: 4, N: 3, pass_pct: 75, rule_coverage: 60, data_coverage: 60 })
+      ]
+    }
+  ];
+  var DEFAULT_PROMPT = "请根据本期人物画像的标签、样本与证据，用 2~3 句中文客观概括本期交易行为特征：\n1）只使用提供的数据，不补充推测；\n2）不评分、不排名、不做优劣评价，不给买卖建议；\n3）样本不足的维度要明确说明暂不判断；\n4）控制在 200 字以内。\n\n期间：{{period}}\n主标签：{{tags}}\n样本：{{sample}}\n证据：{{evidence}}\n缺失：{{missing}}";
+
+  var state = {
+    kind: "year",
+    year: 2026,
+    half: "H2",
+    customFrom: "2026-08-01",
+    customTo: "2026-09-30",
+    currentId: "2026-year",
+    lastUseLlm: true,
+    useLlm: true,
+    llmMode: "ok",
+    promptTemplate: DEFAULT_PROMPT
+  };
+
+  /* ── 基础辅助 ─────────────────────────────────────────────── */
+  var ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+  function esc(value) {
+    return String(value).replace(/[&<>"]/g, function (ch) { return ESC_MAP[ch]; });
+  }
+  function byId(id) {
+    for (var i = 0; i < SNAPSHOTS.length; i++) {
+      if (SNAPSHOTS[i].id === id) return SNAPSHOTS[i];
+    }
+    return null;
+  }
+  function customIndexOf(snap) {
+    var customs = SNAPSHOTS.filter(function (s) {
+      return s.year === snap.year && s.periodKind === "custom";
+    }).sort(function (a, b) {
+      return b.periodEnd.localeCompare(a.periodEnd) || b.periodStart.localeCompare(a.periodStart);
+    });
+    return customs.indexOf(snap) + 1;
+  }
+  function shortLabel(snap) {
+    if (snap.slot === "h1") return "上半年";
+    if (snap.slot === "h2") return "下半年";
+    if (snap.slot === "year") return "年度";
+    return "自定义期间" + customIndexOf(snap);
+  }
+  function fullLabel(snap) {
+    return snap.year + " " + shortLabel(snap);
+  }
+  function shortRange(snap) {
+    return snap.periodStart.slice(5) + " ~ " + snap.periodEnd.slice(5);
+  }
+  function findDim(snap, key) {
+    if (!snap) return null;
+    for (var i = 0; i < snap.dimensions.length; i++) {
+      if (snap.dimensions[i].dimension === key) return snap.dimensions[i];
+    }
+    return null;
+  }
+  function sampleLabel(dim) {
+    return dim.status === "ok"
+      ? "样本数" + dim.sample.n
+      : "样本数" + dim.sample.n + "，不足" + dim.sample.min;
+  }
+  function findSlot(year, slot) {
+    for (var i = 0; i < SNAPSHOTS.length; i++) {
+      if (SNAPSHOTS[i].year === year && SNAPSHOTS[i].slot === slot) return SNAPSHOTS[i];
+    }
+    return null;
+  }
+  function customsOfYear(year) {
+    return SNAPSHOTS.filter(function (s) {
+      return s.year === year && s.periodKind === "custom";
+    }).sort(function (a, b) {
+      return b.periodEnd.localeCompare(a.periodEnd) || b.periodStart.localeCompare(a.periodStart);
+    });
+  }
+  function orderedYearSnaps(year) {
+    var list = [findSlot(year, "h1"), findSlot(year, "h2"), findSlot(year, "year")].filter(Boolean);
+    return list.concat(customsOfYear(year));
+  }
+  function visibleYearSnaps(year) {
+    return orderedYearSnaps(year).slice(0, 4);
+  }
+  function allYears() {
+    var years = [];
+    SNAPSHOTS.forEach(function (s) { if (years.indexOf(s.year) < 0) years.push(s.year); });
+    return years.sort(function (a, b) { return b - a; });
+  }
+  function previousSameKind(snap) {
+    if (!snap) return null;
+    var candidates = SNAPSHOTS.filter(function (item) {
+      return item.periodKind === snap.periodKind && item.periodEnd < snap.periodEnd;
+    }).sort(function (a, b) {
+      return b.periodEnd.localeCompare(a.periodEnd) || b.periodStart.localeCompare(a.periodStart);
+    });
+    return candidates.length ? candidates[0] : null;
+  }
+
+  /** 标度整数 → 十进制字符串（按字符串插小数点，不解析为浮点数）。 */
+  function formatUnits(raw, scale) {
+    var text = String(raw);
+    var sign = "";
+    if (text.charAt(0) === "-") { sign = "-"; text = text.slice(1); }
+    else if (text.charAt(0) === "+") { text = text.slice(1); }
+    if (!/^\d+$/.test(text)) return String(raw);
+    if (scale <= 0) return sign + text;
+    while (text.length <= scale) text = "0" + text;
+    var cut = text.length - scale;
+    var out = (text.slice(0, cut) + "." + text.slice(cut)).replace(/0+$/, "").replace(/\.$/, "");
+    return sign + (out === "" ? "0" : out);
+  }
+  function factValue(key, value, scale) {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "boolean") return value ? "是" : "否";
+    if (typeof value === "number") {
+      if (key.slice(-6) === "_units" && Number.isInteger(value)) return formatUnits(value, scale);
+      return PERCENT_KEYS[key] ? value + "%" : String(value);
+    }
+    if (typeof value === "string") return value;
+    return "—";
+  }
+  function evidenceRows(dim) {
+    var ev = (dim && dim.evidence) || {};
+    var scale = typeof ev.scale === "number" ? ev.scale : 8;
+    var rows = [];
+    Object.keys(ev).forEach(function (key) {
+      if (key === "scale" || !EVIDENCE_META[key]) return;
+      rows.push({
+        key: key,
+        name: EVIDENCE_META[key].name,
+        help: EVIDENCE_META[key].help || "",
+        value: factValue(key, ev[key], scale)
+      });
+    });
+    return rows;
+  }
+  function tagChip(t, cls) {
+    return '<span class="tag ' + cls + '" title="' + esc(t.label + "：" + t.definition) + '">' + esc(t.label) + "</span>";
+  }
+  function dimTagsHtml(dim, variant) {
+    if (!dim) return '<span class="muted">—</span>';
+    if (dim.status !== "ok" || !dim.main_tag) {
+      return '<span class="tag tag-insufficient">样本不足</span>';
+    }
+    var mainCls = variant === "flow" ? "tag-before" : "tag-main";
+    var html = tagChip(dim.main_tag, mainCls);
+    (dim.aux_tags || []).forEach(function (t) { html += tagChip(t, variant === "flow" ? "tag-before" : "tag-aux"); });
+    return html;
+  }
+
+  /* ── 期间（PeriodInput 示意）─────────────────────────────────── */
+  function computePeriod() {
+    if (state.kind === "year") {
+      return { start: state.year + "-01-01", end: state.year + "-12-31", invalid: false };
+    }
+    if (state.kind === "half") {
+      return state.half === "H1"
+        ? { start: state.year + "-01-01", end: state.year + "-06-30", invalid: false }
+        : { start: state.year + "-07-01", end: state.year + "-12-31", invalid: false };
+    }
+    var invalid = !!(state.customFrom && state.customTo && state.customFrom > state.customTo);
+    return { start: state.customFrom, end: state.customTo, invalid: invalid };
+  }
+  function currentSnapshot() {
+    var r = computePeriod();
+    if (r.invalid || !r.start || !r.end) return null;
+    for (var i = 0; i < SNAPSHOTS.length; i++) {
+      if (SNAPSHOTS[i].periodStart === r.start && SNAPSHOTS[i].periodEnd === r.end) return SNAPSHOTS[i];
+    }
+    return null;
+  }
+  function yearOptions(selected) {
+    return [2023, 2024, 2025, 2026].map(function (y) {
+      return '<option value="' + y + '"' + (y === selected ? " selected" : "") + ">" + y + " 年</option>";
+    }).join("");
+  }
+  function renderPeriodInput() {
+    var host = document.getElementById("period-input");
+    if (!host) return;
+    var html = '<select id="period-kind" aria-label="期间类型">' +
+      '<option value="half"' + (state.kind === "half" ? " selected" : "") + ">半年度</option>" +
+      '<option value="year"' + (state.kind === "year" ? " selected" : "") + ">年度</option>" +
+      '<option value="custom"' + (state.kind === "custom" ? " selected" : "") + ">自定义</option></select>";
+    if (state.kind === "half") {
+      html += '<select id="period-year" aria-label="年份">' + yearOptions(state.year) + "</select>" +
+        '<select id="period-half" aria-label="上下半年">' +
+        '<option value="H1"' + (state.half === "H1" ? " selected" : "") + ">上半年</option>" +
+        '<option value="H2"' + (state.half === "H2" ? " selected" : "") + ">下半年</option></select>";
+    } else if (state.kind === "year") {
+      html += '<select id="period-year" aria-label="年份">' + yearOptions(state.year) + "</select>";
+    } else {
+      var r = computePeriod();
+      html += '<input type="date" id="period-from" aria-label="开始日期" value="' + esc(state.customFrom) + '">' +
+        '<span class="range-sep">至</span>' +
+        '<input type="date" id="period-to" aria-label="结束日期" value="' + esc(state.customTo) + '">';
+      if (r.invalid) html += '<span class="period-error" role="alert">开始日期晚于结束日期</span>';
+    }
+    host.innerHTML = html;
+  }
+  function selectSnapshot(id) {
+    var snap = byId(id);
+    if (!snap) return;
+    state.kind = snap.periodKind;
+    state.year = snap.year;
+    if (snap.slot === "h1") state.half = "H1";
+    if (snap.slot === "h2") state.half = "H2";
+    if (snap.periodKind === "custom") {
+      state.customFrom = snap.periodStart;
+      state.customTo = snap.periodEnd;
+    }
+    state.useLlm = state.lastUseLlm;
+    closeModals();
+    renderAll();
+  }
+
+  /* ── 对比计算（只比较标签与状态，不做数值差）────────────────── */
+  function tagSignature(dim) {
+    var codes = [dim.main_tag.code];
+    (dim.aux_tags || []).forEach(function (t) { codes.push(t.code); });
+    return codes.sort().join("|");
+  }
+  function compareSnapshots(a, b) {
+    var rows = [];
+    var counts = { changed: 0, same: 0, incomparable: 0 };
+    GROUPS.forEach(function (g) {
+      g.dims.forEach(function (key) {
+        var ad = findDim(a, key);
+        var bd = findDim(b, key);
+        var kind = "incomparable";
+        var reason = "";
+        if (!ad || !bd) {
+          reason = "维度缺失";
+        } else if (ad.status !== "ok" || bd.status !== "ok") {
+          reason = "样本不足";
+        } else if (tagSignature(ad) !== tagSignature(bd)) {
+          kind = "changed";
+        } else {
+          kind = "same";
+        }
+        counts[kind] += 1;
+        rows.push({ dimension: key, group: g.id, a: ad, b: bd, kind: kind, reason: reason });
+      });
+    });
+    return { rows: rows, counts: counts };
+  }
+
+  /* ── 模块 1：总体概览（标签 + LLM 短评）────────────────────────── */
+  function overviewTagsHtml(snap) {
+    return GROUPS.map(function (g) {
+      var chips = g.dims.map(function (key) {
+        var d = findDim(snap, key);
+        if (!d) return "";
+        if (d.status === "ok" && d.main_tag) {
+          var html = '<span class="ov-tag" title="' + esc(d.main_tag.definition) + '"><span class="ov-dim">' + esc(d.label) + "</span>" + esc(d.main_tag.label) + "</span>";
+          (d.aux_tags || []).forEach(function (t) {
+            html += '<span class="ov-tag aux" title="' + esc(t.definition) + '"><span class="ov-dim">' + esc(d.label) + ' · 辅助</span>' + esc(t.label) + "</span>";
+          });
+          return html;
+        }
+        return '<span class="ov-tag na" title="' + esc(sampleLabel(d)) + '"><span class="ov-dim">' + esc(d.label) + "</span>样本不足</span>";
+      }).join("");
+      return '<div class="ov-row">' +
+        '<div class="ov-group"><span class="trait-icon" aria-hidden="true">' + g.icon + "</span><h3>" + esc(g.title) + "</h3></div>" +
+        '<div class="ov-tag-list">' + chips + "</div></div>";
+    }).join("");
+  }
+  function commentFor(snap) {
+    if (snap.llmComment) return snap.llmComment;
+    var okDims = snap.dimensions.filter(function (d) { return d.status === "ok"; });
+    var badDims = snap.dimensions.filter(function (d) { return d.status !== "ok"; });
+    var parts = okDims.map(function (d) { return d.label + "为" + d.main_tag.label; });
+    var text = "本期（" + fullLabel(snap) + "）画像显示：" + parts.join("、") + "。";
+    var auxList = [];
+    okDims.forEach(function (d) {
+      (d.aux_tags || []).forEach(function (t) { auxList.push(d.label + "「" + t.label + "」"); });
+    });
+    if (auxList.length) text += "同时出现辅助标签：" + auxList.join("、") + "。";
+    if (badDims.length) {
+      text += badDims.map(function (d) {
+        return d.label + "本期" + sampleLabel(d) + "，暂不判断";
+      }).join("；") + "。";
+    }
+    return text;
+  }
+  function renderLlmBox(snap) {
+    var key = state.useLlm ? state.llmMode : "off";
+    var body;
+    if (key === "off") {
+      body = '<p class="llm-placeholder">本次未使用 LLM 短评。开启「使用 LLM 短评」并重新生成画像后，将基于本期中性标签与证据生成中性短评；不开启不影响查看确定性标签与证据。</p>';
+    } else if (key === "down") {
+      body = '<div class="llm-degraded"><span class="llm-degraded-mark" aria-hidden="true">!</span>' +
+        '<div><strong>LLM 服务不可用</strong><p>未生成短评，已降级展示确定性标签与证据；其它模块不受影响，可稍后重新生成画像重试。</p></div>' +
+        '<button type="button" class="btn-text" data-action="retry-llm">重试</button></div>';
+    } else if (key === "empty") {
+      body = '<div class="llm-empty"><p><strong>还没有生成短评。</strong></p>' +
+        '<p class="muted">未生成短评不影响查看上方标签与下方证据。可以点击「生成短评」（触发重新生成画像）；若仍失败，请稍后再试。</p>' +
+        '<button type="button" class="btn" data-action="generate-llm">生成短评</button></div>';
+    } else {
+      body = '<p class="llm-text">' + esc(commentFor(snap)) + "</p>" +
+        '<div class="llm-foot"><span class="muted">重建画像时生成并写入 persona_snapshot，随 persona_snapshot_id 唯一 · 仅基于本期中性标签与证据 · 历史列表不返回短评</span>' +
+        '<button type="button" class="btn-text" data-action="regen-llm">重新生成画像</button></div>';
+    }
+    return '<div class="llm-box" data-state="' + key + '" aria-label="LLM 短评">' +
+      '<div class="llm-head"><span class="llm-badge">LLM 短评</span>' +
+      '<span class="llm-hint">接口参数 use_llm 控制（不传默认 false）· 重建时生成并写入 persona_snapshot · 默认值/修改由前端设置</span>' +
+      '<div class="llm-actions">' +
+        '<label class="switch" title="前端设置默认值或修改，随重建接口参数 use_llm 传入"><input type="checkbox" id="use-llm"' + (state.useLlm ? " checked" : "") + ' aria-label="使用 LLM 短评"><span class="switch-ui" aria-hidden="true"></span><span>使用 LLM 短评</span></label>' +
+        '<button type="button" class="btn-text" data-action="open-prompt">编辑提示词</button>' +
+      "</div></div>" + body + "</div>";
+  }
+  function renderOverview(snap) {
+    var okCount = snap.dimensions.filter(function (d) { return d.status === "ok"; }).length;
+    var st = STATUS[snap.status];
+    return '<section class="card overview-card" id="overview" aria-label="总体概览">' +
+      '<header class="section-head"><div><span class="eyebrow">总体概览</span>' +
+        "<h2>" + esc(fullLabel(snap)) + ' <span class="range">' + esc(snap.periodStart) + " ~ " + esc(snap.periodEnd) + "</span></h2>" +
+        '<p class="meta">可判定 ' + okCount + "/" + snap.dimensions.length + " 个维度 · 引擎 " + esc(snap.engineVersion) + " · 计算于 " + esc(snap.computedAt) + "</p>" +
+      '</div><div class="head-right"><span class="tone ' + st.tone + '">' + esc(st.label) + "</span></div></header>" +
+      '<div class="overview-tags" aria-label="本期标签">' + overviewTagsHtml(snap) + "</div>" +
+      renderLlmBox(snap) +
+    "</section>";
+  }
+
+  /* ── 模块 2：数据源统计 + 证据 ─────────────────────────────── */
+  function renderStats(snap) {
+    var s = snap.sample;
+    var okCount = snap.dimensions.filter(function (d) { return d.status === "ok"; }).length;
+    var items = [
+      ["交易日", String(s.days), ""],
+      ["买入笔数", String(s.entries), ""],
+      ["清仓笔数", String(s.exits), ""],
+      ["回合数", String(s.rounds), ""],
+      ["旗标数", String(s.flags), ""],
+      ["可判定规则", String(s.rule_measurable), ""],
+      ["规则数据覆盖", String(s.rule_data_coverage), "%"],
+      ["可判定维度", String(okCount), "/" + snap.dimensions.length]
+    ];
+    return '<div class="stat-grid" aria-label="数据源统计">' + items.map(function (it) {
+      return '<div class="stat-card"><span class="stat-label">' + esc(it[0]) + '</span><span class="stat-value">' + esc(it[1]) +
+        (it[2] ? "<small>" + esc(it[2]) + "</small>" : "") + "</span></div>";
+    }).join("") + "</div>";
+  }
+  function renderEvidenceCards(snap) {
+    var cards = snap.dimensions.map(function (d) {
+      var meta = DIM_META[d.dimension];
+      var rows = evidenceRows(d);
+      var body;
+      if (rows.length) {
+        body = '<dl class="evidence-grid">' + rows.map(function (r) {
+          var help = r.help
+            ? '<span class="q-help" role="img" aria-label="' + esc(r.name) + '说明" title="' + esc(r.help) + '">?</span>'
+            : "";
+          return '<div class="ev-row"><dt>' + esc(r.name) + help + "</dt><dd>" + esc(r.value) + "</dd></div>";
+        }).join("") + "</dl>";
+      } else {
+        body = '<p class="evidence-empty">该维度当前样本不足，没有可展示的证据数值。</p>';
+      }
+      if (d.dimension === "rule_consistency" && d.status !== "ok") {
+        body += '<p class="evidence-tip">需要可判定规则 M≥3 且数据覆盖 ≥50%；补齐评估后点「重建画像」。</p>';
+      }
+      var tags;
+      if (d.status === "ok" && d.main_tag) {
+        tags = tagChip(d.main_tag, "tag-main");
+        (d.aux_tags || []).forEach(function (t) { tags += tagChip(t, "tag-aux"); });
+      } else {
+        tags = '<span class="tag tag-insufficient">样本不足</span>';
+      }
+      return '<article class="evidence-card' + (d.status === "ok" ? "" : " is-insufficient") + '" aria-label="' + esc(d.label) + '证据">' +
+        '<div class="ev-dim-head"><div class="ev-dim-name">' +
+          '<span class="dim-label">' + esc(d.label) + "</span>" +
+          '<code class="dim-code">' + esc(d.dimension) + "</code>" +
+          '<span class="q-help" role="img" aria-label="' + esc(d.label) + '说明" title="' + esc(meta.description) + '">?</span>' +
+        '</div><span class="tone ' + (d.status === "ok" ? "ok" : "warn") + '">' + sampleLabel(d) + "</span></div>" +
+        body + '<div class="ev-tags" aria-label="' + esc(d.label) + '标签">' + tags + "</div></article>";
+    }).join("");
+    return '<div class="evidence-cards" aria-label="证据卡片">' + cards + "</div>";
+  }
+  function renderEvidenceSection(snap) {
+    return '<section class="section-block" aria-label="数据源统计与证据">' +
+      '<div class="block-head"><h2>数据源统计与证据</h2><p class="muted">样本口径与证据全部平铺展示；悬停证据卡片查看阴影反馈。</p></div>' +
+      renderStats(snap) +
+      '<div class="block-head evidence-head"><h3>证据</h3><p class="muted">按维度卡片平铺展示全部证据，不再折叠；卡片底部展示该维度标签。</p></div>' +
+      renderEvidenceCards(snap) +
+    "</section>";
+  }
+
+  /* ── 模块 3：与上期对比（放在证据之后）──────────────────────── */
+  function renderPrev(snap, prev) {
+    var start = '<header class="section-head"><div><span class="eyebrow">与上期对比</span>';
+    if (!prev) {
+      return '<section class="card prev-card" id="compare" aria-label="与上期对比">' + start +
+        "<h3>与上一期对比</h3>" +
+        '<p class="meta">同期间类型（' + PERIOD_KIND_LABEL[snap.periodKind] + "）下没有更早的画像快照</p></div></header>" +
+        '<p class="prev-empty">当前期间是已选类型的首期，暂时无法对比；可在下方「历史」中切换其他期间查看。</p></section>';
+    }
+    var cmp = compareSnapshots(prev, snap);
+    var changes = cmp.rows.filter(function (r) { return r.kind === "changed"; });
+    var incomparables = cmp.rows.filter(function (r) { return r.kind === "incomparable"; });
+    var sames = cmp.rows.filter(function (r) { return r.kind === "same"; });
+    var changeRows = changes.map(function (r) {
+      return '<div class="change-row"><span class="change-dim">' + esc(DIM_META[r.dimension].label) + "</span>" +
+        '<div class="change-flow">' + dimTagsHtml(r.a, "flow") + '<span class="arrow" aria-hidden="true">→</span>' + dimTagsHtml(r.b, "flow") + "</div>" +
+        '<span class="delta-badge change">变化</span></div>';
+    }).join("");
+    var badRows = incomparables.map(function (r) {
+      return '<div class="change-row"><span class="change-dim">' + esc(DIM_META[r.dimension].label) + "</span>" +
+        '<div class="change-flow">' + dimTagsHtml(r.a, "flow") + '<span class="arrow" aria-hidden="true">→</span>' + dimTagsHtml(r.b, "flow") + "</div>" +
+        '<span class="delta-badge warn">不可比 · ' + esc(r.reason) + "</span></div>";
+    }).join("");
+    return '<section class="card prev-card" id="compare" aria-label="与上期对比">' + start +
+      '<h3>较上一期 <span class="prev-period">· ' + esc(fullLabel(prev)) + "</span></h3>" +
+      '<p class="meta">' + esc(prev.periodStart) + " ~ " + esc(prev.periodEnd) + "（同期间类型的上一期）· 变化 " + changes.length + " · 一致 " + sames.length + " · 不可比 " + incomparables.length + "</p>" +
+      "</div></header>" +
+      '<div class="change-list">' + changeRows + badRows + "</div>" +
+      (sames.length ? '<p class="same-line"><strong>一致 ' + sames.length + " 项</strong>" +
+        esc(sames.map(function (r) { return DIM_META[r.dimension].label; }).join("、")) + "</p>" : "") +
+    "</section>";
+  }
+
+  /* ── 模块 4：历史（年度卡片）───────────────────────────────── */
+  function yearItemHtml(s, current) {
+    var st = STATUS[s.status];
+    var active = !!(current && current.id === s.id);
+    return '<button type="button" class="year-item' + (active ? " is-active" : "") + '" data-action="select-snapshot" data-id="' + s.id + '" aria-pressed="' + String(active) + '" title="' + esc(fullLabel(s) + " · " + s.periodStart + " ~ " + s.periodEnd + " · 计算于 " + s.computedAt) + '">' +
+      '<span class="item-top"><span class="chip-glyph ' + st.tone + '" aria-hidden="true">' + st.glyph + '</span><span class="item-label">' + esc(shortLabel(s)) + "</span></span>" +
+      '<span class="item-range">' + shortRange(s) + "</span>" +
+      '<span class="sr-only">' + esc(st.label) + "</span></button>";
+  }
+  function renderHistory(current) {
+    var cards = allYears().map(function (year) {
+      var all = orderedYearSnaps(year);
+      var visible = visibleYearSnaps(year);
+      var more = all.length > visible.length
+        ? '<button type="button" class="btn-text more-link" data-action="open-year" data-year="' + year + '">查看全部 ' + all.length + " 期 →</button>"
+        : "";
+      return '<article class="year-card" aria-label="' + year + ' 年画像">' +
+        '<div class="year-head"><h3>' + year + ' 年</h3><span class="muted">' + all.length + " 期</span></div>" +
+        '<div class="year-items">' + visible.map(function (s) { return yearItemHtml(s, current); }).join("") + "</div>" +
+        more + "</article>";
+    }).join("");
+    return '<section class="card history-card" id="history" aria-label="历史">' +
+      '<header class="section-head"><div><span class="eyebrow">历史</span><h3>画像历史</h3>' +
+      '<p class="meta">以年度归档 · 每年按 上半年、下半年、年度、自定义期间1… 固定顺序展示前 4 个（缺少不显示、允许补位；超过 4 期见「查看全部」）</p></div></header>' +
+      '<div class="year-grid">' + cards + "</div></section>";
+  }
+  function renderEmptyState() {
+    var r = computePeriod();
+    var title = r.invalid ? "开始日期晚于结束日期" : "所选期间还没有画像快照";
+    var desc = r.invalid
+      ? "请调整自定义期间的起止日期。"
+      : "当前期间" + (r.start && r.end ? "（" + r.start + " ~ " + r.end + "）" : "") + "尚未生成画像，可点击「重建画像」生成；或在下方「历史」中选择已有年度 / 半年度 / 自定义期间。";
+    return '<section class="card empty-card" aria-label="画像空态">' +
+      '<span class="eyebrow">画像</span><h2>' + esc(title) + "</h2><p>" + esc(desc) + "</p>" +
+      (r.invalid ? "" : '<div class="empty-actions"><button type="button" class="btn primary" data-action="mock">重建画像</button></div>') +
+    "</section>";
+  }
+
+  /* ── 弹窗 ─────────────────────────────────────────────────── */
+  function openYearModal(year) {
+    var all = orderedYearSnaps(year);
+    var current = currentSnapshot();
+    var rows = all.map(function (s) {
+      var st = STATUS[s.status];
+      var active = !!(current && current.id === s.id);
+      return '<button type="button" class="modal-item' + (active ? " is-active" : "") + '" data-action="select-snapshot" data-id="' + s.id + '">' +
+        '<span class="chip-glyph ' + st.tone + '" aria-hidden="true">' + st.glyph + "</span>" +
+        '<span><span class="mi-label">' + esc(shortLabel(s)) + '</span><span class="mi-range">' + esc(s.periodStart) + " ~ " + esc(s.periodEnd) + "</span></span>" +
+        '<span class="mi-meta">' + esc(st.label) + "<br>" + esc(s.computedAt) + "</span></button>";
+    }).join("");
+    document.getElementById("year-modal-content").innerHTML =
+      '<div class="modal-head"><div><h3 id="year-modal-title">' + year + " 年 · 全部画像（" + all.length + " 期）</h3>" +
+      "<p>固定顺序：上半年、下半年、年度，其后为自定义期间（按期间结束时间倒序编号）。</p></div>" +
+      '<button type="button" class="btn icon" data-action="close-modal" aria-label="关闭">×</button></div>' +
+      '<div class="modal-list">' + rows + "</div>";
+    document.getElementById("year-modal").hidden = false;
+  }
+  function openPromptModal() {
+    var input = document.getElementById("prompt-input");
+    if (input) input.value = state.promptTemplate;
+    document.getElementById("prompt-modal").hidden = false;
+    if (input) input.focus();
+  }
+  function closeModals() {
+    document.getElementById("year-modal").hidden = true;
+    document.getElementById("prompt-modal").hidden = true;
+  }
+
+  /* ── 总渲染 ───────────────────────────────────────────────── */
+  function renderAll() {
+    renderPeriodInput();
+    var snap = currentSnapshot();
+    state.currentId = snap ? snap.id : null;
+    var body = document.getElementById("page-body");
+    if (snap) {
+      body.innerHTML = renderOverview(snap) + renderEvidenceSection(snap) + renderPrev(snap, previousSameKind(snap)) + renderHistory(snap);
+    } else {
+      body.innerHTML = renderEmptyState() + renderHistory(null);
+    }
+    var modeSel = document.getElementById("llm-mode-preview");
+    if (modeSel && modeSel.value !== state.llmMode) modeSel.value = state.llmMode;
+  }
+
+  /* ── Toast / 主题 ───────────────────────────────────────────── */
+  var toastTimer = null;
+  function showToast(message) {
+    var el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 2200);
+  }
+  function applyTheme(theme) {
+    if (theme === "dark") document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+    var btn = document.getElementById("theme-toggle");
+    if (btn) {
+      var dark = theme === "dark";
+      btn.textContent = dark ? "浅色模式" : "深色模式";
+      btn.setAttribute("aria-label", dark ? "切换到浅色模式" : "切换到深色模式");
+    }
+  }
+
+  /* ── 事件 ─────────────────────────────────────────────────── */
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.classList && target.classList.contains("modal-backdrop")) {
+      closeModals();
+      return;
+    }
+    var el = target.closest("[data-action]");
+    if (!el) return;
+    var action = el.getAttribute("data-action");
+    if (action === "mock") {
+      showToast("设计预览：Mock 数据，该按钮仅作示意");
+    } else if (action === "toggle-theme") {
+      var dark = document.documentElement.getAttribute("data-theme") === "dark";
+      applyTheme(dark ? "light" : "dark");
+    } else if (action === "open-prompt") {
+      openPromptModal();
+    } else if (action === "close-modal") {
+      closeModals();
+    } else if (action === "reset-prompt") {
+      var input = document.getElementById("prompt-input");
+      if (input) input.value = DEFAULT_PROMPT;
+    } else if (action === "save-prompt") {
+      var area = document.getElementById("prompt-input");
+      var value = area ? area.value.trim() : "";
+      if (!value) {
+        showToast("短评提示词不能为空");
+        return;
+      }
+      state.promptTemplate = value;
+      try { localStorage.setItem("persona-preview-prompt", value); } catch (err) { /* 无痕模式忽略 */ }
+      closeModals();
+      renderAll();
+      showToast("短评提示词已保存（Mock，仅本人生效）");
+    } else if (action === "open-year") {
+      openYearModal(Number(el.getAttribute("data-year")));
+    } else if (action === "select-snapshot") {
+      selectSnapshot(el.getAttribute("data-id"));
+    } else if (action === "generate-llm") {
+      state.llmMode = "ok";
+      renderAll();
+      showToast("已生成 LLM 短评（Mock，写入 persona_snapshot）");
+    } else if (action === "regen-llm") {
+      renderAll();
+      showToast("已重新生成画像并更新快照短评（Mock，随 persona_snapshot_id 唯一）");
+    } else if (action === "retry-llm") {
+      showToast("LLM 服务仍不可用（Mock）");
+    }
+  });
+
+  document.addEventListener("change", function (event) {
+    var target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    var id = target.id;
+    if (id === "period-kind") {
+      state.kind = target.value;
+      state.useLlm = state.lastUseLlm;
+      renderAll();
+    } else if (id === "period-year") {
+      state.year = Number(target.value);
+      state.useLlm = state.lastUseLlm;
+      renderAll();
+    } else if (id === "period-half") {
+      state.half = target.value;
+      state.useLlm = state.lastUseLlm;
+      renderAll();
+    } else if (id === "period-from") {
+      state.customFrom = target.value;
+      state.useLlm = state.lastUseLlm;
+      renderAll();
+    } else if (id === "period-to") {
+      state.customTo = target.value;
+      state.useLlm = state.lastUseLlm;
+      renderAll();
+    } else if (id === "use-llm") {
+      state.useLlm = target.checked;
+      state.lastUseLlm = target.checked;
+      renderAll();
+    } else if (id === "llm-mode-preview") {
+      state.llmMode = target.value;
+      renderAll();
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      closeModals();
+    }
+  });
+
+  /* ── 初始化 ───────────────────────────────────────────────── */
+  try {
+    var savedPrompt = localStorage.getItem("persona-preview-prompt");
+    if (savedPrompt && savedPrompt.trim()) state.promptTemplate = savedPrompt;
+  } catch (err) { /* 忽略 */ }
+  applyTheme("light");
+  var previewSel = document.getElementById("llm-mode-preview");
+  if (previewSel) previewSel.value = state.llmMode;
+  renderAll();
+})();
+</script>
+</body>
+</html>

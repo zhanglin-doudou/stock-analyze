@@ -90,3 +90,6 @@ c. 确认 API 层投递的 kind 与 worker handler 名一致（字符串，无�
 | `runner.py` | WorkerRunner 主循环（_loop + _reaper + 心跳 + 并发度控制） |
 | `handlers.py` | HANDLERS 注册表 + 各 kind handler（延迟 import ledger 应用层） |
 | `__main__.py` | `python -m stock_worker` 入口 |
+
+- **`persona_build`**：job params `use_llm` 缺省 `false`（关闭不调 LLM，写 `disabled`）；`true` 时注入 `PersonaCommentGenerator`（settings 启用 LLM 路由时）；kill switch 关闭时仍注入生成器以产出 `unavailable/LLM_DISABLED`；未配置路由时不注入 → `LLM_NOT_CONFIGURED`。取消检查必须在调用 LLM 之前，取消后不得落库/不调用 LLM；维度、样本与 `llm_comment_*` 列必须单次 upsert 写入同一快照行。日志/审计只记 `use_llm`/`comment_status`/元数据，不记短评正文或用户提示词。
+- **`report_generate`**：模板读取统一走 `PromptTemplateRepository.get(user_id, "report", type)` + `stock_platform.prompt_templates.prompt_template_descriptor`，hash 用 `stock_contracts.prompts.compute_prompt_hash`；不得再引用旧 `report_template` 表/`/report-templates` 接口。

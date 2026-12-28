@@ -684,10 +684,12 @@ queued/running → cancelled（API-155）
 
 ## 9. 人物画像与对比
 
+> **2026-12-28 需求变更（待开发设计同步）**：画像期间改为仅半年度（上/下半年）/年度/自定义；新增可选 LLM 短评（接口参数控制、不保存、不可用降级、用户可改模板）；页面固定 4 模块（总体概览、数据源统计+证据、与上期对比、历史年度卡片），排版与 `PeriodInput` 半年度要求见 PRD v2.5 §9.5/§9.6 与 [需求分析 v1.1](../prd/2026-12-27-persona-redesign-analysis.md)。以下 §9/§11/§12 为 2026-12-18 设计原文，未同步部分以新需求文档为准。
+
 ### 9.1 数据来源与门槛
 
 - 只消费 `run.period_start <= 画像开始` 且 `run.period_end >= min(画像结束, 本人已构建 exposure 末日)` 的**最新 succeeded run**；不拼接多个 run。覆盖上界取数据末日（2026-12-23 修订）：默认期间「年初至当日」在当日行情/账单尚未同步时比最近一次评估多一天，不得因此判成无覆盖。**画像与认知策略/评估解耦（2026-12-23 修订）**：无覆盖 run 或无 confirmed 规则只让 `rule_consistency` 降级为「样本不足」，其余 9 个维度照常按本地数据计算；缺失码 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 只出现在 `missing[]`（不再逐维重复 `PERSONA_SAMPLE_INSUFFICIENT`）。`status`：有任一维度 `ok` 时按全 ok/部分 ok 给 `ok`/`partial`；**所有维度都无样本**才 `insufficient`。评估在途不再 409（`STRATEGY_EVAL_IN_PROGRESS` 已从 API-160 移除），评估完成后重建即补齐规则维度。
-- 维度样本门槛按 PRD §9.2/§6：季度默认；月度样本不足只显示空态。
+- 维度样本门槛按 PRD §9.2：半年度/年度/自定义（2026-12-28 变更，半年度建议 40/15/15/8）；样本不足只显示空态。
 - **空态诊断（2026-12-23）**：GET 无快照时按数据源缺口回缺失码——期间无 exposure → `PERSONA_NO_EXPOSURE_DATA`；否则至少 `PERSONA_SNAPSHOT_NOT_BUILT`（提示点重建），再附 `PERSONA_NO_EVAL_RUN`/`PERSONA_NO_CONFIRMED_RULES` 说明规则维度前置缺失；未指定期间的请求只回 `PERSONA_SNAPSHOT_NOT_BUILT`。
 - **账单缺口（2026-12-23）**：指定期间时（快照有无都检）追加账单码——`ledger.trade` 与成功导入批次 `ranges` 都为空 → `PERSONA_NO_LEDGER_DATA`；覆盖优先用批次 `ranges.from/to`（期间无交易不等于漏账单），无批次时退回流水日期区间，覆盖不到期初/期末 → `PERSONA_LEDGER_COVERAGE_INCOMPLETE`。
 - **逐笔上下文缺口（2026-12-23）**：指定期间内 `review.trade_context` 无任何行 → `PERSONA_NO_TRADE_CONTEXT`（入场/退出维度缺数据源）。它是下游缺口：账单无数据（`PERSONA_NO_LEDGER_DATA`）或资产表未建（`PERSONA_NO_EXPOSURE_DATA`）时不提示，避免用户在空上游上白跑构建。
@@ -865,7 +867,7 @@ If-Match: "3"
 | `/strategies/:id/versions` | 版本列表 | 版本号/时间/抽取状态；只读历史/diff |
 | `/strategies/:id/evaluations` | 评估列表 | 期间/状态/N/M/覆盖；新建 |
 | `/strategies/:id/evaluations/:runId` | 评估报告 | 结论条/暴露/入场/退出/规则/偏差/证据 |
-| `/persona` | 人物画像 | 维度卡/标签/样本/证据；默认年初至当日；独立一级页 |
+| `/persona` | 人物画像 | 独立一级页；4 模块（概览/数据源统计+证据/与上期对比/历史年度卡片）；期间用 `PeriodInput`（半年度/年度/自定义）——2026-12-28 变更，见 PRD v2.5 §9.6 |
 | `/strategies/compare` | 对比 | 声明 vs 实际、期间 A/B、版本 A/B |
 
 ### 11.3 零口径与降级
@@ -888,7 +890,7 @@ If-Match: "3"
 | AC-07 | 退出 | MFE/MAE 收盘口径；days_to_stop/target 独立；post_sell 不计分 |
 | AC-08 | 止损/场景 | `rule_params` 重算 first_hit/days_to_stop；修改 stop/target/horizon 后 first_hit/days_to_stop/证据变化；公司行动/异常跳跃 fail-closed；不直接引用 P0 reference_v1 scenario_hash |
 | AC-09 | 样本/N/M | `sample_n=valid_n`、`applicable_n` 分离；R01~R04 仅 `sample_n<min` 且 `coverage<50%` 才 insufficient；逐笔及期间（R05~R12）`sample_n<min`；R11~R12 逐月/逐季/逐年样本门槛同样生效；`sample_n=0且applicable_n>0` insufficient；M<3 不出总体；双覆盖 |
-| AC-10 | 画像 | 中性标签/样本/证据；无评分/排名/污名词；季度默认 |
+| AC-10 | 画像 | 中性标签/样本/证据；无评分/排名/污名词；期间仅半年度/年度/自定义；LLM 短评与页面/历史见 PRD v2.5 AC-10/AC-13/AC-14 |
 | AC-11 | 呈现/无建议 | 模块齐全；证据深链；缺失有原因；无买卖建议；LLM 失败降级 |
 | AC-12 | 对比/IA/权限 | 三种对比；口径提示；跨用户 404；归档只读；admin 403（16a 只验权限/归档/路由） |
 

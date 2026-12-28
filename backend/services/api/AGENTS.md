@@ -139,4 +139,7 @@ async def get_sectors_overview(
 | `routers/reconciliation.py` | API-026 余额链对账 |
 | `routers/ops.py` | 运维根路由：/healthz /readyz /version /errors /metrics |
 | `routers/sectors.py` | API-087/088 板块概览与公共目录（只读、ETag/304、200+`missing[]`） |
+| `routers/prompt_templates.py` | API-125~127 通用提示词模板（`/prompt-templates/{purpose}/{template_key}`，PUT `If-Match: content_hash`，冲突 412 `PROMPT_TEMPLATE_CONFLICT`，admin 403） |
 | `cli.py` | 运维 CLI：seed-tenants / seed-demo / sync-market / sync-sectors / api-check / api-snapshot / sdk |
+
+- **画像与提示词接口边界（2026-12-28）**：API-125~127 只走通用 `prompt-templates` 路由，旧 `/report-templates/{type}` 已删除；API-158 仅从快照行映射 `comment` 四态（`ok/disabled/not_generated/unavailable`），**GET 不调用 LLM、不查其它表**；API-159 支持 `year`（1970..2100）与 `dedupe`，响应不含 `llm_comment_*`；API-160 `use_llm` 用 `StrictBool=False`（`null`/"yes" 422），job params 含 `use_llm` 并参与请求幂等 hash。`schemas.py` 不再存在 `ReportTemplateOut/PutIn`。
