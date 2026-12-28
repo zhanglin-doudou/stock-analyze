@@ -7,6 +7,7 @@ import { ApiProblemError } from "@sa/api-client";
 import { createQueryClient } from "../../data/queryClient";
 import { PersonaPage } from "./PersonaPage";
 import { api } from "../../client";
+import { toast } from "../../ui/Toast";
 
 vi.mock("../../client", () => ({
   api: {
@@ -219,8 +220,8 @@ describe("人物画像页（/persona）", () => {
     await waitFor(() =>
       expect(getShare).toHaveBeenCalledWith("2026-01-01", "2026-06-30"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "生成链接" }));
-    const createButtons = await screen.findAllByRole("button", { name: "生成链接" });
+    fireEvent.click(screen.getByRole("button", { name: "生成分享链接" }));
+    const createButtons = await screen.findAllByRole("button", { name: "生成分享链接" });
     fireEvent.click(createButtons[createButtons.length - 1]);
     await waitFor(() =>
       expect(createShare).toHaveBeenCalledWith({
@@ -506,5 +507,127 @@ describe("人物画像页（/persona）", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
     await waitFor(() => expect(promptApi.revert).toHaveBeenCalledWith("persona", "comment"));
+  });
+
+  it("进入页面加载最近历史画像时 toast 提示期间", async () => {
+    const infoSpy = vi.spyOn(toast, "info");
+    mockCurrent(makeSnapshot());
+    renderPage();
+
+    expect(await screen.findByText("总体概览")).toBeTruthy();
+    expect(infoSpy).toHaveBeenCalledWith("已加载了「2026 上半年」期间的人物画像");
+    infoSpy.mockRestore();
+  });
+
+  it("当前期间有 missing 时重建先弹窗提醒，返回处理不重建、仍然构建才重建", async () => {
+    const snap = makeSnapshot({ missing: [{ code: "PERSONA_NO_EVAL_RUN" }] });
+    mockCurrent(snap, makeComment("ok"), [{ code: "PERSONA_NO_LEDGER_DATA" }]);
+    renderPage();
+
+    await screen.findByText("总体概览");
+    fireEvent.click(screen.getByRole("button", { name: "重建画像" }));
+    expect(await screen.findByText("当前期间存在数据缺失")).toBeTruthy();
+    const back = screen.getByRole("button", { name: "返回处理" });
+    expect(back.className).toContain("tw-bg-primary");
+    expect(personaApi.rebuild).not.toHaveBeenCalled();
+
+    fireEvent.click(back);
+    await waitFor(() =>
+      expect(screen.queryByText("当前期间存在数据缺失")).toBeNull(),
+    );
+    expect(personaApi.rebuild).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "重建画像" }));
+    fireEvent.click(await screen.findByRole("button", { name: "仍然构建" }));
+    await waitFor(() =>
+      expect(personaApi.rebuild).toHaveBeenCalledWith(
+        { period_start: "2026-01-01", period_end: "2026-06-30", use_llm: true },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it("无 missing 但当前期间已有历史构建时提示覆盖，取消为主要按钮", async () => {
+    const snap = makeSnapshot();
+    mockCurrent(snap);
+    personaApi.history.mockResolvedValue({ items: [snap], next_cursor: null } as never);
+    renderPage();
+
+    await screen.findByText("总体概览");
+    fireEvent.click(screen.getByRole("button", { name: "重建画像" }));
+    expect(await screen.findByText("覆盖已有人物画像")).toBeTruthy();
+    const cancel = screen.getByRole("button", { name: "取消" });
+    expect(cancel.className).toContain("tw-bg-primary");
+    expect(personaApi.rebuild).not.toHaveBeenCalled();
+
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByText("覆盖已有人物画像")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "重建画像" }));
+    fireEvent.click(await screen.findByRole("button", { name: "覆盖" }));
+    await waitFor(() =>
+      expect(personaApi.rebuild).toHaveBeenCalledWith(
+        { period_start: "2026-01-01", period_end: "2026-06-30", use_llm: true },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it("点击历史卡片切换到历史画像并滚动到顶部", async () => {
+    const current = makeSnapshot();
+    const other = makeSnapshot({
+      persona_id: "h2",
+      period_start: "2026-07-01",
+      period_end: "2026-12-31",
+      computed_at: "2026-12-21T10:00:00+08:00",
+    });
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    mockCurrent(current);
+    personaApi.history.mockResolvedValue({ items: [current, other], next_cursor: null } as never);
+    renderPage();
+
+    const card = await screen.findByTestId("persona-history-card-2026-H2");
+    fireEvent.click(card);
+    await waitFor(() =>
+      expect(personaApi.get).toHaveBeenCalledWith({
+        period_start: "2026-07-01",
+        period_end: "2026-12-31",
+      }),
+    );
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    scrollSpy.mockRestore();
+  });
+
+  it("指定画像对比：先选年度再选年度内画像，展示标签变化并提示年度归属口径", async () => {
+    const current = makeSnapshot();
+    const target = makeSnapshot({
+      persona_id: "target",
+      period_start: "2026-07-01",
+      period_end: "2026-12-31",
+      computed_at: "2026-12-21T10:00:00+08:00",
+      dimensions: makeSnapshot().dimensions.map((dim) =>
+        dim.dimension === "position_level" && dim.main_tag
+          ? { ...dim, main_tag: { ...dim.main_tag, label: "仓位偏高" } }
+          : dim,
+      ),
+    });
+    mockCurrent(current);
+    personaApi.history.mockResolvedValue({ items: [current, target], next_cursor: null } as never);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "指定画像对比" }));
+    expect(await screen.findByTestId("persona-custom-compare-dialog")).toBeTruthy();
+    expect(screen.getByText("以期间结束时间分类到指定年度")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("年度"), { target: { value: "2026" } });
+    const slotSelect = screen.getByLabelText("画像历史") as HTMLSelectElement;
+    expect(Array.from(slotSelect.options).some((o) => o.value === "2026-H2")).toBe(true);
+    expect(Array.from(slotSelect.options).some((o) => o.value === "2026-H1")).toBe(false);
+
+    fireEvent.change(slotSelect, { target: { value: "2026-H2" } });
+    const change = await screen.findByTestId("persona-custom-change-item");
+    expect(change.textContent).toContain("仓位水平");
+    expect(change.textContent).toContain("仓位适中");
+    expect(change.textContent).toContain("仓位偏高");
   });
 });

@@ -282,6 +282,36 @@ describe("Reports", () => {
     expect(await screen.findByText(/已开始生成/)).toBeTruthy();
   });
 
+  it("空态按钮生成当前选中的月份而不是本期", async () => {
+    listReports.mockResolvedValue({ items: [], next_cursor: null });
+    renderReports("/reports", { toaster: true });
+    await screen.findByText(/还没有 .*月报/);
+
+    fireEvent.click(screen.getByRole("button", { name: /切换报告期间/ }));
+    fireEvent.click(
+      await screen.findByRole("gridcell", { name: periodLabel("monthly", PREVIOUS) }),
+    );
+    await waitFor(() =>
+      expect(listReports).toHaveBeenCalledWith({ type: "monthly", period: PREVIOUS }),
+    );
+
+    const detailRegion = screen.getByRole("region", { name: "报告详情" });
+    const generateButton = await within(detailRegion).findByRole("button", {
+      name: `生成 ${periodLabel("monthly", PREVIOUS)} 报告`,
+    });
+    fireEvent.click(generateButton);
+    await waitFor(() =>
+      expect(createReport).toHaveBeenCalledWith(
+        { type: "monthly", period: PREVIOUS },
+        expect.any(String),
+      ),
+    );
+    expect(createReport).not.toHaveBeenCalledWith(
+      { type: "monthly", period: CURRENT },
+      expect.any(String),
+    );
+  });
+
   it("月份弹层：有报告的月份带主题色，点击报告后弹层保持打开并标记查看中", async () => {
     const previousItem: ReportListItemOut = {
       ...ITEM,
@@ -299,7 +329,7 @@ describe("Reports", () => {
     const cell = await screen.findByRole("gridcell", {
       name: periodLabel("monthly", PREVIOUS),
     });
-    expect(cell.className).toContain("has-report");
+    await waitFor(() => expect(cell.className).toContain("has-report"));
     expect(cell.className).not.toContain("is-viewing");
 
     fireEvent.click(cell);
@@ -321,6 +351,70 @@ describe("Reports", () => {
     expect(
       screen.getByRole("gridcell", { name: periodLabel("monthly", PREVIOUS) }).className,
     ).toContain("is-viewing");
+  });
+
+  it("默认不加载非当前月份，打开期间弹层才按年加载并显示 loading", async () => {
+    const pending: Array<() => void> = [];
+    listReports.mockImplementation((query) => {
+      if (query.period && query.period !== CURRENT) {
+        return new Promise((resolve) => {
+          pending.push(() => resolve({ items: [], next_cursor: null }));
+        });
+      }
+      return Promise.resolve({ items: [ITEM], next_cursor: null });
+    });
+    const otherCalls = () =>
+      listReports.mock.calls.filter(
+        ([query]) => Boolean(query.period) && query.period !== CURRENT,
+      );
+    renderReports();
+    await screen.findByRole("heading", { name: "2026-05 月报" });
+    expect(otherCalls()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /切换报告期间/ }));
+    await waitFor(() => expect(otherCalls().length).toBeGreaterThan(0));
+    expect(await screen.findByTestId("reports-period-loading")).toBeTruthy();
+
+    await act(async () => {
+      pending.splice(0).forEach((resolve) => resolve());
+    });
+    await waitFor(() => expect(screen.queryByTestId("reports-period-loading")).toBeNull());
+  });
+
+  it("切换年度时加载该年度月份并显示 loading", async () => {
+    const prevYear = String(periodYear(CURRENT) - 1);
+    listTrades.mockResolvedValue({
+      items: [{ trade_date: `${prevYear}-01-05` }],
+      next_cursor: null,
+      has_more: false,
+    } as never);
+    const pending: Array<() => void> = [];
+    listReports.mockImplementation((query) => {
+      if (query.period && query.period.startsWith(prevYear)) {
+        return new Promise((resolve) => {
+          pending.push(() => resolve({ items: [], next_cursor: null }));
+        });
+      }
+      return Promise.resolve({ items: [], next_cursor: null });
+    });
+    renderReports();
+    await screen.findByText(/还没有 .*月报/);
+
+    fireEvent.click(screen.getByRole("button", { name: /切换报告期间/ }));
+    await screen.findByRole("grid", { name: `${periodYear(CURRENT)}年月份` });
+    await waitFor(() => expect(screen.queryByTestId("reports-period-loading")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "上一年" }));
+    expect(await screen.findByTestId("reports-period-loading")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        listReports.mock.calls.some(([query]) => query.period?.startsWith(prevYear + "-")),
+      ).toBe(true),
+    );
+    await act(async () => {
+      pending.splice(0).forEach((resolve) => resolve());
+    });
+    await waitFor(() => expect(screen.queryByTestId("reports-period-loading")).toBeNull());
   });
 
   it("年份弹层：首条账单前的年份不可选，起始年回到月份网格", async () => {
@@ -717,12 +811,12 @@ describe("Reports 分享卡", () => {
 
   async function openShareCard() {
     const region = await screen.findByRole("region", { name: "报告分享" });
-    fireEvent.click(within(region).getByRole("button", { name: "生成链接" }));
+    fireEvent.click(within(region).getByRole("button", { name: "生成分享链接" }));
     return region;
   }
 
   async function clickCreateInPopover() {
-    const buttons = await screen.findAllByRole("button", { name: "生成链接" });
+    const buttons = await screen.findAllByRole("button", { name: "生成分享链接" });
     fireEvent.click(buttons[buttons.length - 1]);
   }
 
@@ -901,7 +995,7 @@ describe("Reports 分享卡", () => {
     listReports.mockResolvedValue({ items: [], next_cursor: null });
     renderReports();
     const region = await screen.findByRole("region", { name: "报告分享" });
-    const trigger = within(region).getByRole("button", { name: "生成链接" });
+    const trigger = within(region).getByRole("button", { name: "生成分享链接" });
     expect((trigger as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("打开一份已生成的报告后可生成链接。")).toBeTruthy();
     expect(getReportShare).not.toHaveBeenCalled();

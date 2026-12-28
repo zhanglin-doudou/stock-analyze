@@ -48,7 +48,7 @@ export interface SharePopoverProps {
 
 /**
  * 统一分享 Popover（2026-12-28）：
- * - 报告分享与人物画像分享共用同一入口，按钮文案统一为「生成链接」；
+ * - 报告分享与人物画像分享共用同一入口，按钮文案统一为「生成分享链接」；
  * - 打开/切换对象时回显活跃链接，生成/复制/图片分享/撤销（二次确认）行为一致；
  * - 弹层只保留分享内容安全提示 + 链接与操作，不再堆叠业务说明。
  */
@@ -203,7 +203,7 @@ export function SharePopover({
             aria-busy={loadingShare || undefined}
           >
             <Share1Icon width={16} height={16} aria-hidden="true" />
-            生成链接
+            生成分享链接
           </Button>
         </PopoverTrigger>
         <PopoverContent
@@ -341,7 +341,7 @@ export function SharePopover({
                 disabled={creating || !shareable}
                 onClick={() => void handleCreate()}
               >
-                {creating ? "生成中…" : "生成链接"}
+                {creating ? "生成中…" : "生成分享链接"}
               </Button>
             ) : null}
           </div>

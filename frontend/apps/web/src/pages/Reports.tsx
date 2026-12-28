@@ -33,7 +33,6 @@ import {
   periodLabel,
   periodYear,
   pickActiveReport,
-  previousPeriodOf,
   statusClass,
   type ReportType,
 } from "./reportPeriod";
@@ -85,6 +84,7 @@ function ReportsContent() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [loadingYears, setLoadingYears] = useState<Set<number>>(new Set());
   const [detail, setDetail] = useState<ReportDetailOut | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -97,6 +97,7 @@ function ReportsContent() {
   const [templateError, setTemplateError] = useState<string | null>(null);
 
   const cacheRef = useRef<Map<string, ReportListItemOut[]>>(new Map());
+  const loadingYearsRef = useRef<Set<number>>(new Set());
   const statusRef = useRef<Map<string, string>>(new Map());
   const periodRef = useRef(period);
   const handledCompletionRef = useRef<typeof completion>(null);
@@ -225,7 +226,7 @@ function ReportsContent() {
     [type, openReport, settle, selectViewing],
   );
 
-  /** 预取某个年份内各期间，用于日历「已生成」主题色背景（带缓存，重复调用无请求）。 */
+  /** 按需加载某个年份内各期间（弹层打开/切换年度时触发），期间用「已生成」主题色背景（带缓存，重复调用无请求）。 */
   const ensureYear = useCallback(
     async (year: number): Promise<void> => {
       const labels: string[] = [];
@@ -240,25 +241,37 @@ function ReportsContent() {
       }
       const missing = labels.filter((label) => !cacheRef.current.has(label));
       if (missing.length === 0) return;
-      const fetched = await Promise.all(
-        missing.map(async (label) => {
-          try {
-            const data = await api.reports.list({ type, period: label });
-            return [label, data.items ?? []] as const;
-          } catch {
-            return [label, [] as ReportListItemOut[]] as const;
-          }
-        }),
-      );
-      const found = new Set<string>();
-      for (const [label, list] of fetched) {
-        cacheRef.current.set(label, list);
-        if (list.length > 0) found.add(label);
-      }
-      if (found.size > 0) {
-        setMarked((prev) => {
+      if (loadingYearsRef.current.has(year)) return;
+      loadingYearsRef.current.add(year);
+      setLoadingYears((prev) => new Set(prev).add(year));
+      try {
+        const fetched = await Promise.all(
+          missing.map(async (label) => {
+            try {
+              const data = await api.reports.list({ type, period: label });
+              return [label, data.items ?? []] as const;
+            } catch {
+              return [label, [] as ReportListItemOut[]] as const;
+            }
+          }),
+        );
+        const found = new Set<string>();
+        for (const [label, list] of fetched) {
+          cacheRef.current.set(label, list);
+          if (list.length > 0) found.add(label);
+        }
+        if (found.size > 0) {
+          setMarked((prev) => {
+            const updated = new Set(prev);
+            for (const label of found) updated.add(label);
+            return updated;
+          });
+        }
+      } finally {
+        loadingYearsRef.current.delete(year);
+        setLoadingYears((prev) => {
           const updated = new Set(prev);
-          for (const label of found) updated.add(label);
+          updated.delete(year);
           return updated;
         });
       }
@@ -383,10 +396,6 @@ function ReportsContent() {
     void probeActiveReport();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type]);
-
-  useEffect(() => {
-    void ensureYear(periodYear(currentPeriodOf(type)));
-  }, [ensureYear, type]);
 
   useEffect(() => {
     void api.reports
@@ -645,6 +654,7 @@ function ReportsContent() {
             marked={marked}
             items={items}
             loading={loading}
+            loadingYears={loadingYears}
             generating={generating}
             activeLabel={activeLabel}
             open={pickerOpen}
@@ -674,7 +684,7 @@ function ReportsContent() {
                     {TYPE_LABELS[type]}。
                   </p>
                   <p className="muted">
-                    从右侧日历选择其他期间，或直接生成本期；也可以在设置里开启自动生成。
+                    从右侧日历选择其他期间，或直接生成所选期间；也可以在设置里开启自动生成。
                   </p>
                   <div className="reports-empty-actions">
                     <button
@@ -682,7 +692,7 @@ function ReportsContent() {
                       className="btn reports-generate"
                       disabled={generating || activeLabel !== null}
                       aria-busy={generating || activeLabel !== null ? true : undefined}
-                      onClick={() => void generate()}
+                      onClick={() => void generate(period)}
                     >
                       {activeLabel ? (
                         <>
@@ -692,16 +702,8 @@ function ReportsContent() {
                           {activeLabel}
                         </>
                       ) : (
-                        `生成本期${TYPE_LABELS[type]}`
+                        `生成 ${periodLabel(type, period)} 报告`
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={generating || activeLabel !== null}
-                      onClick={() => void generate(previousPeriodOf(type))}
-                    >
-                      生成 {previousPeriodOf(type)}
                     </button>
                   </div>
                 </>

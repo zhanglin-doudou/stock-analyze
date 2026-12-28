@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { newIdempotencyKey, type AssetBuildState } from "@sa/api-client";
@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -87,6 +89,11 @@ export function PersonaPage(): ReactElement {
   const [error, setError] = useState<unknown>(null);
   const [promptOpen, setPromptOpen] = useState(false);
   const [historyYear, setHistoryYear] = useState<string | null>(null);
+  const [rebuildConfirm, setRebuildConfirm] = useState<"missing" | "overwrite" | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareYear, setCompareYear] = useState("");
+  const [compareKey, setCompareKey] = useState("");
+  const initialPeriodSet = useRef(false);
 
   // 数据源缺口卡：资产构建 / 逐笔上下文构建 / 账单旗标同步。
   const [assetJobId, setAssetJobId] = useState<string | null>(null);
@@ -114,12 +121,16 @@ export function PersonaPage(): ReactElement {
   });
 
   useEffect(() => {
-    if (period !== null || !latestQuery.data) return;
+    if (initialPeriodSet.current || !latestQuery.data) return;
+    initialPeriodSet.current = true;
     const latest = latestQuery.data.snapshot;
-    setPeriod(
-      latest ? personaPeriodToken(latest.period_start, latest.period_end) : currentYearToken(),
-    );
-  }, [latestQuery.data, period]);
+    if (latest) {
+      setPeriod(personaPeriodToken(latest.period_start, latest.period_end));
+      toast.info(`已加载了「${slotTitleOf(latest)}」期间的人物画像`);
+    } else {
+      setPeriod(currentYearToken());
+    }
+  }, [latestQuery.data]);
 
   const range = period ? periodToDateRange(period) : { from: "", to: "" };
   const personaQuery = useQuery({
@@ -145,6 +156,11 @@ export function PersonaPage(): ReactElement {
     () => new Set((personaQuery.data?.missing ?? []).map((item) => item.code)),
     [personaQuery.data],
   );
+  const missingCodes = useMemo(() => {
+    const codes = new Set(gapCodes);
+    for (const item of snapshot?.missing ?? []) codes.add(item.code);
+    return Array.from(codes);
+  }, [gapCodes, snapshot]);
   const needsLedger = gapCodes.has("PERSONA_NO_LEDGER_DATA");
   const needsTradeFlags = !needsLedger && gapCodes.has("PERSONA_NO_TRADE_FLAGS");
   const needsExposure = !needsLedger && gapCodes.has("PERSONA_NO_EXPOSURE_DATA");
@@ -245,10 +261,48 @@ export function PersonaPage(): ReactElement {
   const dialogGroup = historyYear
     ? (historyGroups.find((group) => group.year === historyYear) ?? null)
     : null;
+  const hasExistingSnapshot = historyItems.some(
+    (item) => item.period_start === range.from && item.period_end === range.to,
+  );
+  const compareGroup = compareYear
+    ? (historyGroups.find((group) => group.year === compareYear) ?? null)
+    : null;
+  const compareSlot =
+    compareGroup && compareKey
+      ? (compareGroup.slots.find((slot) => slot.key === compareKey) ?? null)
+      : null;
+  const compareChanges =
+    snapshot && compareSlot ? personaDimensionChanges(snapshot, compareSlot.item) : [];
+
+  function requestRebuild(useLlmForJob: boolean): void {
+    if (!period) return;
+    if (missingCodes.length > 0) {
+      setRebuildConfirm("missing");
+      return;
+    }
+    if (hasExistingSnapshot) {
+      setRebuildConfirm("overwrite");
+      return;
+    }
+    void rebuild(useLlmForJob);
+  }
+
+  function confirmRebuild(): void {
+    const mode = rebuildConfirm;
+    setRebuildConfirm(null);
+    if (mode) void rebuild(useLlm);
+  }
+
+  function openCompareDialog(): void {
+    setCompareYear("");
+    setCompareKey("");
+    setCompareOpen(true);
+  }
 
   function selectPeriodFromSlot(slot: PersonaSlot): void {
     setPeriod(personaPeriodToken(slot.item.period_start, slot.item.period_end));
     setHistoryYear(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   return (
@@ -312,7 +366,7 @@ export function PersonaPage(): ReactElement {
         <Button type="button" variant="secondary" onClick={refreshAll}>
           刷新
         </Button>
-        <Button type="button" loading={submitting} onClick={() => void rebuild(useLlm)}>
+        <Button type="button" loading={submitting} onClick={() => requestRebuild(useLlm)}>
           重建画像
         </Button>
       </div>
@@ -517,7 +571,12 @@ export function PersonaPage(): ReactElement {
                   </p>
                 ) : null}
               </div>
-              <CardHelp page="人物画像" card="与上期对比" corner />
+              <div className="persona-compare-actions">
+                <Button type="button" variant="secondary" size="sm" onClick={openCompareDialog}>
+                  指定画像对比
+                </Button>
+                <CardHelp page="人物画像" card="与上期对比" corner />
+              </div>
             </div>
             {!previous ? (
               <p className="muted">暂无可对比的上一期同类型画像（半年、年度或自定义期间）。</p>
@@ -634,6 +693,140 @@ export function PersonaPage(): ReactElement {
               </table>
             </div>
           ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={compareOpen}
+        onOpenChange={(open) => {
+          setCompareOpen(open);
+        }}
+      >
+        <DialogContent className="persona-dialog" data-testid="persona-custom-compare-dialog">
+          <DialogHeader>
+            <DialogTitle>指定画像对比</DialogTitle>
+            <DialogDescription>选择年度与该年度内的一个历史画像，与当前画像对比主要标签变化。</DialogDescription>
+          </DialogHeader>
+          <div className="persona-prompt-block">
+            <label className="persona-field-label" htmlFor="persona-compare-year">
+              年度
+            </label>
+            <select
+              id="persona-compare-year"
+              className="strategy-select"
+              value={compareYear}
+              onChange={(event) => {
+                setCompareYear(event.target.value);
+                setCompareKey("");
+              }}
+            >
+              <option value="">请选择年度</option>
+              {historyGroups.map((group) => (
+                <option key={group.year} value={group.year}>
+                  {group.year} 年
+                </option>
+              ))}
+            </select>
+            <p className="muted persona-compare-hint">以期间结束时间分类到指定年度</p>
+          </div>
+          <div className="persona-prompt-block">
+            <label className="persona-field-label" htmlFor="persona-compare-slot">
+              画像历史
+            </label>
+            <select
+              id="persona-compare-slot"
+              className="strategy-select"
+              value={compareKey}
+              disabled={!compareGroup}
+              onChange={(event) => setCompareKey(event.target.value)}
+            >
+              <option value="">{compareGroup ? "请选择画像历史" : "请先选择年度"}</option>
+              {(compareGroup?.slots ?? [])
+                .filter(
+                  (slot) =>
+                    !snapshot ||
+                    slot.item.period_start !== snapshot.period_start ||
+                    slot.item.period_end !== snapshot.period_end,
+                )
+                .map((slot) => (
+                  <option key={slot.key} value={slot.key}>
+                    {slot.label}（{slot.item.period_start} ~ {slot.item.period_end}）
+                  </option>
+                ))}
+            </select>
+          </div>
+          {compareSlot && snapshot ? (
+            <div className="persona-custom-compare" data-testid="persona-custom-compare">
+              <p className="muted">
+                与「{compareSlot.label}」（{compareSlot.item.period_start} ~{" "}
+                {compareSlot.item.period_end}）对比
+              </p>
+              {compareChanges.length === 0 ? (
+                <p className="muted">与所选画像相比，主要标签没有变化。</p>
+              ) : (
+                <ul className="persona-change-list">
+                  {compareChanges.map((change) => (
+                    <li key={change.dimension} data-testid="persona-custom-change-item">
+                      <strong>{change.label}</strong>：{change.from} → {change.to}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={rebuildConfirm === "missing"}
+        onOpenChange={(open) => {
+          if (!open) setRebuildConfirm(null);
+        }}
+      >
+        <DialogContent className="persona-dialog" data-testid="persona-rebuild-missing-dialog">
+          <DialogHeader>
+            <DialogTitle>当前期间存在数据缺失</DialogTitle>
+            <DialogDescription>
+              补全数据后再构建可获得更完整的人物画像；也可以忽略缺失继续构建。
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="persona-change-list" data-testid="persona-rebuild-missing-list">
+            {missingCodes.map((code) => (
+              <li key={code}>{missingCodeLabel(code)}</li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button type="button" onClick={() => setRebuildConfirm(null)}>
+              返回处理
+            </Button>
+            <Button type="button" variant="secondary" onClick={confirmRebuild}>
+              仍然构建
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={rebuildConfirm === "overwrite"}
+        onOpenChange={(open) => {
+          if (!open) setRebuildConfirm(null);
+        }}
+      >
+        <DialogContent className="persona-dialog" data-testid="persona-rebuild-overwrite-dialog">
+          <DialogHeader>
+            <DialogTitle>覆盖已有人物画像</DialogTitle>
+            <DialogDescription>
+              当前期间（{range.from} ~ {range.to}）已存在人物画像，继续构建会覆盖已有人物画像。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" onClick={() => setRebuildConfirm(null)}>
+              取消
+            </Button>
+            <Button type="button" variant="secondary" onClick={confirmRebuild}>
+              覆盖
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

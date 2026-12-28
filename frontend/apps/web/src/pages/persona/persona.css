@@ -243,6 +243,29 @@
   line-height: 1.6;
 }
 
+.persona-compare-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.persona-compare-hint {
+  margin: 0;
+  font-size: var(--fs-sm, 12px);
+}
+
+.persona-custom-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.persona-custom-compare p {
+  margin: 0;
+}
+
 .persona-year-group + .persona-year-group {
   margin-top: 18px;
 }

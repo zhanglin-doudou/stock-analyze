@@ -15,6 +15,7 @@ import {
 } from "./reportPeriod";
 
 const POPOVER_STYLE = { width: 352, maxWidth: "calc(100vw - 24px)" };
+const EMPTY_YEARS: ReadonlySet<number> = new Set();
 
 /** 月份网格（仅月报）/ 单年浏览（仅年报，年份即期间）/ 年份平铺（全部可选年份一次展示）。 */
 type PickerView = "months" | "year" | "years-flat";
@@ -32,6 +33,8 @@ interface ReportPeriodPickerProps {
   marked: ReadonlySet<string>;
   items: ReportListItemOut[];
   loading: boolean;
+  /** 按年懒加载中的年份（弹层打开/切换年度时查询该年各期间，用于 loading 状态）。 */
+  loadingYears?: ReadonlySet<number>;
   generating: boolean;
   /** 正在生成中的按钮文案（状态 + 期间 + 类型；排队中/生成中由页面级 SSE 决定）。 */
   activeLabel: string | null;
@@ -68,6 +71,7 @@ export function ReportPeriodPicker({
   marked,
   items,
   loading,
+  loadingYears = EMPTY_YEARS,
   generating,
   activeLabel,
   open,
@@ -114,6 +118,8 @@ export function ReportPeriodPicker({
     return Array.from(marked).some((item) => item.startsWith(prefix));
   };
 
+  const monthsLoading = view === "months" && loadingYears.has(viewYear);
+  const yearsLoading = view !== "months" && years.some((year) => loadingYears.has(year));
   const selectedLabel = periodLabel(type, period);
   const firstVisible = items[0];
   const canGenerate = (!earliest || period >= earliest) && period <= current;
@@ -259,6 +265,13 @@ export function ReportPeriodPicker({
               </>
             )}
           </div>
+
+          {monthsLoading || yearsLoading ? (
+            <p className="reports-period-loading" role="status" data-testid="reports-period-loading">
+              <Spinner />
+              {monthsLoading ? `正在加载 ${viewYear} 年各月报告…` : "正在加载各年度报告…"}
+            </p>
+          ) : null}
 
           {view === "months" ? (
             <div className="reports-period-months" role="grid" aria-label={`${viewYear}年月份`}>
