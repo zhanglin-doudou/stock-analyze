@@ -4,6 +4,7 @@ import type { Problem, SharedReportOut } from "@sa/api-client";
 import { api } from "../client";
 import { formatDateTime } from "../lib/datetime";
 import { LoadingState } from "../components/ui/spinner";
+import { SharedFooter } from "../components/SharedFooter";
 import { Icon } from "../ui/icons";
 import { toProblem } from "../ui/Problem";
 import { ReportBody } from "../ui/ReportBody";
@@ -105,6 +106,7 @@ export function SharedReport(): ReactElement {
           ) : null}
         </div>
       </main>
+      <SharedFooter />
     </div>
   );
 }

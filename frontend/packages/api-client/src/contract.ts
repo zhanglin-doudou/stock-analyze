@@ -559,6 +559,14 @@ export type PersonaShareOut = ApiSchemas["PersonaShareOut"];
 export type PersonaShareMetaOut = ApiSchemas["PersonaShareMetaOut"];
 export type PersonaShareCreatedOut = ApiSchemas["PersonaShareCreatedOut"];
 export type SharedPersonaOut = ApiSchemas["SharedPersonaOut"];
+/** API-172：分享页截图请求（url 仅允许本站分享页；device 区分桌面/移动端）。 */
+export type ShareScreenshotIn = ApiSchemas["ShareScreenshotIn"];
+export type AssertShareScreenshotOperations = Assert<
+  "createShareScreenshot" extends keyof ApiOperations ? true : false
+>;
+export type AssertShareScreenshotFields = Assert<
+  FieldsPresent<ShareScreenshotIn, "url" | "device">
+>;
 export type AssertPersonaShareOperations = Assert<
   "createPersonaShare" extends keyof ApiOperations
     ? "getPersonaShare" extends keyof ApiOperations

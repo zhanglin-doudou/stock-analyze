@@ -216,3 +216,10 @@ T1~T7 已落地：
 - **验证结果**：新增 API 测试与画像隔离用例 `19 passed`；人物画像既有 API 回归 `12 passed`；RLS/重置/脱敏/契约单测 `62 passed`；前端全量 `69 files / 553 tests passed`；`pnpm --filter web build` 通过；`make typecheck`（mypy strict + import-linter + tsc）通过；改动文件 `ruff check` 与 `ruff format --check` 通过。
 - **门禁说明**：`make lint` 末尾 `ruff format --check` 仍因仓内既有 21 个未改动文件（历史迁移/测试等）报红，按仓库约定未对无关文件做全仓格式化；本次改动文件均已格式化。
 - **未覆盖/后续**：真实生产 nginx 直链与匿名浏览器验收需部署后执行；本轮未改分享有效期（保持永久到撤销）。
+
+## 9. 2026-12-28 分享页增强与保存图片（API-172）
+
+- **分享页页脚**：`SharedReport` / `SharedPersona` 共用 `components/SharedFooter.tsx`，底部展示当前应用地址（`window.location.origin`，可点击新窗口打开）与宣传语「记录每一笔交易，沉淀可复用的投资认知。」；两页布局改为纵向 flex，`shared-main` 撑满使页脚贴底。
+- **后端截图 API-172**：`POST /shares/screenshot`（登录 + write scope、admin 403），body `{url}`；`canonical_share_screenshot_url` 强制与 `PUBLIC_WEB_BASE_URL` 同源且仅允许 `/s/<token>` 与 `/s?token=...&type=persona`，拒绝其他路径/跨源/userinfo/多余参数（422 `VALIDATION_ERROR`，防 SSRF）。`ShareScreenshotService` 懒启动进程内 Chromium、全局串行锁、`SHARE_SCREENSHOT_TIMEOUT_SECONDS` 超时（默认 20s），返回整页 PNG（`device_scale_factor=2`，输出 2400px 宽），失败统一 502 `SCREENSHOT_FAILED`；截图前注入样式隐藏 `[data-screenshot-hide]`。
+- **前端图片分享**：公开分享页顶栏不再放置下载按钮；登录侧 `SharePopover` 的「图片分享」按钮（下载图标，替换原「打开」链接）触发 `api.shares.screenshot`，按 `html title_时间戳.png` 下载（工具在 `lib/shareImage.ts`），401 跳登录后回跳。请求按设备携带 `device`：`detectShareScreenshotDevice()` 对移动 UA / 粗指针设备返回 `mobile`（后端用 440 设备宽度、2x 输出 880px 宽），否则 `desktop`（1200 宽、2x 输出 2400px 宽）。
+- **部署依赖**：`backend/services/api/pyproject.toml` 增加 `playwright>=1.49`，`infra/docker/Dockerfile.api` runtime 执行 `playwright install --with-deps chromium`（`PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`）；本地实跑执行 `uv run playwright install chromium`。容器化/真实浏览器截图验收需在部署环境执行。

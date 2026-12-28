@@ -216,6 +216,7 @@
 | API-169 | GET | `/persona/share` | 回显区间当前活跃分享链接（`period_start/period_end` 必填；未开启 `share=null`） | D8 | read | — | 同步 | P1 | 200 |
 | API-170 | DELETE | `/persona/shares/{share_id}` | 撤销人物画像分享（幂等 204，立即生效） | D8 | write | 幂等 | 同步 | P1 | 204 |
 | API-171 | GET | `/persona-shares/{token}` | 匿名读取人物画像分享（该区间最新快照 + 短评；无账号信息） | D8 | 公开(能力 token) | — | 同步 | P1 | 200 |
+| API-172 | POST | `/shares/screenshot` | 登录用户用 Playwright 将本站分享页以 2x 分辨率截成 PNG（同源分享页白名单，防 SSRF；`device=mobile` 按 440 设备宽度） | D8 | write | — | 同步 | P1 | 200 |
 
 
 
@@ -587,6 +588,13 @@
 - 错误码：NOT_FOUND(404，未知/畸形 token 或区间已无快照)、SHARE_EXPIRED(410，已撤销/已过期)、RATE_LIMITED(429，超限附 `Retry-After`)、VALIDATION_ERROR(422，path 长度非法)。
 - 安全：先按 `token_hash` 查能力表，再以分享归属 `user_id` 开租户会话读最新快照；不返回 user/email/persona_id 之外账号字段与实时缺口诊断；访问计数 1 小时节流、不写审计；日志/指标脱敏 `/persona-shares/<token>`。
 - 验收断言：① 同区间重建画像后匿名 200 返回最新快照/短评；② 撤销/过期 → 410；③ 未知 token → 404；④ 响应头含 `no-store` 与 `noindex`；⑤ 超限 → 429。
+#### API-172 POST /shares/screenshot
+- 用途：登录用户把本站分享页（报告 `/s/<token>` 或画像 `/s?token=...&type=persona`）用 Playwright Chromium 截成整页 PNG，供前端下载保存；F-D8；认证：write；同步。
+- 请求：body `{url, device?}`：`url` string 1~2048（必须与 `PUBLIC_WEB_BASE_URL` 同源且路径为上述两种分享页之一，否则 422）；`device` 为 `desktop`（默认，viewport 1200×900）或 `mobile`（viewport 440×956，按 440 设备宽度排版），其他值 422。
+- 响应 200：二进制 `image/png`（`device_scale_factor=2`：桌面 2400px 宽 / 移动端 880px 宽）；响应头 `Cache-Control: private, no-store`（nosniff 由全局中间件统一加）；截图时隐藏 `[data-screenshot-hide]` 控件（如截图操作入口）。
+- 错误码：VALIDATION_ERROR(422，非本站/非分享页/畸形 URL)、SCREENSHOT_FAILED(502，浏览器加载/截图失败或超时)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)、TOKEN_REVOKED(401)。
+- 安全：仅允许同源分享页并规范化 URL，禁止任意 URL/内网地址（防 SSRF）；浏览器进程内懒启动、串行截图、超时 `SHARE_SCREENSHOT_TIMEOUT_SECONDS`（默认 20s）；不落盘、不写审计。
+- 验收断言：① 登录用户对报告/画像分享页 200 且 `Content-Type=image/png`、`Cache-Control=private, no-store`；② 非本站或非分享路径 422 且不启动浏览器；③ 截图失败/超时 502 SCREENSHOT_FAILED；④ 未登录 401、admin 403、无 write scope 403。
 ### 2.4 日志、导出、任务、运维与对话
 #### API-050 GET /journal/prompts
 - 用途：卖出后"理由还成立吗"待对照项；FR-D4；认证：read；同步。
@@ -967,6 +975,7 @@
 | CHAT_TURN_IN_PROGRESS | 429 | 对话在途并发超限（每用户 `CHAT_MAX_INFLIGHT`） | 已有对话在进行中。 | 等待当前对话结束，或点击停止后再发。 | 是 |
 | CHAT_TURN_NOT_RESUMABLE | 409 | 回合不可恢复（非 paused/awaiting_input、无断点或 graph_version 变化） | 该对话无法继续。 | 只有暂停或等待澄清的对话可以继续；请重新提问。 | 否 |
 | INTERNAL_ERROR | 500 | 未预期异常 | 服务器出错了，已记录。 | 带 request_id 联系支持。 | 是（有限） |
+| SCREENSHOT_FAILED | 502 | Playwright 浏览器启动/页面加载/截图失败或超时 | 图片生成失败，请稍后重试。 | 稍后重试；持续失败请携带 request_id 联系支持。 | 是 |
 | DB_UNAVAILABLE | 503 | DB 不可连/连接池耗尽 | 服务暂时不可用。 | 等待后重试；持续则联系运维。 | 是 |
 | SCHEMA_VERSION_MISMATCH | 503 | 迁移版本不匹配 | 服务正在升级。 | 30s 后重试。 | 是 |
 | LLM_UNAVAILABLE | 503 | LLM 故障且无兜底 | 智能问答暂时不可用。 | 稍后重试；金额类问题可用模板回答。 | 是 |
@@ -1135,6 +1144,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-169 | persona_share_echo | 未开启 share=null；创建后 200 含完整 url；撤销后 null；区间倒置 422 | fx_strategy | P1 |
 | API-170 | persona_share_revoke | 204；重复 204；撤销后匿名 410 SHARE_EXPIRED；可再生成新 token | fx_strategy | P1 |
 | API-171 | persona_share_anonymous | 200 仅 snapshot/comment 且显示同区间最新结果；无 user/email/账号字段；no-store/noindex；未知 404；超限 429；跨 token 不可读其他区间 | fx_strategy | P1 |
+| API-172 | share_screenshot | 登录用户对报告/画像分享页返回 image/png 且 no-store；`device=desktop` 1200 宽、`device=mobile` 440 宽（2x）；非法 device 422；非本站/非分享路径 422 且不调用浏览器；截图失败 502 SCREENSHOT_FAILED；未登录 401、admin 403 | fx_share | P1 |
 | API-131 | holding_daily_list | 200 days[] 每日一行（blocked 金额 null + missing、无持仓日仍返回）；items 仅真实持仓且限定当前页日期；未构建 200+state=missing；stale 旧行+HOLDINGS_STALE；周末不生成 day 行；游标损坏 400；admin 403 | fx_holdings | P0 |
 | API-132 | portfolio_exposure_list | 200 1 行/日；默认近 1 年；超 5 年 422；blocked 金额 null；跨账号空列表；游标损坏 400 | fx_holdings | P0 |
 | API-134 | holdings_rebuild_sector | 非 sector body 422；未构建 409 HOLDINGS_BASE_NOT_READY；202+Location；同参复用/异参 409；admin 403 | fx_holdings | P0 |

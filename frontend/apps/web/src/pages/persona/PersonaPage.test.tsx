@@ -12,6 +12,7 @@ vi.mock("../../client", () => ({
   api: {
     persona: { get: vi.fn(), history: vi.fn(), rebuild: vi.fn() },
     personaShares: { getForPeriod: vi.fn(), create: vi.fn(), revoke: vi.fn() },
+    shares: { screenshot: vi.fn() },
     promptTemplates: { get: vi.fn(), put: vi.fn(), revert: vi.fn() },
     assets: { list: vi.fn(), build: vi.fn() },
     tradeContexts: { rebuild: vi.fn() },

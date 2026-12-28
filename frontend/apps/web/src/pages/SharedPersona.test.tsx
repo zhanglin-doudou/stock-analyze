@@ -5,6 +5,7 @@ import type { SharedPersonaOut } from "@sa/api-client";
 import { appRoutes } from "../router";
 import { api } from "../client";
 import { clearSession } from "../store/session";
+import { APP_SLOGAN } from "../components/SharedFooter";
 
 vi.mock("../client", () => ({
   api: {
@@ -98,6 +99,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   document.head.querySelector('meta[name="robots"]')?.remove();
 });
 
@@ -122,6 +124,12 @@ describe("公开人物画像分享页 /s?token=...&type=persona", () => {
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe(
       "noindex, nofollow, noarchive",
     );
+    // 分享页页脚：应用地址 + 宣传语
+    expect(screen.getByText(APP_SLOGAN)).toBeTruthy();
+    const appLink = screen.getByRole("link", { name: "应用地址" });
+    expect(appLink.getAttribute("href")).toBe(window.location.origin);
+    expect(appLink.textContent).toBe(window.location.origin);
+    expect(screen.queryByRole("button", { name: "保存图片分享" })).toBeNull();
   });
 
   it("readOnly：非 ok 短评不展示短评块，也不展示生成按钮", async () => {

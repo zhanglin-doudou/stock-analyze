@@ -3686,6 +3686,13 @@ class SharedPersonaOut(StrictModel):
     comment: PersonaCommentOut | None = None
 
 
+class ShareScreenshotIn(StrictModel):
+    """API-172：分享页截图请求（仅允许本站分享链接，防 SSRF）。"""
+
+    url: str = Field(min_length=1, max_length=2048)
+    device: Literal["desktop", "mobile"] = "desktop"
+
+
 class TradeContextBuildAccepted(StrictModel):
     """API-164：重建逐笔上下文的 202 响应（单飞复用/幂等重放语义同其它构建任务）。"""
 

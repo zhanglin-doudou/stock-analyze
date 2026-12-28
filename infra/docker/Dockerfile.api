@@ -49,11 +49,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM ${PYTHON_BASE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN groupadd --gid 10001 app \
  && useradd --uid 10001 --gid app --create-home --home-dir /home/app app
 WORKDIR /app
 COPY --from=builder --chown=app:app /app /app
+# 分享页截图（API-172）：Chromium + 系统依赖（runtime 镜像与 builder 不共享 apt 层）。
+RUN /app/.venv/bin/playwright install --with-deps chromium \
+ && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/var \
  && chmod +x /app/infra/docker/entrypoint.sh \
  && chown -R app:app /app/var

@@ -68,6 +68,7 @@ from stock_api.routers import (
 from stock_api.routers import (
     settings as settings_api,
 )
+from stock_api.share_screenshot import ShareScreenshotService
 from stock_api.version import API_PREFIX, APP_VERSION
 
 log = get_logger("stock_api")
@@ -160,6 +161,9 @@ def build_state(
         llm_registry=llm_registry,
         llm_factory=LlmProviderFactory(settings, llm_registry),
         chat_checkpointer=create_chat_checkpointer(settings),
+        share_screenshot=ShareScreenshotService(
+            timeout_seconds=settings.share_screenshot_timeout_seconds
+        ),
     )
 
 
@@ -185,6 +189,10 @@ def create_app(
         yield
         if sa.chat_checkpointer is not None:
             await sa.chat_checkpointer.stop()
+        screenshot_service = getattr(sa, "share_screenshot", None)
+        if screenshot_service is not None and hasattr(screenshot_service, "aclose"):
+            with contextlib.suppress(Exception):
+                await screenshot_service.aclose()
         await sa.db.dispose()
         log.info("app.stop")
 

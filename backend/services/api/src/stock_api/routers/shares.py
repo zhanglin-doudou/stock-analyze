@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_platform import audit
 from stock_platform.ids import PREFIX_SHARE, new_id
+from stock_platform.obs import get_logger
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.security import generate_share_token, sha256_hex
 from stock_platform.tenant import TenantContext
@@ -47,9 +48,13 @@ from stock_api.schemas import (
     SharedPersonaOut,
     SharedReportMetaOut,
     SharedReportOut,
+    ShareScreenshotIn,
 )
+from stock_api.share_screenshot import canonical_share_screenshot_url
 
 router = APIRouter(tags=["shares"], route_class=StrictQueryRoute)
+
+log = get_logger("stock_api.shares")
 
 _NO_STORE_HEADERS = {
     "Cache-Control": "private, no-store",
@@ -526,6 +531,50 @@ async def get_shared_persona_endpoint(
             reason_code=snapshot.get("llm_comment_reason_code"),
             generated_at=snapshot.get("llm_comment_generated_at"),
         ),
+    )
+
+
+@router.post(
+    "/shares/screenshot",
+    operation_id="createShareScreenshot",
+    responses={
+        200: {
+            "description": "分享页 PNG 截图（整页）",
+            "content": {
+                "image/png": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
+async def create_share_screenshot(
+    payload: ShareScreenshotIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> Response:
+    """API-172：登录用户将本站分享页用 Playwright 截成 PNG（防 SSRF 白名单校验）。"""
+    ctx.forbid_admin_trades()
+    ctx.require_write()
+    state = get_state(request)
+    target = canonical_share_screenshot_url(payload.url, state.settings.public_web_base_url)
+    service = state.share_screenshot
+    if service is None:  # pragma: no cover - build_state 始终注入
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED, detail="截图服务未初始化")
+    try:
+        png = await service.capture(target, device=payload.device)
+    except ApiError:
+        raise
+    except Exception as exc:  # pragma: no cover - 真实服务已映射，这里兜底第三方实现
+        log.warning("share_screenshot.unexpected_error", error=str(exc))
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED) from None
+    if not png:
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED)
+    # `X-Content-Type-Options: nosniff` 由全局中间件统一加，这里只补分享页 no-store。
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

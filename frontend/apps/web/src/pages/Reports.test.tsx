@@ -30,6 +30,7 @@ vi.mock("../client", () => ({
       create: vi.fn(),
       revoke: vi.fn(),
       getAnonymous: vi.fn(),
+      screenshot: vi.fn(),
     },
     promptTemplates: {
       get: vi.fn(),
@@ -53,6 +54,7 @@ const reportEvents = vi.mocked(api.reports.events);
 const getReportShare = vi.mocked(api.shares.getForReport);
 const createReportShare = vi.mocked(api.shares.create);
 const revokeReportShare = vi.mocked(api.shares.revoke);
+const screenshotShare = vi.mocked(api.shares.screenshot);
 const getTemplate = vi.mocked(api.promptTemplates.get);
 const putTemplate = vi.mocked(api.promptTemplates.put);
 const revertTemplate = vi.mocked(api.promptTemplates.revert);
@@ -738,6 +740,86 @@ describe("Reports 分享卡", () => {
     expect(writeText).toHaveBeenCalledWith(SHARE.url);
     expect(screen.getByText(/分享内容安全/)).toBeTruthy();
     expect(await screen.findByText("分享链接已生成，已复制。")).toBeTruthy();
+  });
+
+  it("图片分享：调用截图接口并下载 PNG", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    screenshotShare.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    const createObjectURL = vi.fn(() => "blob:mock-share-image");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+    const downloads: Array<{ download: string; href: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push({ download: this.download, href: this.href });
+    });
+    vi.spyOn(Date, "now").mockReturnValue(1_798_466_468_000);
+    const previousTitle = document.title;
+    document.title = "报告 · 交易复盘";
+    try {
+      renderReports();
+      await screen.findByRole("heading", { name: "2026-05 月报" });
+      await openShareCard();
+
+      const imageButton = await screen.findByRole("button", { name: "图片分享" });
+      expect(imageButton.querySelector("svg")).toBeTruthy();
+      fireEvent.click(imageButton);
+
+      await waitFor(() =>
+        expect(screenshotShare).toHaveBeenCalledWith({ url: SHARE.url, device: "desktop" }),
+      );
+      await waitFor(() => expect(downloads).toHaveLength(1));
+      expect(downloads[0]).toEqual({
+        download: "报告 · 交易复盘_1798466468000.png",
+        href: "blob:mock-share-image",
+      });
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-share-image");
+    } finally {
+      document.title = previousTitle;
+    }
+  });
+
+  it("图片分享：移动端以 440 设备宽度参数请求截图", async () => {
+    getReportShare.mockResolvedValue({ share: SHARE });
+    screenshotShare.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => "blob:mock-share-image"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(pointer: coarse)",
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderReports();
+      await screen.findByRole("heading", { name: "2026-05 月报" });
+      await openShareCard();
+      fireEvent.click(await screen.findByRole("button", { name: "图片分享" }));
+
+      await waitFor(() =>
+        expect(screenshotShare).toHaveBeenCalledWith({ url: SHARE.url, device: "mobile" }),
+      );
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 
   it("已有活跃链接：打开时回显创建时间、URL 与撤销按钮", async () => {

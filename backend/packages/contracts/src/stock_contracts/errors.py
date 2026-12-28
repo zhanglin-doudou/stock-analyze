@@ -103,6 +103,7 @@ class ErrorCode(StrEnum):
     DB_UNAVAILABLE = "DB_UNAVAILABLE"
     SCHEMA_VERSION_MISMATCH = "SCHEMA_VERSION_MISMATCH"
     LLM_UNAVAILABLE = "LLM_UNAVAILABLE"
+    SCREENSHOT_FAILED = "SCREENSHOT_FAILED"
     # ── 200 降级 / 警告码 ─────────────────────────────────
     SAMPLE_INSUFFICIENT = "SAMPLE_INSUFFICIENT"
     NAV_UNRELIABLE = "NAV_UNRELIABLE"
@@ -418,6 +419,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             True,
         ),
         _p(
+            ErrorCode.SCREENSHOT_FAILED,
+            502,
+            "图片生成失败，请稍后重试。",
+            "稍后重试；持续失败请携带 request_id 联系支持。",
+            True,
+        ),
+        _p(
             ErrorCode.SAMPLE_INSUFFICIENT,
             200,
             "样本太少，先给你原始值。",
@@ -549,7 +557,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 73
+SEED_ERROR_COUNT = 74
 
 
 def problem_catalog() -> list[Problem]:

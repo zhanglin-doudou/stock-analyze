@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { api } from "../client";
+import { detectShareScreenshotDevice, downloadShareImage, shareImageFilename } from "../lib/shareImage";
 import { useCopy } from "../lib/useCopy";
 import { toProblem } from "../ui/Problem";
 import { toast } from "../ui/Toast";
@@ -16,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import {
   CheckIcon,
   CopyIcon,
-  ExternalLinkIcon,
+  DownloadIcon,
   Share1Icon,
 } from "@/components/ui/radix-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -46,7 +49,7 @@ export interface SharePopoverProps {
 /**
  * 统一分享 Popover（2026-12-28）：
  * - 报告分享与人物画像分享共用同一入口，按钮文案统一为「生成链接」；
- * - 打开/切换对象时回显活跃链接，生成/复制/打开/撤销（二次确认）行为一致；
+ * - 打开/切换对象时回显活跃链接，生成/复制/图片分享/撤销（二次确认）行为一致；
  * - 弹层只保留分享内容安全提示 + 链接与操作，不再堆叠业务说明。
  */
 export function SharePopover({
@@ -67,10 +70,13 @@ export function SharePopover({
   const [reloadToken, setReloadToken] = useState(0);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  const [savingImage, setSavingImage] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [revokedNote, setRevokedNote] = useState(false);
   const { status: copyStatus, copy } = useCopy();
+  const location = useLocation();
+  const navigate = useNavigate();
   const loadRef = useRef(loadShare);
   loadRef.current = loadShare;
 
@@ -150,6 +156,31 @@ export function SharePopover({
     });
   }
 
+  async function handleSaveImage(): Promise<void> {
+    if (!share || savingImage) return;
+    setSavingImage(true);
+    setActionError(null);
+    try {
+      const blob = await api.shares.screenshot({
+        url: share.url,
+        device: detectShareScreenshotDevice(),
+      });
+      downloadShareImage(blob, shareImageFilename(document.title));
+      toast.success("图片已生成，已开始下载。");
+    } catch (err) {
+      const problem = toProblem(err);
+      if (problem.status === 401) {
+        const next = `${location.pathname}${location.search}`;
+        navigate(`/login?next=${encodeURIComponent(next)}`);
+        return;
+      }
+      setActionError(problem.user_message);
+      toast.error(problem.user_message);
+    } finally {
+      setSavingImage(false);
+    }
+  }
+
   return (
     <section
       className={`share-popover${className ? ` ${className}` : ""}`}
@@ -172,7 +203,7 @@ export function SharePopover({
             aria-busy={loadingShare || undefined}
           >
             <Share1Icon width={16} height={16} aria-hidden="true" />
-            分享
+            生成链接
           </Button>
         </PopoverTrigger>
         <PopoverContent
@@ -241,13 +272,17 @@ export function SharePopover({
                     )}
                     {copyStatus === "copied" ? "已复制" : "复制"}
                   </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <a href={share.url} target="_blank" rel="noreferrer noopener">
-                      <span className="share-popover-open">
-                        <ExternalLinkIcon aria-hidden="true" />
-                        打开
-                      </span>
-                    </a>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={savingImage}
+                    disabled={savingImage}
+                    onClick={() => void handleSaveImage()}
+                  >
+                    <span className="share-popover-open">
+                      <DownloadIcon aria-hidden="true" />
+                      图片分享
+                    </span>
                   </Button>
                   <Button
                     size="sm"

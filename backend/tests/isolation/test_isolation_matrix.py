@@ -610,6 +610,8 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("post", "/persona/shares"),
     ("get", "/persona/share"),
     ("delete", "/persona/shares/{share_id}"),
+    # 2026-12-28（API-172）：分享页截图（登录 + write；admin 身份越权 → 403）
+    ("post", "/shares/screenshot"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -809,6 +811,8 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/persona/shares"),
     ("get", "/persona/share"),
     ("delete", "/persona/shares/{share_id}"),
+    # 2026-12-28（API-172 分享页截图：需登录 + write）
+    ("post", "/shares/screenshot"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -1000,6 +1004,8 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
         kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
     elif template == "/persona/shares" and method == "post":
         kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-01-31"}
+    elif template == "/shares/screenshot" and method == "post":
+        kwargs["json"] = {"url": "http://localhost:5173/s?token=shr_probe&type=persona"}
     elif template == "/trade-contexts/rebuild":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
     return kwargs
@@ -1290,6 +1296,8 @@ async def test_admin_forbidden_on_business_data(
         json_body = {"type": "monthly", "period": "2026-05"}
     elif template == "/persona/shares" and method == "post":
         json_body = {"period_start": "2026-01-01", "period_end": "2026-01-31"}
+    elif template == "/shares/screenshot" and method == "post":
+        json_body = {"url": "http://localhost:5173/s?token=shr_probe&type=persona"}
     elif template == "/strategies" and method == "post":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"title": "admin probe", "content_md": "# probe"}
