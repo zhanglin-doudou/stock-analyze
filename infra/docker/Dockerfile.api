@@ -56,6 +56,9 @@ RUN groupadd --gid 10001 app \
 WORKDIR /app
 COPY --from=builder --chown=app:app /app /app
 # 分享页截图（API-172）：Chromium + 系统依赖（runtime 镜像与 builder 不共享 apt 层）。
+# 先安装 libatomic1
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN /app/.venv/bin/playwright install --with-deps chromium \
  && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/var \
