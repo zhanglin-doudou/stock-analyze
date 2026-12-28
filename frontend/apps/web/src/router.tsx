@@ -76,8 +76,8 @@ const StrategyCenter = lazy(() =>
 const StrategyTemplates = lazy(() =>
   import("./pages/strategies/StrategyTemplates").then((m) => ({ default: m.StrategyTemplates })),
 );
-const StrategyPersona = lazy(() =>
-  import("./pages/strategies/StrategyPersona").then((m) => ({ default: m.StrategyPersona })),
+const PersonaPage = lazy(() =>
+  import("./pages/persona/PersonaPage").then((m) => ({ default: m.PersonaPage })),
 );
 const StrategyCompare = lazy(() =>
   import("./pages/strategies/StrategyCompare").then((m) => ({ default: m.StrategyCompare })),
@@ -139,10 +139,11 @@ export const appRoutes: RouteObject[] = [
       { path: "assets", element: <Assets /> },
       { path: "metrics", element: <Metrics /> },
       { path: "sectors", element: <Sectors /> },
-      // 认知策略：/strategies/profile 与 /strategies/compare 必须先于 /strategies/:strategyId。
+      // 人物画像是独立一级页。
+      { path: "persona", element: <PersonaPage /> },
+      // 认知策略：/strategies/compare 必须先于 /strategies/:strategyId。
       { path: "strategies", element: <StrategyCenter /> },
       { path: "strategies/templates", element: <StrategyTemplates /> },
-      { path: "strategies/profile", element: <StrategyPersona /> },
       { path: "strategies/compare", element: <StrategyCompare /> },
       {
         path: "strategies/:strategyId",

@@ -433,11 +433,11 @@ def _entity(item: _EntityIn) -> ResolvedEntity:
     )
 
 
-_PERIOD_VALUE_PATTERN = re.compile(r"^\d{4}(-(0[1-9]|1[0-2]))?$")
+_PERIOD_VALUE_PATTERN = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])|-H[12])?$")
 
 
 def _period_value_ok(value: str | None) -> bool:
-    """工具 period 只接受 YYYY / YYYY-MM；this_year/last_month 等符号值需纠正。"""
+    """工具 period 只接受 YYYY / YYYY-H1/H2 / YYYY-MM；this_year/last_month 等符号值需纠正。"""
     return value is None or bool(_PERIOD_VALUE_PATTERN.fullmatch(value))
 
 

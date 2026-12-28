@@ -75,8 +75,9 @@ export type ReportAcceptedOut = ApiSchemas["ReportAcceptedOut"];
 export type ReportListItemOut = ApiSchemas["ReportListItemOut"];
 export type ReportListOut = ApiSchemas["ReportListOut"];
 export type ReportDetailOut = ApiSchemas["ReportDetailOut"];
-export type ReportTemplateOut = ApiSchemas["ReportTemplateOut"];
-export type ReportTemplatePutIn = ApiSchemas["ReportTemplatePutIn"];
+export type PromptTemplateOut = ApiSchemas["PromptTemplateOut"];
+export type PromptTemplatePutIn = ApiSchemas["PromptTemplatePutIn"];
+export type PersonaCommentOut = ApiSchemas["PersonaCommentOut"];
 export type ReportAutoStatusOut = ApiSchemas["ReportAutoStatusOut"];
 export type ReportAutoPrefsOut = ApiSchemas["ReportAutoPrefsOut"];
 // 2026-12-18：报告分享（API-043/044/045/130）

@@ -15,11 +15,10 @@ import { StrategyCenter } from "./StrategyCenter";
 import { StrategyRules } from "./StrategyRules";
 import { StrategyOverview } from "./StrategyOverview";
 import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
-import { StrategyPersona } from "./StrategyPersona";
 import { StrategyTemplates } from "./StrategyTemplates";
 import { StrategyCompare } from "./StrategyCompare";
 import { diffRows } from "./diff";
-import { formatScaled, personaFactRows } from "./format";
+import { formatScaled } from "./format";
 import { StrategyProblemView, ExtractionResultPanel } from "./shared";
 import { jobErrorToProblem } from "../../ui/JobProgress";
 import type { StrategyOutletContext } from "./StrategyLayout";
@@ -43,10 +42,6 @@ vi.mock("../../client", () => ({
     strategyEvaluations: { list: vi.fn(), get: vi.fn(), results: vi.fn(), evidence: vi.fn() },
     strategyComparisons: { get: vi.fn() },
     features: { catalog: vi.fn() },
-    persona: { get: vi.fn(), history: vi.fn() },
-    assets: { list: vi.fn(), build: vi.fn() },
-    tradeContexts: { rebuild: vi.fn() },
-    settings: { rebuildTradeFlags: vi.fn() },
     jobs: {
       // 缺口卡点击后挂载 JobProgress：SSE 立即结束 → 兜底轮询拿到成功终态。
       events: vi.fn(async function* () {}),
@@ -65,40 +60,7 @@ const templates = vi.mocked(api.strategyTemplates);
 const evaluations = vi.mocked(api.strategyEvaluations);
 const comparisons = vi.mocked(api.strategyComparisons);
 const features = vi.mocked(api.features);
-const persona = vi.mocked(api.persona);
-const assetsApi = vi.mocked(api.assets);
-const tradeContextsApi = vi.mocked(api.tradeContexts);
-const settingsApi = vi.mocked(api.settings);
 
-/** API-081 资产页最小响应（缺口卡只读 `build` 摘要）。 */
-function assetPage(build: { last_status: "ok" | "degraded" | "blocked" | null; state?: "missing" | "current" | "stale" | "blocked" }) {
-  return {
-    items: [],
-    next_cursor: null,
-    has_more: false,
-    definition_version: "2.9",
-    data_as_of: build.last_status ? "2026-01-31" : null,
-    build: {
-      state: build.state ?? (build.last_status ? "current" : "missing"),
-      definition_version: "2.9",
-      has_new_market_data: false,
-      last_rows_written: 0,
-      rows_count: 0,
-      last_status: build.last_status,
-      last_built_through: build.last_status ? "2026-01-31" : null,
-    },
-  };
-}
-
-function renderPersona() {
-  return render(
-    <QueryClientProvider client={createQueryClient()}>
-      <MemoryRouter>
-        <StrategyPersona />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 
 const CATALOG: FeatureCatalog = {
   feature_version: "features@1.1",
@@ -237,6 +199,72 @@ describe("策略中心", () => {
     expect(body.title).toBe("空白策略");
     expect(body.template_code).toBeNull();
     expect(body.content_md).toContain("# 我的策略");
+  });
+
+  it("从画像带参数进入：有策略时展开评估指引 popover 并携带期间", async () => {
+    const summary: StrategySummary = {
+      strategy_id: "s1",
+      title: "我的策略",
+      template_code: null,
+      status: "active",
+      current_version_no: 1,
+      current_version_id: "v1",
+      content_sha256: "abc",
+      archived_at: null,
+      version: 1,
+      created_at: "2026-12-19T00:00:00Z",
+      updated_at: "2026-12-19T00:00:00Z",
+    };
+    strategies.list.mockResolvedValue({ items: [summary], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+    strategies.get.mockResolvedValue({
+      ...DETAIL,
+      status: "active",
+      rule_counts: { draft: 1, confirmed: 2, rejected: 0, superseded: 0 },
+    });
+    evaluations.list.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter
+          initialEntries={[
+            "/strategies?from=persona&guide=evaluate&period_start=2026-01-01&period_end=2026-06-30",
+          ]}
+        >
+          <Routes>
+            <Route path="*" element={<StrategyCenter />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const popover = await screen.findByTestId("strategy-eval-guide-popover");
+    expect(popover.textContent).toContain("完成评估，补齐知行一致度");
+    expect(screen.getByText("画像期间：2026-01-01 ~ 2026-06-30")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "完善认知策略" }).getAttribute("href")).toBe(
+      "/strategies/s1",
+    );
+    expect(screen.getByRole("link", { name: "去完成评估" }).getAttribute("href")).toBe(
+      "/strategies/s1/evaluations?period_start=2026-01-01&period_end=2026-06-30&from=persona",
+    );
+  });
+
+  it("从画像带参数进入：没有策略时自动弹出新建认知策略对话框", async () => {
+    strategies.list.mockResolvedValue({ items: [], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/strategies?from=persona&guide=evaluate"]}>
+          <Routes>
+            <Route path="*" element={<StrategyCenter />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByLabelText("策略名称")).toBeTruthy();
+    expect(screen.getByText(/请先创建认知策略/)).toBeTruthy();
   });
 });
 
@@ -836,197 +864,6 @@ describe("admin 403", () => {
     expect(screen.getByText("管理员账号不能查看该策略数据。")).toBeTruthy();
     expect(screen.getByText("用数据所有者账号访问。")).toBeTruthy();
     expect(screen.queryByText("管理员账号不能查看交易明细。")).toBeNull();
-  });
-});
-
-describe("人物画像", () => {
-  it("无快照时展示空态与缺失原因", async () => {
-    persona.get.mockResolvedValue({ snapshot: null, missing: [{ code: "PERSONA_NO_EVAL_RUN" }] });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <MemoryRouter>
-          <StrategyPersona />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("还没有可展示的画像")).toBeTruthy();
-    expect(await screen.findByText(/缺少覆盖该期间的认知策略规则评估/)).toBeTruthy();
-  });
-
-  it("缺账单时优先引导导入，不显示下游构建入口", async () => {
-    persona.get.mockResolvedValue({
-      snapshot: null,
-      missing: [{ code: "PERSONA_NO_LEDGER_DATA" }, { code: "PERSONA_NO_EXPOSURE_DATA" }],
-    });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-
-    renderPersona();
-
-    const link = await screen.findByRole("link", { name: "去导入账单" });
-    expect(link.getAttribute("href")).toBe("/import");
-    expect(screen.queryByText("构建资产表")).toBeNull();
-    expect(screen.queryByText("构建逐笔上下文")).toBeNull();
-  });
-
-  it("缺资产时展示构建按钮与状态回显，非 ok 引导资产页", async () => {
-    persona.get.mockResolvedValue({
-      snapshot: null,
-      missing: [{ code: "PERSONA_NO_EXPOSURE_DATA" }],
-    });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-    assetsApi.list.mockResolvedValue(assetPage({ last_status: "degraded" }));
-
-    renderPersona();
-
-    expect(await screen.findByText("构建资产表")).toBeTruthy();
-    expect(await screen.findByText(/资产表状态：最新/)).toBeTruthy();
-    expect(screen.getByText(/最近构建：降级/)).toBeTruthy();
-    const detail = screen.getByRole("link", { name: "查看资产详情" });
-    expect(detail.getAttribute("href")).toBe("/assets");
-  });
-
-  it("最近构建 ok 时回显状态但不引导资产页", async () => {
-    persona.get.mockResolvedValue({
-      snapshot: null,
-      missing: [{ code: "PERSONA_NO_EXPOSURE_DATA" }],
-    });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-    assetsApi.list.mockResolvedValue(assetPage({ last_status: "ok" }));
-
-    renderPersona();
-
-    expect(await screen.findByText(/最近构建：正常/)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "查看资产详情" })).toBeNull();
-  });
-
-  it("缺账单旗标时按选中期间同步（API-097）", async () => {
-    persona.get.mockResolvedValue({
-      snapshot: null,
-      missing: [{ code: "PERSONA_NO_EXPOSURE_DATA" }, { code: "PERSONA_NO_TRADE_FLAGS" }],
-    });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-    assetsApi.list.mockResolvedValue(assetPage({ last_status: "ok" }));
-    settingsApi.rebuildTradeFlags.mockResolvedValue({
-      job_id: "job_flags",
-      type: "rebuild_trade_flags",
-      status: "pending",
-      links: { self: "/api/v1/jobs/job_flags", events: "/api/v1/jobs/job_flags/events" },
-    });
-
-    renderPersona();
-
-    const button = await screen.findByText("同步账单旗标");
-    // 旗标依赖行情：资产表缺口块必须排在旗标之前。
-    const exposure = screen.getByTestId("persona-gap-exposure");
-    const flags = screen.getByTestId("persona-gap-flags");
-    expect(exposure.compareDocumentPosition(flags) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(button);
-    await waitFor(() => expect(settingsApi.rebuildTradeFlags).toHaveBeenCalledTimes(1));
-    const body = settingsApi.rebuildTradeFlags.mock.calls[0][0];
-    expect(body.scope).toBe("months");
-    expect(body.mode).toBe("full");
-    const months = body.months ?? [];
-    expect(months.length).toBeGreaterThan(0);
-    expect(months[0]).toMatch(/^\d{4}-\d{2}$/);
-  });
-
-  it("缺逐笔上下文时提供构建入口并调用 API-164", async () => {
-    persona.get.mockResolvedValue({
-      snapshot: null,
-      missing: [{ code: "PERSONA_NO_TRADE_CONTEXT" }],
-    });
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-    tradeContextsApi.rebuild.mockResolvedValue({
-      job_id: "job_ctx",
-      type: "build_trade_context",
-      status: "pending",
-      links: { self: "/api/v1/jobs/job_ctx", events: "/api/v1/jobs/job_ctx/events" },
-    });
-
-    renderPersona();
-
-    const button = await screen.findByText("构建逐笔上下文");
-    expect(screen.getAllByText(/逐笔上下文还没有构建/).length).toBeGreaterThan(0);
-    fireEvent.click(button);
-    await waitFor(() => expect(tradeContextsApi.rebuild).toHaveBeenCalledTimes(1));
-  });
-
-  it("请求失败时只显示错误，不与空态同屏", async () => {
-    persona.get.mockRejectedValue(
-      new ApiProblemError({
-        type: "about:blank",
-        title: "INTERNAL",
-        status: 500,
-        detail: "画像服务异常",
-        code: "INTERNAL",
-        user_message: "画像加载失败。",
-        what_to_do: "稍后重试。",
-        retryable: true,
-        request_id: "req_persona",
-      }),
-    );
-    persona.history.mockResolvedValue({ items: [], next_cursor: null });
-
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <MemoryRouter>
-          <StrategyPersona />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("画像加载失败。", {}, { timeout: 3000 })).toBeTruthy();
-    expect(screen.queryByText("还没有可展示的画像")).toBeNull();
-  });
-
-  it("维度值按 *_units 的 scale 展示，不出现裸整数/null/snake_case", () => {
-    expect(
-      personaFactRows(
-        { n: 20, min: 10 },
-        { avg_cash_ratio_units: 15_000_000, scale: 8 },
-      ),
-    ).toEqual([
-      { label: "样本数", value: "20", help: null },
-      { label: "最小样本", value: "10", help: null },
-      { label: "平均现金比例", value: "0.15", help: null },
-    ]);
-    expect(personaFactRows({}, { avg_top1_equity_units: null, scale: 8 })).toEqual([
-      { label: "平均第一大持仓权重（比例）", value: "—", help: null },
-    ]);
-    expect(personaFactRows({}, { mystery_key: 1 })).toEqual([]);
-  });
-
-  it("单位与标签分开，带问号的指标从文档读取说明", () => {
-    const bias = personaFactRows(
-      { n: 95, min: 3 },
-      { disposition_hits: 65, average_down_hits: 178, chase_hits: 22 },
-    );
-    expect(bias.map((row) => [row.label, row.value])).toEqual([
-      ["样本数", "95"],
-      ["最小样本", "3"],
-      ["处置类旗标命中（次）", "65"],
-      ["摊平类旗标命中（次）", "178"],
-      ["追涨类旗标命中（次）", "22"],
-    ]);
-    for (const row of bias.slice(2)) {
-      expect(row.help, `${row.label} 缺少问号说明`).toBeTruthy();
-    }
-
-    const risk = personaFactRows({ n: 129, min: 3 }, { avg_mae_pct_units: -5_581_535, scale: 8 });
-    expect(risk.map((row) => [row.label, row.value])).toEqual([
-      ["样本数", "129"],
-      ["最小样本", "3"],
-      ["平均最大不利偏移（比例）", "-0.05581535"],
-    ]);
-    expect(risk[2].help).toBeTruthy();
-
-    // 未勾选「卡片问号」的指标只展示数值，不挂说明。
-    expect(
-      personaFactRows({}, { median_holding_days: 12 }).find((row) => row.label.startsWith("持有期"))?.help,
-    ).toBeNull();
   });
 });
 

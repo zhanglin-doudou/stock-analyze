@@ -142,6 +142,7 @@ text = f"{money} 元"                           # 只渲染后端给的定点字
 | `reports/ports.py` | `ReportStore` / `ReportChatStore` 端口（由 worker 注入实现） |
 | `reports/prompts.py` | 报告 plan/compose 提示词 |
 | `reports/state.py` | `ReportState` TypedDict |
+| `strategy/persona_comment.py` | 画像 LLM 短评生成器：固定系统提示词 + 用户模板占位符渲染（证据块≤800/总长≤3000）、`sanitize`+`validate` 校验、超时/kill switch、白名单 `reason_code` 降级；不写库、不依赖 review |
 | `.archify/architecture-star-assistant-20261201-162121/pictures/star-assistant-agent.png` | 星星助手 Agent 架构静态图（AGENTS.md 内嵌） |
 | `.archify/architecture-star-assistant-20261201-162121/star-assistant.html` | 同图的可交互 HTML 版（自包含，浏览器直接打开） |
 

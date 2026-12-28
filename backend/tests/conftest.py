@@ -79,9 +79,9 @@ _REVIEW_TABLES = (
     "trade_forward_return",
     # 2026-11-09：账单级旗标（迁移 0013）
     "trade_flag",
-    # 2026-12-13：LLM 可定制报告（迁移 0029）
+    # 2026-12-13：LLM 可定制报告（迁移 0029）；2026-12-28 模板表改名 prompt_template（迁移 0040）
     "report",
-    "report_template",
+    "prompt_template",
     "report_schedule_event",
     # 2026-12-18：报告分享（能力表，无 RLS；仍需逐用例清空）
     "report_share",

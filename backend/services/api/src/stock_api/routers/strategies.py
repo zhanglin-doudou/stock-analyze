@@ -29,9 +29,13 @@ from stock_contracts.features import (
     list_features,
 )
 from stock_contracts.strategy_persona import (
+    DIMENSION_LABELS,
     MISSING_NO_EXPOSURE_DATA,
     MISSING_NO_LEDGER_DATA,
     MISSING_SNAPSHOT_NOT_BUILT,
+    PERSONA_DIMENSIONS,
+    TAG_CATALOG,
+    classify_persona_period,
 )
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
@@ -52,6 +56,7 @@ from stock_api.schemas import (
     FeatureCatalogOut,
     FeatureOut,
     JobLinks,
+    PersonaCommentOut,
     PersonaDimensionOut,
     PersonaMissingOut,
     PersonaOut,
@@ -427,20 +432,37 @@ def _evidence_out(row: dict[str, Any]) -> StrategyEvalEvidenceOut:
 
 
 # ── 画像与对比出参（API-158~161）─────────────────────────────
+def _persona_tag_out(tag: dict[str, Any]) -> PersonaTagOut:
+    """标签出参：旧快照无 negativity 时按目录兜底，避免历史数据丢失颜色语义。"""
+    payload = dict(tag)
+    if "negativity" not in payload:
+        definition = TAG_CATALOG.get(payload.get("code", ""))
+        payload["negativity"] = definition.negativity if definition is not None else 0.5
+    return PersonaTagOut(**payload)
+
+
 def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
     sample = row["sample"] or {}
+    dimension_map = row["dimensions"] or {}
     dimensions = [
         PersonaDimensionOut(
-            dimension=item["dimension"],
-            label=item["label"],
-            status=item["status"],
-            sample=item.get("sample") or {},
-            main_tag=PersonaTagOut(**item["main_tag"]) if item.get("main_tag") else None,
-            aux_tags=[PersonaTagOut(**tag) for tag in item.get("aux_tags") or []],
-            evidence=item.get("evidence") or {},
+            dimension=dimension_map[key]["dimension"],
+            # 读路径用当前目录文案，保证旧快照也能同步维度改名。
+            label=DIMENSION_LABELS.get(key, dimension_map[key]["label"]),
+            status=dimension_map[key]["status"],
+            sample=dimension_map[key].get("sample") or {},
+            main_tag=(
+                _persona_tag_out(dimension_map[key]["main_tag"])
+                if dimension_map[key].get("main_tag")
+                else None
+            ),
+            aux_tags=[_persona_tag_out(tag) for tag in dimension_map[key].get("aux_tags") or []],
+            evidence=dimension_map[key].get("evidence") or {},
         )
-        for item in (row["dimensions"] or {}).values()
+        for key in PERSONA_DIMENSIONS
+        if key in dimension_map
     ]
+    known_dimensions = set(PERSONA_DIMENSIONS)
     return PersonaSummaryOut(
         persona_id=row["persona_id"],
         period_start=row["period_start"],
@@ -450,7 +472,8 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
         features_version=row["features_version"],
         inputs_hash=row["inputs_hash"],
         sample=PersonaSampleOut(
-            period_kind=str(sample.get("period_kind") or "custom"),
+            # 读路径按实际起止日期归一（不信任 DB 旧值；旧月/季→custom）。
+            period_kind=classify_persona_period(row["period_start"], row["period_end"]),
             days=int(sample.get("days") or 0),
             entries=int(sample.get("entries") or 0),
             exits=int(sample.get("exits") or 0),
@@ -460,10 +483,15 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
             rule_data_coverage=int(sample.get("rule_data_coverage") or 0),
         ),
         dimensions=dimensions,
-        tags=[PersonaTagOut(**tag) for tag in row["tags"] or []],
+        tags=[
+            _persona_tag_out(tag)
+            for tag in row["tags"] or []
+            if tag.get("dimension") in known_dimensions
+        ],
         missing=[
             PersonaMissingOut(code=item["code"], dimension=item.get("dimension"))
             for item in row["missing"] or []
+            if item.get("dimension") is None or item.get("dimension") in known_dimensions
         ],
         computed_at=row["computed_at"],
     )
@@ -1603,6 +1631,12 @@ async def get_persona_endpoint(
             )
     return PersonaOut(
         snapshot=_persona_summary_out(snapshot),
+        comment=PersonaCommentOut(
+            status=snapshot["llm_comment_status"],
+            text=snapshot.get("llm_comment_text"),
+            reason_code=snapshot.get("llm_comment_reason_code"),
+            generated_at=snapshot.get("llm_comment_generated_at"),
+        ),
         missing=[PersonaMissingOut(code=code) for code in ledger_codes],
     )
 
@@ -1614,14 +1648,21 @@ async def list_persona_history_endpoint(
     ctx: Annotated[TenantContext, Depends(get_tenant)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: Annotated[str | None, Query()] = None,
+    year: Annotated[int | None, Query(ge=1970, le=2100)] = None,
+    dedupe: Annotated[bool, Query()] = False,
 ) -> PersonaPageOut:
-    """API-159：本人画像快照列表（computed_at 倒序 + 游标）。"""
+    """API-159：本人画像快照列表（computed_at 倒序 + 游标；可按 period_end 年份过滤/期间去重）。"""
     ctx.forbid_admin_trades()
     user_id = ctx.require_user()
     state = get_state(request)
     async with state.db.session(user_id=user_id, begin=True) as session:
         items, next_cursor = await app_persona.list_persona_history(
-            session, user_id=user_id, limit=limit, cursor=_run_cursor(cursor)
+            session,
+            user_id=user_id,
+            limit=limit,
+            cursor=_run_cursor(cursor),
+            year=year,
+            dedupe=dedupe,
         )
     return PersonaPageOut(
         items=[_persona_summary_out(item) for item in items],
@@ -1679,6 +1720,7 @@ async def rebuild_persona_endpoint(
             params={
                 "period_start": payload.period_start.isoformat(),
                 "period_end": payload.period_end.isoformat(),
+                "use_llm": payload.use_llm,
             },
         )
         accepted = PersonaRebuildAccepted(

@@ -87,8 +87,8 @@ import type {
   ReportDetailOut,
   ReportListOut,
   ReportShareMetaOut,
-  ReportTemplateOut,
-  ReportTemplatePutIn,
+  PromptTemplateOut,
+  PromptTemplatePutIn,
   SharedReportOut,
   SectorCatalogPage,
   VerificationPolicy,
@@ -1363,26 +1363,31 @@ export function createClient(options: ClientOptions) {
     },
   };
 
-  const reportTemplates = {
-    /** API-125：用户模板或系统默认（未编辑时 `is_default=true`）。 */
-    get(type: "monthly" | "annual") {
-      return send<ReportTemplateOut>({
-        path: `/report-templates/${type}`,
+  const promptTemplates = {
+    /** API-125：通用提示词模板（report/monthly|annual、persona/comment）；未编辑时 `is_default=true`。 */
+    get(purpose: "report" | "persona", templateKey: "monthly" | "annual" | "comment") {
+      return send<PromptTemplateOut>({
+        path: `/prompt-templates/${purpose}/${templateKey}`,
       }).then((r) => r.data);
     },
-    /** API-126：保存模板；`If-Match: <skill_hash>` 乐观锁（冲突 412 REPORT_TEMPLATE_CONFLICT）。 */
-    put(type: "monthly" | "annual", body: ReportTemplatePutIn, ifMatch?: string) {
-      return send<ReportTemplateOut>({
-        path: `/report-templates/${type}`,
+    /** API-126：保存模板；`If-Match: <content_hash>` 乐观锁（冲突 412 PROMPT_TEMPLATE_CONFLICT）。 */
+    put(
+      purpose: "report" | "persona",
+      templateKey: "monthly" | "annual" | "comment",
+      body: PromptTemplatePutIn,
+      ifMatch?: string,
+    ) {
+      return send<PromptTemplateOut>({
+        path: `/prompt-templates/${purpose}/${templateKey}`,
         method: "PUT",
         body,
         ifMatch,
       }).then((r) => r.data);
     },
     /** API-127：恢复系统默认模板（幂等）。 */
-    revert(type: "monthly" | "annual") {
-      return send<ReportTemplateOut>({
-        path: `/report-templates/${type}/revert`,
+    revert(purpose: "report" | "persona", templateKey: "monthly" | "annual" | "comment") {
+      return send<PromptTemplateOut>({
+        path: `/prompt-templates/${purpose}/${templateKey}/revert`,
         method: "POST",
       }).then((r) => r.data);
     },
@@ -1707,10 +1712,15 @@ export function createClient(options: ClientOptions) {
         query: { period_start: query.period_start, period_end: query.period_end },
       }).then((r) => r.data);
     },
-    history(query: { limit?: number; cursor?: string } = {}) {
+    history(query: { limit?: number; cursor?: string; year?: number; dedupe?: boolean } = {}) {
       return send<PersonaPage>({
         path: "/persona/history",
-        query: { limit: query.limit, cursor: query.cursor },
+        query: {
+          limit: query.limit,
+          cursor: query.cursor,
+          year: query.year,
+          dedupe: query.dedupe,
+        },
       }).then((r) => r.data);
     },
     /** API-160：重建画像（202 + job_id）；同期间同输入幂等。 */
@@ -1772,7 +1782,7 @@ export function createClient(options: ClientOptions) {
     attribution,
     chat,
     reports,
-    reportTemplates,
+    promptTemplates,
     shares,
     features,
     strategies,

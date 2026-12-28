@@ -121,16 +121,19 @@ test("文档保存 409：VERSION_CONFLICT 提示可重新加载最新版本", as
 
 test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", async ({ page }) => {
   await loginAsSeed(page);
-  await page.goto("/strategies/profile");
+  await page.goto("/persona");
+  await page.getByLabel("期间类型").selectOption("custom");
   await page.getByLabel("开始日期").fill("2025-08-01");
   await page.getByLabel("结束日期").fill("2026-06-30");
-  const overview = page.getByRole("region", { name: "画像概览" });
+  const overview = page.getByRole("region", { name: "总体概览" });
   await expect(overview).toBeVisible({ timeout: 30_000 });
 
-  const cashCard = page
-    .locator("article.strategy-card")
-    .filter({ has: page.getByRole("heading", { name: "现金缓冲" }) });
-  const row = cashCard.locator("dl.strategy-dl-compact > div").filter({ hasText: "平均现金比例" });
+  const positionCard = page
+    .getByTestId("persona-evidence-card")
+    .filter({ has: page.getByRole("heading", { name: "仓位水平" }) });
+  const row = positionCard
+    .locator(".persona-fact-row")
+    .filter({ hasText: "平均仓位（比例）" });
   await expect(row).toHaveCount(1);
   const value = (await row.locator("dd").innerText()).trim();
   expect(value).toMatch(/^0\.\d+$/);
@@ -138,5 +141,5 @@ test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", asy
 
   const body = await page.locator("main, .strategy-page").first().innerText();
   expect(body).not.toContain("_units");
-  expect(body).not.toContain("avg_cash_ratio_units");
+  expect(body).not.toContain("avg_position_ratio_units");
 });

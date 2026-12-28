@@ -11,8 +11,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_serializer
-from stock_contracts.reports import REPORT_TEMPLATE_MAX_CHARS
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, model_serializer
 
 
 class StrictModel(BaseModel):
@@ -3081,19 +3080,24 @@ class ChatReplayOut(BaseModel):
     error: str | None = None
 
 
-# ── 报告模板（API-125~127，2026-12-13 报告设计）────────────────
-class ReportTemplateOut(BaseModel):
-    type: Literal["monthly", "annual"]
+# ── 通用提示词模板（API-125~127，2026-12-28 通用化）──────────────
+class PromptTemplateOut(BaseModel):
+    purpose: Literal["report", "persona"]
+    template_key: str
     content: str
-    skill_hash: str
+    default_content: str
+    content_hash: str
     is_default: bool
+    variables: list[str] = Field(default_factory=list)
+    system_prompt: str | None = None
+    max_length: int
     updated_at: datetime | None = None
 
 
-class ReportTemplatePutIn(StrictModel):
-    """PUT 请求体：仅正文；乐观锁走 `If-Match: <skill_hash>` 头。"""
+class PromptTemplatePutIn(StrictModel):
+    """PUT 请求体：仅正文；上限与占位符校验按 purpose/template_key 在应用层执行。"""
 
-    content: str = Field(min_length=1, max_length=REPORT_TEMPLATE_MAX_CHARS)
+    content: str = Field(min_length=1)
 
 
 # ── 报告生成/列表/详情（API-039~041，2026-12-13 报告设计）────────
@@ -3566,6 +3570,8 @@ class PersonaTagOut(StrictModel):
     dimension: str
     label: str
     definition: str
+    # 标签负面度 0~1（0.5 中性；>0.5 偏负面，<0.5 偏正面）。
+    negativity: float = Field(ge=0.0, le=1.0)
 
 
 class PersonaDimensionOut(StrictModel):
@@ -3609,8 +3615,16 @@ class PersonaSummaryOut(StrictModel):
     computed_at: datetime
 
 
+class PersonaCommentOut(StrictModel):
+    status: Literal["ok", "disabled", "not_generated", "unavailable"]
+    text: str | None = None
+    reason_code: str | None = None
+    generated_at: datetime | None = None
+
+
 class PersonaOut(StrictModel):
     snapshot: PersonaSummaryOut | None
+    comment: PersonaCommentOut | None = None
     missing: list[PersonaMissingOut] = Field(default_factory=list)
 
 
@@ -3622,6 +3636,8 @@ class PersonaPageOut(StrictModel):
 class PersonaRebuildIn(StrictModel):
     period_start: date
     period_end: date
+    # 是否调用 LLM 生成短评：可选，不传默认 false（关闭）；null/非 bool → 422。
+    use_llm: StrictBool = False
 
 
 class PersonaRebuildAccepted(StrictModel):

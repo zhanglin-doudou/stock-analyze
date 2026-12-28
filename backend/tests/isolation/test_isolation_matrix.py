@@ -565,9 +565,9 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/reports/{report_id}"),
     ("get", "/reports/{report_id}/events"),
     ("get", "/reports/auto/status"),
-    ("get", "/report-templates/{type}"),
-    ("put", "/report-templates/{type}"),
-    ("post", "/report-templates/{type}/revert"),
+    ("get", "/prompt-templates/{purpose}/{template_key}"),
+    ("put", "/prompt-templates/{purpose}/{template_key}"),
+    ("post", "/prompt-templates/{purpose}/{template_key}/revert"),
     # 2026-12-18（API-131/132/134/135/136）：认知策略 P0 业务数据（身份越权 → 403）
     ("get", "/holdings/daily"),
     ("get", "/portfolio/exposure"),
@@ -754,9 +754,9 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/reports/auto/status"),
     ("get", "/reports/{report_id}"),
     ("get", "/reports/{report_id}/events"),
-    ("get", "/report-templates/{type}"),
-    ("put", "/report-templates/{type}"),
-    ("post", "/report-templates/{type}/revert"),
+    ("get", "/prompt-templates/{purpose}/{template_key}"),
+    ("put", "/prompt-templates/{purpose}/{template_key}"),
+    ("post", "/prompt-templates/{purpose}/{template_key}/revert"),
     # 2026-12-18（API-043/045/130 报告分享）
     ("post", "/reports/{report_id}/shares"),
     ("get", "/reports/{report_id}/share"),
@@ -822,6 +822,8 @@ _PLACEHOLDERS = {
     "run_id": "018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e62",
     "version_no": "1",
     "type": "monthly",
+    "purpose": "persona",
+    "template_key": "comment",
 }
 
 
@@ -947,7 +949,7 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/reports":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
         kwargs["json"] = {"type": "monthly", "period": "2026-05"}
-    elif template == "/report-templates/{type}" and method == "put":
+    elif template.startswith("/prompt-templates/") and method == "put":
         kwargs["headers"] = {"If-Match": "sha256:" + "a" * 64}
         kwargs["json"] = {"content": "probe"}
     elif template == "/strategies/{strategy_id}/extract":
@@ -1316,7 +1318,7 @@ async def test_admin_forbidden_on_business_data(
     elif template == "/persona/rebuild":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
-    elif template == "/report-templates/{type}" and method == "put":
+    elif template.startswith("/prompt-templates/") and method == "put":
         headers["If-Match"] = "sha256:" + "a" * 64
         json_body = {"content": "admin probe"}
     elif method == "put":

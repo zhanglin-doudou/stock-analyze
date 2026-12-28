@@ -50,6 +50,9 @@ AUDIT_ACTIONS: Final[frozenset[str]] = frozenset(
         "strategy.rule.update",
         # 认知策略画像（2026-12-19，T-CS-17a）
         "persona.build",
+        # 通用提示词模板（2026-12-28，迁移 0040）
+        "prompt_template.update",
+        "prompt_template.revert",
         # PAT
         "token.create",
         "token.revoke",

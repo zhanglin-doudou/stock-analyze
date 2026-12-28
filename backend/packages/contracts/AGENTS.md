@@ -86,4 +86,10 @@ print(...)             # 禁止副作用
 | `clock.py` | Clock Protocol + SystemClock / FrozenClock 实现 |
 | `enums.py` | 跨层共享 StrEnum（Role / Side / ImportBatchStatus ...） |
 | `constants.py` | 标度 / 容差 / 分页默认值 |
+| `periods.py` | 全系统唯一 period token 解析（`YYYY` / `YYYY-H1` / `YYYY-H2` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`，`today` 注入，无 I/O） |
+| `prompts.py` | 通用提示词模板常量、占位符白名单/校验、`compute_prompt_hash`（`sha256:<hex>`）、默认用户提示词 hash 金标 |
+| `strategy_persona.py` | 画像维度标签字典、半年度/年度/自定义门槛与 `classify_persona_period`（只输出 `half\|year\|custom`） |
 | `__init__.py` | 显式 re-export 公共 API |
+
+- **period 解析只许在 `periods.py`**：其它层（review/API/报告/chat）只做薄委托，禁止再复制一套正则；画像期间分类与评估 `classify_period`（month/quarter/year/custom）语义不同，不得互相替换。
+- **提示词契约**：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@3"` 改动提示词文案即升版本；`prompt_template` 的 `content_hash` 一律带 `sha256:` 前缀；DB `persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）。

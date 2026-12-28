@@ -24,6 +24,8 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
+  min-width: 60px;
+  max-width: 120px;
 }
 
 .month-input:focus-visible,
@@ -35,27 +37,29 @@
 /* Phase 5 · 期间选择（年度/月度/自定义区间） */
 .period-input {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  min-width: 0;
+  flex: 1;
 }
 
 .period-range {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  min-width: 0;
+  min-width: 280px;
 }
 
-.month-input,
-.month-select {
-  min-width: 0;
-  max-width: 100%;
+.month-input {
+  max-width: 180px;
 }
 
 .period-range-error {
   color: var(--danger);
   font-size: var(--fs-xs);
+}
+
+@media (max-width: 640px) {
+  .period-input {
+    flex-wrap: wrap;
+  }
 }

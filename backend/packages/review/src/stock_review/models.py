@@ -693,16 +693,22 @@ class Report(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ReportTemplate(Base):
-    """用户报告模板副本（2026-12-13）：`(user_id, type)` 主键；无副本即用默认模板。
+class PromptTemplate(Base):
+    """用户通用提示词模板副本（2026-12-28 迁移 0040，原 report_template）。
 
-    `is_default=True` 表示当前使用的是内置默认模板（写入副本后置 false）。
-    `skill_hash` 供模板 API 的 `If-Match` 乐观锁使用。
+    主键 `(user_id, purpose, template_key)`；无行即用默认模板（不再有 `is_default` 列）。
+    `purpose`：`report`（monthly/annual）| `persona`（comment）。
+    `content_hash` 供提示词模板 API 的 `If-Match` 乐观锁使用。
     """
 
-    __tablename__ = "report_template"
+    __tablename__ = "prompt_template"
     __table_args__ = (
-        CheckConstraint("type in ('monthly','annual')", name="ck_report_template_type"),
+        CheckConstraint("purpose in ('report','persona')", name="ck_prompt_template_purpose"),
+        CheckConstraint(
+            "(purpose = 'report' AND template_key IN ('monthly','annual')) OR "
+            "(purpose = 'persona' AND template_key = 'comment')",
+            name="ck_prompt_template_key",
+        ),
         {"schema": SCHEMA},
     )
 
@@ -711,10 +717,10 @@ class ReportTemplate(Base):
         ForeignKey(USER_FK, ondelete="CASCADE"),
         primary_key=True,
     )
-    type: Mapped[str] = mapped_column(String(16), primary_key=True)
-    skill_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(16), primary_key=True)
+    template_key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(80), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
@@ -1495,6 +1501,25 @@ class PersonaSnapshot(Base):
         Index("ix_persona_user_period", "user_id", text("period_end DESC")),
         CheckConstraint("status in ('ok','partial','insufficient')", name="ck_persona_status"),
         CheckConstraint("period_start <= period_end", name="ck_persona_period"),
+        CheckConstraint(
+            "llm_comment_status in ('ok','disabled','not_generated','unavailable')",
+            name="ck_persona_llm_comment_status",
+        ),
+        CheckConstraint(
+            "(llm_comment_status = 'ok' AND llm_comment_text IS NOT NULL "
+            "AND char_length(llm_comment_text) BETWEEN 1 AND 300) OR "
+            "(llm_comment_status <> 'ok' AND llm_comment_text IS NULL)",
+            name="ck_persona_llm_comment_text",
+        ),
+        CheckConstraint(
+            "(llm_comment_status = 'unavailable' AND llm_comment_reason_code IS NOT NULL) OR "
+            "(llm_comment_status <> 'unavailable' AND llm_comment_reason_code IS NULL)",
+            name="ck_persona_llm_comment_reason",
+        ),
+        CheckConstraint(
+            "(llm_comment_status = 'ok') = (llm_comment_generated_at IS NOT NULL)",
+            name="ck_persona_llm_comment_generated",
+        ),
         {"schema": SCHEMA},
     )
 
@@ -1518,6 +1543,17 @@ class PersonaSnapshot(Base):
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # LLM 短评（迁移 0040）：与快照行 1:1，随 `persona_snapshot.id` 唯一
+    llm_comment_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="not_generated", server_default="not_generated"
+    )
+    llm_comment_text: Mapped[str | None] = mapped_column(Text)
+    llm_comment_reason_code: Mapped[str | None] = mapped_column(String(64))
+    llm_comment_prompt_hash: Mapped[str | None] = mapped_column(String(64))
+    llm_comment_prompt_version: Mapped[str | None] = mapped_column(String(32))
+    llm_comment_provider: Mapped[str | None] = mapped_column(String(64))
+    llm_comment_model: Mapped[str | None] = mapped_column(String(128))
+    llm_comment_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
@@ -1535,7 +1571,7 @@ REVIEW_TABLES: tuple[str, ...] = (
     TradeForwardReturn.__tablename__,
     TradeFlag.__tablename__,
     Report.__tablename__,
-    ReportTemplate.__tablename__,
+    PromptTemplate.__tablename__,
     ReportScheduleEvent.__tablename__,
     HoldingDaily.__tablename__,
     PortfolioExposureDaily.__tablename__,
@@ -1582,10 +1618,10 @@ __all__ = [
     "NavDaily",
     "PersonaSnapshot",
     "PortfolioExposureDaily",
+    "PromptTemplate",
     "Report",
     "ReportScheduleEvent",
     "ReportShare",
-    "ReportTemplate",
     "Round",
     "RoundBuildState",
     "RoundFill",

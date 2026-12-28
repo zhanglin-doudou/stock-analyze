@@ -64,17 +64,6 @@ class ReportOut:
     content: str = ""
 
 
-@dataclass(frozen=True, slots=True)
-class ReportTemplateOut:
-    """模板读取/写入结果（API-125/126/127）：`is_default` 表示当前用的是内置默认。"""
-
-    type: str
-    skill_hash: str
-    content: str
-    is_default: bool
-    updated_at: datetime | None = None
-
-
 class ReportStore(Protocol):
     """报告薄元数据端口；所有方法显式收 `user_id`（RLS 是第二道防线）。"""
 
@@ -141,5 +130,4 @@ __all__ = [
     "ReportListItem",
     "ReportOut",
     "ReportStore",
-    "ReportTemplateOut",
 ]

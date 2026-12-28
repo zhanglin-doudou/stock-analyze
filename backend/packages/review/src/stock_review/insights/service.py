@@ -45,7 +45,7 @@ from stock_review.application.money_fund import money_fund_codes
 from stock_review.application.replay import PositionState, position_states, trade_order_key
 from stock_review.insights import reasons
 from stock_review.insights.reasons import REASON_LABELS, ReasonDTO
-from stock_review.metrics.context import Period, parse_period_label
+from stock_review.metrics.context import Period, resolve_period
 from stock_review.metrics.datasets import benchmark_fetch_symbol
 from stock_review.models import Round, RoundFill, TradeForwardReturn, TradeReason
 from stock_review.trade_flags import (
@@ -396,8 +396,12 @@ def _decode_cursor(cursor: str) -> int:
 
 
 def _resolve_period(period: str | None, clock: Clock) -> Period:
-    label = period or clock.today().strftime("%Y-%m")
-    return parse_period_label(label, today=clock.today())
+    return resolve_period(
+        period=period,
+        date_from=None,
+        date_to=None,
+        today=clock.today(),
+    )
 
 
 def _bar_version(bars: Sequence[Bar]) -> str:

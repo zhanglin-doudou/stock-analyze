@@ -53,15 +53,11 @@ describe("导航图标唯一性", () => {
 });
 
 describe("面包屑与返回上级", () => {
-  it("/strategies/profile 的上级用「认知策略」，不暴露裸路径", () => {
-    const meta = pageMeta("/strategies/profile");
-    expect(meta.breadcrumb.map((crumb) => crumb.label)).toEqual([
-      "交易复盘",
-      "认知策略",
-      "人物画像",
-    ]);
-    expect(meta.breadcrumb[1].to).toBe("/strategies");
-    expect(parentLink("/strategies/profile")).toEqual({ label: "认知策略", to: "/strategies" });
+  it("/persona 是一级页：只有根与当前页，无返回按钮", () => {
+    const meta = pageMeta("/persona");
+    expect(meta.title).toBe("人物画像");
+    expect(meta.breadcrumb.map((crumb) => crumb.label)).toEqual(["交易复盘", "人物画像"]);
+    expect(parentLink("/persona")).toBeNull();
   });
 
   it("/strategies 自身是一级页：只有根与当前页，无返回按钮", () => {
@@ -81,12 +77,12 @@ describe("导航文案", () => {
     expect(NAV_GROUPS[0].items.map((item) => item.to)).toContain("/dashboard");
   });
 
-  it("「分析」组有「人物画像」菜单，且与策略中心菜单不双高亮", () => {
-    const analysis = NAV_GROUPS.find((group) => group.id === "analysis");
-    expect(analysis?.items.map((item) => item.to)).toContain("/strategies/profile");
-    expect(analysis?.items.find((item) => item.to === "/strategies/profile")?.label).toBe("人物画像");
-    expect(isNavItemActive("/strategies/profile", "/strategies/profile")).toBe(true);
-    expect(isNavItemActive("/strategies/profile", "/strategies")).toBe(false);
+  it("「核心」组有「人物画像」一级菜单，且与策略中心菜单不双高亮", () => {
+    const analysis = NAV_GROUPS.find((group) => group.id === "core");
+    expect(analysis?.items.map((item) => item.to)).toContain("/persona");
+    expect(analysis?.items.find((item) => item.to === "/persona")?.label).toBe("人物画像");
+    expect(isNavItemActive("/persona", "/persona")).toBe(true);
+    expect(isNavItemActive("/persona", "/strategies")).toBe(false);
     expect(isNavItemActive("/strategies/abc-123", "/strategies")).toBe(true);
   });
 });

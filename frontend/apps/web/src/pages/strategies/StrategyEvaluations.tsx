@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from "react";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isApiProblemError, newIdempotencyKey } from "@sa/api-client";
 import type { StrategyEvalRun } from "@sa/api-client";
@@ -22,8 +22,11 @@ const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 export function StrategyEvaluations(): ReactElement {
   const { strategyId, detail, archived } = useOutletContext<StrategyOutletContext>();
   const queryClient = useQueryClient();
-  const [start, setStart] = useState(`${currentYearToken()}-01-01`);
-  const [end, setEnd] = useState(currentDate());
+  const [searchParams] = useSearchParams();
+  const [start, setStart] = useState(
+    searchParams.get("period_start") || `${currentYearToken()}-01-01`,
+  );
+  const [end, setEnd] = useState(searchParams.get("period_end") || currentDate());
   const [force, setForce] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);

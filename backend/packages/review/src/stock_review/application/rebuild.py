@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
 from stock_contracts.enums import JobStatus, Side
 from stock_contracts.errors import ApiError, ErrorCode
+from stock_contracts.periods import parse_period_token
 from stock_core.fifo import EventKind, FifoEvent, build_rounds
 from stock_core.fifo import Round as FifoRound
 from stock_ledger.models import Trade
@@ -36,7 +37,6 @@ from stock_platform.obs import get_logger
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.money_fund import money_fund_codes
 from stock_review.application.rights import RightsResolution, resolve_rights
-from stock_review.metrics.context import parse_period_label
 from stock_review.models import Round, RoundBuildState
 from stock_review.repositories.rounds import FillInput, RoundInput, RoundRepository
 
@@ -461,11 +461,11 @@ async def rebuild_rounds_for_user(
 
 
 def parse_period(period: str, *, today: date) -> tuple[date, date]:
-    """period token（`YYYY-MM` / `YYYY` / `YYYY-MM-DD..YYYY-MM-DD`）→ (start, end) 闭区间。
+    """period token（`YYYY` / `YYYY-H1/H2` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`）→ 闭区间。
 
-    解析口径与指标层同源（`metrics.context.parse_period_label`），非法一律 `INVALID_PERIOD`。
+    统一委托 `stock_contracts.periods.parse_period_token`，非法一律 `INVALID_PERIOD`。
     """
-    resolved = parse_period_label(period, today=today)
+    resolved = parse_period_token(period, today=today)
     return resolved.start, resolved.end
 
 

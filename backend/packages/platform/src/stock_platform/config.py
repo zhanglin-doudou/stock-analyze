@@ -195,6 +195,12 @@ class Settings(BaseSettings):
     report_generate_timeout_seconds: float = Field(
         240.0, alias="REPORT_GENERATE_TIMEOUT_SECONDS", gt=0
     )
+    # 人物画像 LLM 短评（2026-12-28 画像重构设计 §3.4/§3.7）：kill switch 默认开；
+    # 仅重建画像（API-160 use_llm=true）时调用，超时降级不阻断画像构建。
+    persona_comment_enabled: bool = Field(True, alias="PERSONA_COMMENT_ENABLED")
+    persona_comment_timeout_seconds: float = Field(
+        15.0, alias="PERSONA_COMMENT_TIMEOUT_SECONDS", ge=1, le=60
+    )
     # 自动报告调度（2026-12-13 报告设计 Q2）：worker 独立协程；仅评估上一个已结束
     # period，最后交易日 T 的 `auto_report_trigger_time`（Asia/Shanghai）后入队，
     # 宽限 `auto_report_grace_days` 天内 bars 未到则下个 tick 重试，超窗记 missed。

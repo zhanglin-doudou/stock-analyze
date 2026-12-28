@@ -58,6 +58,8 @@ from stock_review.models import (
     MetricDependency,
     MetricResult,
     NavDaily,
+    PersonaSnapshot,
+    PromptTemplate,
     Round,
     RoundBuildState,
     RoundFill,
@@ -104,6 +106,8 @@ _MONTH_LABEL = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 #: 重置账单数据的删除顺序：先子表后父表（`metric_dependency`→`metric_result`、
 #: `round_fill`→`round`、`trade_history`→`trade`），review 与 ledger 各自独立。
 _RESET_TABLES: tuple[tuple[str, type[Any]], ...] = (
+    ("prompt_template", PromptTemplate),
+    ("persona_snapshot", PersonaSnapshot),
     ("metric_dependency", MetricDependency),
     ("metric_result", MetricResult),
     ("round_fill", RoundFill),

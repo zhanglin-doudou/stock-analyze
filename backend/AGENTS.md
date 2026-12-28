@@ -92,10 +92,12 @@ make gate-endpoint && make gate-tenant && make test-contracts
 - 写操作三件套：`Idempotency-Key`（16~128 字符）、审计留痕（不含敏感明文，`stock_platform.audit.record`）、RFC 7807 错误体。
 - 长任务：`202 Accepted` + `Location: /api/v1/jobs/{id}`，入 `JobQueue`；worker handler 必须有心跳/租约，单飞用 `scope_key`。
 - 半截写入用 `session.begin_nested()` + `rollback()`，禁止让部分写入留在事务里。
+- **画像重建与短评（2026-12-28）**：review 层 `run_persona_job` 只通过注入 port 调用 delivery 的 `PersonaCommentGenerator`（review 不反向 import delivery）；取消检查在调用 LLM 之前，取消后不落库；维度/样本/`llm_comment_*` 单次 upsert 写入同一 `persona_snapshot` 行。会话/审计只存 `use_llm`、`comment_status` 与元数据，禁止记录短评正文或用户提示词全文。
+- **通用提示词模板**：`PromptTemplateRepository` 显式收 `user_id` 并按 `(user_id,purpose,template_key)` 隔离；CAS 更新走 `get_for_update` + `If-Match: content_hash`，冲突 412 `PROMPT_TEMPLATE_CONFLICT`；审计仅写 purpose/template_key/content_hash/length。
 
 ## 7. 迁移
 
-- 迁移文件按 `00NN_slug.py` 递增（当前到 `0039_kb_helpdocs.py`），**禁止修改已发布的迁移**。
+- 迁移文件按 `00NN_slug.py` 递增（当前到 `0040_prompt_template_persona_comment.py`），**禁止修改已发布的迁移**。
 - 迁移与 ORM 模型必须同步，`make migrate-check` 检查漂移。
 - 新表默认启用 RLS；公共缓存表（`market.*` / `platform.kb_*`）需在迁移与设计文档里写明「无 `user_id`、无 RLS」的理由。
 

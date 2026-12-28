@@ -4,7 +4,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type {
   FeatureCatalog,
-  PersonaTag,
   StrategyEvalEvidence,
   StrategyRuleStatus,
   StrategyVersion,
@@ -229,15 +228,6 @@ export function RuleTypeLabel({
   );
 }
 
-/** 画像标签：字典文案原样展示，未知 code 不翻译、不评价。 */
-export function PersonaTagChip({ tag }: { tag: PersonaTag }): ReactElement {
-  return (
-    <span className="strategy-tag" title={tag.definition}>
-      {tag.label}
-      <code>{tag.code}</code>
-    </span>
-  );
-}
 
 export function ScaledText({
   value,

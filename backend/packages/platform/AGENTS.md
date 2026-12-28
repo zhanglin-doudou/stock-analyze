@@ -147,3 +147,7 @@ class SectorRepository:
 | `sector_replay.py` / `sector_fixture.py` | 夹具读取与 `fixtures/market/sectors.json` 生成（确定性） |
 | `sector_validation.py` | 同步结果结构校验（层级/父级/权重和/唯一性，失败整批拒绝） |
 | `repositories/sectors.py` | `SectorRepository`（公共查询，豁免 `user_id`） |
+| `prompt_templates.py` | 通用提示词默认注册表/描述符（`report/monthly`→`config/report_templates/monthly.md`、`report/annual`→`annual.md`；`persona/comment` 无文件，默认常量在 `stock_contracts.prompts`） |
+
+- **提示词默认注册表只在 `stock_platform.prompt_templates`**：新增/改名模板文件必须同步 `TEMPLATE_FILENAMES` 与 contracts `PROMPT_TEMPLATE_COMBOS`；缺失/为空/未知组合 fail-fast，不在 API 请求内读磁盘外的网络资源。
+- **画像短评 Settings**：`PERSONA_COMMENT_ENABLED`（默认 `true`，kill switch）与 `PERSONA_COMMENT_TIMEOUT_SECONDS`（默认 15，1..60）；不要新增 `persona_prefs`/`persona.llm_enabled` 用户偏好字段。

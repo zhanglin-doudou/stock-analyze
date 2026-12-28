@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.enums import ImportBatchStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_contracts.features import FEATURE_VERSION
-from stock_contracts.strategy_eval import classify_period
+from stock_contracts.prompts import PERSONA_COMMENT_PROMPT_VERSION
 from stock_contracts.strategy_persona import (
     MISSING_LEDGER_COVERAGE_INCOMPLETE,
     MISSING_NO_CONFIRMED_RULES,
@@ -30,6 +30,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_TRADE_FLAGS,
     MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_ENGINE_VERSION,
+    classify_persona_period,
 )
 from stock_core.strategy_persona import (
     ClosedRound,
@@ -49,6 +50,7 @@ from stock_platform.jobs import JobQueue
 
 from stock_review.models import TradeContext, TradeFlag
 from stock_review.repositories.persona import PersonaRepository
+from stock_review.repositories.report import PromptTemplateRepository
 from stock_review.repositories.strategy import StrategyRepository
 from stock_review.repositories.strategy_eval import StrategyEvalRepository
 from stock_review.trade_flags import is_analyzed_trade, load_flag_config
@@ -81,7 +83,6 @@ def _rule_summary(run: Mapping[str, Any] | None) -> RuleSummary | None:
 def _exposure_day(row: Any) -> ExposureDay:
     return ExposureDay(
         position_ratio_units=row.position_ratio_units,
-        cash_ratio_units=row.cash_ratio_units,
         top1_equity_units=row.top1_mv_equity_units,
         top3_equity_units=row.top3_mv_equity_units,
         hhi_equity_units=row.hhi_equity_units,
@@ -267,16 +268,14 @@ async def trade_flags_missing(
     return [] if count else [MISSING_NO_TRADE_FLAGS]
 
 
-async def build_and_store_persona(
+async def _prepare_persona_snapshot(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
     period_start: date,
     period_end: date,
-    now: datetime,
-    request_id: str | None = None,
 ) -> dict[str, Any]:
-    """组装并幂等落库一张画像快照（同期间/同输入复用同一行）。"""
+    """纯计算画像快照内容（不写库、不审计），供落库与短评生成共用。"""
     if period_start > period_end:
         raise _invalid("period_start 不能晚于 period_end")
 
@@ -329,7 +328,7 @@ async def build_and_store_persona(
         ],
         flags=flags,
         rule_summary=rule_summary,
-        period_kind=classify_period(period_start, period_end),
+        period_kind=classify_persona_period(period_start, period_end),
         coverage_missing=coverage_missing,
     )
 
@@ -368,32 +367,81 @@ async def build_and_store_persona(
     sample["_percentile"] = internal_percentile
     sample["_history_n"] = len(prior)
 
-    snapshot = await persona_repo.upsert_snapshot(
+    return {
+        "status": result.status,
+        "engine_version": PERSONA_ENGINE_VERSION,
+        "features_version": FEATURE_VERSION,
+        "inputs_hash": inputs_hash,
+        "sample": sample,
+        "dimensions": result.dimensions,
+        "tags": list(result.tags),
+        "comparison": {},
+        "missing": list(result.missing),
+    }
+
+
+#: 短评列默认值（未生成路径只写 status）。
+_DEFAULT_COMMENT_FIELDS: dict[str, Any] = {
+    "llm_comment_status": "not_generated",
+    "llm_comment_text": None,
+    "llm_comment_reason_code": None,
+    "llm_comment_prompt_hash": None,
+    "llm_comment_prompt_version": None,
+    "llm_comment_provider": None,
+    "llm_comment_model": None,
+    "llm_comment_generated_at": None,
+}
+
+
+async def build_and_store_persona(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    period_start: date,
+    period_end: date,
+    now: datetime,
+    request_id: str | None = None,
+    comment_fields: Mapping[str, Any] | None = None,
+    use_llm: bool | None = None,
+) -> dict[str, Any]:
+    """组装并幂等落库一张画像快照（同期间/同输入复用同一行，含短评列）。"""
+    prepared = await _prepare_persona_snapshot(
+        session, user_id=user_id, period_start=period_start, period_end=period_end
+    )
+    comment = dict(_DEFAULT_COMMENT_FIELDS)
+    if comment_fields:
+        comment.update(comment_fields)
+    snapshot = await PersonaRepository(session).upsert_snapshot(
         user_id=user_id,
         period_start=period_start,
         period_end=period_end,
-        status=result.status,
-        engine_version=PERSONA_ENGINE_VERSION,
-        features_version=FEATURE_VERSION,
-        inputs_hash=inputs_hash,
-        sample=sample,
-        dimensions=result.dimensions,
-        tags=list(result.tags),
-        comparison={},
-        missing=list(result.missing),
+        status=prepared["status"],
+        engine_version=prepared["engine_version"],
+        features_version=prepared["features_version"],
+        inputs_hash=prepared["inputs_hash"],
+        sample=prepared["sample"],
+        dimensions=prepared["dimensions"],
+        tags=prepared["tags"],
+        comparison=prepared["comparison"],
+        missing=prepared["missing"],
         computed_at=now,
+        **comment,
     )
+    meta: dict[str, Any] = {
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "status": prepared["status"],
+        "comment_status": comment["llm_comment_status"],
+    }
+    if use_llm is not None:
+        meta["use_llm"] = use_llm
     await record(
         session,
         action="persona.build",
         actor_id=user_id,
         target_type="persona_snapshot",
         target_id=str(snapshot["persona_id"]),
-        meta={
-            "period_start": period_start.isoformat(),
-            "period_end": period_end.isoformat(),
-            "status": result.status,
-        },
+        meta=meta,
         request_id=request_id,
     )
     return snapshot
@@ -428,8 +476,12 @@ async def list_persona_history(
     user_id: uuid.UUID,
     limit: int,
     cursor: tuple[datetime, uuid.UUID] | None,
+    year: int | None = None,
+    dedupe: bool = False,
 ) -> tuple[list[dict[str, Any]], tuple[datetime, uuid.UUID] | None]:
-    rows = await PersonaRepository(session).list_history(user_id, limit=limit, cursor=cursor)
+    rows = await PersonaRepository(session).list_history(
+        user_id, limit=limit, cursor=cursor, year=year, dedupe=dedupe
+    )
     items = rows[:limit]
     next_cursor = None
     if len(rows) > limit and items:
@@ -437,13 +489,107 @@ async def list_persona_history(
     return items, next_cursor
 
 
+def _comment_fields_disabled() -> dict[str, Any]:
+    return {
+        "llm_comment_status": "disabled",
+        "llm_comment_text": None,
+        "llm_comment_reason_code": None,
+        "llm_comment_prompt_hash": None,
+        "llm_comment_prompt_version": None,
+        "llm_comment_provider": None,
+        "llm_comment_model": None,
+        "llm_comment_generated_at": None,
+    }
+
+
+def _comment_fields_unavailable(
+    reason_code: str,
+    *,
+    prompt_hash: str | None = None,
+    prompt_version: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "llm_comment_status": "unavailable",
+        "llm_comment_text": None,
+        "llm_comment_reason_code": reason_code,
+        "llm_comment_prompt_hash": prompt_hash,
+        "llm_comment_prompt_version": prompt_version,
+        "llm_comment_provider": provider,
+        "llm_comment_model": model,
+        "llm_comment_generated_at": None,
+    }
+
+
+def _stored_prompt_hash(value: str | None) -> str | None:
+    """快照列 `llm_comment_prompt_hash` 为 VARCHAR(64)：存裸 sha256 hex（去掉 `sha256:` 前缀）。"""
+    if not value:
+        return None
+    return value.removeprefix("sha256:")
+
+
+async def _generate_comment_fields(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    prepared: Mapping[str, Any],
+    period_start: date,
+    period_end: date,
+    now: datetime,
+    comment_generator: Any,
+) -> dict[str, Any]:
+    """调用注入的短评生成器（delivery），任何异常/失败都降级为 unavailable。"""
+    if comment_generator is None:
+        return _comment_fields_unavailable(
+            "LLM_NOT_CONFIGURED", prompt_version=PERSONA_COMMENT_PROMPT_VERSION
+        )
+    override = await PromptTemplateRepository(session).get(user_id, "persona", "comment")
+    template = str(override["content"]) if override is not None else None
+    try:
+        result = await comment_generator.generate(
+            snapshot=prepared,
+            period_start=period_start,
+            period_end=period_end,
+            user_prompt_template=template,
+        )
+    except Exception:  # 短评失败绝不阻断画像构建
+        return _comment_fields_unavailable(
+            "LLM_UNAVAILABLE", prompt_version=PERSONA_COMMENT_PROMPT_VERSION
+        )
+    if result.status == "ok":
+        return {
+            "llm_comment_status": "ok",
+            "llm_comment_text": result.text,
+            "llm_comment_reason_code": None,
+            "llm_comment_prompt_hash": _stored_prompt_hash(result.prompt_hash),
+            "llm_comment_prompt_version": result.prompt_version,
+            "llm_comment_provider": result.provider,
+            "llm_comment_model": result.model,
+            "llm_comment_generated_at": now,
+        }
+    return _comment_fields_unavailable(
+        result.reason_code or "LLM_UNAVAILABLE",
+        prompt_hash=_stored_prompt_hash(result.prompt_hash),
+        prompt_version=result.prompt_version,
+        provider=result.provider,
+        model=result.model,
+    )
+
+
 async def run_persona_job(
     queue: JobQueue,
     session: AsyncSession,
     job: Mapping[str, Any],
     clock: Any,
+    comment_generator: Any = None,
 ) -> dict[str, Any]:
-    """worker `persona_build`：读 P0/P1 本地表 → 组装 → 幂等落库。"""
+    """worker `persona_build`：读 P0/P1 本地表 → 组装 →（可选）短评 → 幂等落库。
+
+    - `params.use_llm` 缺省按 `false`（不调用 LLM，短评列 `disabled`）；
+    - 取消安全点在 LLM 调用前：已取消则不调用 LLM、不落库；
+    - 短评失败/超时/未配置只写 `unavailable` + `reason_code`，job 仍 succeeded。
+    """
     from stock_contracts.enums import JobStatus
 
     user_id = uuid.UUID(str(job["user_id"]))
@@ -463,18 +609,19 @@ async def run_persona_job(
             error={"code": ErrorCode.VALIDATION_ERROR.value, "detail": detail},
         )
         return {"job_id": job_id, "status": "failed"}
+    use_llm = params.get("use_llm") is True
+
     if await queue.is_cancel_requested(session, job_id):
         await queue.finish(session, job_id, status=JobStatus.CANCELLED, result={"cancelled": True})
         return {"job_id": job_id, "status": "cancelled"}
 
     now = clock.now()
     try:
-        snapshot = await build_and_store_persona(
+        prepared = await _prepare_persona_snapshot(
             session,
             user_id=user_id,
             period_start=period_start,
             period_end=period_end,
-            now=now,
         )
     except ApiError as exc:
         error_code = exc.code.value if exc.code is not None else ErrorCode.VALIDATION_ERROR.value
@@ -489,10 +636,61 @@ async def run_persona_job(
         )
         return {"job_id": job_id, "status": "failed", "error_code": error_code}
 
+    # 取消安全点：LLM 调用前；取消时不调用 LLM、不落快照。
     if await queue.is_cancel_requested(session, job_id):
         await queue.finish(session, job_id, status=JobStatus.CANCELLED, result={"cancelled": True})
         return {"job_id": job_id, "status": "cancelled"}
 
+    if use_llm:
+        comment = await _generate_comment_fields(
+            session,
+            user_id=user_id,
+            prepared=prepared,
+            period_start=period_start,
+            period_end=period_end,
+            now=now,
+            comment_generator=comment_generator,
+        )
+        # LLM 返回后再查一次取消：用户已取消则丢弃结果、不落库。
+        if await queue.is_cancel_requested(session, job_id):
+            await queue.finish(
+                session, job_id, status=JobStatus.CANCELLED, result={"cancelled": True}
+            )
+            return {"job_id": job_id, "status": "cancelled"}
+    else:
+        comment = _comment_fields_disabled()
+
+    snapshot = await PersonaRepository(session).upsert_snapshot(
+        user_id=user_id,
+        period_start=period_start,
+        period_end=period_end,
+        status=prepared["status"],
+        engine_version=prepared["engine_version"],
+        features_version=prepared["features_version"],
+        inputs_hash=prepared["inputs_hash"],
+        sample=prepared["sample"],
+        dimensions=prepared["dimensions"],
+        tags=prepared["tags"],
+        comparison=prepared["comparison"],
+        missing=prepared["missing"],
+        computed_at=now,
+        **comment,
+    )
+    await record(
+        session,
+        action="persona.build",
+        actor_id=user_id,
+        target_type="persona_snapshot",
+        target_id=str(snapshot["persona_id"]),
+        meta={
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "status": prepared["status"],
+            "use_llm": use_llm,
+            "comment_status": comment["llm_comment_status"],
+        },
+    )
+    comment_status = str(comment["llm_comment_status"])
     await queue.finish(
         session,
         job_id,
@@ -500,6 +698,7 @@ async def run_persona_job(
         result={
             "persona_id": str(snapshot["persona_id"]),
             "status": snapshot["status"],
+            "comment_status": comment_status,
         },
         result_ref=str(snapshot["persona_id"]),
     )
@@ -507,6 +706,7 @@ async def run_persona_job(
         "job_id": job_id,
         "status": "succeeded",
         "persona_id": str(snapshot["persona_id"]),
+        "comment_status": comment_status,
     }
 
 

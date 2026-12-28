@@ -215,7 +215,7 @@ def _filter_args(tool: RegisteredTool, args: Mapping[str, Any]) -> dict[str, Any
     return {key: value for key, value in args.items() if key in allowed}
 
 
-#: 工具层期间 token 的自定义区间分隔符（`parse_period_label` 同源）。
+#: 工具层期间 token 的自定义区间分隔符（`parse_period_token` 同源）。
 _PERIOD_RANGE_SEP = ".."
 _DAY_PERIOD_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
 
@@ -223,11 +223,11 @@ _DAY_PERIOD_RE = re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$")
 def _normalize_period(value: str) -> str:
     """把单日期间规整成同日区间：`2026-12-22` → `2026-12-22..2026-12-22`。
 
-    工具层 `parse_period_label` 只认 `YYYY` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`；
-    LLM 规划常按用户原话（今天/某天）产出单日 `YYYY-MM-DD`，直接透传会被
-    input_schema 的 pattern 拒绝（TOOL_ARGUMENT_INVALID）。这里保留“只查这一天”
-    的语义，不退化成整月（放大范围会多查数据、污染结论）。
-    其它形态（年/月/区间/非日期文案）原样返回，交给 schema 校验与修复轮。
+    工具层 `parse_period_token` 只认 `YYYY` / `YYYY-H1/H2` / `YYYY-MM` /
+    `YYYY-MM-DD..YYYY-MM-DD`；LLM 规划常按用户原话（今天/某天）产出单日
+    `YYYY-MM-DD`，直接透传会被 input_schema 的 pattern 拒绝（TOOL_ARGUMENT_INVALID）。
+    这里保留“只查这一天”的语义，不退化成整月（放大范围会多查数据、污染结论）。
+    其它形态（年/半年/月/区间/非日期文案）原样返回，交给 schema 校验与修复轮。
     """
     text = value.strip()
     if _PERIOD_RANGE_SEP in text:

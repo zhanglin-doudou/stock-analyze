@@ -175,9 +175,9 @@
 | API-107 | GET | `/trades/{trade_id}/oversell-revision` | 查询超卖卖出未配对数量与人工修订状态 | R2/D1 | read | — | 同步 | P1 | 200 |
 | API-108 | PUT | `/trades/{trade_id}/oversell-revision` | 补录/覆盖超卖成本（可标打新），注入资金腿+买入腿并派发重算 | R2/D1 | write | 支持 | 同步 | P1 | 200 |
 | API-109 | DELETE | `/trades/{trade_id}/oversell-revision` | 撤回超卖人工修订（软删注入行）并派发重算 | R2/D1 | write | 幂等 | 同步 | P1 | 200 |
-| API-125 | GET | `/report-templates/{type}` | 取当前生效报告模板 skill.md（用户副本或默认） | D2 | read | — | 同步 | P1 | 200 |
-| API-126 | PUT | `/report-templates/{type}` | 保存报告模板（`If-Match: skill_hash` 乐观锁） | D2 | write | 支持 | 同步 | P1 | 200 |
-| API-127 | POST | `/report-templates/{type}/revert` | 恢复默认报告模板 | D2 | write | 幂等 | 同步 | P1 | 200 |
+| API-125 | GET | `/prompt-templates/{purpose}/{template_key}` | 取当前生效通用提示词模板（用户副本或默认；report 月/年报、persona 短评） | D2 | read | — | 同步 | P1 | 200 |
+| API-126 | PUT | `/prompt-templates/{purpose}/{template_key}` | 保存通用提示词模板（`If-Match: content_hash` 乐观锁） | D2 | write | 支持 | 同步 | P1 | 200 |
+| API-127 | POST | `/prompt-templates/{purpose}/{template_key}/revert` | 恢复默认通用提示词模板 | D2 | write | 幂等 | 同步 | P1 | 200 |
 | API-128 | GET | `/reports/auto/status` | 自动报告调度状态（上次 tick/下次预计/最近 missed） | D2 | read | — | 同步 | P2 | 200 |
 | API-131 | GET | `/holdings/daily` | 每日持仓（exposure 驱动按日分页 + 当前页 items + 全局 build 块） | D1 | read | — | 同步 | P0 | 200 |
 | API-132 | GET | `/portfolio/exposure` | 组合暴露日序列（1 行/日；默认近 1 年、上限 5 年） | D1 | read | — | 同步 | P0 | 200 |
@@ -205,9 +205,9 @@
 | API-155 | POST | `/strategy-evaluations/{run_id}/cancel` | 取消评估（queued/running → cancelled） | R1 | write | 必需 | 同步 | P1 | 202 |
 | API-156 | GET | `/strategy-evaluations/{run_id}/results` | 规则结果列表（`verdict/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-157 | GET | `/strategy-evaluations/{run_id}/evidence` | 证据列表（`result_id/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
-| API-158 | GET | `/persona` | 人物画像快照（`period_start/period_end?`，空态 200） | R1 | read | — | 同步 | P1 | 200 |
-| API-159 | GET | `/persona/history` | 画像历史（`limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
-| API-160 | POST | `/persona/rebuild` | 重建画像（`period_start/period_end`；评估在途且无完成 run → 409） | R1 | write | 必需 | 异步 | P1 | 202 |
+| API-158 | GET | `/persona` | 人物画像快照 + 短评状态（`period_start/period_end?`，空态 200；不调用 LLM） | R1 | read | — | 同步 | P1 | 200 |
+| API-159 | GET | `/persona/history` | 画像历史（`limit/cursor/year/dedupe`；不返回短评字段） | R1 | read | — | 同步 | P1 | 200 |
+| API-160 | POST | `/persona/rebuild` | 重建画像（`period_start/period_end/use_llm?`，`use_llm` 缺省 false） | R1 | write | 必需 | 异步 | P1 | 202 |
 | API-161 | GET | `/strategy-comparisons` | 策略对比（`mode=declared/period/version`） | R1 | read | — | 同步 | P1 | 200 |
 | API-162 | POST | `/strategies/{strategy_id}/rules` | 手工创建规则（`manual-*`，同版本同类型唯一） | R1 | write | 必需 | 同步 | P1 | 201 |
 | API-163 | GET | `/benchmarks/search` | 基准搜索（目录内指数/ETF/个股 + 覆盖/降级状态；历史别名不参与） | R5 | read | — | 同步 | P1 | 200 |
@@ -849,24 +849,24 @@
 - 错误码：VALIDATION_ERROR(422)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
 
 
-### 2.7 报告模板与自动报告状态（2026-12-13 新增）
-#### API-125 GET /report-templates/{type}
-- 用途：取当前生效的报告生成指令 `skill.md`（用户副本；未编辑时回退系统默认）；FR-D2；认证：read；同步；`Cache-Control: no-store`。
-- 请求：path `type`(`monthly|annual`)。
-- 响应 200：`type` / `content`（Markdown 指令全文）/ `skill_hash`（`sha256:...`）/ `is_default`(bool) / `updated_at`(datetime|null)。
-- 错误码：VALIDATION_ERROR(422，非法 type)、ADMIN_CANNOT_READ_TRADES(403)。
+### 2.7 通用提示词模板与自动报告状态（2026-12-13 新增；2026-12-28 通用化）
+#### API-125 GET /prompt-templates/{purpose}/{template_key}
+- 用途：取当前生效的通用提示词模板（用户副本；未编辑时回退系统默认）；`report/monthly`、`report/annual`、`persona/comment`；认证：read；同步；`Cache-Control: no-store`。
+- 请求：path `purpose`(`report|persona`)、`template_key`（report：`monthly|annual`；persona：`comment`）。
+- 响应 200：`purpose` / `template_key` / `content`（用户或默认正文）/ `default_content` / `content_hash`（`sha256:...`）/ `is_default`(bool) / `variables`([]|5 个占位符) / `system_prompt`（report 为 null；persona 固定只读文本）/ `max_length` / `updated_at`(datetime|null)。
+- 错误码：VALIDATION_ERROR(422，非法 purpose/template_key 组合)、ADMIN_CANNOT_READ_TRADES(403)。
 - 验收断言：① 未编辑 → 返回系统默认且 `is_default=true`；② 编辑保存后 → `is_default=false` 且内容生效；③ 跨用户互不可见（RLS）；admin → 403。
-#### API-126 PUT /report-templates/{type}
-- 用途：保存用户报告模板（乐观锁）；FR-D2；认证：write；幂等：支持；同步。
-- 请求：path `type`；头 `If-Match: <skill_hash>`（必填）；body `content`(必填，≤上限)。
-- 响应 200：`type` / `content` / `skill_hash`（新）/ `is_default`(false) / `updated_at`。
-- 错误码：REPORT_TEMPLATE_CONFLICT(412，`If-Match` 与当前 `skill_hash` 不符)、VALIDATION_ERROR(422，缺 If-Match/非法 type/超长)。
-- 验收断言：① 正确 `If-Match` 保存成功、`skill_hash` 更新；② 过期 `If-Match` → 412 且不覆盖；③ 超长 → 422；④ 跨用户不影响他人模板。
-#### API-127 POST /report-templates/{type}/revert
-- 用途：把用户模板重置为系统默认；FR-D2；认证：write；幂等：是；同步。
-- 请求：path `type`。
-- 响应 200：`type` / `content`(默认) / `skill_hash` / `is_default`(true) / `updated_at`。
-- 错误码：VALIDATION_ERROR(422，非法 type)。
+#### API-126 PUT /prompt-templates/{purpose}/{template_key}
+- 用途：保存用户提示词模板覆盖（乐观锁）；认证：write；幂等：支持；同步。
+- 请求：path `purpose`/`template_key`；头 `If-Match: <content_hash>`（必填）；body `content`(必填，长度与占位符校验按用途执行)。
+- 响应 200：`purpose` / `template_key` / `content` / `default_content` / `content_hash`（新）/ `is_default`(false) / `variables` / `system_prompt` / `max_length` / `updated_at`。
+- 错误码：PROMPT_TEMPLATE_CONFLICT(412，`If-Match` 与当前 `content_hash` 不符)、VALIDATION_ERROR(422，缺 If-Match/非法组合/空/超长/未知或未闭合占位符/缺少上下文占位符)。
+- 验收断言：① 正确 `If-Match` 保存成功、`content_hash` 更新；② 过期 `If-Match` → 412 且不覆盖；③ 非法内容 → 422；④ 跨用户不影响他人模板。
+#### API-127 POST /prompt-templates/{purpose}/{template_key}/revert
+- 用途：把用户模板重置为系统默认；认证：write；幂等：是；同步。
+- 请求：path `purpose`/`template_key`。
+- 响应 200：默认视图（`is_default=true`，`content=default_content`）。
+- 错误码：VALIDATION_ERROR(422，非法组合)。
 - 验收断言：① revert 后 `is_default=true` 且 `content` 等于系统默认；② 重复 revert 仍 200。
 #### API-128 GET /reports/auto/status
 - 用途：自动报告调度状态（用户维度可观测）；FR-D2；认证：read；同步。
@@ -902,7 +902,7 @@
 | JOB_NOT_CANCELLABLE | 409 | 任务已终态/不可取消阶段 | 任务已结束或不可取消。 | 等待终态或查看结果。 | 否 |
 | IMPORT_ALREADY_REVOKED | 409 | 批次已撤销 | 这次导入已经撤销过了。 | 无需重复操作。 | 否 |
 | REPORT_NOT_READY | 409 | 报告/导出尚未生成完 | 报告还在生成中。 | 稍后重试或订阅任务事件。 | 是 |
-| REPORT_TEMPLATE_CONFLICT | 412 | 报告模板 If-Match 与当前 skill_hash 不符 | 报告模板刚被改过。 | 重新获取最新模板后再保存。 | 否 |
+| PROMPT_TEMPLATE_CONFLICT | 412 | 提示词模板 If-Match 与当前 content_hash 不符 | 提示词模板刚被改过。 | 重新获取最新模板后再保存。 | 否 |
 | STRATEGY_DOC_ARCHIVED | 409 | 已归档策略被编辑/抽取/激活/评估 | 策略文档已归档，只能只读查看。 | 新建或启用其他策略文档后再操作。 | 否 |
 | STRATEGY_DOC_TOO_LARGE | 413 | 策略正文超过 64 KiB | 策略正文太长了。 | 精简到 64 KiB 以内后再保存。 | 否 |
 | STRATEGY_EVAL_NOT_READY | 409 | 无 confirmed 规则/持仓基线未构建（P1 评估未就绪） | 还没有可评估的规则或数据。 | 先确认至少一条规则并构建好持仓/暴露基线。 | 是 |
@@ -911,7 +911,7 @@
 | WEAK_PASSWORD | 422 | 密码强度不足 | 密码太简单。 | 至少 12 位并包含大小写与数字。 | 否 |
 | VALIDATION_ERROR | 422 | 参数/字段校验失败 | 请求参数有问题。 | 按 errors[] 修正字段后重试。 | 否 |
 | IDEMPOTENCY_KEY_REUSED | 422 | 同键不同 body | 幂等键被用于了不同请求。 | 换一个新的 Idempotency-Key。 | 否 |
-| INVALID_PERIOD | 422 | 区间格式/范围非法 | 时间区间不合法。 | 用 YYYY-MM 或 from/to（半开区间）。 | 否 |
+| INVALID_PERIOD | 422 | 区间格式/范围非法 | 时间区间不合法。 | 用 YYYY、YYYY-H1、YYYY-H2、YYYY-MM 或 YYYY-MM-DD..YYYY-MM-DD。 | 否 |
 | IMPORT_COLUMNS_UNRESOLVED | 422 | 必需列无法映射 | 账单缺少必需列。 | 手动指定列映射后重试。 | 否 |
 | UNKNOWN_BENCHMARK | 422 | benchmark 不在目录且非历史别名 | 不支持这个基准。 | 使用目录内基准或用户设置；历史别名 hs300_tr 等仍可解析。 | 否 |
 | BENCHMARK_DATA_UNAVAILABLE | 422 | 基准存在但暂无可用行情 | 该基准暂无可用行情。 | 换一个基准或联系管理员同步行情。 | 否 |
@@ -1090,9 +1090,9 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-039 | reports_create_async | 202；返回 report_id/job_id+Location；同幂等键重放同 report_id；type/period 不匹配 422 | fx_base | P0 |
 | API-040 | reports_list_latest_two_per_period | 200；type 必填；每 period ≤2 最新；include_all 全量；仅本人 | fx_base | P1 |
 | API-041 | reports_detail_content | 元数据 + content 非空 + turn_id；跨租户 404；admin 403；pending 无正文 409 | fx_base | P0 |
-| API-125 | report_template_get_default | 未编辑返回默认 is_default=true + skill_hash；admin 403 | fx_base | P1 |
-| API-126 | report_template_put_conflict | 200 保存且 hash 更新；旧 If-Match → 412 REPORT_TEMPLATE_CONFLICT；超长 422 | fx_base | P1 |
-| API-127 | report_template_revert | 200 恢复默认 is_default=true；重复 200 | fx_base | P1 |
+| API-125 | prompt_template_get_default | report/monthly、report/annual、persona/comment 未编辑返回默认 is_default=true + content_hash；非法组合 422；admin 403 | fx_base | P1 |
+| API-126 | prompt_template_put_conflict | 200 保存且 hash 更新；旧 If-Match → 412 PROMPT_TEMPLATE_CONFLICT；超长/空/未知或未闭合占位符/缺上下文占位符 422 | fx_base | P1 |
+| API-127 | prompt_template_revert | 200 恢复默认 is_default=true；重复 200；旧 /report-templates/* 404 | fx_base | P1 |
 | API-128 | reports_auto_status | 200 上次 tick/下次预计/最近 missed；未开启 enabled=false | fx_base | P2 |
 | API-129 | reports_events_sse | 生成中收到 meta+step(report.started/tool/plan/model)→done；失败→error 含 code/detail；跨租户/无任务 404 不建流；Last-Event-ID 头优先，重连只补发更大 seq；非法值 400 INVALID_CURSOR 不挂起 | fx_base | P1 |
 | API-043 | shares_create_and_anonymous | 201 url；重复创建 200 同 share_id；匿名 GET 200 仅快照；撤销后 410 | fx_share | P1 |
@@ -1126,9 +1126,9 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 `cancel_requested=true` 由 worker 收口（响应回显）；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |
 | API-156 | strategy_eval_results | 200 verdict 过滤 + 游标；跨账号 404；admin 403 | fx_strategy | P1 |
 | API-157 | strategy_eval_evidence | 200 result_id 过滤 + 游标；证据 rank 日期倒序；跨账号 404、admin 403 | fx_strategy | P1 |
-| API-158 | persona_get | 200 快照/空态；空态按数据源缺口回缺失码（`PERSONA_NO_EXPOSURE_DATA` / `PERSONA_SNAPSHOT_NOT_BUILT` / `PERSONA_NO_EVAL_RUN` / `PERSONA_NO_CONFIRMED_RULES`）；指定期间追加账单缺口码（`PERSONA_NO_LEDGER_DATA` / `PERSONA_LEDGER_COVERAGE_INCOMPLETE`）与下游数据源码（`PERSONA_NO_TRADE_FLAGS` / `PERSONA_NO_TRADE_CONTEXT`，上游缺失时不提示）；覆盖期间取最新 succeeded run；部分维度样本不足 → partial；本人百分位不展示 | fx_strategy | P1 |
-| API-159 | persona_history | 200 按 computed_at 倒序 + 游标；游标损坏 400；admin 403 | fx_strategy | P1 |
-| API-160 | persona_rebuild | 202 + Location；同期间同输入幂等；缺幂等键 422；期间倒置 422；同 scope 参数不同 409；不依赖评估（无评估只让规则维度降级，评估在途不再 409） | fx_strategy | P1 |
+| API-158 | persona_get | 200 快照/空态 + `comment{status,text,reason_code,generated_at}` 映射快照行（不调用 LLM）；`comment=null` 仅当快照为空；空态按数据源缺口回缺失码（`PERSONA_NO_EXPOSURE_DATA` / `PERSONA_SNAPSHOT_NOT_BUILT` / `PERSONA_NO_EVAL_RUN` / `PERSONA_NO_CONFIRMED_RULES`）；指定期间追加账单缺口码（`PERSONA_NO_LEDGER_DATA` / `PERSONA_LEDGER_COVERAGE_INCOMPLETE`）与下游数据源码（`PERSONA_NO_TRADE_FLAGS` / `PERSONA_NO_TRADE_CONTEXT`，上游缺失时不提示）；覆盖期间取最新 succeeded run；部分维度样本不足 → partial；`sample.period_kind` 归一 `half\|year\|custom`；本人百分位不展示 | fx_strategy | P1 |
+| API-159 | persona_history | 200 按 computed_at 倒序 + 游标；`year`(1970..2100 可选，按 period_end 年份)、`dedupe`(bool 默认 false，同期间取最新)；不返回 `comment`/`llm_comment_*`；`sample.period_kind` 归一；游标损坏 400；参数越界 422；admin 403 | fx_strategy | P1 |
+| API-160 | persona_rebuild | 202 + Location；body 含 `use_llm`（可选，不传默认 false；null/非 bool 422）；job params 含 `use_llm`；同期间同输入幂等（hash 含规范化 use_llm）；缺幂等键 422；期间倒置 422；同 scope 参数不同 409；不依赖评估（无评估只让规则维度降级） | fx_strategy | P1 |
 | API-161 | strategy_comparison | 三种 mode；样本不足只返回 insufficient；结论只用 hhi_equity，hhi_total 仅展示；跨账号 404；参数缺失 422 | fx_strategy | P1 |
 | API-162 | strategy_rule_create | 201 draft（`manual-*`、`manual_edited=true`）；同版本同 rule_type 重复 409 STRATEGY_RULE_CONFLICT（DB 部分唯一索引兜并发）；其他规则带 rule_params 422 | fx_strategy | P1 |
 | API-046 | journal_create_link | 201、round_id 关联；跨用户 404 | fx_base | P0 |

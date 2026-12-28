@@ -45,9 +45,9 @@ async def _seed(engine, uid: uuid.UUID) -> None:
         )
         await conn.execute(
             text(
-                "insert into review.report_template "
-                "(user_id, type, skill_hash, content, is_default) "
-                "values (:uid, 'monthly', 'h1', 'body', false)"
+                "insert into review.prompt_template "
+                "(user_id, purpose, template_key, content_hash, content) "
+                "values (:uid, 'report', 'monthly', 'h1', 'body')"
             ),
             {"uid": uid},
         )
@@ -74,7 +74,7 @@ async def test_report_tables_are_tenant_isolated(owner_engine, app_engine) -> No
     a = await _user(owner_engine, "report-rls-a@example.test")
     b = await _user(owner_engine, "report-rls-b@example.test")
     await _seed(owner_engine, a)
-    for table in ("report", "report_template", "report_schedule_event"):
+    for table in ("report", "prompt_template", "report_schedule_event"):
         assert await _count(app_engine, table, a) == 1
         assert await _count(app_engine, table, b) == 0
         assert await _count(app_engine, table, None) == 0

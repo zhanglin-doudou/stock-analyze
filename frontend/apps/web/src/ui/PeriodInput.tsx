@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   currentDate,
   currentYearToken,
+  periodHalf,
   periodKind,
   periodYear,
   toRangeToken,
@@ -16,20 +17,25 @@ export interface PeriodInputProps {
   disabled?: boolean;
   /** 自定义区间默认结束日（如数据截至日）；缺省用今天（U-14）。 */
   defaultEnd?: string;
+  /** 允许的期间类型；缺省全部（半年度/年度/月度/自定义）。画像页不提供月度入口。 */
+  kinds?: readonly PeriodKind[];
   "aria-label"?: string;
 }
 
+const ALL_KINDS: readonly PeriodKind[] = ["half", "year", "month", "custom"];
+
 /**
- * 期间选择：年度（默认）/ 月度 / 自定义闭区间，输出与后端同一 period token
- * （`YYYY` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`）。
+ * 期间选择：半年度 / 年度 / 月度 / 自定义闭区间，输出与后端同一 period token
+ * （`YYYY-H1/H2` / `YYYY` / `YYYY-MM` / `YYYY-MM-DD..YYYY-MM-DD`）。
  *
- * 低频操作者月度样本常不足，页面默认年度；仍可切回月度或自选区间。
+ * 低频操作者月度样本常不足，页面默认年度；仍可切回半年/月度或自选区间。
  */
 export function PeriodInput({
   value,
   onChange,
   disabled,
   defaultEnd,
+  kinds = ALL_KINDS,
   "aria-label": ariaLabel = "期间",
 }: PeriodInputProps): ReactElement {
   const kind = periodKind(value);
@@ -54,6 +60,10 @@ export function PeriodInput({
     const year = periodYear(value) || currentYearToken();
     if (next === "year") {
       onChange(year);
+      return;
+    }
+    if (next === "half") {
+      onChange(`${year}-${periodHalf(value) ?? "H1"}`);
       return;
     }
     if (next === "month") {
@@ -85,12 +95,40 @@ export function PeriodInput({
         disabled={disabled}
         onChange={(event) => switchKind(event.target.value as PeriodKind)}
       >
-        <option value="year">年度</option>
-        <option value="month">月度</option>
-        <option value="custom">自定义</option>
+        {kinds.includes("half") ? <option value="half">半年度</option> : null}
+        {kinds.includes("year") ? <option value="year">年度</option> : null}
+        {kinds.includes("month") ? <option value="month">月度</option> : null}
+        {kinds.includes("custom") ? <option value="custom">自定义</option> : null}
       </select>
       {kind === "month" ? (
         <MonthInput value={value} disabled={disabled} onChange={onChange} aria-label="月份" />
+      ) : null}
+      {kind === "half" ? (
+        <>
+          <select
+            aria-label="年份"
+            className="month-select"
+            value={periodYear(value)}
+            disabled={disabled}
+            onChange={(event) => onChange(`${event.target.value}-${periodHalf(value) ?? "H1"}`)}
+          >
+            {years.map((year) => (
+              <option key={year} value={year}>
+                {year} 年
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="上下半年"
+            className="month-select"
+            value={periodHalf(value) ?? "H1"}
+            disabled={disabled}
+            onChange={(event) => onChange(`${periodYear(value)}-${event.target.value}`)}
+          >
+            <option value="H1">上半年</option>
+            <option value="H2">下半年</option>
+          </select>
+        </>
       ) : null}
       {kind === "year" ? (
         <select

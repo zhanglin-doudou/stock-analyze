@@ -13,8 +13,9 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from stock_review.models import (
     PersonaSnapshot,
@@ -41,6 +42,14 @@ def _snapshot_dict(row: PersonaSnapshot) -> dict[str, Any]:
         "comparison": row.comparison,
         "missing": row.missing,
         "computed_at": row.computed_at,
+        "llm_comment_status": row.llm_comment_status,
+        "llm_comment_text": row.llm_comment_text,
+        "llm_comment_reason_code": row.llm_comment_reason_code,
+        "llm_comment_prompt_hash": row.llm_comment_prompt_hash,
+        "llm_comment_prompt_version": row.llm_comment_prompt_version,
+        "llm_comment_provider": row.llm_comment_provider,
+        "llm_comment_model": row.llm_comment_model,
+        "llm_comment_generated_at": row.llm_comment_generated_at,
     }
 
 
@@ -116,22 +125,61 @@ class PersonaRepository:
         *,
         limit: int,
         cursor: tuple[datetime, uuid.UUID] | None,
+        year: int | None = None,
+        dedupe: bool = False,
     ) -> list[dict[str, Any]]:
-        stmt = select(PersonaSnapshot).where(PersonaSnapshot.user_id == user_id)
-        if cursor is not None:
-            computed_at, persona_id = cursor
-            stmt = stmt.where(
-                or_(
-                    PersonaSnapshot.computed_at < computed_at,
-                    and_(
-                        PersonaSnapshot.computed_at == computed_at,
-                        PersonaSnapshot.id < persona_id,
-                    ),
+        """历史快照列表（`computed_at` 倒序 + 游标）。
+
+        - `year`：按 `period_end` 年份过滤；
+        - `dedupe=True`：同 `(period_start, period_end)` 仅取 `computed_at` 最新一条
+          （并列取 `id` 最大），由 SQL 完成；
+        - 无新参数时 SQL 与旧行为一致。
+        """
+        if dedupe:
+            ranked = select(
+                PersonaSnapshot,
+                func.row_number()
+                .over(
+                    partition_by=(PersonaSnapshot.period_start, PersonaSnapshot.period_end),
+                    order_by=(PersonaSnapshot.computed_at.desc(), PersonaSnapshot.id.desc()),
                 )
-            )
-        stmt = stmt.order_by(PersonaSnapshot.computed_at.desc(), PersonaSnapshot.id.desc()).limit(
-            limit + 1
-        )
+                .label("rn"),
+            ).where(PersonaSnapshot.user_id == user_id)
+            if year is not None:
+                ranked = ranked.where(extract("year", PersonaSnapshot.period_end) == year)
+            subq = ranked.subquery()
+            snap = aliased(PersonaSnapshot, subq)
+            stmt = select(snap).where(subq.c.rn == 1)
+            if cursor is not None:
+                computed_at, persona_id = cursor
+                stmt = stmt.where(
+                    or_(
+                        snap.computed_at < computed_at,
+                        and_(
+                            snap.computed_at == computed_at,
+                            snap.id < persona_id,
+                        ),
+                    )
+                )
+            stmt = stmt.order_by(snap.computed_at.desc(), snap.id.desc()).limit(limit + 1)
+        else:
+            stmt = select(PersonaSnapshot).where(PersonaSnapshot.user_id == user_id)
+            if year is not None:
+                stmt = stmt.where(extract("year", PersonaSnapshot.period_end) == year)
+            if cursor is not None:
+                computed_at, persona_id = cursor
+                stmt = stmt.where(
+                    or_(
+                        PersonaSnapshot.computed_at < computed_at,
+                        and_(
+                            PersonaSnapshot.computed_at == computed_at,
+                            PersonaSnapshot.id < persona_id,
+                        ),
+                    )
+                )
+            stmt = stmt.order_by(
+                PersonaSnapshot.computed_at.desc(), PersonaSnapshot.id.desc()
+            ).limit(limit + 1)
         rows = (await self.session.scalars(stmt)).all()
         return [_snapshot_dict(row) for row in rows]
 

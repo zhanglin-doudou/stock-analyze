@@ -1,7 +1,7 @@
 """认知策略人物画像契约（P1，T-CS-17a，设计 v1.5 §9）。
 
 零依赖、零 I/O：
-- 11 个维度的 key/中性标签/样本门槛在契约层冻结，纯计算在
+- 10 个维度的 key/中性标签/样本门槛在契约层冻结，纯计算在
   `stock_core.strategy_persona`，取数落库在 `stock_review.application.persona`。
 - 标签只做中性描述（偏高/适中/偏低、集中/均衡/分散等），禁止评分、排名与污名化。
 - 本人百分位仅在历史快照 ≥6 期时**内部计算**，API 响应不展示（设计 §9.1）。
@@ -11,73 +11,70 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from datetime import date
+from typing import Final, Literal
 
 #: 画像引擎版本（写入 `persona_snapshot.inputs_hash` 与响应）。
-PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.1.0"
+PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.2.0"
+
+PersonaPeriodKind = Literal["half", "year", "custom"]
 
 #: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
 
-#: 11 个画像维度（设计与 PRD §9.2 一致）。
+#: 10 个画像维度（设计与 PRD §9.2 一致）；顺序即展示顺序，知行一致度置末。
 PERSONA_DIMENSIONS: Final[tuple[str, ...]] = (
     "position_level",
     "concentration",
     "industry_structure",
-    "cash_buffer",
     "entry_timing",
+    "decision_bias",
     "loss_exit_style",
     "profit_exit_style",
     "holding_patience",
-    "rule_consistency",
-    "decision_bias",
     "risk_profile",
+    "rule_consistency",
 )
 
 DIMENSION_LABELS: Final[dict[str, str]] = {
     "position_level": "仓位水平",
     "concentration": "持仓集中度",
     "industry_structure": "行业结构",
-    "cash_buffer": "现金缓冲",
     "entry_timing": "入场时机",
+    "decision_bias": "决策倾向",
     "loss_exit_style": "亏损退出风格",
     "profit_exit_style": "盈利退出风格",
     "holding_patience": "持有耐心",
-    "rule_consistency": "规则一致性",
-    "decision_bias": "决策倾向",
     "risk_profile": "风险特征",
+    "rule_consistency": "知行一致度",
 }
 
-#: 日频维度样本门槛（按期间类型）。
+#: 日频维度样本门槛（按画像期间类型：half / year / custom）。
 DAILY_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 10,
-    "quarter": 20,
+    "half": 40,
     "year": 60,
     "custom": 5,
 }
 #: 逐笔买入维度样本门槛。
 ENTRY_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 5,
-    "quarter": 10,
+    "half": 15,
     "year": 20,
     "custom": 3,
 }
 #: 清仓/回合维度样本门槛。
 TRADE_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 5,
-    "quarter": 10,
+    "half": 15,
     "year": 20,
     "custom": 3,
 }
-#: 亏损/盈利退出维度样本门槛（设计 §9.2：季≥5 笔）。
+#: 亏损/盈利退出维度样本门槛。
 EXIT_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 3,
-    "quarter": 5,
+    "half": 8,
     "year": 10,
     "custom": 2,
 }
 
-#: 规则一致性维度：M≥3 且 data_coverage≥50% 才算可用（与评估总体口径一致）。
+#: 知行一致度维度：M≥3 且 data_coverage≥50% 才算可用（与评估总体口径一致）。
 RULE_CONSISTENCY_MIN_RULES: Final[int] = 3
 RULE_CONSISTENCY_MIN_COVERAGE: Final[int] = 50
 RULE_CONSISTENCY_PASS_PCT: Final[int] = 70
@@ -86,19 +83,43 @@ RULE_CONSISTENCY_PASS_PCT: Final[int] = 70
 PERCENTILE_MIN_SNAPSHOTS: Final[int] = 6
 
 
-#: 中性标签定义（code → 维度 / 中文名 / 阈值说明）。
+def classify_persona_period(start: date, end: date) -> PersonaPeriodKind:
+    """画像期间分类：上半年/下半年 → `half`；整年 → `year`；其余 → `custom`。
+
+    旧月/季快照在读路径按 `custom` 处理（DB 行不改写）；`start > end` 抛 `ValueError`。
+    与评估分类 `stock_contracts.strategy_eval.classify_period` 语义独立。
+    """
+    if start > end:
+        raise ValueError("start must not be after end")
+    if start.year == end.year:
+        year = start.year
+        if start == date(year, 1, 1) and end == date(year, 12, 31):
+            return "year"
+        if (start == date(year, 1, 1) and end == date(year, 6, 30)) or (
+            start == date(year, 7, 1) and end == date(year, 12, 31)
+        ):
+            return "half"
+    return "custom"
+
+
+#: 中性标签定义（code → 维度 / 中文名 / 阈值说明 / 负面度 0~1）。
 @dataclass(frozen=True, slots=True)
 class PersonaTagDef:
     code: str
     dimension: str
     label: str
     definition: str
+    #: 标签负面度（0~1）：0.5 中性（前端不显示底色），>0.5 偏负面，<0.5 偏正面。
+    negativity: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.negativity <= 1.0:
+            raise ValueError("negativity must be between 0 and 1")
 
 
 _POSITION = "position_level"
 _CONCENTRATION = "concentration"
 _INDUSTRY = "industry_structure"
-_CASH = "cash_buffer"
 _ENTRY = "entry_timing"
 _LOSS_EXIT = "loss_exit_style"
 _PROFIT_EXIT = "profit_exit_style"
@@ -110,7 +131,7 @@ _RISK = "risk_profile"
 TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
     tag.code: tag
     for tag in (
-        PersonaTagDef("position_high", _POSITION, "仓位偏高", "期间平均仓位≥80%"),
+        PersonaTagDef("position_high", _POSITION, "仓位偏高", "期间平均仓位≥80%", negativity=0.7),
         PersonaTagDef("position_mid", _POSITION, "仓位适中", "期间平均仓位 40%~80%"),
         PersonaTagDef("position_low", _POSITION, "仓位偏低", "期间平均仓位<40%"),
         PersonaTagDef("concentration_high", _CONCENTRATION, "较集中", "权益 HHI≥0.25 或 Top1≥30%"),
@@ -127,9 +148,6 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
         PersonaTagDef(
             "industry_uncovered", _INDUSTRY, "行业未覆盖", "期间无可用行业分类（pit=false）"
         ),
-        PersonaTagDef("cash_high", _CASH, "现金充足", "期间平均现金比例≥30%"),
-        PersonaTagDef("cash_mid", _CASH, "现金一般", "期间平均现金比例 10%~30%"),
-        PersonaTagDef("cash_low", _CASH, "现金偏低", "期间平均现金比例<10%"),
         PersonaTagDef("entry_pullback", _ENTRY, "回调买入", "买入前 20 日收益≤0 且距高点≤-5%"),
         PersonaTagDef(
             "entry_near_high",
@@ -138,7 +156,13 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             "距前 20 日高点≥-2% 且买入前连涨≥2 天",
         ),
         PersonaTagDef("entry_mixed", _ENTRY, "混合", "其余入场形态"),
-        PersonaTagDef("loss_exit_fast", _LOSS_EXIT, "触达后较快退出", "止损触达后≤3 个交易日退出"),
+        PersonaTagDef(
+            "loss_exit_fast",
+            _LOSS_EXIT,
+            "触达后较快退出",
+            "止损触达后≤3 个交易日退出",
+            negativity=0.4,
+        ),
         PersonaTagDef("loss_exit_wait", _LOSS_EXIT, "持有等待", "止损触达后>5 个交易日或未触达"),
         PersonaTagDef("loss_exit_mixed", _LOSS_EXIT, "混合", "其余亏损退出形态"),
         PersonaTagDef(
@@ -149,6 +173,7 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             _PROFIT_EXIT,
             "提前止盈",
             "多数盈利卖出已实现收益低于最大浮盈 5 个百分点以上",
+            negativity=0.6,
         ),
         PersonaTagDef(
             "profit_exit_drawdown",
@@ -165,8 +190,15 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             _RULE,
             "一致性较高",
             f"M≥{RULE_CONSISTENCY_MIN_RULES} 且覆盖率≥50%、符合度≥{RULE_CONSISTENCY_PASS_PCT}%",
+            negativity=0.0,
         ),
-        PersonaTagDef("rule_deviated", _RULE, "存在偏离", "M≥3 且覆盖率≥50%、符合度低于阈值"),
+        PersonaTagDef(
+            "rule_deviated",
+            _RULE,
+            "存在偏离",
+            "M≥3 且覆盖率≥50%、符合度低于阈值",
+            negativity=0.8,
+        ),
         PersonaTagDef("rule_insufficient", _RULE, "样本不足", "可判定规则不足或数据覆盖不足"),
         PersonaTagDef("bias_disposition", _BIAS, "有处置倾向", "亏损卖出/止损/回撤卖出命中≥3 次"),
         PersonaTagDef("bias_average_down", _BIAS, "有摊平倾向", "补仓/抄底类旗标命中≥3 次"),
@@ -233,5 +265,7 @@ __all__ = [
     "RULE_CONSISTENCY_PASS_PCT",
     "TAG_CATALOG",
     "TRADE_SAMPLE_MIN",
+    "PersonaPeriodKind",
     "PersonaTagDef",
+    "classify_persona_period",
 ]

@@ -5,7 +5,7 @@ import type {
   ReportAutoStatusOut,
   ReportDetailOut,
   ReportListItemOut,
-  ReportTemplateOut,
+  PromptTemplateOut,
 } from "@sa/api-client";
 import { newIdempotencyKey } from "@sa/api-client";
 import { api } from "../client";
@@ -90,7 +90,7 @@ function ReportsContent() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [trace, setTrace] = useState<ChatTraceOut | null>(null);
   const [autoStatus, setAutoStatus] = useState<ReportAutoStatusOut | null>(null);
-  const [template, setTemplate] = useState<ReportTemplateOut | null>(null);
+  const [template, setTemplate] = useState<PromptTemplateOut | null>(null);
   const [templateDraft, setTemplateDraft] = useState("");
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateSaving, setTemplateSaving] = useState(false);
@@ -437,7 +437,7 @@ function ReportsContent() {
     setTemplateOpen(true);
     setTemplateError(null);
     try {
-      const data = await api.reportTemplates.get(type);
+      const data = await api.promptTemplates.get("report", type);
       setTemplate(data);
       setTemplateDraft(data.content);
     } catch (err) {
@@ -450,10 +450,11 @@ function ReportsContent() {
     setTemplateSaving(true);
     setTemplateError(null);
     try {
-      const next = await api.reportTemplates.put(
+      const next = await api.promptTemplates.put(
+        "report",
         type,
         { content: templateDraft },
-        template.skill_hash,
+        template.content_hash,
       );
       setTemplate(next);
       setTemplateDraft(next.content);
@@ -461,7 +462,7 @@ function ReportsContent() {
     } catch (err) {
       const problem = toProblem(err);
       setTemplateError(
-        problem.code === "REPORT_TEMPLATE_CONFLICT"
+        problem.code === "PROMPT_TEMPLATE_CONFLICT"
           ? "模板已被其他标签页修改，请刷新后重试。"
           : problem.user_message,
       );
@@ -474,7 +475,7 @@ function ReportsContent() {
     setTemplateSaving(true);
     setTemplateError(null);
     try {
-      const next = await api.reportTemplates.revert(type);
+      const next = await api.promptTemplates.revert("report", type);
       setTemplate(next);
       setTemplateDraft(next.content);
       toast.success("已恢复系统默认模板。");
@@ -568,7 +569,7 @@ function ReportsContent() {
             <h2>{TYPE_LABELS[type]}模板</h2>
             <span className="muted">
               {template?.is_default ? "当前使用系统默认" : "当前使用你的自定义模板"} ·{" "}
-              {template?.skill_hash?.slice(0, 19) ?? "…"}
+              {template?.content_hash?.slice(0, 19) ?? "…"}
             </span>
           </div>
           <p className="muted">

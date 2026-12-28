@@ -1,7 +1,7 @@
 """人物画像纯函数（P1，T-CS-17a，设计 v1.5 §9）。
 
 零 I/O、零 wall-clock、零 float：
-- 11 个维度全部用标度整数与整数均值/中位数计算；
+- 10 个维度全部用标度整数与整数均值/中位数计算；
 - 中性标签（偏高/适中/偏低、集中/均衡/分散等），不评分、不排名、不污名化；
 - 本人百分位只在历史快照 ≥6 期时内部计算（返回单独映射，API 不展示）；
 - 风格/集中度只用 `exposure.hhi_equity`，`hhi_total` 仅展示（不参与标签）。
@@ -41,7 +41,6 @@ class ExposureDay:
     """单日组合暴露（`portfolio_exposure_daily` 中 `status != blocked` 的行）。"""
 
     position_ratio_units: int | None
-    cash_ratio_units: int | None
     top1_equity_units: int | None
     top3_equity_units: int | None
     hhi_equity_units: int | None
@@ -127,6 +126,7 @@ def _tag(code: str) -> dict[str, Any]:
         "dimension": definition.dimension,
         "label": definition.label,
         "definition": definition.definition,
+        "negativity": definition.negativity,
     }
 
 
@@ -235,27 +235,6 @@ def _industry_dimension(exposures: Sequence[ExposureDay], period_kind: str) -> d
         sample_min=minimum,
         codes=(code,),
         evidence={"avg_industry_top1_units": average, "industry_rows": len(values), "scale": 8},
-    )
-
-
-def _cash_dimension(exposures: Sequence[ExposureDay], period_kind: str) -> dict[str, Any]:
-    values = [row.cash_ratio_units for row in exposures if row.cash_ratio_units is not None]
-    minimum = DAILY_SAMPLE_MIN.get(period_kind, DAILY_SAMPLE_MIN["custom"])
-    if not values:
-        return _dimension("cash_buffer", sample_n=0, sample_min=minimum)
-    average = _mean(values)
-    if average >= 30_000_000:
-        code = "cash_high"
-    elif average >= 10_000_000:
-        code = "cash_mid"
-    else:
-        code = "cash_low"
-    return _dimension(
-        "cash_buffer",
-        sample_n=len(values),
-        sample_min=minimum,
-        codes=(code,),
-        evidence={"avg_cash_ratio_units": average, "scale": 8},
     )
 
 
@@ -459,19 +438,18 @@ def build_persona(
     period_kind: str,
     coverage_missing: str | None = None,
 ) -> PersonaResult:
-    """组装 11 个维度；`coverage_missing` 只说明规则维度为何缺失，不清零其它维度。"""
+    """组装 10 个维度；`coverage_missing` 只说明规则维度为何缺失，不清零其它维度。"""
     builders = {
         "position_level": _position_dimension(exposures, period_kind),
         "concentration": _concentration_dimension(exposures, period_kind),
         "industry_structure": _industry_dimension(exposures, period_kind),
-        "cash_buffer": _cash_dimension(exposures, period_kind),
         "entry_timing": _entry_dimension(entries, period_kind),
+        "decision_bias": _bias_dimension(rounds, flags, period_kind),
         "loss_exit_style": _loss_exit_dimension(exits, period_kind),
         "profit_exit_style": _profit_exit_dimension(exits, period_kind),
         "holding_patience": _patience_dimension(rounds, period_kind),
-        "rule_consistency": _rule_dimension(rule_summary),
-        "decision_bias": _bias_dimension(rounds, flags, period_kind),
         "risk_profile": _risk_dimension(exits, period_kind),
+        "rule_consistency": _rule_dimension(rule_summary),
     }
     dimensions = builders
     ok_count = sum(1 for dim in dimensions.values() if dim["status"] == "ok")
@@ -503,7 +481,6 @@ def build_persona(
         for field_name in (
             "avg_position_ratio_units",
             "avg_hhi_equity_units",
-            "avg_cash_ratio_units",
             "avg_ret_20d_pre_units",
             "median_holding_days",
         ):

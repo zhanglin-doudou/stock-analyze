@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from stock_review.repositories.report import (
+    PromptTemplateRepository,
     ReportRepository,
     ReportScheduleEventRepository,
-    ReportTemplateRepository,
 )
 from stock_review.repositories.report_share import ReportShareRepository
 from stock_review.repositories.rounds import FillInput, RoundInput, RoundRepository
 
 __all__ = [
     "FillInput",
+    "PromptTemplateRepository",
     "ReportRepository",
     "ReportScheduleEventRepository",
     "ReportShareRepository",
-    "ReportTemplateRepository",
     "RoundInput",
     "RoundRepository",
 ]

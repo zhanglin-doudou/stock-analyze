@@ -33,6 +33,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/rounds-insights", label: "回合洞察", icon: "insights" },
       { to: "/attribution", label: "归因", icon: "attribution" },
       { to: "/reports", label: "报告", icon: "report" },
+      { to: "/persona", label: "人物画像", icon: "persona" },
       { to: "/chat", label: "星星助手", icon: "star", },
     ],
   },
@@ -46,7 +47,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/nav", label: "净值与收益", icon: "nav" },
       { to: "/metrics", label: "指标", icon: "metrics" },
       { to: "/sectors", label: "板块", icon: "sectors" },
-      { to: "/strategies/profile", label: "人物画像", icon: "persona" },
     ],
   },
   {
@@ -82,11 +82,7 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     return pathname.startsWith("/metrics/");
   }
   if (to === "/strategies") {
-    // 人物画像已提为「分析」组独立菜单项，不再算作策略中心子页，避免双高亮。
-    return (
-      pathname === "/strategies" ||
-      (pathname.startsWith("/strategies/") && pathname !== "/strategies/profile")
-    );
+    return pathname === "/strategies" || pathname.startsWith("/strategies/");
   }
   return false;
 }
@@ -120,6 +116,7 @@ const TOP_LEVEL_PAGES: Record<string, string> = {
   "/nav": "净值与收益",
   "/metrics": "指标",
   "/strategies": "认知策略",
+  "/persona": "人物画像",
   "/sectors": "板块分析",
   "/attribution": "归因",
   "/assets": "资产",
@@ -137,7 +134,6 @@ const TOP_LEVEL_PAGES: Record<string, string> = {
 const SECOND_LEVEL_PAGES: Record<string, { label: string; parent: string }> = {
   "/metrics/catalog": { label: "指标目录", parent: "/metrics" },
   "/strategies/templates": { label: "模板库", parent: "/strategies" },
-  "/strategies/profile": { label: "人物画像", parent: "/strategies" },
   "/strategies/compare": { label: "策略对比", parent: "/strategies" },
   "/chat/history": { label: "问答历史", parent: "/chat" },
 };
