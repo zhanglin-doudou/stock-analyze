@@ -14,32 +14,47 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_platform import audit
 from stock_platform.ids import PREFIX_SHARE, new_id
+from stock_platform.obs import get_logger
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.security import generate_share_token, sha256_hex
 from stock_platform.tenant import TenantContext
+from stock_review.application import persona_share as app_persona_share
+from stock_review.repositories.persona_share import PersonaShareRepository
 from stock_review.repositories.report import ReportRepository
 from stock_review.repositories.report_share import ReportShareRepository
 
 from stock_api.deps import get_state, get_tenant
+from stock_api.persona_out import persona_summary_out
 from stock_api.request_ip import client_ip_hash
 from stock_api.routing import StrictQueryRoute
 from stock_api.schemas import (
+    PersonaCommentOut,
+    PersonaShareCreatedOut,
+    PersonaShareCreateIn,
+    PersonaShareMetaOut,
+    PersonaShareOut,
     ReportShareCreatedOut,
     ReportShareMetaOut,
     ReportShareOut,
+    SharedPersonaOut,
     SharedReportMetaOut,
     SharedReportOut,
+    ShareScreenshotIn,
 )
+from stock_api.share_screenshot import canonical_share_screenshot_url
 
 router = APIRouter(tags=["shares"], route_class=StrictQueryRoute)
+
+log = get_logger("stock_api.shares")
 
 _NO_STORE_HEADERS = {
     "Cache-Control": "private, no-store",
@@ -52,6 +67,49 @@ _REPORT_NOT_READY_DETAIL = "报告还在生成中或没有正文，暂不能分�
 
 def _share_url(settings_base: str, token: str) -> str:
     return f"{settings_base.rstrip('/')}/s/{token}"
+
+
+def _persona_share_url(settings_base: str, token: str) -> str:
+    return f"{settings_base.rstrip('/')}/s?token={token}&type=persona"
+
+
+def _persona_share_out(settings_base: str, row: dict[str, Any]) -> PersonaShareOut:
+    return PersonaShareOut(
+        share_id=str(row["share_id"]),
+        url=_persona_share_url(settings_base, str(row["token_plain"])),
+        token_prefix=str(row["token_prefix"]),
+        period_start=row["period_start"],
+        period_end=row["period_end"],
+        created_at=row["created_at"],
+        expires_at=row["expires_at"],
+    )
+
+
+async def _check_share_rate_limit(
+    state: Any, session: AsyncSession, request: Request, share_token: str
+) -> tuple[bool, int]:
+    """匿名分享双桶限流（与报告分享复用同一配置与桶前缀）。"""
+    settings = state.settings
+    allowed = True
+    retry_after = 0
+    if settings.report_share_rate_limit > 0:
+        ok, retry_after = await state.limiter.hit(
+            session,
+            f"share:{sha256_hex(share_token)[:16]}",
+            limit=settings.report_share_rate_limit,
+            window_seconds=settings.report_share_rate_window_seconds,
+        )
+        allowed = allowed and ok
+    if settings.report_share_ip_rate_limit > 0:
+        ok_ip, retry_ip = await state.limiter.hit(
+            session,
+            f"share_ip:{client_ip_hash(request, settings)}",
+            limit=settings.report_share_ip_rate_limit,
+            window_seconds=settings.report_share_rate_window_seconds,
+        )
+        allowed = allowed and ok_ip
+        retry_after = max(retry_after, retry_ip)
+    return allowed, retry_after
 
 
 def _share_out(settings_base: str, row: dict[str, Any]) -> ReportShareOut:
@@ -278,6 +336,245 @@ async def get_shared_report(
         ),
         content=str(row["content_snapshot"]),
         expires_at=row["expires_at"],
+    )
+
+
+# ── 人物画像分享（API-168~171，2026-12-28）────────────────────
+@router.post(
+    "/persona/shares",
+    status_code=201,
+    response_model=PersonaShareCreatedOut,
+    responses={
+        200: {
+            "model": PersonaShareCreatedOut,
+            "description": "该区间已有活跃分享链接，返回现有链接",
+        }
+    },
+    operation_id="createPersonaShare",
+)
+async def create_persona_share_endpoint(
+    payload: PersonaShareCreateIn,
+    request: Request,
+    response: Response,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> PersonaShareCreatedOut:
+    """API-168：按区间创建（或返回已有）人物画像分享链接。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    state = get_state(request)
+    now = state.clock.now()
+    base = state.settings.public_web_base_url
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        row, created = await app_persona_share.create_persona_share(
+            session,
+            user_id=user_id,
+            period_start=payload.period_start,
+            period_end=payload.period_end,
+            now=now,
+        )
+        if created:
+            await audit.record(
+                session,
+                action="persona.share.create",
+                actor_id=user_id,
+                target_type="persona_share",
+                target_id=str(row["share_id"]),
+                meta={
+                    "period_start": str(row["period_start"]),
+                    "period_end": str(row["period_end"]),
+                    "prefix": str(row["token_prefix"]),
+                },
+                request_id=request.headers.get("x-request-id"),
+                source="api",
+            )
+        else:
+            response.status_code = 200
+    return PersonaShareCreatedOut(share=_persona_share_out(base, row))
+
+
+@router.get("/persona/share", response_model=PersonaShareMetaOut, operation_id="getPersonaShare")
+async def get_persona_share_endpoint(
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+    period_start: Annotated[date, Query()],
+    period_end: Annotated[date, Query()],
+) -> PersonaShareMetaOut:
+    """API-169：指定区间当前活跃分享链接（`share=null` 表示未开启）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_user()
+    state = get_state(request)
+    now = state.clock.now()
+    base = state.settings.public_web_base_url
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        active = await app_persona_share.get_active_persona_share(
+            session,
+            user_id=user_id,
+            period_start=period_start,
+            period_end=period_end,
+            now=now,
+        )
+    return PersonaShareMetaOut(share=None if active is None else _persona_share_out(base, active))
+
+
+@router.delete(
+    "/persona/shares/{share_id}",
+    status_code=204,
+    operation_id="revokePersonaShare",
+)
+async def revoke_persona_share_endpoint(
+    share_id: Annotated[str, Path(min_length=1, max_length=40)],
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> Response:
+    """API-170：撤销人物画像分享（幂等：重复撤销仍 204，立即生效）。"""
+    ctx.forbid_admin_trades()
+    user_id = ctx.require_write()
+    state = get_state(request)
+    now = state.clock.now()
+    async with state.db.session(user_id=user_id, begin=True) as session:
+        row, changed = await app_persona_share.revoke_persona_share(
+            session, user_id=user_id, share_id=share_id, now=now
+        )
+        if changed:
+            await audit.record(
+                session,
+                action="persona.share.revoke",
+                actor_id=user_id,
+                target_type="persona_share",
+                target_id=share_id,
+                meta={
+                    "period_start": str(row["period_start"]),
+                    "period_end": str(row["period_end"]),
+                    "prefix": str(row["token_prefix"]),
+                },
+                request_id=request.headers.get("x-request-id"),
+                source="api",
+            )
+    return Response(status_code=204)
+
+
+@router.get(
+    "/persona-shares/{token}",
+    response_model=SharedPersonaOut,
+    operation_id="getSharedPersona",
+)
+async def get_shared_persona_endpoint(
+    token: Annotated[str, Path(min_length=1, max_length=128)],
+    request: Request,
+    response: Response,
+) -> SharedPersonaOut:
+    """API-171：匿名只读人物画像分享（该区间最新快照 + 短评；无认证）。"""
+    state = get_state(request)
+    now = state.clock.now()
+    well_formed = token.startswith("shr_")
+    row: dict[str, Any] | None = None
+    async with state.db.session(begin=True) as session:
+        allowed, retry_after = await _check_share_rate_limit(state, session, request, token)
+        if well_formed and allowed:
+            row = await PersonaShareRepository(session).get_by_token_hash(sha256_hex(token))
+
+    if not allowed:
+        raise ApiError(
+            ErrorCode.RATE_LIMITED,
+            detail="分享链接访问过于频繁",
+            headers={**_NO_STORE_HEADERS, "Retry-After": str(max(retry_after, 1))},
+        )
+    if row is None:
+        raise ApiError(
+            ErrorCode.NOT_FOUND,
+            detail="分享链接不存在",
+            headers=dict(_NO_STORE_HEADERS),
+        )
+    if row["revoked_at"] is not None or (
+        row["expires_at"] is not None and row["expires_at"] <= now
+    ):
+        raise ApiError(ErrorCode.SHARE_EXPIRED, headers=dict(_NO_STORE_HEADERS))
+
+    token_hash = sha256_hex(token)
+    owner_id: uuid.UUID = row["user_id"]
+    # persona_snapshot 有 RLS：以 token 命中的归属 user_id 开租户会话读取；
+    # 该 user_id 只来自分享行，不接受请求参数伪造。
+    async with state.db.session(user_id=owner_id, begin=True) as session:
+        repo = PersonaShareRepository(session)
+        current = await repo.get_by_token_hash(token_hash)
+        if current is None:
+            raise ApiError(
+                ErrorCode.NOT_FOUND,
+                detail="分享链接不存在",
+                headers=dict(_NO_STORE_HEADERS),
+            )
+        if current["revoked_at"] is not None or (
+            current["expires_at"] is not None and current["expires_at"] <= now
+        ):
+            raise ApiError(ErrorCode.SHARE_EXPIRED, headers=dict(_NO_STORE_HEADERS))
+        await repo.touch_access(str(current["share_id"]), now=now)
+        snapshot = await app_persona_share.latest_persona_for_share(
+            session,
+            user_id=owner_id,
+            period_start=current["period_start"],
+            period_end=current["period_end"],
+        )
+
+    if snapshot is None:
+        raise ApiError(
+            ErrorCode.NOT_FOUND,
+            detail="分享区间暂无人物画像",
+            headers=dict(_NO_STORE_HEADERS),
+        )
+
+    response.headers.update(_NO_STORE_HEADERS)
+    return SharedPersonaOut(
+        snapshot=persona_summary_out(snapshot),
+        comment=PersonaCommentOut(
+            status=snapshot["llm_comment_status"],
+            text=snapshot.get("llm_comment_text"),
+            reason_code=snapshot.get("llm_comment_reason_code"),
+            generated_at=snapshot.get("llm_comment_generated_at"),
+        ),
+    )
+
+
+@router.post(
+    "/shares/screenshot",
+    operation_id="createShareScreenshot",
+    responses={
+        200: {
+            "description": "分享页 PNG 截图（整页）",
+            "content": {
+                "image/png": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
+async def create_share_screenshot(
+    payload: ShareScreenshotIn,
+    request: Request,
+    ctx: Annotated[TenantContext, Depends(get_tenant)],
+) -> Response:
+    """API-172：登录用户将本站分享页用 Playwright 截成 PNG（防 SSRF 白名单校验）。"""
+    ctx.forbid_admin_trades()
+    ctx.require_write()
+    state = get_state(request)
+    target = canonical_share_screenshot_url(payload.url, state.settings.public_web_base_url)
+    service = state.share_screenshot
+    if service is None:  # pragma: no cover - build_state 始终注入
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED, detail="截图服务未初始化")
+    try:
+        png = await service.capture(target, device=payload.device)
+    except ApiError:
+        raise
+    except Exception as exc:  # pragma: no cover - 真实服务已映射，这里兜底第三方实现
+        log.warning("share_screenshot.unexpected_error", error=str(exc))
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED) from None
+    if not png:
+        raise ApiError(ErrorCode.SCREENSHOT_FAILED)
+    # `X-Content-Type-Options: nosniff` 由全局中间件统一加，这里只补分享页 no-store。
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

@@ -8,6 +8,7 @@ export {
   CardStackPlusIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   Link2Icon,
   QuestionMarkCircledIcon,

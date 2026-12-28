@@ -38,6 +38,8 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 - `/rounds-insights` 是一级路由（不再挂在 `/rounds/` 下），导航激活按精确匹配，不能被 `/rounds` 前缀吞掉。
 - 未完成的导出等只使用明确的 `FeaturePlaceholder`，禁止伪造数据或下载；`/reports` 已真实化（2026-12-13），不得回退占位。
 - `/s/:token` 是公开只读报告分享路由（API-044，2026-12-18）：必须注册在通配 `*` 之前、`RequireAuth`/AppShell 之外；页面不读会话、不跳登录，只展示后端快照并设置 `noindex`。
+- 两个公开分享页共用 `components/SharedFooter.tsx`（应用地址=当前 origin + 宣传语 `APP_SLOGAN`），顶栏不再放下载按钮；图片下载统一走登录侧分享 Popover 的「图片分享」（API-172），工具函数在 `lib/shareImage.ts`。
+- `/s?token=xxx&type=persona` 是公开人物画像分享路由（API-171，2026-12-28）：`/s` 与 `/s/:token` 均在 `RequireAuth`/AppShell 之外；缺参/类型不符/API 404/410 一律 `<Navigate to="/404" replace />`，429/5xx 留页重试；公开页仅渲染 `PersonaSections` 的两个 `readOnly` 模块；`/404` 为公开 SPA 路由，nginx 白名单含 `/s` 与 `/404`。
 - `/audit` 是独立顶层语义路由（本人审计），只在全局导航「数据」组有一个入口；不得在 Settings/Dashboard 等页面内嵌子路由或标签。
 
 ### 本人审计页 `/audit`（API-065）
@@ -48,10 +50,16 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 
 ### 报告分享（2026-12-18）
 
-- `/reports` 右侧 `.reports-period` 日历上方是分享卡（`pages/reports/ShareCard.tsx`）：打开报告时用 API-130 回显活跃链接；创建 API-043 直接使用后端 `share.url`；撤销 API-045 走 `AlertDialog` 二次确认，失败留在弹层内可重试。
-- 仅 `status=succeeded` 且有正文的报告可分享；`expires_at=null` 文案为「永久有效，撤销后失效」，前端不自行拼有效期。
+- `/reports` 右侧 `.reports-period` 日历上方是统一分享入口 `components/SharePopover.tsx`（报告分享与画像分享共用）：按钮文案统一「生成链接」，弹层只保留分享内容安全提示 + 链接/复制/图片分享/撤销；「图片分享」使用下载图标，调 API-172 对 `share.url` 截图并按 `html title_时间戳.png` 下载，`device` 由 `lib/shareImage.ts` 按移动端/桌面端区分（移动端 440 设备宽度）；报告侧打开时用 API-130 回显活跃链接，创建 API-043 直接使用后端 `share.url`，撤销 API-045 走 `AlertDialog` 二次确认，失败留在弹层内重试。
+- 仅 `status=succeeded` 且有正文的报告可分享；弹层只提示分享内容安全，不再展示有效期/创建时间等业务说明，前端不自行拼有效期。
 - 公开页 `/s/:token` 只渲染 API-044 快照；正文抽到 `src/ui/ReportBody.tsx` 共用，不展示 trace/工具/用户信息，也不做任何金额/比例计算。
 - 复制逻辑统一走 `src/lib/useCopy.ts`；新增复制入口不要重复写 clipboard 状态机。
+
+### 人物画像分享（2026-12-28）
+
+- `/persona` 页头共用 `components/SharePopover.tsx` 并绑定当前精确区间：打开/切区间走 API-169 回显，生成走 API-168（首次 201、已有 200 同链接），撤销走 API-170 + `AlertDialog` 二次确认；无精确区间快照（API-158 covering 回退不可分享）时禁用并提示。
+- 公开页 `pages/SharedPersona.tsx` 走 API-171，只读复用 `pages/persona/PersonaSections.tsx`（`PersonaOverviewSection` / `PersonaDataEvidenceSection`，`readOnly` 隐藏生成短评、调整认知策略等入口；短评仅 `status=ok` 展示）；不展示对比/历史/账号信息。
+- 复制走 `src/lib/useCopy.ts`；公开页设置 `noindex, nofollow, noarchive` 与标题，不读取会话、不跳登录。
 
 ### Vite 开发代理
 

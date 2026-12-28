@@ -1,41 +1,84 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
-import type { ReportDetailOut, ReportShareOut } from "@sa/api-client";
-import { newIdempotencyKey } from "@sa/api-client";
-import { api } from "../../client";
-import { formatDateTime } from "../../lib/datetime";
-import { useCopy } from "../../lib/useCopy";
-import { FromNow } from "../../ui/FromNow";
-import { toProblem } from "../../ui/Problem";
-import { toast } from "../../ui/Toast";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { api } from "../client";
+import { detectShareScreenshotDevice, downloadShareImage, shareImageFilename } from "../lib/shareImage";
+import { useCopy } from "../lib/useCopy";
+import { toProblem } from "../ui/Problem";
+import { toast } from "../ui/Toast";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { CheckIcon, CopyIcon, ExternalLinkIcon, Share1Icon } from "@/components/ui/radix-icons";
+import {
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  Share1Icon,
+} from "@/components/ui/radix-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import "./share-popover.css";
 
-interface ShareCardProps {
-  report: ReportDetailOut | null;
+/** 统一分享链接的最小字段（报告分享与人物画像分享共用）。 */
+export interface ShareLink {
+  share_id: string;
+  url: string;
+}
+
+export interface SharePopoverProps {
+  /** 是否允许生成链接；false 时按钮禁用并展示 hint。 */
+  shareable: boolean;
+  /** 不可生成时的原因说明（可空）。 */
+  hint?: string | null;
+  /** 依赖标识（报告 ID / 画像区间）：变化时重置并重新回显活跃链接。 */
+  reloadKey: string;
+  loadShare: () => Promise<{ share?: ShareLink | null }>;
+  createShare: () => Promise<{ share?: ShareLink | null }>;
+  revokeShare: (shareId: string) => Promise<void>;
+  className?: string;
+  ariaLabel?: string;
+  popoverLabel?: string;
 }
 
 /**
- * 报告分享卡（登录后 `/reports` 右侧栏）：
- * - 打开报告时查询 API-130，刷新后能回显当前活跃链接；
- * - 创建走 API-043（已有活跃链接时后端直接返回现有 share）；
- * - 撤销走 API-045，`AlertDialog` 二次确认，失败留在弹层内可重试。
+ * 统一分享 Popover（2026-12-28）：
+ * - 报告分享与人物画像分享共用同一入口，按钮文案统一为「生成分享链接」；
+ * - 打开/切换对象时回显活跃链接，生成/复制/图片分享/撤销（二次确认）行为一致；
+ * - 弹层只保留分享内容安全提示 + 链接与操作，不再堆叠业务说明。
  */
-export function ShareCard({ report }: ShareCardProps): ReactElement {
-  const reportId = report?.report_id ?? null;
-  const shareable = Boolean(report && report.status === "succeeded" && report.content);
+export function SharePopover({
+  shareable,
+  hint = null,
+  reloadKey,
+  loadShare,
+  createShare,
+  revokeShare,
+  className,
+  ariaLabel = "分享链接",
+  popoverLabel = "分享链接",
+}: SharePopoverProps): ReactElement {
   const [open, setOpen] = useState(false);
-  const [share, setShare] = useState<ReportShareOut | null>(null);
+  const [share, setShare] = useState<ShareLink | null>(null);
   const [loadingShare, setLoadingShare] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  const [savingImage, setSavingImage] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [revokedNote, setRevokedNote] = useState(false);
   const { status: copyStatus, copy } = useCopy();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const loadRef = useRef(loadShare);
+  loadRef.current = loadShare;
 
   useEffect(() => {
     let cancelled = false;
@@ -44,13 +87,13 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
     setActionError(null);
     setRevokedNote(false);
     setConfirmOpen(false);
-    if (!reportId || !shareable) {
+    if (!shareable || !reloadKey) {
       setLoadingShare(false);
       return;
     }
     setLoadingShare(true);
-    void api.shares
-      .getForReport(reportId)
+    void loadRef
+      .current()
       .then((data) => {
         if (!cancelled) setShare(data.share ?? null);
       })
@@ -63,16 +106,16 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [reportId, shareable, reloadToken]);
+  }, [reloadKey, shareable, reloadToken]);
 
-  const createShare = useCallback(async (): Promise<void> => {
-    if (!reportId || creating) return;
+  async function handleCreate(): Promise<void> {
+    if (!shareable || creating) return;
     setCreating(true);
     setActionError(null);
     try {
-      const next = await api.shares.create(reportId, newIdempotencyKey());
+      const next = await createShare();
       if (!next.share) {
-        setActionError("分享链接创建失败，请重试。");
+        setActionError("链接生成失败，请重试。");
         return;
       }
       setShare(next.share);
@@ -84,14 +127,14 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
     } finally {
       setCreating(false);
     }
-  }, [copy, creating, reportId]);
+  }
 
-  async function revokeShare(): Promise<void> {
+  async function handleRevoke(): Promise<void> {
     if (!share || revoking) return;
     setRevoking(true);
     setActionError(null);
     try {
-      await api.shares.revoke(share.share_id);
+      await revokeShare(share.share_id);
       setShare(null);
       setConfirmOpen(false);
       setRevokedNote(true);
@@ -113,99 +156,114 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
     });
   }
 
-  const hint = !report
-    ? "打开一份已生成的报告后可分享。"
-    : report.status !== "succeeded"
-      ? "报告生成完成后可分享。"
-      : !report.content
-        ? "报告正文尚未生成，暂不能分享。"
-        : null;
+  async function handleSaveImage(): Promise<void> {
+    if (!share || savingImage) return;
+    setSavingImage(true);
+    setActionError(null);
+    try {
+      const blob = await api.shares.screenshot({
+        url: share.url,
+        device: detectShareScreenshotDevice(),
+      });
+      downloadShareImage(blob, shareImageFilename(document.title));
+      toast.success("图片已生成，已开始下载。");
+    } catch (err) {
+      const problem = toProblem(err);
+      if (problem.status === 401) {
+        const next = `${location.pathname}${location.search}`;
+        navigate(`/login?next=${encodeURIComponent(next)}`);
+        return;
+      }
+      setActionError(problem.user_message);
+      toast.error(problem.user_message);
+    } finally {
+      setSavingImage(false);
+    }
+  }
 
   return (
-    <section className="reports-share" aria-label="报告分享">
+    <section
+      className={`share-popover${className ? ` ${className}` : ""}`}
+      aria-label={ariaLabel}
+    >
       <Popover
-        open={open}
+        open={open && shareable}
         onOpenChange={(next) => {
+          if (!shareable) return;
           setOpen(next);
           if (!next) setActionError(null);
         }}
       >
         <PopoverTrigger asChild>
-          {shareable && <button
+          <Button
             type="button"
-            className="reports-share-trigger"
+            variant="secondary"
+            className="share-popover-trigger"
+            disabled={!shareable}
             aria-busy={loadingShare || undefined}
           >
-            <span className="reports-share-title">
-              <Share1Icon width={17} height={17} aria-hidden="true" />
-              <span>分享</span>
-            </span>
-            <span className="reports-share-state">
-              {loadingShare ? "读取中…" : share ? "已生成链接" : "未生成链接"}
-            </span>
-          </button>}
+            <Share1Icon width={16} height={16} aria-hidden="true" />
+            生成分享链接
+          </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="reports-share-popover"
+          className="share-popover-content"
           style={{ width: 320, maxWidth: "calc(100vw - 24px)" }}
           align="end"
           sideOffset={6}
-          aria-label="分享链接"
+          aria-label={popoverLabel}
           onInteractOutside={(event) => {
             if (confirmOpen) event.preventDefault();
           }}
         >
-          <div className="reports-share-panel">
-            <h3>分享这份报告</h3>
-            <p className="muted">拿到链接的人无需登录即可只读查看，不包含账号信息与生成过程。</p>
+          <div className="share-popover-panel">
+            <p className="share-popover-safety" role="note">
+              分享内容安全，不包含账号信息；请妥善保管链接，避免转发给不可信的人。
+            </p>
 
             {loadingShare ? (
-              <p className="muted" role="status">
-                正在读取分享状态…
+              <p className="share-popover-status" role="status">
+                正在读取链接状态…
               </p>
             ) : null}
 
             {loadError ? (
               <div>
-                <p className="reports-error" role="alert">
+                <p className="share-popover-error" role="alert">
                   {loadError}
                 </p>
-                <Button size="sm" variant="outline" onClick={() => setReloadToken((value) => value + 1)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setReloadToken((value) => value + 1)}
+                >
                   重试
                 </Button>
               </div>
             ) : null}
 
             {revokedNote ? (
-              <p className="reports-share-note" role="status">
+              <p className="share-popover-note" role="status">
                 上一版链接已失效，可重新生成。
               </p>
             ) : null}
 
             {actionError && !confirmOpen ? (
-              <p className="reports-error" role="alert">
+              <p className="share-popover-error" role="alert">
                 {actionError}
               </p>
             ) : null}
 
             {!loadingShare && !loadError && share ? (
               <>
-                <p className="muted">
-                  创建于 <FromNow value={share.created_at} />
-                </p>
-                <p className="muted">
-                  {share.expires_at
-                    ? `有效期至 ${formatDateTime(share.expires_at)}`
-                    : "永久有效，撤销后失效"}
-                </p>
                 <input
-                  className="reports-share-url"
+                  className="share-popover-url"
                   value={share.url}
                   readOnly
                   aria-label="分享链接地址"
                   onFocus={(event) => event.currentTarget.select()}
                 />
-                <div className="reports-share-actions">
+                <div className="share-popover-actions">
                   <Button size="sm" variant="outline" onClick={copyLink}>
                     {copyStatus === "copied" ? (
                       <CheckIcon aria-hidden="true" />
@@ -214,18 +272,22 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
                     )}
                     {copyStatus === "copied" ? "已复制" : "复制"}
                   </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <a href={share.url} target="_blank" rel="noreferrer noopener">
-                      <span className="reports-share-open">
-                        <ExternalLinkIcon aria-hidden="true" />
-                        打开
-                      </span>
-                    </a>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={savingImage}
+                    disabled={savingImage}
+                    onClick={() => void handleSaveImage()}
+                  >
+                    <span className="share-popover-open">
+                      <DownloadIcon aria-hidden="true" />
+                      图片分享
+                    </span>
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="reports-share-revoke"
+                    className="share-popover-revoke"
                     onClick={() => {
                       setActionError(null);
                       setConfirmOpen(true);
@@ -245,11 +307,11 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
                     <AlertDialogHeader>
                       <AlertDialogTitle>撤销这个分享链接？</AlertDialogTitle>
                       <AlertDialogDescription>
-                        撤销后立即失效，已拿到链接的人将无法再打开；之后可以重新生成。
+                        撤销后链接立即失效，之后可以重新生成。
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     {actionError ? (
-                      <p className="reports-error" role="alert">
+                      <p className="share-popover-error" role="alert">
                         {actionError}
                       </p>
                     ) : null}
@@ -261,7 +323,7 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
                         aria-busy={revoking || undefined}
                         onClick={(event) => {
                           event.preventDefault();
-                          void revokeShare();
+                          void handleRevoke();
                         }}
                       >
                         {revoking ? "撤销中…" : "确认撤销"}
@@ -273,14 +335,19 @@ export function ShareCard({ report }: ShareCardProps): ReactElement {
             ) : null}
 
             {!loadingShare && !loadError && !share ? (
-              <Button size="sm" loading={creating} disabled={creating || !shareable} onClick={() => void createShare()}>
-                {creating ? "生成中…" : "生成链接"}
+              <Button
+                size="sm"
+                loading={creating}
+                disabled={creating || !shareable}
+                onClick={() => void handleCreate()}
+              >
+                {creating ? "生成中…" : "生成分享链接"}
               </Button>
             ) : null}
           </div>
         </PopoverContent>
       </Popover>
-      {hint ? <p className="reports-share-hint">{hint}</p> : null}
+      {!shareable && hint ? <p className="share-popover-hint">{hint}</p> : null}
     </section>
   );
 }

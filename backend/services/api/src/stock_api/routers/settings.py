@@ -58,6 +58,7 @@ from stock_review.models import (
     MetricDependency,
     MetricResult,
     NavDaily,
+    PersonaShare,
     PersonaSnapshot,
     PromptTemplate,
     Round,
@@ -107,6 +108,7 @@ _MONTH_LABEL = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 #: `round_fill`→`round`、`trade_history`→`trade`），review 与 ledger 各自独立。
 _RESET_TABLES: tuple[tuple[str, type[Any]], ...] = (
     ("prompt_template", PromptTemplate),
+    ("persona_share", PersonaShare),
     ("persona_snapshot", PersonaSnapshot),
     ("metric_dependency", MetricDependency),
     ("metric_result", MetricResult),

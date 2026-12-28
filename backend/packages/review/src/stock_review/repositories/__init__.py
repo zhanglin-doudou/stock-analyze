@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from stock_review.repositories.persona_share import PersonaShareRepository
 from stock_review.repositories.report import (
     PromptTemplateRepository,
     ReportRepository,
@@ -12,6 +13,7 @@ from stock_review.repositories.rounds import FillInput, RoundInput, RoundReposit
 
 __all__ = [
     "FillInput",
+    "PersonaShareRepository",
     "PromptTemplateRepository",
     "ReportRepository",
     "ReportScheduleEventRepository",

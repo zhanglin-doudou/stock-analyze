@@ -33,6 +33,7 @@ SECURITY_HEADERS = {
 
 # 分享链接把 token 放在路径里：日志/指标必须脱敏（NFR-1，2026-12-18）。
 _SHARE_TOKEN_PATH = re.compile(r"(/shares/)[^/]+")
+_PERSONA_SHARE_TOKEN_PATH = re.compile(r"(/persona-shares/)[^/]+")
 
 
 def _log_route(scope: dict[str, Any]) -> str:
@@ -42,7 +43,8 @@ def _log_route(scope: dict[str, Any]) -> str:
     if isinstance(template, str) and template:
         # 已匹配路由模板（如 `/api/v1/shares/{share_token}`）不含真实 token。
         return template
-    return _SHARE_TOKEN_PATH.sub(r"\1<redacted>", str(scope.get("path", "-")))
+    path = _SHARE_TOKEN_PATH.sub(r"\1<redacted>", str(scope.get("path", "-")))
+    return _PERSONA_SHARE_TOKEN_PATH.sub(r"\1<redacted>", path)
 
 
 class RequestContextMiddleware:

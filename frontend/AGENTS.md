@@ -75,6 +75,7 @@ const client = createClient({
 - 零口径与 SVG + Nivo 图表边界；
 - 报告页 `/reports` 已真实化：详情用 `ReactMarkdown`（不启用 raw HTML）渲染后端 `content`，执行过程复用 `assistant/timeline.tsx` 的 `TraceDetailTimeline` + trace API（events / tool_calls / llm_calls 与问答历史同源），不整页复用 `ChatHistory`；
 - 报告分享（2026-12-18）：`/reports` 右侧栏分享卡走 API-130/043/045，`/s/:token` 是 `RequireAuth` 之外的公开只读路由（API-044），正文与登录页共用 `src/ui/ReportBody.tsx`；公开页不渲染 trace/工具/账号信息，并设置 `noindex`；
+- 人物画像分享（2026-12-28）：`/persona` 页头统一 `components/SharePopover.tsx`（与报告分享共用，按钮统一「生成链接」，弹层仅提示分享内容安全）走 API-169/168/170，`/s?token=xxx&type=persona` 是公开只读路由（API-171），仅复用「总体概览」「数据源与证据」两模块（`pages/persona/PersonaSections.tsx`，`readOnly` 隐藏写操作/跳转）；404/410 由前端 `replace` 跳 `/404`，429/5xx 留页可重试；nginx 白名单已加入 `/s` 与 `/404`；公开分享页共用 `SharedFooter`（应用地址 + 宣传语，不含下载按钮）；图片下载在登录侧 `SharePopover` 的「图片分享」（下载图标，API-172：Playwright 2x 截图，按 `html title_时间戳.png` 下载，移动端请求 `device=mobile` 以 440 设备宽度生成）；
 - 本人审计页 `/audit` 是独立顶层语义路由（API-065）：只读本人事件列表 + `action`/`target_type`/`from`/`to` 过滤 + 服务端游标分页；`source=null` 显示「未记录」；不做导出、图表与 admin 聚合（API-066 仍为 API-only），不引入新状态库；
 - TanStack Query 迁移期规则与登录守卫；
 - tokens、主题、导航与板块页约定；

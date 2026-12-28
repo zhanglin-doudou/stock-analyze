@@ -507,4 +507,67 @@ describe("用户偏好（API-055/096）", () => {
     expect(events[0].id).toBe("0");
     expect(events[1].data).toMatchObject({ kind: "tool.call.succeeded", message: "取数完成" });
   });
+
+  it("API-172 screenshot：POST JSON、返回 PNG Blob", async () => {
+    const onUnauthorized = vi.fn();
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
+        new Response(new Uint8Array([137, 80, 78, 71]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        }),
+    );
+    const client = createClient({
+      baseUrl: "/api/v1",
+      getToken: () => ({ access: "token" }),
+      onUnauthorized,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const url = "http://localhost:5173/s?token=shr_abc&type=persona";
+    const blob = await client.shares.screenshot({ url, device: "mobile" });
+
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBe(4);
+    const [calledUrl, init] = fetchImpl.mock.calls[0];
+    expect(String(calledUrl)).toBe("/api/v1/shares/screenshot");
+    expect(init?.method).toBe("POST");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Accept")).toBe("image/png");
+    expect(headers.get("Authorization")).toBe("Bearer token");
+    expect(headers.get("Content-Type")).toBe("application/json");
+    expect(JSON.parse(String(init?.body))).toEqual({ url, device: "mobile" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("API-172 screenshot：401 且刷新失败时不触发全局登出（由分享页自行引导登录）", async () => {
+    const onUnauthorized = vi.fn();
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.includes("/auth/refresh")) {
+        return jsonResponse(401, problemBody("TOKEN_EXPIRED", 401));
+      }
+      return jsonResponse(401, problemBody("TOKEN_EXPIRED", 401));
+    });
+    const client = createClient({
+      baseUrl: "/api/v1",
+      getToken: () => ({ access: "token" }),
+      onUnauthorized,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    let caught: unknown;
+    try {
+      await client.shares.screenshot({
+        url: "http://localhost:5173/s?token=shr_abc&type=persona",
+        device: "desktop",
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(isApiProblemError(caught)).toBe(true);
+    expect((caught as ApiProblemError).status).toBe(401);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
 });

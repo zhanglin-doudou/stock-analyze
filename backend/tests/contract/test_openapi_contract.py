@@ -82,11 +82,11 @@ def test_validate_contract_returns_no_violations(spec: dict[str, Any]) -> None:
 
 
 def test_covers_all_registered_operations(spec: dict[str, Any]) -> None:
-    """142 个 operation（含认知策略 P0/P1、2026-12-20 基准 API-056/163 与 API-164）全部登记且一致。"""
+    """147 个 operation（含认知策略 P0/P1、2026-12-20 基准 API-056/163、API-164、画像分享 API-168~171 与分享截图 API-172）全部登记且一致。"""
     operations = _operations(spec)
     operation_ids = [operation["operationId"] for _, _, operation in operations]
-    assert len(operations) == 142
-    assert len(set(operation_ids)) == 142
+    assert len(operations) == 147
+    assert len(set(operation_ids)) == 147
     assert set(operation_ids) == set(OPERATION_META), "OPERATION_META 与实现端点漂移"
     paths = {path for _, path, _ in operations}
     # 探针/元数据端点（/api/v1/openapi.json 由 FastAPI 自引用，不在 paths 中）。
@@ -126,11 +126,11 @@ def test_every_2xx_has_example(spec: dict[str, Any]) -> None:
                     json_count += 1
                 else:
                     text_count += 1
-    # 142 个 operation：3 个文本响应（SSE×2 / Prometheus），204 无 body 若干；
-    # 其余 133 个 2xx JSON 响应必须各带确定性示例（新增端点漏示例即失败）。
-    # 133 = 132 + 2026-12-23 逐笔上下文重建（API-164 的 202）。
-    assert json_count == 133
-    assert text_count == 3  # SSE（API-063 / API-129）+ Prometheus 文本（API-074）
+    # 147 个 operation：4 个非 JSON 响应（SSE×2 / Prometheus / PNG 截图），204 无 body 若干；
+    # 其余 137 个 2xx JSON 响应必须各带确定性示例（新增端点漏示例即失败）。
+    # 137 = 133 + 2026-12-28 画像分享（API-168 的 201/200、API-169 的 200、API-171 的 200）。
+    assert json_count == 137
+    assert text_count == 4  # SSE（API-063 / API-129）+ Prometheus 文本（API-074）+ PNG（API-172）
     stream = _find_operation(spec, "streamJobEvents")["responses"]["200"]["content"]
     assert "text/event-stream" in stream
     report_stream = _find_operation(spec, "streamReportEvents")["responses"]["200"]["content"]

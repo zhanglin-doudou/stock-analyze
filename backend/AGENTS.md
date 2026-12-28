@@ -97,7 +97,7 @@ make gate-endpoint && make gate-tenant && make test-contracts
 
 ## 7. 迁移
 
-- 迁移文件按 `00NN_slug.py` 递增（当前到 `0040_prompt_template_persona_comment.py`），**禁止修改已发布的迁移**。
+- 迁移文件按 `00NN_slug.py` 递增（当前到 `0041_persona_share.py`），**禁止修改已发布的迁移**。
 - 迁移与 ORM 模型必须同步，`make migrate-check` 检查漂移。
 - 新表默认启用 RLS；公共缓存表（`market.*` / `platform.kb_*`）需在迁移与设计文档里写明「无 `user_id`、无 RLS」的理由。
 

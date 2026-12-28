@@ -38,7 +38,7 @@ test.describe("报告分享", () => {
       await expect(popover.getByText("上一版链接已失效，可重新生成。")).toBeVisible();
     }
 
-    await popover.getByRole("button", { name: "生成链接" }).click();
+    await popover.getByRole("button", { name: "生成分享链接" }).click();
     await expect(urlInput).toBeVisible({ timeout: 30_000 });
     const shareUrl = await urlInput.inputValue();
     expect(shareUrl).toMatch(/\/s\/shr_[A-Za-z0-9]+$/);
@@ -65,7 +65,7 @@ test.describe("报告分享", () => {
       timeout: 30_000,
     });
 
-    await popover.getByRole("button", { name: "生成链接" }).click();
+    await popover.getByRole("button", { name: "生成分享链接" }).click();
     await expect(urlInput).toBeVisible();
     await expect.poll(async () => urlInput.inputValue()).not.toBe(shareUrl);
     await anonCtx.close();

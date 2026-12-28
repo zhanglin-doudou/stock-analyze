@@ -58,6 +58,11 @@ import type {
   PersonaPage,
   PersonaRebuildAccepted,
   PersonaRebuildIn,
+  PersonaShareCreatedOut,
+  PersonaShareCreateIn,
+  PersonaShareMetaOut,
+  SharedPersonaOut,
+  ShareScreenshotIn,
   TradeContextBuildAccepted,
   Preview,
   PreviewOptions,
@@ -441,6 +446,8 @@ export interface RequestOptions {
   ifMatch?: string;
   idempotencyKey?: string;
   accept?: string;
+  /** true 时 401 不触发全局登出回调（公开分享页按需保存图片时自行引导登录）。 */
+  skipUnauthorizedHandler?: boolean;
 }
 
 const REFRESHABLE_CODES = new Set(["TOKEN_EXPIRED", "TOKEN_REVOKED", "TOKEN_REUSED"]);
@@ -631,7 +638,7 @@ export function createClient(options: ClientOptions) {
       const refreshed = await doRefresh();
       if (refreshed) return send<T>(req, true);
     }
-    if (res.status === 401) options.onUnauthorized?.();
+    if (res.status === 401 && !req.skipUnauthorizedHandler) options.onUnauthorized?.();
     throw new ApiProblemError(problem);
   }
 
@@ -671,7 +678,48 @@ export function createClient(options: ClientOptions) {
       const refreshed = await doRefresh();
       if (refreshed) return stream(req, true);
     }
-    if (res.status === 401) options.onUnauthorized?.();
+    if (res.status === 401 && !req.skipUnauthorizedHandler) options.onUnauthorized?.();
+    throw new ApiProblemError(problem);
+  }
+
+  /** API-172：返回图片/二进制（错误仍走 RFC 7807 problem+json）。 */
+  async function blob(req: RequestOptions, retried = false): Promise<Blob> {
+    const url = buildUrl(req.root ? rootBase() : baseUrl, req.path, req.query);
+    const headers = new Headers(req.headers);
+    headers.set("Accept", req.accept ?? "application/octet-stream");
+    const token = getToken();
+    if (!req.omitAuth && token.access) headers.set("Authorization", `Bearer ${token.access}`);
+    if (req.ifMatch) headers.set("If-Match", req.ifMatch);
+    if (req.idempotencyKey) headers.set("Idempotency-Key", req.idempotencyKey);
+
+    let body: BodyInit | undefined;
+    if (req.formData) {
+      body = req.formData;
+    } else if (req.body !== undefined) {
+      headers.set("Content-Type", "application/json");
+      body = JSON.stringify(req.body);
+    }
+
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: req.method ?? "GET",
+        headers,
+        body,
+        signal: req.signal,
+        credentials,
+      });
+    } catch (err) {
+      throw new ApiProblemError(networkProblem(err instanceof Error ? err.message : String(err)));
+    }
+    if (res.ok) return res.blob();
+
+    const problem = await readProblem(res);
+    if (res.status === 401 && !retried && REFRESHABLE_CODES.has(problem.code)) {
+      const refreshed = await doRefresh();
+      if (refreshed) return blob(req, true);
+    }
+    if (res.status === 401 && !req.skipUnauthorizedHandler) options.onUnauthorized?.();
     throw new ApiProblemError(problem);
   }
 
@@ -1492,6 +1540,16 @@ export function createClient(options: ClientOptions) {
         omitAuth: true,
       }).then((r) => r.data);
     },
+    /** API-172：登录用户将本站分享页截成 PNG（401 不全局登出，由分享页引导登录）。 */
+    screenshot(body: ShareScreenshotIn) {
+      return blob({
+        path: "/shares/screenshot",
+        method: "POST",
+        body,
+        accept: "image/png",
+        skipUnauthorizedHandler: true,
+      });
+    },
   };
 
   /** API-065：本人审计事件（只读；`source`/`request_id`/`ip_hash` 可为 null）。 */
@@ -1734,6 +1792,39 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-168~171：人物画像按区间分享（owner 管理 + 匿名只读）。 */
+  const personaShares = {
+    /** API-168：按区间开启分享（首次 201，已有活跃链接返回原链接 200）。 */
+    create(body: PersonaShareCreateIn) {
+      return send<PersonaShareCreatedOut>({
+        path: "/persona/shares",
+        method: "POST",
+        body,
+      }).then((r) => r.data);
+    },
+    /** API-169：回显区间当前活跃链接；未开启/已撤销时 `share=null`。 */
+    getForPeriod(periodStart: string, periodEnd: string) {
+      return send<PersonaShareMetaOut>({
+        path: "/persona/share",
+        query: { period_start: periodStart, period_end: periodEnd },
+      }).then((r) => r.data);
+    },
+    /** API-170：撤销分享（幂等 204，立即生效）。 */
+    revoke(shareId: string) {
+      return send<void>({
+        path: `/persona/shares/${encodeURIComponent(shareId)}`,
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    /** API-171：匿名读取指定区间最新画像（404 不存在 / 410 SHARE_EXPIRED）。 */
+    getAnonymous(token: string) {
+      return send<SharedPersonaOut>({
+        path: `/persona-shares/${encodeURIComponent(token)}`,
+        omitAuth: true,
+      }).then((r) => r.data);
+    },
+  };
+
   /** API-161：声明 vs 实际 / 期间 A/B / 版本 A/B。 */
   const strategyComparisons = {
     get(query: {
@@ -1789,6 +1880,7 @@ export function createClient(options: ClientOptions) {
     strategyTemplates,
     strategyEvaluations,
     persona,
+    personaShares,
     tradeContexts,
     strategyComparisons,
     metrics: metricsApi,

@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     report_share_rate_limit: int = Field(60, alias="REPORT_SHARE_RATE_LIMIT")
     report_share_ip_rate_limit: int = Field(120, alias="REPORT_SHARE_IP_RATE_LIMIT")
     report_share_rate_window_seconds: int = Field(60, alias="REPORT_SHARE_RATE_WINDOW_SECONDS")
+    # 分享页截图（API-172，Playwright）：单次页面加载/截图超时（秒）。
+    share_screenshot_timeout_seconds: float = Field(20.0, alias="SHARE_SCREENSHOT_TIMEOUT_SECONDS")
 
     # ── 外部依赖 ──────────────────────────────────────────
     market_mode: Literal["replay", "live"] = Field("replay", alias="MARKET_MODE")

@@ -16,6 +16,14 @@ def test_share_token_path_is_redacted() -> None:
     assert route == "/api/v1/shares/<redacted>"
 
 
+def test_persona_share_token_path_is_redacted() -> None:
+    token = "shr_" + "B" * 43
+    scope = {"path": f"/api/v1/persona-shares/{token}"}
+    route = _log_route(scope)
+    assert token not in route
+    assert route == "/api/v1/persona-shares/<redacted>"
+
+
 def test_matched_route_template_wins() -> None:
     class _Route:
         path = "/api/v1/shares/{share_token}"

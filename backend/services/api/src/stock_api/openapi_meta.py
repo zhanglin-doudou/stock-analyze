@@ -206,6 +206,7 @@ _ID_PREFIXES = {
     "rule_id": "rul_",
     "session_id": "ses_",
     "share_id": "shr_",
+    "persona_share_id": "psh_",
     "token_id": "tok_",
     "trade_id": "trd_",
 }
@@ -877,6 +878,64 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "MULTIPLE_CREDENTIALS",
             "INSUFFICIENT_SCOPE",
             "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "createPersonaShare": {
+        "api_id": "API-168",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "PERSONA_NOT_READY",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getPersonaShare": {
+        "api_id": "API-169",
+        "scope": "read",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "revokePersonaShare": {
+        "api_id": "API-170",
+        "scope": "write",
+        "idempotent": True,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "VALIDATION_ERROR",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
+    "getSharedPersona": {
+        "api_id": "API-171",
+        "scope": "public",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "NOT_FOUND",
+            "SHARE_EXPIRED",
+            "RATE_LIMITED",
+            "VALIDATION_ERROR",
         ],
     },
     "getStrategyComparison": {
@@ -2471,6 +2530,21 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "VALIDATION_ERROR",
         ],
     },
+    "createShareScreenshot": {
+        "api_id": "API-172",
+        "scope": "write",
+        "idempotent": False,
+        "async": False,
+        "error_codes": [
+            "VALIDATION_ERROR",
+            "SCREENSHOT_FAILED",
+            "TOKEN_EXPIRED",
+            "TOKEN_REVOKED",
+            "MULTIPLE_CREDENTIALS",
+            "INSUFFICIENT_SCOPE",
+            "ADMIN_CANNOT_READ_TRADES",
+        ],
+    },
     "getReportAutoStatus": {
         "api_id": "API-128",
         "scope": "read",
@@ -2549,6 +2623,20 @@ TEXT_RESPONSE_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
                         '"progress":50,"stage":"parsing","message":"解析中",'
                         '"at":"2026-09-30T09:30:00Z"}\n\n'
                         ":keep-alive\n\n"
+                    ),
+                }
+            },
+        }
+    },
+    "createShareScreenshot": {
+        "200": {
+            "description": "分享页 PNG 截图（整页，2x；移动端按 440 设备宽度）",
+            "content": {
+                "image/png": {
+                    "schema": {"type": "string", "format": "binary"},
+                    "example": (
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+                        "/x8AAusB9Wl2nAAAAABJRU5ErkJggg=="
                     ),
                 }
             },

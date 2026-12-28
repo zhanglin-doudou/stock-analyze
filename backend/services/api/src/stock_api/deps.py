@@ -51,6 +51,8 @@ class AppState:
     llm_factory: Any = None
     #: LangGraph Postgres checkpointer（暂停/恢复）；未启用为 None。
     chat_checkpointer: Any = None
+    #: 分享页 Playwright 截图服务（API-172；测试可替换为假实现）。
+    share_screenshot: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 

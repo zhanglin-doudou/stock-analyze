@@ -553,6 +553,41 @@ export type PersonaPage = ApiSchemas["PersonaPageOut"];
 export type PersonaRebuildIn = ApiSchemas["PersonaRebuildIn"];
 export type PersonaRebuildAccepted = ApiSchemas["PersonaRebuildAccepted"];
 
+/** API-168~171：人物画像按区间分享（owner 管理 + 匿名只读）。 */
+export type PersonaShareCreateIn = ApiSchemas["PersonaShareCreateIn"];
+export type PersonaShareOut = ApiSchemas["PersonaShareOut"];
+export type PersonaShareMetaOut = ApiSchemas["PersonaShareMetaOut"];
+export type PersonaShareCreatedOut = ApiSchemas["PersonaShareCreatedOut"];
+export type SharedPersonaOut = ApiSchemas["SharedPersonaOut"];
+/** API-172：分享页截图请求（url 仅允许本站分享页；device 区分桌面/移动端）。 */
+export type ShareScreenshotIn = ApiSchemas["ShareScreenshotIn"];
+export type AssertShareScreenshotOperations = Assert<
+  "createShareScreenshot" extends keyof ApiOperations ? true : false
+>;
+export type AssertShareScreenshotFields = Assert<
+  FieldsPresent<ShareScreenshotIn, "url" | "device">
+>;
+export type AssertPersonaShareOperations = Assert<
+  "createPersonaShare" extends keyof ApiOperations
+    ? "getPersonaShare" extends keyof ApiOperations
+      ? "revokePersonaShare" extends keyof ApiOperations
+        ? "getSharedPersona" extends keyof ApiOperations
+          ? true
+          : false
+        : false
+      : false
+    : false
+>;
+export type AssertPersonaShareFields = Assert<
+  FieldsPresent<
+    PersonaShareOut,
+    "share_id" | "url" | "token_prefix" | "period_start" | "period_end" | "created_at" | "expires_at"
+  >
+>;
+export type AssertSharedPersonaFields = Assert<
+  FieldsPresent<SharedPersonaOut, "snapshot" | "comment">
+>;
+
 /** API-164：重建逐笔上下文（202 + job_id）。 */
 export type TradeContextBuildAccepted = ApiSchemas["TradeContextBuildAccepted"];
 

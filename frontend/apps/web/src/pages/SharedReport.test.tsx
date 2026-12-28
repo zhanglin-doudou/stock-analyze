@@ -5,6 +5,8 @@ import type { SharedReportOut } from "@sa/api-client";
 import { appRoutes } from "../router";
 import { api } from "../client";
 
+import { APP_SLOGAN } from "../components/SharedFooter";
+
 vi.mock("../client", () => ({
   api: {
     shares: {
@@ -56,6 +58,11 @@ describe("公开报告分享页 /s/:token", () => {
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe(
       "noindex, nofollow, noarchive",
     );
+    expect(screen.getByText(APP_SLOGAN)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "应用地址" }).getAttribute("href")).toBe(
+      window.location.origin,
+    );
+    expect(screen.queryByRole("button", { name: "保存图片分享" })).toBeNull();
   });
 
   it("410 SHARE_EXPIRED：展示友好失效页与 Guide CTA", async () => {

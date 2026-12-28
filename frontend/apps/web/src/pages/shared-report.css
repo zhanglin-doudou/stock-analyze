@@ -1,5 +1,7 @@
 .shared-page {
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
   color: var(--text);
 }
@@ -79,7 +81,41 @@
 }
 
 .shared-main {
+  flex: 1;
   padding: 28px 0 56px;
+}
+
+.shared-footer {
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+  padding: 18px 0;
+}
+
+.shared-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+
+.shared-footer-slogan {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.shared-footer-url {
+  font-size: 12px;
+  color: var(--muted);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.shared-footer-url:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .shared-report,
@@ -89,6 +125,16 @@
   background: var(--surface-raised);
   box-shadow: var(--shadow-1);
   padding: 20px 22px;
+}
+
+.shared-persona {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.shared-persona .shared-footnote {
+  margin-top: 8px;
 }
 
 .shared-report-head h1 {

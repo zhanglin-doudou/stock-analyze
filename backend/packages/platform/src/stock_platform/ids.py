@@ -75,6 +75,7 @@ PREFIX_TOKEN = "tok"
 PREFIX_REPORT = "rpt"
 PREFIX_EXPORT = "exp"
 PREFIX_SHARE = "shr"
+PREFIX_PERSONA_SHARE = "psh"
 PREFIX_RECON = "rec"
 PREFIX_BACKUP = "bak"
 # 导入映射 v2（2026-11-13）：用户字段模板 / 账单类型映射 / 系统列规则。

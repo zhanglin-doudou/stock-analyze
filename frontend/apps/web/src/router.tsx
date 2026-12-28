@@ -70,6 +70,12 @@ const Audit = lazy(() => import("./pages/Audit").then((m) => ({ default: m.Audit
 const SharedReport = lazy(() =>
   import("./pages/SharedReport").then((m) => ({ default: m.SharedReport })),
 );
+const SharedPersonaEntry = lazy(() =>
+  import("./pages/SharedPersona").then((m) => ({ default: m.SharedPersonaEntry })),
+);
+const NotFound = lazy(() =>
+  import("./pages/NotFound").then((m) => ({ default: m.NotFound })),
+);
 const StrategyCenter = lazy(() =>
   import("./pages/strategies/StrategyCenter").then((m) => ({ default: m.StrategyCenter })),
 );
@@ -113,10 +119,26 @@ export const appRoutes: RouteObject[] = [
   { path: "/forgot-password", element: <ForgotPassword /> },
   // 公开只读分享页：必须在通配 `*` 之前，且不能包在 RequireAuth/AppShell 内。
   {
+    path: "/s",
+    element: (
+      <Suspense fallback={<p className="shell-loading">加载中…</p>}>
+        <SharedPersonaEntry />
+      </Suspense>
+    ),
+  },
+  {
     path: "/s/:token",
     element: (
       <Suspense fallback={<p className="shell-loading">加载中…</p>}>
         <SharedReport />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/404",
+    element: (
+      <Suspense fallback={<p className="shell-loading">加载中…</p>}>
+        <NotFound />
       </Suspense>
     ),
   },
