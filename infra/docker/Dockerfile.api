@@ -59,8 +59,9 @@ COPY --from=builder --chown=app:app /app /app
 # 先安装 libatomic1
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
-RUN /app/.venv/bin/playwright install --with-deps chromium \
- && chmod -R a+rX /ms-playwright
+RUN PLAYWRIGHT_DOWNLOAD_HOST=https://mirrors.tuna.tsinghua.edu.cn/playwright \
+    /app/.venv/bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/var \
  && chmod +x /app/infra/docker/entrypoint.sh \
  && chown -R app:app /app/var
