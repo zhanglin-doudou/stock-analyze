@@ -39,7 +39,7 @@
 
 - `PersonaCommentOut`、`PersonaOut.comment`、`PersonaRebuildIn.use_llm: bool = False`、`PromptTemplateOut/PromptTemplatePutIn`；删除 `ReportTemplateOut/PutIn`。
 - 迁移 `0040_prompt_template_persona_comment`（`down_revision=0039`），表/列/CHECK/PK 见设计 §5.3；不建 `persona_comment`/`persona_prompt` 表、不改 `user_setting`。
-- 常量：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@3"`、占位符 5 个、输出上限 300、用户模板上限 4000、kill switch 默认 true、超时 15s；默认用户提示词 hash 金标 `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
+- 常量：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@3"`、占位符 5 个、输出上限 300、用户模板上限 4000、kill switch 默认 true、超时 15s；默认用户提示词 hash 金标 `3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261`。
 - 旧路径/字段/错误码无兼容期，直接下线（内部开发阶段）；定价/报告模板前端与测试同版本迁移。
 
 ## 3. 任务卡
@@ -242,7 +242,7 @@ T-PR-00（签署+契约）
 
 - 契约：`PROMPT_TEMPLATE_CONFLICT`(412) 替换 `REPORT_TEMPLATE_CONFLICT`；`INVALID_PERIOD` what_to_do 改为五种 token；OpenAPI/schema 已重生成（`make api-check`：端点覆盖已实现 142/161，一期 30/30，二期 G6b 06/07 6/6；错误码 §3=77/CATALOG=77；非运维端点 problem+json 136/136；契约元数据违规 0）。
 - 迁移 0040：`review.report_template` → `review.prompt_template`（复合 PK `(user_id,purpose,template_key)`、`template_key VARCHAR(32)`、无 `is_default`、原 RLS/GRANT 保留）；`review.persona_snapshot` 增 8 个 `llm_comment_*` 列 + 4 条 CHECK；`platform.schema_version.version` 放宽 `VARCHAR(64)`；downgrade 可逆（dev 5433 与本地 5432 均已升级到 head=0040）。
-- 提示词 hash 双口径：API `content_hash`/`compute_prompt_hash` 带 `sha256:` 前缀；`persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）；默认用户提示词 hash 金标 `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
+- 提示词 hash 双口径：API `content_hash`/`compute_prompt_hash` 带 `sha256:` 前缀；`persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）；默认用户提示词 hash 金标 `3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261`。
 - `use_llm`：API-160 `StrictBool=False`（缺省/显式 false 同幂等 hash，`null`/`"yes"` 422）；前端默认 true 并保存到 `localStorage["sa.persona.use_llm"]`，重建时显式带 `use_llm`；GET `/persona` 不调用 LLM。
 - 短评四态：`ok/disabled/not_generated/unavailable` 由 `persona_snapshot` 行内列映射；旧快照默认 `not_generated`；失败降级白名单 `reason_code`；kill switch `PERSONA_COMMENT_ENABLED`（默认 true）、超时 `PERSONA_COMMENT_TIMEOUT_SECONDS`（默认 15，1..60）。
 - 画像期间：`PeriodInput` 全局新增半年度 `YYYY-H1/H2`，画像页通过 `kinds=["half","year","custom"]` 不提供月度入口，遗留月快照按自定义区间回填/展示；`classify_persona_period` 仅输出 `half|year|custom`，引擎 `persona_engine@1.2.0`。

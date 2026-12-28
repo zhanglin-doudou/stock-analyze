@@ -18,7 +18,7 @@ from stock_contracts.reports import REPORT_TEMPLATE_MAX_CHARS
 
 pytestmark = pytest.mark.no_db
 
-_DEFAULT_HASH_HEX = "494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e"
+_DEFAULT_HASH_HEX = "3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261"
 
 
 def test_default_prompt_hash_golden() -> None:

@@ -539,7 +539,7 @@ ALTER TABLE review.persona_snapshot
 | 评估分类回归 | `classify_period` 月/季/年/半年/其它 | `month/quarter/year/custom/custom`（旧实现一致） |
 | 提示词校验 | 默认模板；`""`；4001 字；`"{{period}}{{foo}}"`；`"无占位符"`；`"{{ period }} {{tags}}"`；未闭合 `{{` | 默认通过；空/超长/未知/无上下文/未闭合拒绝；带空格占位符通过 |
 | report 校验回归 | `validate_prompt_content("report","monthly", 合法/超长/空)` | 非空且 ≤ `REPORT_TEMPLATE_MAX_CHARS` |
-| 默认 hash | `compute_prompt_hash(默认用户提示词)` 独立 hashlib 计算 | `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e` |
+| 默认 hash | `compute_prompt_hash(默认用户提示词)` 独立 hashlib 计算 | `3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261` |
 
 ### 7.2 core 单测（更新 `test_strategy_persona.py`）
 
@@ -652,7 +652,7 @@ ALTER TABLE review.persona_snapshot
 
 ### 8.5 提示词 hash 金标
 
-- 默认用户提示词（§3.3）：`hashlib.sha256(default_prompt.encode("utf-8")).hexdigest()` = `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
+- 默认用户提示词（§3.3）：`hashlib.sha256(default_prompt.encode("utf-8")).hexdigest()` = `3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261`。
 - 未覆盖时 `GET /prompt-templates/persona/comment` 的 `content_hash` 等于该值；PUT 后等于 `sha256(新 strip 内容)`；revert 回默认 hash。
 - 报告默认模板 hash 沿用 `compute_skill_hash` 算法（实现改名为 `compute_prompt_hash`，结果不变；用 `config/report_templates/monthly.md` 内容独立 hashlib 校验）。
 

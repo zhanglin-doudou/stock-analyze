@@ -17,7 +17,7 @@ from stock_contracts.reports import REPORT_TEMPLATE_MAX_CHARS
 pytestmark = pytest.mark.api
 
 _BASE = "/api/v1/prompt-templates"
-_PERSONA_HASH = "sha256:494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e"
+_PERSONA_HASH = "sha256:3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261"
 
 
 async def _get(client: httpx.AsyncClient, headers: dict[str, str], path: str) -> dict:
