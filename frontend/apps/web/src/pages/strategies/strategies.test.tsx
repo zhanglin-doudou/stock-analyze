@@ -200,6 +200,72 @@ describe("策略中心", () => {
     expect(body.template_code).toBeNull();
     expect(body.content_md).toContain("# 我的策略");
   });
+
+  it("从画像带参数进入：有策略时展开评估指引 popover 并携带期间", async () => {
+    const summary: StrategySummary = {
+      strategy_id: "s1",
+      title: "我的策略",
+      template_code: null,
+      status: "active",
+      current_version_no: 1,
+      current_version_id: "v1",
+      content_sha256: "abc",
+      archived_at: null,
+      version: 1,
+      created_at: "2026-12-19T00:00:00Z",
+      updated_at: "2026-12-19T00:00:00Z",
+    };
+    strategies.list.mockResolvedValue({ items: [summary], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+    strategies.get.mockResolvedValue({
+      ...DETAIL,
+      status: "active",
+      rule_counts: { draft: 1, confirmed: 2, rejected: 0, superseded: 0 },
+    });
+    evaluations.list.mockResolvedValue({ items: [], next_cursor: null });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter
+          initialEntries={[
+            "/strategies?from=persona&guide=evaluate&period_start=2026-01-01&period_end=2026-06-30",
+          ]}
+        >
+          <Routes>
+            <Route path="*" element={<StrategyCenter />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const popover = await screen.findByTestId("strategy-eval-guide-popover");
+    expect(popover.textContent).toContain("完成评估，补齐知行一致度");
+    expect(screen.getByText("画像期间：2026-01-01 ~ 2026-06-30")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "完善认知策略" }).getAttribute("href")).toBe(
+      "/strategies/s1",
+    );
+    expect(screen.getByRole("link", { name: "去完成评估" }).getAttribute("href")).toBe(
+      "/strategies/s1/evaluations?period_start=2026-01-01&period_end=2026-06-30&from=persona",
+    );
+  });
+
+  it("从画像带参数进入：没有策略时自动弹出新建认知策略对话框", async () => {
+    strategies.list.mockResolvedValue({ items: [], next_cursor: null });
+    templates.list.mockResolvedValue({ items: [] });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={["/strategies?from=persona&guide=evaluate"]}>
+          <Routes>
+            <Route path="*" element={<StrategyCenter />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByLabelText("策略名称")).toBeTruthy();
+    expect(screen.getByText(/请先创建认知策略/)).toBeTruthy();
+  });
 });
 
 describe("规则审核", () => {

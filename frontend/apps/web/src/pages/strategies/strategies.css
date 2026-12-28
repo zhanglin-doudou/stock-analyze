@@ -56,6 +56,28 @@
   font-size: var(--fs-h3);
 }
 
+.strategy-eval-guide-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.strategy-eval-guide-popover h3 {
+  margin: 0;
+  font-size: var(--fs-h3);
+}
+
+.strategy-eval-guide-popover p {
+  margin: 0;
+}
+
+.strategy-eval-guide-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2, var(--text));
+  font-size: var(--fs-sm, 13px);
+}
+
 .strategy-actions {
   display: flex;
   flex-wrap: wrap;

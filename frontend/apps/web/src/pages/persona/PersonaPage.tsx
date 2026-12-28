@@ -149,6 +149,27 @@ function sampleRowsToText(rows: Array<[string, string]>): string {
   return rows.map(([label, value]) => `${label} ${value}`).join("；");
 }
 
+/** 缺少规则评估时的去向：带期间参数跳到认知策略页，由该页决定先建策略还是展开评估指引。 */
+function PersonaEvalGuideLink({
+  periodStart,
+  periodEnd,
+}: {
+  periodStart: string;
+  periodEnd: string;
+}): ReactElement {
+  const params = new URLSearchParams({
+    from: "persona",
+    guide: "evaluate",
+    period_start: periodStart,
+    period_end: periodEnd,
+  });
+  return (
+    <Button asChild variant="secondary">
+      <Link to={`/strategies?${params.toString()}`}>调整认知策略</Link>
+    </Button>
+  );
+}
+
 /** 人物画像（/persona）：总体概览 → 数据源与证据 → 与上期对比 → 历史年度卡片。 */
 export function PersonaPage(): ReactElement {
   const [period, setPeriod] = useState<string | null>(null);
@@ -404,6 +425,11 @@ export function PersonaPage(): ReactElement {
               原因：
               {personaQuery.data.missing.map((item) => missingCodeLabel(item.code)).join("；")}
             </p>
+          ) : null}
+          {personaQuery.data?.missing?.some((item) => item.code === "PERSONA_NO_EVAL_RUN") ? (
+            <div className="strategy-actions">
+              <PersonaEvalGuideLink periodStart={range.from} periodEnd={range.to} />
+            </div>
           ) : null}
         </section>
       ) : null}
@@ -662,9 +688,17 @@ export function PersonaPage(): ReactElement {
               <CardHelp page="人物画像" card="维度证据" corner />
             </div>
             {snapshot.missing.length > 0 ? (
-              <p className="strategy-note" data-testid="persona-missing">
-                缺失：{snapshot.missing.map((item) => missingCodeLabel(item.code)).join("；")}
-              </p>
+              <div className="strategy-note persona-missing-row" data-testid="persona-missing">
+                <span>
+                  缺失：{snapshot.missing.map((item) => missingCodeLabel(item.code)).join("；")}
+                </span>
+                {snapshot.missing.some((item) => item.code === "PERSONA_NO_EVAL_RUN") ? (
+                  <PersonaEvalGuideLink
+                    periodStart={snapshot.period_start}
+                    periodEnd={snapshot.period_end}
+                  />
+                ) : null}
+              </div>
             ) : null}
 
             <div className="persona-evidence-grid" data-testid="persona-evidence-grid">

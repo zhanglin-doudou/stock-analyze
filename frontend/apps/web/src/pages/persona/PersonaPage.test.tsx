@@ -195,6 +195,17 @@ describe("人物画像页（/persona）", () => {
     expect(screen.getByText("还没有历史快照。")).toBeTruthy();
   });
 
+  it("缺少规则评估时展示调整认知策略入口并携带期间参数", async () => {
+    const snap = makeSnapshot({ missing: [{ code: "PERSONA_NO_EVAL_RUN" }] });
+    mockCurrent(snap, makeComment("ok"), [{ code: "PERSONA_NO_EVAL_RUN" }]);
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "调整认知策略" });
+    expect(link.getAttribute("href")).toBe(
+      "/strategies?from=persona&guide=evaluate&period_start=2026-01-01&period_end=2026-06-30",
+    );
+  });
+
   it("无历史时默认今年年度并展示空态 + 缺账单优先引导导入", async () => {
     mockCurrent(null, null, [
       { code: "PERSONA_NO_LEDGER_DATA" },

@@ -1,5 +1,5 @@
-import { useState, type ReactElement } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState, type ReactElement } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newIdempotencyKey } from "@sa/api-client";
 import type { StrategySummary } from "@sa/api-client";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { CardHelp } from "./CardHelp";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   docStatusLabel,
   evalStatusLabel,
@@ -28,12 +29,19 @@ const BLANK_CONTENT_MD = "# 我的策略\n\n- ";
 export function StrategyCenter(): ReactElement {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [statusFilter, setStatusFilter] = useState("");
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [templateCode, setTemplateCode] = useState("");
   const [createError, setCreateError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [guideHandled, setGuideHandled] = useState(false);
+
+  const guideEvaluate = searchParams.get("guide") === "evaluate";
+  const evalPeriodStart = searchParams.get("period_start") ?? "";
+  const evalPeriodEnd = searchParams.get("period_end") ?? "";
+  const fromParam = searchParams.get("from");
 
   const listQuery = useQuery({
     queryKey: queryKeys.strategies(statusFilter, "", 50),
@@ -63,6 +71,31 @@ export function StrategyCenter(): ReactElement {
   const latestRun = evaluationsQuery.data?.items?.[0];
   const ruleCounts = detailQuery.data?.rule_counts ?? {};
   const draftCount = ruleCounts["draft"];
+
+  // 从人物画像缺少评估跳转而来：没有认知策略时先自动弹出新建对话框。
+  useEffect(() => {
+    if (!guideEvaluate || guideHandled || listQuery.isLoading || listQuery.error) return;
+    if (items.length === 0) {
+      setCreating(true);
+      setGuideHandled(true);
+    }
+  }, [guideEvaluate, guideHandled, listQuery.isLoading, listQuery.error, items.length]);
+
+  function setEvalGuideOpen(open: boolean): void {
+    if (open) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("guide");
+    setSearchParams(next, { replace: true });
+  }
+
+  function evaluationsLink(strategyId: string): string {
+    const params = new URLSearchParams();
+    if (evalPeriodStart) params.set("period_start", evalPeriodStart);
+    if (evalPeriodEnd) params.set("period_end", evalPeriodEnd);
+    if (fromParam) params.set("from", fromParam);
+    const query = params.toString();
+    return `/strategies/${strategyId}/evaluations${query ? `?${query}` : ""}`;
+  }
 
   async function submitCreate(): Promise<void> {
     if (!title.trim()) {
@@ -127,6 +160,7 @@ export function StrategyCenter(): ReactElement {
         <section className="strategy-empty" aria-label="空策略">
           <h2>还没有策略</h2>
           <p>
+            {guideEvaluate ? "人物画像需要一次覆盖该期间的认知策略评估，请先创建认知策略。" : ""}
             可以先从模板开始，也可以新建空白文档；<strong>先写一条规则也可以开始</strong>，至少确认 1 条规则后才能激活并评估。
           </p>
           <div className="strategy-actions">
@@ -233,9 +267,45 @@ export function StrategyCenter(): ReactElement {
             <Link className="btn btn-ghost" to={`/strategies/${current.strategy_id}/rules`}>
               规则审核
             </Link>
-            <Link className="btn btn-ghost" to={`/strategies/${current.strategy_id}/evaluations`}>
-              评估
-            </Link>
+            <Popover open={guideEvaluate && Boolean(current)} onOpenChange={setEvalGuideOpen}>
+              <PopoverAnchor asChild>
+                <Link
+                  className="btn btn-ghost"
+                  to={`/strategies/${current.strategy_id}/evaluations`}
+                >
+                  评估
+                </Link>
+              </PopoverAnchor>
+              <PopoverContent
+                align="start"
+                className="strategy-eval-guide-popover"
+                data-testid="strategy-eval-guide-popover"
+              >
+                <h3>完成评估，补齐知行一致度</h3>
+                <p className="muted">
+                  人物画像的「知行一致度」需要覆盖该期间的规则评估。可以先去完善认知策略，或直接完成一次评估。
+                </p>
+                {evalPeriodStart && evalPeriodEnd ? (
+                  <p className="muted">
+                    画像期间：{evalPeriodStart} ~ {evalPeriodEnd}
+                  </p>
+                ) : null}
+                <ul className="strategy-eval-guide-list">
+                  <li>策略状态：{docStatusLabel(current.status)}</li>
+                  <li>
+                    已确认规则：{ruleCounts["confirmed"] ?? 0} 条；待确认：{draftCount ?? 0} 条
+                  </li>
+                </ul>
+                <div className="strategy-actions">
+                  <Link className="btn btn-ghost" to={`/strategies/${current.strategy_id}`}>
+                    完善认知策略
+                  </Link>
+                  <Link className="btn" to={evaluationsLink(current.strategy_id)}>
+                    去完成评估
+                  </Link>
+                </div>
+              </PopoverContent>
+            </Popover>
             <Link className="btn btn-ghost" to={`/strategies/${current.strategy_id}/versions`}>
               版本
             </Link>

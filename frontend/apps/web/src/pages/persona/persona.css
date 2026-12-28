@@ -107,6 +107,14 @@
   background: color-mix(in srgb, var(--status-ok) calc(var(--tag-alpha) * 100%), transparent);
 }
 
+.persona-missing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .persona-comment-box {
   margin-top: 14px;
   padding: 14px 16px;
