@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from stock_review.models import Report, ReportScheduleEvent, ReportTemplate
+from stock_review.models import PromptTemplate, Report, ReportScheduleEvent
 
 
 def _report_dict(row: Report) -> dict[str, Any]:
@@ -39,13 +39,13 @@ def _report_dict(row: Report) -> dict[str, Any]:
     }
 
 
-def _template_dict(row: ReportTemplate) -> dict[str, Any]:
+def _template_dict(row: PromptTemplate) -> dict[str, Any]:
     return {
         "user_id": str(row.user_id),
-        "type": row.type,
-        "skill_hash": row.skill_hash,
+        "purpose": row.purpose,
+        "template_key": row.template_key,
+        "content_hash": row.content_hash,
         "content": row.content,
-        "is_default": row.is_default,
         "updated_at": row.updated_at,
     }
 
@@ -286,17 +286,39 @@ class ReportRepository:
         )
 
 
-class ReportTemplateRepository:
-    """`review.report_template` 用户副本读写（无副本即回退默认模板）。"""
+class PromptTemplateRepository:
+    """`review.prompt_template` 用户副本读写（无行即回退默认模板）。
+
+    按 `(user_id, purpose, template_key)` 隔离；`report` 与 `persona` 行互不影响。
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def get(self, user_id: uuid.UUID, report_type: str) -> dict[str, Any] | None:
+    async def get(
+        self, user_id: uuid.UUID, purpose: str, template_key: str
+    ) -> dict[str, Any] | None:
         row = await self.session.scalar(
-            select(ReportTemplate).where(
-                ReportTemplate.user_id == user_id, ReportTemplate.type == report_type
+            select(PromptTemplate).where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.purpose == purpose,
+                PromptTemplate.template_key == template_key,
             )
+        )
+        return None if row is None else _template_dict(row)
+
+    async def get_for_update(
+        self, user_id: uuid.UUID, purpose: str, template_key: str
+    ) -> dict[str, Any] | None:
+        """悲观锁读当前用户行（乐观锁 CAS 写入在同一事务内使用）。"""
+        row = await self.session.scalar(
+            select(PromptTemplate)
+            .where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.purpose == purpose,
+                PromptTemplate.template_key == template_key,
+            )
+            .with_for_update()
         )
         return None if row is None else _template_dict(row)
 
@@ -304,45 +326,48 @@ class ReportTemplateRepository:
         self,
         *,
         user_id: uuid.UUID,
-        report_type: str,
-        skill_hash: str,
+        purpose: str,
+        template_key: str,
+        content_hash: str,
         content: str,
-        is_default: bool,
         updated_at: datetime,
     ) -> dict[str, Any]:
         stmt = (
-            pg_insert(ReportTemplate)
+            pg_insert(PromptTemplate)
             .values(
                 user_id=user_id,
-                type=report_type,
-                skill_hash=skill_hash,
+                purpose=purpose,
+                template_key=template_key,
+                content_hash=content_hash,
                 content=content,
-                is_default=is_default,
                 updated_at=updated_at,
             )
             .on_conflict_do_update(
-                index_elements=["user_id", "type"],
+                index_elements=["user_id", "purpose", "template_key"],
                 set_={
-                    "skill_hash": skill_hash,
+                    "content_hash": content_hash,
                     "content": content,
-                    "is_default": is_default,
                     "updated_at": updated_at,
                 },
             )
         )
         await self.session.execute(stmt)
         row = await self.session.scalar(
-            select(ReportTemplate).where(
-                ReportTemplate.user_id == user_id, ReportTemplate.type == report_type
+            select(PromptTemplate).where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.purpose == purpose,
+                PromptTemplate.template_key == template_key,
             )
         )
         assert row is not None
         return _template_dict(row)
 
-    async def delete(self, user_id: uuid.UUID, report_type: str) -> None:
+    async def delete(self, user_id: uuid.UUID, purpose: str, template_key: str) -> None:
         await self.session.execute(
-            delete(ReportTemplate).where(
-                ReportTemplate.user_id == user_id, ReportTemplate.type == report_type
+            delete(PromptTemplate).where(
+                PromptTemplate.user_id == user_id,
+                PromptTemplate.purpose == purpose,
+                PromptTemplate.template_key == template_key,
             )
         )
 
@@ -429,7 +454,7 @@ class ReportScheduleEventRepository:
 
 
 __all__ = [
+    "PromptTemplateRepository",
     "ReportRepository",
     "ReportScheduleEventRepository",
-    "ReportTemplateRepository",
 ]

@@ -33,6 +33,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_LEDGER_DATA,
     MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_DIMENSIONS,
+    classify_persona_period,
 )
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
 from stock_contracts.strategy_templates import TEMPLATES
@@ -53,6 +54,7 @@ from stock_api.schemas import (
     FeatureCatalogOut,
     FeatureOut,
     JobLinks,
+    PersonaCommentOut,
     PersonaDimensionOut,
     PersonaMissingOut,
     PersonaOut,
@@ -458,7 +460,8 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
         features_version=row["features_version"],
         inputs_hash=row["inputs_hash"],
         sample=PersonaSampleOut(
-            period_kind=str(sample.get("period_kind") or "custom"),
+            # 读路径按实际起止日期归一（不信任 DB 旧值；旧月/季→custom）。
+            period_kind=classify_persona_period(row["period_start"], row["period_end"]),
             days=int(sample.get("days") or 0),
             entries=int(sample.get("entries") or 0),
             exits=int(sample.get("exits") or 0),
@@ -1616,6 +1619,12 @@ async def get_persona_endpoint(
             )
     return PersonaOut(
         snapshot=_persona_summary_out(snapshot),
+        comment=PersonaCommentOut(
+            status=snapshot["llm_comment_status"],
+            text=snapshot.get("llm_comment_text"),
+            reason_code=snapshot.get("llm_comment_reason_code"),
+            generated_at=snapshot.get("llm_comment_generated_at"),
+        ),
         missing=[PersonaMissingOut(code=code) for code in ledger_codes],
     )
 
@@ -1627,14 +1636,21 @@ async def list_persona_history_endpoint(
     ctx: Annotated[TenantContext, Depends(get_tenant)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: Annotated[str | None, Query()] = None,
+    year: Annotated[int | None, Query(ge=1970, le=2100)] = None,
+    dedupe: Annotated[bool, Query()] = False,
 ) -> PersonaPageOut:
-    """API-159：本人画像快照列表（computed_at 倒序 + 游标）。"""
+    """API-159：本人画像快照列表（computed_at 倒序 + 游标；可按 period_end 年份过滤/期间去重）。"""
     ctx.forbid_admin_trades()
     user_id = ctx.require_user()
     state = get_state(request)
     async with state.db.session(user_id=user_id, begin=True) as session:
         items, next_cursor = await app_persona.list_persona_history(
-            session, user_id=user_id, limit=limit, cursor=_run_cursor(cursor)
+            session,
+            user_id=user_id,
+            limit=limit,
+            cursor=_run_cursor(cursor),
+            year=year,
+            dedupe=dedupe,
         )
     return PersonaPageOut(
         items=[_persona_summary_out(item) for item in items],
@@ -1692,6 +1708,7 @@ async def rebuild_persona_endpoint(
             params={
                 "period_start": payload.period_start.isoformat(),
                 "period_end": payload.period_end.isoformat(),
+                "use_llm": payload.use_llm,
             },
         )
         accepted = PersonaRebuildAccepted(

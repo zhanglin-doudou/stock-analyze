@@ -11,10 +11,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from datetime import date
+from typing import Final, Literal
 
 #: 画像引擎版本（写入 `persona_snapshot.inputs_hash` 与响应）。
-PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.1.0"
+PERSONA_ENGINE_VERSION: Final[str] = "persona_engine@1.2.0"
+
+PersonaPeriodKind = Literal["half", "year", "custom"]
 
 #: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
@@ -46,31 +49,27 @@ DIMENSION_LABELS: Final[dict[str, str]] = {
     "rule_consistency": "规则一致性",
 }
 
-#: 日频维度样本门槛（按期间类型）。
+#: 日频维度样本门槛（按画像期间类型：half / year / custom）。
 DAILY_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 10,
-    "quarter": 20,
+    "half": 40,
     "year": 60,
     "custom": 5,
 }
 #: 逐笔买入维度样本门槛。
 ENTRY_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 5,
-    "quarter": 10,
+    "half": 15,
     "year": 20,
     "custom": 3,
 }
 #: 清仓/回合维度样本门槛。
 TRADE_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 5,
-    "quarter": 10,
+    "half": 15,
     "year": 20,
     "custom": 3,
 }
-#: 亏损/盈利退出维度样本门槛（设计 §9.2：季≥5 笔）。
+#: 亏损/盈利退出维度样本门槛。
 EXIT_SAMPLE_MIN: Final[dict[str, int]] = {
-    "month": 3,
-    "quarter": 5,
+    "half": 8,
     "year": 10,
     "custom": 2,
 }
@@ -82,6 +81,25 @@ RULE_CONSISTENCY_PASS_PCT: Final[int] = 70
 
 #: 本人百分位的最少历史快照数（仅内部计算，不返回）。
 PERCENTILE_MIN_SNAPSHOTS: Final[int] = 6
+
+
+def classify_persona_period(start: date, end: date) -> PersonaPeriodKind:
+    """画像期间分类：上半年/下半年 → `half`；整年 → `year`；其余 → `custom`。
+
+    旧月/季快照在读路径按 `custom` 处理（DB 行不改写）；`start > end` 抛 `ValueError`。
+    与评估分类 `stock_contracts.strategy_eval.classify_period` 语义独立。
+    """
+    if start > end:
+        raise ValueError("start must not be after end")
+    if start.year == end.year:
+        year = start.year
+        if start == date(year, 1, 1) and end == date(year, 12, 31):
+            return "year"
+        if (start == date(year, 1, 1) and end == date(year, 6, 30)) or (
+            start == date(year, 7, 1) and end == date(year, 12, 31)
+        ):
+            return "half"
+    return "custom"
 
 
 #: 中性标签定义（code → 维度 / 中文名 / 阈值说明）。
@@ -227,5 +245,7 @@ __all__ = [
     "RULE_CONSISTENCY_PASS_PCT",
     "TAG_CATALOG",
     "TRADE_SAMPLE_MIN",
+    "PersonaPeriodKind",
     "PersonaTagDef",
+    "classify_persona_period",
 ]

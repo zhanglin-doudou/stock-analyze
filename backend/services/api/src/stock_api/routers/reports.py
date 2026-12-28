@@ -29,10 +29,10 @@ from stock_core.preferences import effective_report_auto
 from stock_platform.idempotency import IdempotencyStore
 from stock_platform.ids import new_id
 from stock_platform.jobs import JobQueue
-from stock_platform.report_templates import (
-    ReportTemplate,
-    load_default_template,
-    report_templates_dir,
+from stock_platform.prompt_templates import (
+    PromptTemplateDescriptor,
+    prompt_template_descriptor,
+    prompt_templates_dir,
 )
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.repositories.users import UserSettingRepository
@@ -44,9 +44,9 @@ from stock_review.application.report_scheduler import (
     upcoming_triggers,
 )
 from stock_review.repositories.report import (
+    PromptTemplateRepository,
     ReportRepository,
     ReportScheduleEventRepository,
-    ReportTemplateRepository,
 )
 
 from stock_api.deps import AppState, get_state, get_tenant
@@ -93,13 +93,16 @@ def _validate_period(report_type: str, period: str) -> None:
 
 
 async def _skill_snapshot(
-    session: AsyncSession, user_id: UUID, report_type: ReportType, default: ReportTemplate
+    session: AsyncSession,
+    user_id: UUID,
+    report_type: ReportType,
+    default: PromptTemplateDescriptor,
 ) -> tuple[str, str]:
     """生成时模板快照：用户副本优先，否则系统默认（`skill_content`/`skill_hash`）。"""
-    row = await ReportTemplateRepository(session).get(user_id, report_type)
-    if row is not None and not row["is_default"]:
-        return str(row["content"]), str(row["skill_hash"])
-    return default.content, default.skill_hash
+    row = await PromptTemplateRepository(session).get(user_id, "report", report_type)
+    if row is not None:
+        return str(row["content"]), str(row["content_hash"])
+    return default.default_content, default.content_hash
 
 
 async def _effective_report_state(
@@ -155,7 +158,11 @@ async def create_report_endpoint(
 
     body_json = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     request_hash = hashlib.sha256(body_json.encode("utf-8")).hexdigest()
-    default = load_default_template(report_templates_dir(state.settings), payload.type)
+    default = prompt_template_descriptor(
+        directory=prompt_templates_dir(state.settings),
+        purpose="report",
+        template_key=payload.type,
+    )
 
     async with state.db.session(user_id=user_id, begin=True) as session:
         try:

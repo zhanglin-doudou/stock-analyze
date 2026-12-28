@@ -348,12 +348,25 @@ async def _persona_build(
     session: AsyncSession,
     job: JobPayload,
     clock: Clock,
-    _services: WorkerServices,
+    services: WorkerServices,
 ) -> dict[str, Any] | None:
-    """T-CS-17a：画像取数 → 中性标签 → 快照幂等落库。"""
+    """T-CS-17a：画像取数 → 中性标签 →（可选）LLM 短评 → 快照幂等落库。"""
+    from stock_delivery.strategy.persona_comment import PersonaCommentGenerator
     from stock_review.application.persona import run_persona_job
 
-    return await run_persona_job(queue, session, job, clock)
+    generator: Any = None
+    try:
+        if services.settings.persona_comment_enabled:
+            # 复用报告/聊天的用户模型路由（llm_prefs → factory/默认）。
+            user_id = uuid.UUID(str(job["user_id"]))
+            llm = await _resolve_report_llm(services, session, user_id)
+            generator = PersonaCommentGenerator(llm=llm, settings=services.settings)
+        else:
+            # kill switch 关：仍注入生成器，由它返回 unavailable/LLM_DISABLED（不调用 LLM）。
+            generator = PersonaCommentGenerator(llm=services.llm, settings=services.settings)
+    except Exception:
+        generator = None
+    return await run_persona_job(queue, session, job, clock, comment_generator=generator)
 
 
 class _ReportJobReporter:
@@ -405,20 +418,20 @@ async def _report_generate(
     services: WorkerServices,
 ) -> dict[str, Any] | None:
     """API-039 / 自动调度：先建期数据，再调 LLM plan-execute 生成报告并写 trace。"""
+    from stock_contracts.prompts import compute_prompt_hash
     from stock_contracts.reports import REPORT_TYPES
     from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
     from stock_delivery.reports.generator import ReportGenerator, ReportRequest
-    from stock_platform.report_templates import (
-        compute_skill_hash,
-        load_default_template,
-        report_templates_dir,
+    from stock_platform.prompt_templates import (
+        prompt_template_descriptor,
+        prompt_templates_dir,
     )
     from stock_platform.repositories.chat import ChatRepository
     from stock_review.application.assets import market_data_cutoff
     from stock_review.application.chat.facade import ChatQueryFacade
     from stock_review.application.chat.provider import BuiltinToolProvider
     from stock_review.application.report_build import build_period
-    from stock_review.repositories.report import ReportRepository, ReportTemplateRepository
+    from stock_review.repositories.report import PromptTemplateRepository, ReportRepository
 
     user_id = uuid.UUID(str(job["user_id"]))
     job_id = str(job["id"])
@@ -450,13 +463,16 @@ async def _report_generate(
 
     skill_content = str(row.get("skill_content") or "")
     if not skill_content:
-        snapshot = await ReportTemplateRepository(session).get(user_id, report_type)
+        snapshot = await PromptTemplateRepository(session).get(user_id, "report", report_type)
         skill_content = str((snapshot or {}).get("content") or "")
     if not skill_content:
-        skill_content = load_default_template(
-            report_templates_dir(services.settings), report_type
-        ).content
-    skill_hash = str(row.get("skill_hash") or "") or compute_skill_hash(skill_content)
+        default = prompt_template_descriptor(
+            directory=prompt_templates_dir(services.settings),
+            purpose="report",
+            template_key=report_type,
+        )
+        skill_content = default.default_content
+    skill_hash = str(row.get("skill_hash") or "") or compute_prompt_hash(skill_content)
 
     async def checkpoint(percent: int, stage: str) -> bool:
         await queue.progress_committed(user_id, job_id, percent=percent, stage=stage)

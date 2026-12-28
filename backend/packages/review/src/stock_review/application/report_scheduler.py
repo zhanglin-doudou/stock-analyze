@@ -29,14 +29,17 @@ from stock_platform.jobs import JobQueue
 from stock_platform.models import UserSetting
 from stock_platform.obs import get_logger
 from stock_platform.ports import MarketDataSource
-from stock_platform.report_templates import load_default_template, report_templates_dir
+from stock_platform.prompt_templates import (
+    prompt_template_descriptor,
+    prompt_templates_dir,
+)
 from stock_platform.repositories.chat import ChatRepository
 
 from stock_review.metrics.datasets import DEFAULT_BENCHMARK, benchmark_fetch_symbol
 from stock_review.repositories.report import (
+    PromptTemplateRepository,
     ReportRepository,
     ReportScheduleEventRepository,
-    ReportTemplateRepository,
 )
 
 log = get_logger("stock_review.report_scheduler")
@@ -209,11 +212,15 @@ async def _enabled_users(session: AsyncSession, report_type: str) -> list[uuid.U
 async def _skill_snapshot(
     session: AsyncSession, user_id: uuid.UUID, report_type: str, settings: Settings
 ) -> tuple[str, str]:
-    row = await ReportTemplateRepository(session).get(user_id, report_type)
-    if row is not None and not row["is_default"]:
-        return str(row["content"]), str(row["skill_hash"])
-    default = load_default_template(report_templates_dir(settings), report_type)
-    return default.content, default.skill_hash
+    row = await PromptTemplateRepository(session).get(user_id, "report", report_type)
+    if row is not None:
+        return str(row["content"]), str(row["content_hash"])
+    default = prompt_template_descriptor(
+        directory=prompt_templates_dir(settings),
+        purpose="report",
+        template_key=report_type,
+    )
+    return default.default_content, default.content_hash
 
 
 async def run_auto_reports(

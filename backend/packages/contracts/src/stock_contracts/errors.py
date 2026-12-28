@@ -63,7 +63,7 @@ class ErrorCode(StrEnum):
     IMPORT_CHAIN_DISCONTINUOUS = "IMPORT_CHAIN_DISCONTINUOUS"
     # ── 报告 / 导出 / 分享 ────────────────────────────────
     REPORT_NOT_READY = "REPORT_NOT_READY"
-    REPORT_TEMPLATE_CONFLICT = "REPORT_TEMPLATE_CONFLICT"
+    PROMPT_TEMPLATE_CONFLICT = "PROMPT_TEMPLATE_CONFLICT"
     # 认知策略 P0（API-134）：持仓/暴露基线尚未构建，不能只刷行业列
     HOLDINGS_BASE_NOT_READY = "HOLDINGS_BASE_NOT_READY"
     # 认知策略 P1（2026-12-18 设计 §10.6）：只新增 4 个，其余复用
@@ -279,9 +279,9 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             True,
         ),
         _p(
-            ErrorCode.REPORT_TEMPLATE_CONFLICT,
+            ErrorCode.PROMPT_TEMPLATE_CONFLICT,
             412,
-            "报告模板刚被改过。",
+            "提示词模板刚被改过。",
             "重新获取最新模板后再保存。",
             False,
         ),
@@ -341,7 +341,7 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             ErrorCode.INVALID_PERIOD,
             422,
             "时间区间不合法。",
-            "用 YYYY-MM 或 from/to（半开区间）。",
+            "用 YYYY、YYYY-H1、YYYY-H2、YYYY-MM 或 YYYY-MM-DD..YYYY-MM-DD。",
             False,
         ),
         _p(

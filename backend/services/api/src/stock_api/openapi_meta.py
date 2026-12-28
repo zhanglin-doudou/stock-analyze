@@ -2321,7 +2321,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "INSUFFICIENT_SCOPE",
         ],
     },
-    "getReportTemplate": {
+    "getPromptTemplate": {
         "api_id": "API-125",
         "scope": "read",
         "idempotent": False,
@@ -2335,13 +2335,13 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "ADMIN_CANNOT_READ_TRADES",
         ],
     },
-    "putReportTemplate": {
+    "putPromptTemplate": {
         "api_id": "API-126",
         "scope": "write",
         "idempotent": True,
         "async": False,
         "error_codes": [
-            "REPORT_TEMPLATE_CONFLICT",
+            "PROMPT_TEMPLATE_CONFLICT",
             "VALIDATION_ERROR",
             "TOKEN_EXPIRED",
             "TOKEN_REVOKED",
@@ -2350,7 +2350,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "ADMIN_CANNOT_READ_TRADES",
         ],
     },
-    "revertReportTemplate": {
+    "revertPromptTemplate": {
         "api_id": "API-127",
         "scope": "write",
         "idempotent": True,

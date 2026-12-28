@@ -147,3 +147,44 @@ async def test_api_110_empty_data_returns_zero(client: httpx.AsyncClient, user: 
     resp = await client.post(_RESET, headers={**user.headers, "Idempotency-Key": _KEY})
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"deleted": {}, "total": 0}
+
+
+async def test_api_110_reset_deletes_prompt_template_and_persona_snapshot(
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, account_factory: Any
+) -> None:
+    alice = await account_factory()
+    bob = await account_factory()
+    for account in (alice, bob):
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "insert into review.prompt_template "
+                    "(user_id, purpose, template_key, content_hash, content) "
+                    "values (:uid, 'persona', 'comment', 'h1', 'only {{tags}}')"
+                ),
+                {"uid": account.user_id},
+            )
+            await conn.execute(
+                text(
+                    "insert into review.persona_snapshot "
+                    "(id, user_id, period_start, period_end, status, engine_version, "
+                    " features_version, inputs_hash, sample, dimensions, tags, comparison, "
+                    " missing, computed_at, llm_comment_status, llm_comment_text, "
+                    " llm_comment_generated_at) "
+                    "values (:id, :uid, '2026-01-01', '2026-06-30', 'insufficient', "
+                    " 'persona_engine@1.2.0', 'features@1.1', :ih, '{}'::jsonb, '{}'::jsonb, "
+                    " '[]'::jsonb, '{}'::jsonb, '[]'::jsonb, now(), 'ok', '样本不足，暂不判断。', now())"
+                ),
+                {"id": str(uuid.uuid4()), "uid": account.user_id, "ih": uuid.uuid4().hex * 2},
+            )
+
+    resp = await client.post(_RESET, headers={**alice.headers, "Idempotency-Key": _KEY})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["deleted"] == {"prompt_template": 1, "persona_snapshot": 1}
+    assert body["total"] == 2
+
+    assert await _count(owner_engine, "review.prompt_template", alice.user_id) == 0
+    assert await _count(owner_engine, "review.persona_snapshot", alice.user_id) == 0
+    assert await _count(owner_engine, "review.prompt_template", bob.user_id) == 1
+    assert await _count(owner_engine, "review.persona_snapshot", bob.user_id) == 1
