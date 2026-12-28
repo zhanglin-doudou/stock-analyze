@@ -51,6 +51,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "报告分享是 bearer 能力表：匿名读无 app.user_id，只能按 token_hash 精确查；"
         "归属过滤由仓储显式 user_id 保证（docs/architecture/2026-12-18-report-share.md）"
     ),
+    ("review", "persona_share"): (
+        "人物画像分享是 bearer 能力表：匿名读无 app.user_id，只能按 token_hash 精确查；"
+        "归属过滤由仓储显式 user_id 保证（docs/architecture/2026-12-28-persona-share-design.md）"
+    ),
 }
 
 _TENANT_EXPR = re.compile(r"app\.user_id")

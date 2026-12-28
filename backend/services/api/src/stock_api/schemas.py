@@ -3649,6 +3649,43 @@ class PersonaRebuildAccepted(StrictModel):
     links: JobLinks
 
 
+# ── 人物画像分享（API-168~171，2026-12-28）────────────────────
+class PersonaShareCreateIn(StrictModel):
+    period_start: date
+    period_end: date
+
+
+class PersonaShareOut(StrictModel):
+    """API-168/169：当前区间活跃分享链接（含完整 url）。"""
+
+    share_id: str
+    url: str
+    token_prefix: str
+    period_start: date
+    period_end: date
+    created_at: datetime
+    expires_at: datetime | None = None
+
+
+class PersonaShareMetaOut(StrictModel):
+    """API-169：当前区间活跃分享；未开启/已撤销时 `share=null`。"""
+
+    share: PersonaShareOut | None = None
+
+
+class PersonaShareCreatedOut(StrictModel):
+    """API-168：创建/复用分享链接（share 必填，与 API-169 同形状）。"""
+
+    share: PersonaShareOut
+
+
+class SharedPersonaOut(StrictModel):
+    """API-171：匿名只读分享结果（该区间最新快照 + 短评，无账号信息）。"""
+
+    snapshot: PersonaSummaryOut
+    comment: PersonaCommentOut | None = None
+
+
 class TradeContextBuildAccepted(StrictModel):
     """API-164：重建逐笔上下文的 202 响应（单飞复用/幂等重放语义同其它构建任务）。"""
 

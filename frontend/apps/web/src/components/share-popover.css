@@ -1,0 +1,91 @@
+/* 统一分享 Popover（报告分享 / 人物画像分享，2026-12-28） */
+.share-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.share-popover.reports-share {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.share-popover.reports-share .share-popover-trigger {
+  width: 100%;
+  justify-content: center;
+}
+
+.share-popover-hint {
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.share-popover-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.share-popover-safety {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.share-popover-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.share-popover-error {
+  margin: 0 0 6px;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.share-popover-url {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  padding: 8px 10px;
+}
+
+.share-popover-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.share-popover-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-popover-revoke {
+  color: var(--danger);
+}
+
+.share-popover-note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}

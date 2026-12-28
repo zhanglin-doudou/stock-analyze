@@ -58,6 +58,10 @@ import type {
   PersonaPage,
   PersonaRebuildAccepted,
   PersonaRebuildIn,
+  PersonaShareCreatedOut,
+  PersonaShareCreateIn,
+  PersonaShareMetaOut,
+  SharedPersonaOut,
   TradeContextBuildAccepted,
   Preview,
   PreviewOptions,
@@ -1734,6 +1738,39 @@ export function createClient(options: ClientOptions) {
     },
   };
 
+  /** API-168~171：人物画像按区间分享（owner 管理 + 匿名只读）。 */
+  const personaShares = {
+    /** API-168：按区间开启分享（首次 201，已有活跃链接返回原链接 200）。 */
+    create(body: PersonaShareCreateIn) {
+      return send<PersonaShareCreatedOut>({
+        path: "/persona/shares",
+        method: "POST",
+        body,
+      }).then((r) => r.data);
+    },
+    /** API-169：回显区间当前活跃链接；未开启/已撤销时 `share=null`。 */
+    getForPeriod(periodStart: string, periodEnd: string) {
+      return send<PersonaShareMetaOut>({
+        path: "/persona/share",
+        query: { period_start: periodStart, period_end: periodEnd },
+      }).then((r) => r.data);
+    },
+    /** API-170：撤销分享（幂等 204，立即生效）。 */
+    revoke(shareId: string) {
+      return send<void>({
+        path: `/persona/shares/${encodeURIComponent(shareId)}`,
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    /** API-171：匿名读取指定区间最新画像（404 不存在 / 410 SHARE_EXPIRED）。 */
+    getAnonymous(token: string) {
+      return send<SharedPersonaOut>({
+        path: `/persona-shares/${encodeURIComponent(token)}`,
+        omitAuth: true,
+      }).then((r) => r.data);
+    },
+  };
+
   /** API-161：声明 vs 实际 / 期间 A/B / 版本 A/B。 */
   const strategyComparisons = {
     get(query: {
@@ -1789,6 +1826,7 @@ export function createClient(options: ClientOptions) {
     strategyTemplates,
     strategyEvaluations,
     persona,
+    personaShares,
     tradeContexts,
     strategyComparisons,
     metrics: metricsApi,

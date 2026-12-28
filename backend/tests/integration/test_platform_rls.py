@@ -48,6 +48,9 @@ EXEMPT_TABLES: frozenset[tuple[str, str]] = frozenset(
         # 能力表（bearer 凭证）：匿名读无 app.user_id，按 api_token 先例豁免 RLS；
         # 归属过滤由仓储显式 user_id 保证（docs/architecture/2026-12-18-report-share.md）。
         ("review", "report_share"),
+        # 2026-12-28：人物画像分享同属能力表（匿名读按 token_hash 精确查），
+        # owner 侧由仓储显式 user_id 过滤；见 2026-12-28-persona-share-design.md。
+        ("review", "persona_share"),
     }
 )
 

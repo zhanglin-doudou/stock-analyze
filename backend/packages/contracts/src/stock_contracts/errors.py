@@ -63,6 +63,7 @@ class ErrorCode(StrEnum):
     IMPORT_CHAIN_DISCONTINUOUS = "IMPORT_CHAIN_DISCONTINUOUS"
     # ── 报告 / 导出 / 分享 ────────────────────────────────
     REPORT_NOT_READY = "REPORT_NOT_READY"
+    PERSONA_NOT_READY = "PERSONA_NOT_READY"
     PROMPT_TEMPLATE_CONFLICT = "PROMPT_TEMPLATE_CONFLICT"
     # 认知策略 P0（API-134）：持仓/暴露基线尚未构建，不能只刷行业列
     HOLDINGS_BASE_NOT_READY = "HOLDINGS_BASE_NOT_READY"
@@ -271,6 +272,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.IMPORT_PREVIEW_EXPIRED, 410, "预览已过期。", "重新上传并预览。", True),
         _p(ErrorCode.IMPORT_PREVIEW_NOT_FOUND, 404, "找不到这次预览。", "重新上传并预览。", False),
         _p(ErrorCode.REPORT_NOT_READY, 409, "报告还在生成中。", "稍后重试或订阅任务事件。", True),
+        _p(
+            ErrorCode.PERSONA_NOT_READY,
+            409,
+            "所选区间还没有人物画像，暂不能分享。",
+            "先重建该区间的人物画像后再开启分享。",
+            False,
+        ),
         _p(
             ErrorCode.HOLDINGS_BASE_NOT_READY,
             409,
@@ -541,7 +549,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 72
+SEED_ERROR_COUNT = 73
 
 
 def problem_catalog() -> list[Problem]:

@@ -16,7 +16,7 @@ import { toast } from "../ui/Toast";
 import { ReportBody } from "../ui/ReportBody";
 import { TraceDetailTimeline } from "../assistant/timeline";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
-import { ShareCard } from "./reports/ShareCard";
+import { SharePopover } from "../components/SharePopover";
 import {
   ReportGenerationProvider,
   generationLabel,
@@ -614,7 +614,30 @@ function ReportsContent() {
 
       <div className="reports-body">
         <section className="reports-period" aria-label="报告期间选择">
-          <ShareCard report={detail} />
+          <SharePopover
+            className="reports-share"
+            ariaLabel="报告分享"
+            shareable={Boolean(detail && detail.status === "succeeded" && detail.content)}
+            hint={
+              !detail
+                ? "打开一份已生成的报告后可生成链接。"
+                : detail.status !== "succeeded"
+                  ? "报告生成完成后可生成链接。"
+                  : !detail.content
+                    ? "报告正文尚未生成，暂不能生成链接。"
+                    : null
+            }
+            reloadKey={detail?.report_id ?? ""}
+            loadShare={() =>
+              detail ? api.shares.getForReport(detail.report_id) : Promise.resolve({ share: null })
+            }
+            createShare={() =>
+              detail
+                ? api.shares.create(detail.report_id, newIdempotencyKey())
+                : Promise.resolve({ share: null })
+            }
+            revokeShare={(shareId) => api.shares.revoke(shareId)}
+          />
           <ReportPeriodPicker
             type={type}
             period={period}

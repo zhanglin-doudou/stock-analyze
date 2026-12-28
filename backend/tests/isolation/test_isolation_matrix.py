@@ -606,6 +606,10 @@ ADMIN_FORBIDDEN: list[tuple[str, str]] = [
     ("get", "/persona/history"),
     ("post", "/persona/rebuild"),
     ("get", "/strategy-comparisons"),
+    # 2026-12-28（API-168~170）：人物画像分享（身份越权 → 403）
+    ("post", "/persona/shares"),
+    ("get", "/persona/share"),
+    ("delete", "/persona/shares/{share_id}"),
 ]
 
 #: 列表型端点：A/B 各自造数据，B 的列表不得包含 A 的行（跨租户列表隔离）
@@ -761,6 +765,8 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("post", "/reports/{report_id}/shares"),
     ("get", "/reports/{report_id}/share"),
     ("delete", "/shares/{share_id}"),
+    # 2026-12-28（API-170 人物画像分享撤销；跨租户 → 404）
+    ("delete", "/persona/shares/{share_id}"),
     # 2026-12-18（API-131/132/134/135/136 认知策略 P0）
     ("get", "/holdings/daily"),
     ("get", "/portfolio/exposure"),
@@ -799,6 +805,10 @@ UNAUTHENTICATED_MATRIX: list[tuple[str, str]] = [
     ("get", "/persona/history"),
     ("post", "/persona/rebuild"),
     ("get", "/strategy-comparisons"),
+    # 2026-12-28（API-168~170 人物画像分享；API-171 公开端点不入)
+    ("post", "/persona/shares"),
+    ("get", "/persona/share"),
+    ("delete", "/persona/shares/{share_id}"),
 ]
 
 #: 路径参数占位值（只用于越权/401 用例；资源不存在时恰好也走 404 分支）。
@@ -850,6 +860,8 @@ _REQUIRED_QUERY: dict[tuple[str, str], str] = {
         "?strategy_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e5f&mode=declared"
         "&run_id=018f6b1c-7d2e-7a4b-9c3f-0a1b2c3d4e62"
     ),
+    # 2026-12-28（API-169）：区间必填（否则 422 而非 401/403）
+    ("get", "/persona/share"): "?period_start=2026-01-01&period_end=2026-01-31",
 }
 
 
@@ -986,6 +998,8 @@ def _unauth_kwargs(method: str, template: str) -> dict[str, Any]:
     elif template == "/persona/rebuild":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
         kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-03-31"}
+    elif template == "/persona/shares" and method == "post":
+        kwargs["json"] = {"period_start": "2026-01-01", "period_end": "2026-01-31"}
     elif template == "/trade-contexts/rebuild":
         kwargs["headers"] = {"Idempotency-Key": "unauth-probe-" + "x" * 20}
     return kwargs
@@ -1274,6 +1288,8 @@ async def test_admin_forbidden_on_business_data(
     elif template == "/reports":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"type": "monthly", "period": "2026-05"}
+    elif template == "/persona/shares" and method == "post":
+        json_body = {"period_start": "2026-01-01", "period_end": "2026-01-31"}
     elif template == "/strategies" and method == "post":
         headers["Idempotency-Key"] = "admin-probe-" + "x" * 20
         json_body = {"title": "admin probe", "content_md": "# probe"}

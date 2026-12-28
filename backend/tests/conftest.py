@@ -85,6 +85,8 @@ _REVIEW_TABLES = (
     "report_schedule_event",
     # 2026-12-18：报告分享（能力表，无 RLS；仍需逐用例清空）
     "report_share",
+    # 2026-12-28：人物画像分享（能力表，无 RLS；仍需逐用例清空）
+    "persona_share",
     # 2026-12-18：认知策略 P0（迁移 0033/0034）
     "holding_daily",
     "portfolio_exposure_daily",

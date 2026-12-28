@@ -11,6 +11,7 @@ import { api } from "../../client";
 vi.mock("../../client", () => ({
   api: {
     persona: { get: vi.fn(), history: vi.fn(), rebuild: vi.fn() },
+    personaShares: { getForPeriod: vi.fn(), create: vi.fn(), revoke: vi.fn() },
     promptTemplates: { get: vi.fn(), put: vi.fn(), revert: vi.fn() },
     assets: { list: vi.fn(), build: vi.fn() },
     tradeContexts: { rebuild: vi.fn() },
@@ -134,6 +135,7 @@ beforeEach(() => {
   window.localStorage.clear();
   vi.clearAllMocks();
   personaApi.history.mockResolvedValue({ items: [], next_cursor: null } as never);
+  vi.mocked(api.personaShares.getForPeriod).mockResolvedValue({ share: null });
   personaApi.rebuild.mockResolvedValue({
     job_id: "job_persona",
     type: "persona_build",
@@ -193,6 +195,41 @@ describe("人物画像页（/persona）", () => {
     // 无上期同类型对比
     expect(screen.getByText(/暂无可对比的上一期同类型画像/)).toBeTruthy();
     expect(screen.getByText("还没有历史快照。")).toBeTruthy();
+  });
+
+  it("按当前精确区间生成链接并展示分享链接", async () => {
+    mockCurrent(makeSnapshot(), makeComment("ok"));
+    const getShare = vi.mocked(api.personaShares.getForPeriod);
+    const createShare = vi.mocked(api.personaShares.create);
+    createShare.mockResolvedValue({
+      share: {
+        share_id: "psh_1",
+        url: "http://localhost:5173/s?token=shr_x&type=persona",
+        token_prefix: "shr_",
+        period_start: "2026-01-01",
+        period_end: "2026-06-30",
+        created_at: "2026-12-28T08:00:00+08:00",
+        expires_at: null,
+      },
+    });
+    renderPage();
+
+    await screen.findByText("总体概览");
+    await waitFor(() =>
+      expect(getShare).toHaveBeenCalledWith("2026-01-01", "2026-06-30"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "生成链接" }));
+    const createButtons = await screen.findAllByRole("button", { name: "生成链接" });
+    fireEvent.click(createButtons[createButtons.length - 1]);
+    await waitFor(() =>
+      expect(createShare).toHaveBeenCalledWith({
+        period_start: "2026-01-01",
+        period_end: "2026-06-30",
+      }),
+    );
+    expect(
+      await screen.findByDisplayValue("http://localhost:5173/s?token=shr_x&type=persona"),
+    ).toBeTruthy();
   });
 
   it("缺少规则评估时展示调整认知策略入口并携带期间参数", async () => {

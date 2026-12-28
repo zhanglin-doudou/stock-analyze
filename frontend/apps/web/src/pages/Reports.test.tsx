@@ -715,8 +715,13 @@ describe("Reports 分享卡", () => {
 
   async function openShareCard() {
     const region = await screen.findByRole("region", { name: "报告分享" });
-    fireEvent.click(within(region).getByRole("button", { name: /分享/ }));
+    fireEvent.click(within(region).getByRole("button", { name: "生成链接" }));
     return region;
+  }
+
+  async function clickCreateInPopover() {
+    const buttons = await screen.findAllByRole("button", { name: "生成链接" });
+    fireEvent.click(buttons[buttons.length - 1]);
   }
 
   it("无活跃链接：生成后展示完整 URL 并自动复制", async () => {
@@ -725,13 +730,13 @@ describe("Reports 分享卡", () => {
     await screen.findByRole("heading", { name: "2026-05 月报" });
     await openShareCard();
 
-    fireEvent.click(await screen.findByRole("button", { name: "生成链接" }));
+    await clickCreateInPopover();
 
     await waitFor(() => expect(createReportShare).toHaveBeenCalledTimes(1));
     expect(createReportShare).toHaveBeenCalledWith("rpt_1", expect.any(String));
     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith(SHARE.url);
-    expect(screen.getByText("永久有效，撤销后失效")).toBeTruthy();
+    expect(screen.getByText(/分享内容安全/)).toBeTruthy();
     expect(await screen.findByText("分享链接已生成，已复制。")).toBeTruthy();
   });
 
@@ -742,10 +747,7 @@ describe("Reports 分享卡", () => {
     await openShareCard();
 
     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
-    const createdLine = screen.getByText(/创建于/);
-    expect(createdLine.querySelector("time")?.getAttribute("datetime")).toBe(
-      new Date(SHARE.created_at).toISOString(),
-    );
+    expect(screen.getByText(/分享内容安全/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
   });
@@ -780,7 +782,7 @@ describe("Reports 分享卡", () => {
     expect(screen.getByText("分享链接已撤销，可随时重新生成。")).toBeTruthy();
     expect(screen.queryByDisplayValue(SHARE.url)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "生成链接" }));
+    await clickCreateInPopover();
     await waitFor(() => expect(createReportShare).toHaveBeenCalledTimes(1));
     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
   });
@@ -813,12 +815,13 @@ describe("Reports 分享卡", () => {
     expect(await screen.findByText("上一版链接已失效，可重新生成。")).toBeTruthy();
   });
 
-  it("没有已生成报告时隐藏分享按钮并说明原因", async () => {
+  it("没有已生成报告时禁用生成链接按钮并说明原因", async () => {
     listReports.mockResolvedValue({ items: [], next_cursor: null });
     renderReports();
     const region = await screen.findByRole("region", { name: "报告分享" });
-    expect(within(region).queryByRole("button", { name: /分享/ })).toBeNull();
-    expect(screen.getByText("打开一份已生成的报告后可分享。")).toBeTruthy();
+    const trigger = within(region).getByRole("button", { name: "生成链接" });
+    expect((trigger as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("打开一份已生成的报告后可生成链接。")).toBeTruthy();
     expect(getReportShare).not.toHaveBeenCalled();
   });
 });

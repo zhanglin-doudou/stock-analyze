@@ -37,6 +37,9 @@ AUDIT_ACTIONS: Final[frozenset[str]] = frozenset(
         # 报告分享（2026-12-18）
         "report.share.create",
         "report.share.revoke",
+        # 人物画像分享（2026-12-28）
+        "persona.share.create",
+        "persona.share.revoke",
         # 认知策略（2026-12-18，P1 文档 CRUD）
         "strategy.archive",
         "strategy.activate",

@@ -1556,8 +1556,54 @@ class PersonaSnapshot(Base):
     llm_comment_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PersonaShare(Base):
+    """人物画像分享链接（2026-12-28）：一用户一区间一活跃链接，撤销后可再生成。
+
+    **RLS 例外（能力表）**：匿名访问没有 `app.user_id`，本表按 `platform.api_token`
+    / `review.report_share` 先例不开 RLS——token 是 bearer 能力凭证，唯一匿名入口是
+    `token_hash` 精确查询；仓储对 owner 侧操作（创建/回显/撤销）仍显式收 `user_id`
+    过滤。文档见 `docs/architecture/2026-12-28-persona-share-design.md`。
+
+    - 分享内容不落快照：匿名读按 `(user_id, period_start, period_end)` 读取该区间
+      最新 `persona_snapshot`，重建画像后链接内容自动更新。
+    - `token_plain` 仅用于刷新回显完整 URL（明文入库，等价于链接本身的泄露面）。
+    """
+
+    __tablename__ = "persona_share"
+    __table_args__ = (
+        Index(
+            "uq_persona_share_active",
+            "user_id",
+            "period_start",
+            "period_end",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_persona_share_user_at", "user_id", text("created_at DESC")),
+        CheckConstraint("period_start <= period_end", name="ck_persona_share_period"),
+        {"schema": SCHEMA},
+    )
+
+    share_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey(USER_FK, ondelete="CASCADE"), nullable=False
+    )
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    token_plain: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    access_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # 供迁移/RLS 门禁/测试 TRUNCATE 引用的表名清单（避免手写遗漏）
-# 注：`report_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
+# 注：`report_share` / `persona_share` 是能力表（无 RLS），不在本清单内，见类 docstring。
 REVIEW_TABLES: tuple[str, ...] = (
     Round.__tablename__,
     RoundFill.__tablename__,
@@ -1589,6 +1635,9 @@ REVIEW_TABLES: tuple[str, ...] = (
     PersonaSnapshot.__tablename__,
 )
 
+# 能力表（无 RLS，不进 REVIEW_TABLES）：`report_share` / `persona_share`；
+# 各自类 docstring 说明匿名入口与归属过滤约束。
+
 __all__ = [
     "ASSET_BUILD_MODES",
     "ASSET_BUILD_STATUSES",
@@ -1616,6 +1665,7 @@ __all__ = [
     "MetricDependency",
     "MetricResult",
     "NavDaily",
+    "PersonaShare",
     "PersonaSnapshot",
     "PortfolioExposureDaily",
     "PromptTemplate",

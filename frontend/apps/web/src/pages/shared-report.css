@@ -91,6 +91,16 @@
   padding: 20px 22px;
 }
 
+.shared-persona {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.shared-persona .shared-footnote {
+  margin-top: 8px;
+}
+
 .shared-report-head h1 {
   margin: 0 0 6px;
   font-size: 24px;
