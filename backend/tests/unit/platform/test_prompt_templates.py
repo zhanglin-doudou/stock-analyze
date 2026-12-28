@@ -187,7 +187,7 @@ def test_persona_comment_default_descriptor() -> None:
     )
     assert descriptor.default_content == PERSONA_COMMENT_DEFAULT_USER_PROMPT
     assert descriptor.content_hash == (
-        "sha256:494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e"
+        "sha256:3f22ad4497f606a0d350ee12961a5ca71263ba5599183e6f85b39b6402f0f261"
     )
     assert descriptor.system_prompt == PERSONA_COMMENT_SYSTEM_PROMPT
     assert descriptor.variables == PERSONA_COMMENT_PLACEHOLDERS
