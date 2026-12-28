@@ -9,7 +9,7 @@ import type {
   ReportEvent,
   ReportListItemOut,
   ReportShareOut,
-  ReportTemplateOut,
+  PromptTemplateOut,
 } from "@sa/api-client";
 import { Reports } from "./Reports";
 import { api } from "../client";
@@ -31,7 +31,7 @@ vi.mock("../client", () => ({
       revoke: vi.fn(),
       getAnonymous: vi.fn(),
     },
-    reportTemplates: {
+    promptTemplates: {
       get: vi.fn(),
       put: vi.fn(),
       revert: vi.fn(),
@@ -53,9 +53,9 @@ const reportEvents = vi.mocked(api.reports.events);
 const getReportShare = vi.mocked(api.shares.getForReport);
 const createReportShare = vi.mocked(api.shares.create);
 const revokeReportShare = vi.mocked(api.shares.revoke);
-const getTemplate = vi.mocked(api.reportTemplates.get);
-const putTemplate = vi.mocked(api.reportTemplates.put);
-const revertTemplate = vi.mocked(api.reportTemplates.revert);
+const getTemplate = vi.mocked(api.promptTemplates.get);
+const putTemplate = vi.mocked(api.promptTemplates.put);
+const revertTemplate = vi.mocked(api.promptTemplates.revert);
 const getTrace = vi.mocked(api.chat.getTrace);
 const listTrades = vi.mocked(api.trades.list);
 
@@ -87,11 +87,17 @@ const DETAIL: ReportDetailOut = {
   error: null,
 };
 
-const TEMPLATE: ReportTemplateOut = {
-  type: "monthly",
+const TEMPLATE: PromptTemplateOut = {
+  purpose: "report",
+  template_key: "monthly",
   content: "# 月报\n请调用 load_report 对比上期。",
-  skill_hash: "sha256:" + "b".repeat(64),
+  default_content: "# 月报\n请调用 load_report 对比上期。",
+  content_hash: "sha256:" + "b".repeat(64),
   is_default: true,
+  variables: [],
+  system_prompt: null,
+  max_length: 8000,
+  updated_at: null,
 };
 
 const TRACE = {
@@ -507,7 +513,7 @@ describe("Reports", () => {
       title: "Conflict",
       status: 412,
       detail: "stale",
-      code: "REPORT_TEMPLATE_CONFLICT",
+      code: "PROMPT_TEMPLATE_CONFLICT",
       user_message: "模板已被修改",
       what_to_do: "刷新后重试",
       retryable: false,
@@ -525,9 +531,10 @@ describe("Reports", () => {
 
     await waitFor(() => expect(putTemplate).toHaveBeenCalled());
     expect(putTemplate).toHaveBeenCalledWith(
+      "report",
       "monthly",
       { content: "# 新模板\n对比上期。" },
-      TEMPLATE.skill_hash,
+      TEMPLATE.content_hash,
     );
     expect(await screen.findByText(/模板已被其他标签页修改/)).toBeTruthy();
   });

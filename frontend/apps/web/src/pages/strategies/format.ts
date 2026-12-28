@@ -1,7 +1,5 @@
 import type {
-  AssetBuildState,
   ComparisonSide,
-  PersonaSummary,
   ScaledValue,
   StrategyDocStatus,
   StrategyEvalRun,
@@ -11,7 +9,6 @@ import type {
   StrategyRuleStatus,
   StrategyVerdict,
 } from "@sa/api-client";
-import { personaEvidenceHelp } from "./personaHelp";
 
 /**
  * 认知策略页面的纯展示辅助。
@@ -249,83 +246,6 @@ export function summaryNumber(run: StrategyEvalRun, key: string): number | undef
   return typeof value === "number" ? value : undefined;
 }
 
-/** 画像样本摘要（后端计数字段，前端不计算）。 */
-export function personaSampleRows(sample: PersonaSummary["sample"]): Array<[string, string]> {
-  const kindLabels: Record<string, string> = {
-    month: "月度",
-    quarter: "季度",
-    year: "年度",
-    custom: "自定义",
-  };
-  return [
-    ["期间类型", kindLabels[sample.period_kind] ?? sample.period_kind],
-    ["交易日", String(sample.days)],
-    ["买入笔数", String(sample.entries)],
-    ["清仓笔数", String(sample.exits)],
-    ["回合数", String(sample.rounds)],
-    ["旗标数", String(sample.flags)],
-    ["可判定规则", String(sample.rule_measurable)],
-    ["规则数据覆盖", `${sample.rule_data_coverage}%`],
-  ];
-}
-
-/** 后端已是整数百分比的键；展示时只补 `%`，不做换算。 */
-const PERSONA_PERCENT_KEYS = new Set(["pass_pct", "rule_coverage", "data_coverage"]);
-
-/** 画像维度值：`*_units` 按 evidence.scale 格式化为小数；null 显式 `—`，不展示裸整数。 */
-function personaFactValue(key: string, value: unknown, scale: number): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "boolean") return value ? "是" : "否";
-  if (typeof value === "number") {
-    if (key.endsWith("_units") && Number.isInteger(value)) {
-      return formatScaled({ value: String(value), scale });
-    }
-    return PERSONA_PERCENT_KEYS.has(key) ? `${value}%` : String(value);
-  }
-  if (typeof value === "string") return value;
-  return "—";
-}
-
-/** 画像维度卡的一行：展示名 + 已格式化值 + 可选说明（QuestionText）。 */
-export interface PersonaFactRow {
-  label: string;
-  value: string;
-  /** 文档「卡片问号」为「是」时的口径说明；其余行为 null。 */
-  help: string | null;
-}
-
-/** 维度卡样本标签：可展示时只给样本数，样本不足时同时给出门槛下限。 */
-export function personaSampleLabel(
-  sample: Record<string, unknown>,
-  status: "ok" | "insufficient",
-): string {
-  const n = typeof sample["n"] === "number" ? String(sample["n"]) : "—";
-  const min = typeof sample["min"] === "number" ? String(sample["min"]) : "—";
-  return status === "ok" ? `样本数${n}` : `样本数${n}，不足${min}`;
-}
-
-/**
- * 画像维度证据 → 可读键值行（样本数放在维度卡 ToneTag，不进入明细行）。
- *
- * evidence 的展示名与口径说明来自 `docs/user-guide/cognitive-strategy-persona.md`
- * （`personaHelp.ts` 解析），前端不维护第二份文案；文档缺行时该行不渲染。
- */
-export function personaFactRows(evidence: Record<string, unknown>): PersonaFactRow[] {
-  const scale = typeof evidence["scale"] === "number" ? evidence["scale"] : 8;
-  const rows: PersonaFactRow[] = [];
-  for (const [key, value] of Object.entries(evidence)) {
-    if (key === "scale") continue;
-    const doc = personaEvidenceHelp(key);
-    if (!doc) continue;
-    rows.push({
-      label: doc.name,
-      value: personaFactValue(key, value, scale),
-      help: doc.question ? doc.description : null,
-    });
-  }
-  return rows;
-}
-
 /** 证据深链：只跳转现有页面；无法定位时返回 null（展示 api_path 原文）。 */
 export function evidenceLink(type: string, sourceId: string): string | null {
   if (type === "round") return `/rounds/${encodeURIComponent(sourceId)}`;
@@ -335,36 +255,6 @@ export function evidenceLink(type: string, sourceId: string): string | null {
     return "/trades";
   }
   return null;
-}
-
-const ASSET_BUILD_STATE_LABELS: Record<string, string> = {
-  missing: "未构建",
-  current: "最新",
-  stale: "待更新",
-  blocked: "阻断",
-};
-
-const ASSET_BUILD_LAST_STATUS_LABELS: Record<string, string> = {
-  ok: "正常",
-  degraded: "降级",
-  blocked: "阻断",
-};
-
-/** 资产构建状态回显（画像页数据源缺口卡；完整版在 `/assets`）。只搬运后端字段。 */
-export function assetBuildSummary(build: AssetBuildState): string {
-  const state = ASSET_BUILD_STATE_LABELS[build.state] ?? build.state;
-  const parts = [`资产表状态：${state}`];
-  if (build.last_built_through) parts.push(`数据截至 ${build.last_built_through}`);
-  const lastStatus = build.last_status
-    ? ASSET_BUILD_LAST_STATUS_LABELS[build.last_status] ?? build.last_status
-    : "未构建";
-  parts.push(`最近构建：${lastStatus}`);
-  return parts.join(" · ");
-}
-
-/** 最近构建状态非 `ok`（未构建也算）时需要引导到资产页看详情。 */
-export function assetBuildNeedsDetail(build: AssetBuildState): boolean {
-  return build.last_status !== "ok";
 }
 
 /** 缺失码文案（响应字段，不是错误码）。 */

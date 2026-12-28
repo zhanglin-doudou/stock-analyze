@@ -59,7 +59,6 @@ export function parsePersonaHelp(markdown: string): PersonaHelpTables {
     const cells = cellsOf(line);
     if (cells.length === 0 || cells.every(isSeparator)) continue;
     if (!inTable) {
-      // 表格首行是表头，只用来决定这张表的类型。
       inTable = true;
       const head = cells[0];
       mode = head === "维度代码" ? "dimension" : head === "字段" ? "evidence" : null;

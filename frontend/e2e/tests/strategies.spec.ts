@@ -245,13 +245,16 @@ test("人物画像与三种对比", async ({ page, request }) => {
 
   await loginAsSeed(page);
   await page.goto("/persona");
+  await page.getByLabel("期间类型").selectOption("custom");
   await page.getByLabel("开始日期").fill("2025-08-01");
   await page.getByLabel("结束日期").fill("2026-06-30");
-  const positionCard = page.locator(".strategy-dimension-grid article").filter({ hasText: "仓位水平" });
+  const positionCard = page
+    .getByTestId("persona-evidence-card")
+    .filter({ hasText: "仓位水平" });
   await expect(positionCard).toBeVisible({ timeout: 20_000 });
   await expect(positionCard).toContainText("仓位偏低");
   await expect(
-    page.locator(".strategy-dimension-grid article").filter({ hasText: "入场时机" }),
+    page.getByTestId("persona-evidence-card").filter({ hasText: "入场时机" }),
   ).toContainText("样本不足");
 
   await page.goto(`/strategies/compare?strategy_id=${strategy.strategy_id}`);

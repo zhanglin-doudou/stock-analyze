@@ -122,16 +122,17 @@ test("文档保存 409：VERSION_CONFLICT 提示可重新加载最新版本", as
 test("Persona：`*_units` 渲染为小数，不出现裸整数与字段名", async ({ page }) => {
   await loginAsSeed(page);
   await page.goto("/persona");
+  await page.getByLabel("期间类型").selectOption("custom");
   await page.getByLabel("开始日期").fill("2025-08-01");
   await page.getByLabel("结束日期").fill("2026-06-30");
-  const overview = page.getByRole("region", { name: "画像概览" });
+  const overview = page.getByRole("region", { name: "总体概览" });
   await expect(overview).toBeVisible({ timeout: 30_000 });
 
   const positionCard = page
-    .locator("article.strategy-card")
+    .getByTestId("persona-evidence-card")
     .filter({ has: page.getByRole("heading", { name: "仓位水平" }) });
   const row = positionCard
-    .locator("dl.strategy-dl-compact > div")
+    .locator(".persona-fact-row")
     .filter({ hasText: "平均仓位（比例）" });
   await expect(row).toHaveCount(1);
   const value = (await row.locator("dd").innerText()).trim();

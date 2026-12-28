@@ -1199,7 +1199,7 @@ export interface paths {
         };
         /**
          * List Persona History Endpoint
-         * @description API-159：本人画像快照列表（computed_at 倒序 + 游标）。
+         * @description API-159：本人画像快照列表（computed_at 倒序 + 游标；可按 period_end 年份过滤/期间去重）。
          */
         get: operations["listPersonaHistory"];
         put?: never;
@@ -1250,6 +1250,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prompt-templates/{purpose}/{template_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Prompt Template Endpoint
+         * @description API-125：取当前生效提示词模板（用户副本 or 系统默认）。
+         */
+        get: operations["getPromptTemplate"];
+        /**
+         * Put Prompt Template Endpoint
+         * @description API-126：保存提示词模板（`If-Match` 乐观锁；冲突 412，校验/缺头 422）。
+         */
+        put: operations["putPromptTemplate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prompt-templates/{purpose}/{template_key}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Prompt Template Endpoint
+         * @description API-127：删除用户副本，恢复系统默认（幂等）。
+         */
+        post: operations["revertPromptTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reconciliation": {
         parameters: {
             query?: never;
@@ -1289,50 +1333,6 @@ export interface paths {
         get: operations["getReconciliationBridge"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/report-templates/{type}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Report Template Endpoint
-         * @description API-125：取当前生效模板（用户副本 or 系统默认）。
-         */
-        get: operations["getReportTemplate"];
-        /**
-         * Put Report Template Endpoint
-         * @description API-126：保存模板（`If-Match` 乐观锁；冲突 412，超长/缺头 422）。
-         */
-        put: operations["putReportTemplate"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/report-templates/{type}/revert": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Revert Report Template Endpoint
-         * @description API-127：删除用户副本，恢复系统默认（幂等）。
-         */
-        post: operations["revertReportTemplate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6437,6 +6437,20 @@ export interface components {
             /** Token Id */
             token_id: string;
         };
+        /** PersonaCommentOut */
+        PersonaCommentOut: {
+            /** Generated At */
+            generated_at?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "disabled" | "not_generated" | "unavailable";
+            /** Text */
+            text?: string | null;
+        };
         /** PersonaDimensionOut */
         PersonaDimensionOut: {
             /** Aux Tags */
@@ -6469,6 +6483,7 @@ export interface components {
         };
         /** PersonaOut */
         PersonaOut: {
+            comment?: components["schemas"]["PersonaCommentOut"] | null;
             /** Missing */
             missing?: components["schemas"]["PersonaMissingOut"][];
             snapshot: components["schemas"]["PersonaSummaryOut"] | null;
@@ -6520,6 +6535,11 @@ export interface components {
              * Format: date
              */
             period_start: string;
+            /**
+             * Use Llm
+             * @default false
+             */
+            use_llm: boolean;
         };
         /** PersonaSampleOut */
         PersonaSampleOut: {
@@ -6883,6 +6903,40 @@ export interface components {
         ProfilePatchIn: {
             /** Display Name */
             display_name: string | null;
+        };
+        /** PromptTemplateOut */
+        PromptTemplateOut: {
+            /** Content */
+            content: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Default Content */
+            default_content: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Max Length */
+            max_length: number;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "report" | "persona";
+            /** System Prompt */
+            system_prompt?: string | null;
+            /** Template Key */
+            template_key: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Variables */
+            variables?: string[];
+        };
+        /**
+         * PromptTemplatePutIn
+         * @description PUT 请求体：仅正文；上限与占位符校验按 purpose/template_key 在应用层执行。
+         */
+        PromptTemplatePutIn: {
+            /** Content */
+            content: string;
         };
         /** QuarantineItem */
         QuarantineItem: {
@@ -7291,30 +7345,6 @@ export interface components {
             token_prefix: string;
             /** Url */
             url: string;
-        };
-        /** ReportTemplateOut */
-        ReportTemplateOut: {
-            /** Content */
-            content: string;
-            /** Is Default */
-            is_default: boolean;
-            /** Skill Hash */
-            skill_hash: string;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "monthly" | "annual";
-            /** Updated At */
-            updated_at?: string | null;
-        };
-        /**
-         * ReportTemplatePutIn
-         * @description PUT 请求体：仅正文；乐观锁走 `If-Match: <skill_hash>` 头。
-         */
-        ReportTemplatePutIn: {
-            /** Content */
-            content: string;
         };
         /** RevokeIn */
         RevokeIn: {
@@ -13639,6 +13669,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                year?: number | null;
+                dedupe?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -13836,6 +13868,182 @@ export interface operations {
             };
         };
     };
+    getPromptTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                purpose: string;
+                template_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putPromptTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                purpose: string;
+                template_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptTemplatePutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revertPromptTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-api-key"?: string | null;
+            };
+            path: {
+                purpose: string;
+                template_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTemplateOut"];
+                };
+            };
+            /** @description 未认证或凭证无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getReconciliation: {
         parameters: {
             query?: {
@@ -13917,179 +14125,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReconciliationBridgeOut"];
-                };
-            };
-            /** @description 未认证或凭证无效 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description 权限不足 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getReportTemplate: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
-            path: {
-                type: "monthly" | "annual";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportTemplateOut"];
-                };
-            };
-            /** @description 未认证或凭证无效 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description 权限不足 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    putReportTemplate: {
-        parameters: {
-            query?: never;
-            header?: {
-                "If-Match"?: string | null;
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
-            path: {
-                type: "monthly" | "annual";
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReportTemplatePutIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportTemplateOut"];
-                };
-            };
-            /** @description 未认证或凭证无效 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description 权限不足 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                    "application/problem+json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    revertReportTemplate: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
-            path: {
-                type: "monthly" | "annual";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportTemplateOut"];
                 };
             };
             /** @description 未认证或凭证无效 */
