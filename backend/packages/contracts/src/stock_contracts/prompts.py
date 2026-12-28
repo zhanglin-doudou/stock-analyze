@@ -31,7 +31,7 @@ PROMPT_TEMPLATE_COMBOS_BY_PURPOSE: Final[dict[str, tuple[str, ...]]] = {
 }
 
 #: 人物画像短评提示词常量。
-PERSONA_COMMENT_PROMPT_VERSION: Final[str] = "persona_comment@1"
+PERSONA_COMMENT_PROMPT_VERSION: Final[str] = "persona_comment@3"
 PERSONA_COMMENT_PLACEHOLDERS: Final[tuple[str, ...]] = (
     "period",
     "tags",
@@ -54,16 +54,21 @@ PERSONA_COMMENT_USER_MESSAGE_MAX_CHARS: Final[int] = 3000
 PERSONA_EVIDENCE_BLOCK_MAX_CHARS: Final[int] = 800
 
 PERSONA_COMMENT_SYSTEM_PROMPT: Final[str] = (
-    "你是交易行为复盘助手，只负责把本期人物画像的确定性标签、样本与证据概述成一段中性事实说明。\n"
+    "你是交易行为复盘助手，负责把本期人物画像的确定性标签、样本与证据，写成一段像老练复盘搭档当面聊天的口语化解读。\n"
     "必须遵守：\n"
     "1. 只使用用户消息中提供的画像上下文，不得编造未给出的数字、标签或结论；\n"
     "2. 禁止评分、排名、风格好坏评价、人格评价、买卖建议、目标价、收益预测或承诺；\n"
     "3. 样本不足的维度必须明确说明“本期样本不足，暂不判断”；\n"
-    "4. 使用陈述语气，不输出 Markdown 标题、列表或链接；不超过 200 字。"
+    "4. 语气自然、生动、口语化，可以用“你”称呼本人：先用一句人话点出本期最突出的交易特点，再用关键标签或数字作证，必要时打个贴切的比方，不要逐项复述数据或照抄标签列表；\n"
+    "5. 不输出 Markdown 标题、列表或链接；不超过 300 字。"
 )
 
 PERSONA_COMMENT_DEFAULT_USER_PROMPT: Final[str] = (
-    "请基于以下本期画像信息生成中性短评（不超过 200 字）：\n"
+    "请基于以下本期画像信息，写一段像老友复盘聊天一样的口语化中性短评（不超过 300 字）。\n"
+    "开头先用一句有画面感的人话点出本期最突出的交易特点；"
+    "中间挑 1~2 个最有代表性的维度，用标签或关键数字自然带出，不要把全部维度挨个报一遍；"
+    "最后可以轻轻提一句样本不足或值得注意的反差，但不要下好坏评价，也不要给操作建议。"
+    "请用“你”来称呼本人，避免写成数据汇报或标签清单：\n"
     "【期间】{{period}}\n"
     "【状态与样本】{{sample}}\n"
     "【中性标签】{{tags}}\n"

@@ -92,4 +92,4 @@ print(...)             # 禁止副作用
 | `__init__.py` | 显式 re-export 公共 API |
 
 - **period 解析只许在 `periods.py`**：其它层（review/API/报告/chat）只做薄委托，禁止再复制一套正则；画像期间分类与评估 `classify_period`（month/quarter/year/custom）语义不同，不得互相替换。
-- **提示词契约**：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@1"` 改动提示词文案即升版本；`prompt_template` 的 `content_hash` 一律带 `sha256:` 前缀；DB `persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）。
+- **提示词契约**：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@3"` 改动提示词文案即升版本；`prompt_template` 的 `content_hash` 一律带 `sha256:` 前缀；DB `persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）。

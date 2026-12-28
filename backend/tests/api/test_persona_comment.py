@@ -238,7 +238,7 @@ async def test_persona_job_disabled_then_ok_and_get_does_not_call_llm(
     assert row["llm_comment_prompt_hash"] == compute_prompt_hash(
         PERSONA_COMMENT_DEFAULT_USER_PROMPT
     ).removeprefix("sha256:")
-    assert row["llm_comment_prompt_version"] == "persona_comment@1"
+    assert row["llm_comment_prompt_version"] == "persona_comment@3"
     assert row["llm_comment_provider"] == "fake"
     assert row["llm_comment_model"] == "fake-chat"
     assert row["llm_comment_generated_at"] is not None

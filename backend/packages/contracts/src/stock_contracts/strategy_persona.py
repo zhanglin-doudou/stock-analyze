@@ -22,7 +22,7 @@ PersonaPeriodKind = Literal["half", "year", "custom"]
 #: 画像快照状态（`ok` 全部维度可用 / `partial` 部分维度样本不足 / `insufficient` 所有维度无样本）。
 PERSONA_STATUSES: Final[tuple[str, ...]] = ("ok", "partial", "insufficient")
 
-#: 10 个画像维度（设计与 PRD §9.2 一致）；顺序即展示顺序，规则一致性置末。
+#: 10 个画像维度（设计与 PRD §9.2 一致）；顺序即展示顺序，知行一致度置末。
 PERSONA_DIMENSIONS: Final[tuple[str, ...]] = (
     "position_level",
     "concentration",
@@ -46,7 +46,7 @@ DIMENSION_LABELS: Final[dict[str, str]] = {
     "profit_exit_style": "盈利退出风格",
     "holding_patience": "持有耐心",
     "risk_profile": "风险特征",
-    "rule_consistency": "规则一致性",
+    "rule_consistency": "知行一致度",
 }
 
 #: 日频维度样本门槛（按画像期间类型：half / year / custom）。
@@ -74,7 +74,7 @@ EXIT_SAMPLE_MIN: Final[dict[str, int]] = {
     "custom": 2,
 }
 
-#: 规则一致性维度：M≥3 且 data_coverage≥50% 才算可用（与评估总体口径一致）。
+#: 知行一致度维度：M≥3 且 data_coverage≥50% 才算可用（与评估总体口径一致）。
 RULE_CONSISTENCY_MIN_RULES: Final[int] = 3
 RULE_CONSISTENCY_MIN_COVERAGE: Final[int] = 50
 RULE_CONSISTENCY_PASS_PCT: Final[int] = 70

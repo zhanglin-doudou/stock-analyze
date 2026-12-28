@@ -96,7 +96,7 @@ def test_render_placeholders_and_allow_tokens() -> None:
     assert "交易日 60；买入 16；清仓 15；回合 15；旗标 20；规则可判定 2；" in message
     assert "规则数据覆盖 60%；可判定维度 4/5；状态 partial" in message
     assert "仓位水平=仓位适中（样本数60）" in message
-    assert "规则一致性=样本不足（样本数2，不足3）" in message
+    assert "知行一致度=样本不足（样本数2，不足3）" in message
     assert "avg_position_ratio_units=60000000" in message
     assert "PERSONA_NO_EVAL_RUN" in message
     assert "{{" not in message and "}}" not in message
@@ -143,7 +143,7 @@ def test_render_unknown_placeholder_raises() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("本期画像显示仓位适中、持仓均衡；规则一致性样本数2，不足3，暂不判断。", True),
+        ("本期画像显示仓位适中、持仓均衡；知行一致度样本数2，不足3，暂不判断。", True),
         ("入场时机为接近阶段高点买入，决策倾向无明显倾向。", True),
         ("建议买入并持有至目标价，预计收益 20%。", False),
         ("你的风格很优秀，属于短线高手。", False),
@@ -174,7 +174,7 @@ def _generator(
 
 
 async def test_generator_ok_with_fake_provider() -> None:
-    provider = FakeProvider(["本期仓位适中、持仓均衡；规则一致性样本数2，不足3，暂不判断。"])
+    provider = FakeProvider(["本期仓位适中、持仓均衡；知行一致度样本数2，不足3，暂不判断。"])
     generator = _generator(provider)
     result = await generator.generate(
         snapshot=_snapshot(),
@@ -182,7 +182,7 @@ async def test_generator_ok_with_fake_provider() -> None:
         period_end=date(2026, 6, 30),
     )
     assert result.status == "ok"
-    assert result.text == "本期仓位适中、持仓均衡；规则一致性样本数2，不足3，暂不判断。"
+    assert result.text == "本期仓位适中、持仓均衡；知行一致度样本数2，不足3，暂不判断。"
     assert result.reason_code is None
     assert result.prompt_hash == compute_prompt_hash(PERSONA_COMMENT_DEFAULT_USER_PROMPT)
     assert result.prompt_version == PERSONA_COMMENT_PROMPT_VERSION

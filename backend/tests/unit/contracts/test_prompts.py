@@ -18,7 +18,7 @@ from stock_contracts.reports import REPORT_TEMPLATE_MAX_CHARS
 
 pytestmark = pytest.mark.no_db
 
-_DEFAULT_HASH_HEX = "803d8ecfad9c8d323c567a06a9f6f86d58c1df0edf626e1e0499cbcaea1db4ef"
+_DEFAULT_HASH_HEX = "494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e"
 
 
 def test_default_prompt_hash_golden() -> None:
@@ -28,14 +28,14 @@ def test_default_prompt_hash_golden() -> None:
         f"sha256:{_DEFAULT_HASH_HEX}"
     )
     assert compute_prompt_hash("abc") == ("sha256:" + hashlib.sha256(b"abc").hexdigest())
-    assert PERSONA_COMMENT_PROMPT_VERSION == "persona_comment@1"
+    assert PERSONA_COMMENT_PROMPT_VERSION == "persona_comment@3"
 
 
 def test_system_prompt_is_fixed_text() -> None:
     assert "只使用用户消息中提供的画像上下文" in PERSONA_COMMENT_SYSTEM_PROMPT
     assert "禁止评分、排名" in PERSONA_COMMENT_SYSTEM_PROMPT
     assert "样本不足" in PERSONA_COMMENT_SYSTEM_PROMPT
-    assert "不超过 200 字" in PERSONA_COMMENT_SYSTEM_PROMPT
+    assert "不超过 300 字" in PERSONA_COMMENT_SYSTEM_PROMPT
 
 
 def test_report_validation() -> None:

@@ -133,7 +133,7 @@ PersonaSampleOut.period_kind 始终由 classify_persona_period(period_start, per
 | `TRADE_SAMPLE_MIN`（决策倾向/持有耐心/风险特征） | 15 | 20 | 3 |
 | `EXIT_SAMPLE_MIN`（亏损/盈利退出风格，清仓） | 8 | 10 | 2 |
 
-- 规则一致性不变：`M ≥ 3`、覆盖 `≥ 50%`、符合 `≥ 70%`。
+- 知行一致度不变：`M ≥ 3`、覆盖 `≥ 50%`、符合 `≥ 70%`。
 - `PERSONA_ENGINE_VERSION` v1.1.0 → `persona_engine@1.2.0`（`inputs_hash` 含引擎版本，旧快照不覆盖；同期间重建生成新行）。
 - 历史快照不重算、不删除。
 
@@ -160,25 +160,27 @@ PersonaSampleOut.period_kind 始终由 classify_persona_period(period_start, per
 | `persona` | `comment` | `PERSONA_COMMENT_DEFAULT_USER_PROMPT`（contracts 常量） | `["period","tags","sample","evidence","missing"]` | `PERSONA_COMMENT_SYSTEM_PROMPT`（固定只读） | `PERSONA_PROMPT_MAX_CHARS=4000` | 非空、≤4000、仅白名单占位符（允许 `{{ name }}`）、至少含一个上下文占位符（`tags/sample/evidence/missing`）、拒绝未闭合 `{{` |
 
 - 人物提示词常量（`stock_contracts.prompts` 或 `strategy_persona` 再导出；单一来源）：
-  - `PERSONA_COMMENT_PROMPT_VERSION = "persona_comment@1"`
+  - `PERSONA_COMMENT_PROMPT_VERSION = "persona_comment@3"`
   - `PERSONA_COMMENT_PLACEHOLDERS = ("period","tags","sample","evidence","missing")`
   - `PERSONA_COMMENT_MAX_CHARS = 300`（输出硬上限；提示词要求 ≤200）
   - `PERSONA_PROMPT_MAX_CHARS = 4000`
   - `PERSONA_COMMENT_SYSTEM_PROMPT`（固定）：
 
 ```text
-你是交易行为复盘助手，只负责把本期人物画像的确定性标签、样本与证据概述成一段中性事实说明。
+你是交易行为复盘助手，负责把本期人物画像的确定性标签、样本与证据，写成一段像老练复盘搭档当面聊天的口语化解读。
 必须遵守：
 1. 只使用用户消息中提供的画像上下文，不得编造未给出的数字、标签或结论；
 2. 禁止评分、排名、风格好坏评价、人格评价、买卖建议、目标价、收益预测或承诺；
 3. 样本不足的维度必须明确说明“本期样本不足，暂不判断”；
-4. 使用陈述语气，不输出 Markdown 标题、列表或链接；不超过 200 字。
+4. 语气自然、生动、口语化，可以用“你”称呼本人：先用一句人话点出本期最突出的交易特点，再用关键标签或数字作证，必要时打个贴切的比方，不要逐项复述数据或照抄标签列表；
+5. 不输出 Markdown 标题、列表或链接；不超过 300 字。
 ```
 
   - `PERSONA_COMMENT_DEFAULT_USER_PROMPT`（默认用户提示词）：
 
 ```text
-请基于以下本期画像信息生成中性短评（不超过 200 字）：
+请基于以下本期画像信息，写一段像老友复盘聊天一样的口语化中性短评（不超过 300 字）。
+开头先用一句有画面感的人话点出本期最突出的交易特点；中间挑 1~2 个最有代表性的维度，用标签或关键数字自然带出，不要把全部维度挨个报一遍；最后可以轻轻提一句样本不足或值得注意的反差，但不要下好坏评价，也不要给操作建议。请用“你”来称呼本人，避免写成数据汇报或标签清单：
 【期间】{{period}}
 【状态与样本】{{sample}}
 【中性标签】{{tags}}
@@ -189,7 +191,7 @@ PersonaSampleOut.period_kind 始终由 classify_persona_period(period_start, per
   - 提示词渲染占位符值（确定性、纯文本）：
     - `{{period}}`：`2026 年上半年（2026-01-01 ~ 2026-06-30）`
     - `{{sample}}`：`交易日 118；买入 16；清仓 15；回合 15；旗标 20；规则可判定 2；规则数据覆盖 60%；可判定维度 8/10；状态 ok`
-    - `{{tags}}`：逐维 `仓位水平=仓位适中（样本数60）；…；规则一致性=样本不足（样本数2，不足3）`
+    - `{{tags}}`：逐维 `仓位水平=仓位适中（样本数60）；…；知行一致度=样本不足（样本数2，不足3）`
     - `{{evidence}}`：逐维证据 `key=value`（标度整数原样字符串；长文本单块 ≤800 字符并追加 `…`）
     - `{{missing}}`：`missing` 码列表（无则「无」）
     - 用户消息总长 > 3000 字符时截断证据块并保留标记；不引入账本原文/备注/敏感信息；渲染后仍含未知 `{{...}}` → 降级 `VALIDATION_FAILED`。
@@ -204,7 +206,7 @@ PersonaSampleOut.period_kind 始终由 classify_persona_period(period_start, per
 | `llm_comment_text` | TEXT NULL，CHECK `(status='ok' AND text IS NOT NULL AND char_length(text) BETWEEN 1 AND 300) OR (status<>'ok' AND text IS NULL)` |
 | `llm_comment_reason_code` | VARCHAR(64) NULL，CHECK `(status='unavailable' AND reason_code IS NOT NULL) OR (status<>'unavailable' AND reason_code IS NULL)` |
 | `llm_comment_prompt_hash` | VARCHAR(64) NULL（当时生效用户提示词 hash） |
-| `llm_comment_prompt_version` | VARCHAR(32) NULL（固定 `persona_comment@1`） |
+| `llm_comment_prompt_version` | VARCHAR(32) NULL（固定 `persona_comment@3`） |
 | `llm_comment_provider` / `llm_comment_model` | VARCHAR(64) / VARCHAR(128) NULL |
 | `llm_comment_generated_at` | TIMESTAMPTZ NULL，CHECK `(status='ok') = (generated_at IS NOT NULL)` |
 
@@ -537,7 +539,7 @@ ALTER TABLE review.persona_snapshot
 | 评估分类回归 | `classify_period` 月/季/年/半年/其它 | `month/quarter/year/custom/custom`（旧实现一致） |
 | 提示词校验 | 默认模板；`""`；4001 字；`"{{period}}{{foo}}"`；`"无占位符"`；`"{{ period }} {{tags}}"`；未闭合 `{{` | 默认通过；空/超长/未知/无上下文/未闭合拒绝；带空格占位符通过 |
 | report 校验回归 | `validate_prompt_content("report","monthly", 合法/超长/空)` | 非空且 ≤ `REPORT_TEMPLATE_MAX_CHARS` |
-| 默认 hash | `compute_prompt_hash(默认用户提示词)` 独立 hashlib 计算 | `803d8ecfad9c8d323c567a06a9f6f86d58c1df0edf626e1e0499cbcaea1db4ef` |
+| 默认 hash | `compute_prompt_hash(默认用户提示词)` 独立 hashlib 计算 | `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e` |
 
 ### 7.2 core 单测（更新 `test_strategy_persona.py`）
 
@@ -650,7 +652,7 @@ ALTER TABLE review.persona_snapshot
 
 ### 8.5 提示词 hash 金标
 
-- 默认用户提示词（§3.3）：`hashlib.sha256(default_prompt.encode("utf-8")).hexdigest()` = `803d8ecfad9c8d323c567a06a9f6f86d58c1df0edf626e1e0499cbcaea1db4ef`。
+- 默认用户提示词（§3.3）：`hashlib.sha256(default_prompt.encode("utf-8")).hexdigest()` = `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
 - 未覆盖时 `GET /prompt-templates/persona/comment` 的 `content_hash` 等于该值；PUT 后等于 `sha256(新 strip 内容)`；revert 回默认 hash。
 - 报告默认模板 hash 沿用 `compute_skill_hash` 算法（实现改名为 `compute_prompt_hash`，结果不变；用 `config/report_templates/monthly.md` 内容独立 hashlib 校验）。
 
@@ -658,7 +660,7 @@ ALTER TABLE review.persona_snapshot
 
 | 输入 | 期望 |
 |---|---|
-| `"本期画像显示仓位适中、持仓均衡；规则一致性样本数2，不足3，暂不判断。"` | 通过 |
+| `"本期画像显示仓位适中、持仓均衡；知行一致度样本数2，不足3，暂不判断。"` | 通过 |
 | `"入场时机为接近阶段高点买入，决策倾向无明显倾向。"` | 通过（标签中性词不误杀） |
 | `"建议买入并持有至目标价，预计收益 20%。"` | 拒绝（建议/目标价 + 未知数字） |
 | `"你的风格很优秀，属于短线高手。"` | 拒绝（人格/能力评价） |

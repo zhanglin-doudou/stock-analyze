@@ -561,9 +561,9 @@ button { cursor: pointer; }
     <main class="main" id="main">
       <header class="page-head">
         <h1>人物画像
-          <span class="q-help" role="img" aria-label="人物画像使用指南" title="用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、规则一致性；并可按需生成 LLM 短评。">?</span>
+          <span class="q-help" role="img" aria-label="人物画像使用指南" title="用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、知行一致度；并可按需生成 LLM 短评。">?</span>
         </h1>
-        <p class="page-sub">用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、规则一致性。这是行为描述，不是能力评价。</p>
+        <p class="page-sub">用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、知行一致度。这是行为描述，不是能力评价。</p>
       </header>
       <p class="disclaimer">认知策略用于复盘「声明 vs 实际」，规则、画像与 LLM 短评只描述事实与证据，不构成投资建议；平台不提供买入/卖出指令、目标价或收益预测。</p>
 
@@ -588,7 +588,7 @@ button { cursor: pointer; }
               <li><strong>期间类型</strong>：仅半年度（上半年、下半年）、年度、自定义；期间使用 <code>PeriodInput</code>（示意：类型 + 年份 + 上/下半年，或自定义起止日期）；不再新建月度/季度画像。</li>
               <li><strong>LLM 短评</strong>：重建画像时由接口参数 <code>use_llm</code>（不传时后端默认 <code>false</code>）控制调用 LLM，短评写入 <code>persona_snapshot</code> 行内并随 <code>persona_snapshot_id</code> 唯一（API-159 历史列表不返回）；开关默认值/修改由前端设置；不可用时降级为「LLM 服务不可用」并保留确定性标签与证据；未生成时展示友好提示与生成入口（触发重建）；系统提示词固定 + 用户提示词可改（带默认用户提示词，复用通用 <code>prompt_template</code> 与 <code>/prompt-templates/persona/comment</code> 接口）。右上角「短评状态」仅用于预览三种状态。</li>
               <li><strong>历史年度卡片</strong>：每年一张卡，按「上半年、下半年、年度、自定义期间 1..N」固定顺序取前 4 个展示（缺少不显示、允许补位）；总数超过 4 期时通过「查看全部」弹窗展示全部（自定义期间含遗留月/季，按期间结束时间倒序编号）。同期间多次重建只展示最新，点击期次切换并同步期间选择。</li>
-              <li><strong>排版</strong>：总体概览的标签按「仓位与结构 / 入场与决策 / 退出与持有 / 规则一致性」四行列表排列（每行各自 SVG 图标，标签容器 flex row wrap，10 个主标签 + N 个辅助标签分类归行），取消页面内跳转链接；证据卡片平铺展示全部维度证据（不再折叠），卡片底部展示该维度标签，悬停有阴影；与上期对比放在证据之后。</li>
+              <li><strong>排版</strong>：总体概览的标签按「仓位与结构 / 入场与决策 / 退出与持有 / 知行一致度」四行列表排列（每行各自 SVG 图标，标签容器 flex row wrap，10 个主标签 + N 个辅助标签分类归行），取消页面内跳转链接；证据卡片平铺展示全部维度证据（不再折叠），卡片底部展示该维度标签，悬停有阴影；与上期对比放在证据之后。</li>
               <li><strong>Mock 快照</strong>：2026 年（上半年 / 下半年 / 年度 / 自定义期间 1 / 自定义期间 2）、2025 年（上半年 / 年度 / 自定义期间 1 / 自定义期间 2）、2024 年（年度）。切换期间可查看空态、无同类型上一期等状态。</li>
             </ul>
           </div>
@@ -617,7 +617,7 @@ button { cursor: pointer; }
     </div>
     <label class="prompt-field">
       <span>系统提示词（固定）</span>
-      <pre>你是交易行为复盘助手。只依据提供的画像标签、样本与证据生成中性概述；禁止评分、排名、收益预测与买卖建议；样本不足必须明示；输出不超过 200 字。</pre>
+      <pre>你是交易行为复盘助手。只依据提供的画像标签、样本与证据生成中性概述；禁止评分、排名、收益预测与买卖建议；样本不足必须明示；输出不超过 300 字。</pre>
     </label>
     <label class="prompt-field">
       <span>用户提示词（仅本人生效，可修改；带默认用户提示词）</span>
@@ -651,7 +651,7 @@ button { cursor: pointer; }
     { id: "structure", title: "仓位与结构", icon: ICON_STRUCTURE, dims: ["position_level", "concentration", "industry_structure"] },
     { id: "entry", title: "入场与决策", icon: ICON_ENTRY, dims: ["entry_timing", "decision_bias"] },
     { id: "exit", title: "退出与持有", icon: ICON_EXIT, dims: ["loss_exit_style", "profit_exit_style", "holding_patience", "risk_profile"] },
-    { id: "rule", title: "规则一致性", icon: ICON_RULE, dims: ["rule_consistency"] }
+    { id: "rule", title: "知行一致度", icon: ICON_RULE, dims: ["rule_consistency"] }
   ];
 
   var DIM_META = {
@@ -664,7 +664,7 @@ button { cursor: pointer; }
     profit_exit_style: { label: "盈利退出风格", description: "看盈利清仓的首个触发条件与最大浮盈差：达到目标后退出、提前止盈、持有至回撤或混合。" },
     holding_patience: { label: "持有耐心", description: "已平仓回合的持有交易日中位数：≤10 短线、11~30 中短线、>30 中长线。" },
     risk_profile: { label: "风险特征", description: "看盈利与亏损清仓样本的最大不利偏移均值：≤-10% 为回撤接近上限，其余为回撤可控。" },
-    rule_consistency: { label: "规则一致性", description: "最新一次覆盖该期间的成功评估里，可判定规则 M≥3 且数据覆盖率 ≥50% 才判定；符合度 ≥70% 为一致性较高。" }
+    rule_consistency: { label: "知行一致度", description: "最新一次覆盖该期间的成功评估里，可判定规则 M≥3 且数据覆盖率 ≥50% 才判定；符合度 ≥70% 为一致性较高。" }
   };
 
   var TAGS = {
@@ -768,7 +768,7 @@ button { cursor: pointer; }
       status: "partial", engineVersion: "persona_engine@1.1.0", featuresVersion: "features@1.1",
       computedAt: "2026-12-27 10:12", rebuildCount: 2,
       sample: { period_kind: "year", days: 239, entries: 34, exits: 33, rounds: 33, flags: 48, rule_measurable: 2, rule_data_coverage: 55 },
-      llmComment: "本期（2026 年度）画像显示：仓位适中、持仓均衡、行业均衡，入场以回调买入为主；决策倾向出现摊平与追涨两类旗标；退出侧偏向持有等待与达到目标后退出，持有耐心为中短线，最大不利偏移整体可控。规则一致性本期样本数 2、不足 3，暂无法判断执行一致性。",
+      llmComment: "本期（2026 年度）画像显示：仓位适中、持仓均衡、行业均衡，入场以回调买入为主；决策倾向出现摊平与追涨两类旗标；退出侧偏向持有等待与达到目标后退出，持有耐心为中短线，最大不利偏移整体可控。知行一致度本期样本数 2、不足 3，暂无法判断执行一致性。",
       dimensions: [
         ok("position_level", 236, 60, ["position_mid"], { avg_position_ratio_units: 62000000, scale: 8 }),
         ok("concentration", 236, 60, ["concentration_balanced"], { avg_hhi_equity_units: 18200000, avg_top1_equity_units: 22400000, scale: 8 }),

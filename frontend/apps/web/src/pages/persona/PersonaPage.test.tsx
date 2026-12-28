@@ -41,7 +41,7 @@ const DIMENSIONS: Array<[string, string]> = [
   ["profit_exit_style", "盈利退出风格"],
   ["holding_patience", "持有耐心"],
   ["risk_profile", "风险特征"],
-  ["rule_consistency", "规则一致性"],
+  ["rule_consistency", "知行一致度"],
 ];
 
 function makeSnapshot(
@@ -98,7 +98,7 @@ function makeComment(status: "ok" | "disabled" | "unavailable" | "not_generated"
   if (status === "ok") {
     return {
       status,
-      text: "本期仓位适中、持仓均衡；规则一致性样本不足，暂不判断。",
+      text: "本期仓位适中、持仓均衡；知行一致度样本不足，暂不判断。",
       reason_code: null,
       generated_at: "2026-12-20T10:00:00+08:00",
     };

@@ -125,7 +125,7 @@ export const PERSONA_TAG_GROUPS: readonly PersonaTagGroup[] = [
     title: "退出与持有",
     dims: ["loss_exit_style", "profit_exit_style", "holding_patience", "risk_profile"],
   },
-  { id: "rule", title: "规则一致性", dims: ["rule_consistency"] },
+  { id: "rule", title: "知行一致度", dims: ["rule_consistency"] },
 ];
 
 export interface PersonaDimensionChange {

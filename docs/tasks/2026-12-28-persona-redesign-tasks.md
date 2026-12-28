@@ -39,7 +39,7 @@
 
 - `PersonaCommentOut`、`PersonaOut.comment`、`PersonaRebuildIn.use_llm: bool = False`、`PromptTemplateOut/PromptTemplatePutIn`；删除 `ReportTemplateOut/PutIn`。
 - 迁移 `0040_prompt_template_persona_comment`（`down_revision=0039`），表/列/CHECK/PK 见设计 §5.3；不建 `persona_comment`/`persona_prompt` 表、不改 `user_setting`。
-- 常量：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@1"`、占位符 5 个、输出上限 300、用户模板上限 4000、kill switch 默认 true、超时 15s；默认用户提示词 hash 金标 `803d8ecfad9c8d323c567a06a9f6f86d58c1df0edf626e1e0499cbcaea1db4ef`。
+- 常量：`PERSONA_COMMENT_PROMPT_VERSION="persona_comment@3"`、占位符 5 个、输出上限 300、用户模板上限 4000、kill switch 默认 true、超时 15s；默认用户提示词 hash 金标 `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
 - 旧路径/字段/错误码无兼容期，直接下线（内部开发阶段）；定价/报告模板前端与测试同版本迁移。
 
 ## 3. 任务卡
@@ -168,7 +168,7 @@
 - 非目标：不新增数据字段/后端计算口径；不做对比 API 改造；不引入页内锚点。
 - 允许变更：`/persona` 页面布局/样式/纯函数（年度槽位排序补位）、测试、按需更新预览文档。
 - 前置依赖：T-PR-08；设计金标 §8.3。
-- 实现约束：模块顺序固定 总体概览→数据源统计+证据→与上期对比→历史；`overview-tags` 四行列表（仓位与结构/入场与决策/退出与持有/规则一致性）各带图标，10 主 + N 辅助 `ov-tag` 按组归行、行内 flex row wrap；证据卡片底部展示维度标签、平铺不折叠、hover 阴影；对比在证据后；历史用 `GET /persona/history?dedupe=true&limit=200`，按 `period_end` 年归属，固定顺序 上半年、下半年、年度、自定义1..N 取前 4（缺项不显示、允许补位），>4 显示「查看全部 N 期」弹窗，点击同步 `PeriodInput`；旧月/季显示为自定义期间；只渲染后端 `*_pct/*_display`，宽度用字符串。
+- 实现约束：模块顺序固定 总体概览→数据源统计+证据→与上期对比→历史；`overview-tags` 四行列表（仓位与结构/入场与决策/退出与持有/知行一致度）各带图标，10 主 + N 辅助 `ov-tag` 按组归行、行内 flex row wrap；证据卡片底部展示维度标签、平铺不折叠、hover 阴影；对比在证据后；历史用 `GET /persona/history?dedupe=true&limit=200`，按 `period_end` 年归属，固定顺序 上半年、下半年、年度、自定义1..N 取前 4（缺项不显示、允许补位），>4 显示「查看全部 N 期」弹窗，点击同步 `PeriodInput`；旧月/季显示为自定义期间；只渲染后端 `*_pct/*_display`，宽度用字符串。
 - 测试清单：纯函数槽位排序/补位/编号（2026/2025/2024 金标 §8.3）；弹窗顺序与关闭；期间切换；模块顺序/四行归行/图标/无锚点；证据卡底部标签与 hover；移动端 360px 无溢出；Playwright/E2E 全流程无 console error。
 - 完成证据：AC-13/AC-14 截图与 E2E；金标对照；改动 diff 审查。
 - 回滚与兼容：纯前端展示/纯函数可回退；依赖 API-159 参数向后兼容旧行为。
@@ -242,7 +242,7 @@ T-PR-00（签署+契约）
 
 - 契约：`PROMPT_TEMPLATE_CONFLICT`(412) 替换 `REPORT_TEMPLATE_CONFLICT`；`INVALID_PERIOD` what_to_do 改为五种 token；OpenAPI/schema 已重生成（`make api-check`：端点覆盖已实现 142/161，一期 30/30，二期 G6b 06/07 6/6；错误码 §3=77/CATALOG=77；非运维端点 problem+json 136/136；契约元数据违规 0）。
 - 迁移 0040：`review.report_template` → `review.prompt_template`（复合 PK `(user_id,purpose,template_key)`、`template_key VARCHAR(32)`、无 `is_default`、原 RLS/GRANT 保留）；`review.persona_snapshot` 增 8 个 `llm_comment_*` 列 + 4 条 CHECK；`platform.schema_version.version` 放宽 `VARCHAR(64)`；downgrade 可逆（dev 5433 与本地 5432 均已升级到 head=0040）。
-- 提示词 hash 双口径：API `content_hash`/`compute_prompt_hash` 带 `sha256:` 前缀；`persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）；默认用户提示词 hash 金标 `803d8ecfad9c8d323c567a06a9f6f86d58c1df0edf626e1e0499cbcaea1db4ef`。
+- 提示词 hash 双口径：API `content_hash`/`compute_prompt_hash` 带 `sha256:` 前缀；`persona_snapshot.llm_comment_prompt_hash` 存裸 64 位 hex（写入前去前缀）；默认用户提示词 hash 金标 `494054b833fc81c0ef16a994995a46b96ad0da15cda8f8ae5b5330a5c1cecf4e`。
 - `use_llm`：API-160 `StrictBool=False`（缺省/显式 false 同幂等 hash，`null`/`"yes"` 422）；前端默认 true 并保存到 `localStorage["sa.persona.use_llm"]`，重建时显式带 `use_llm`；GET `/persona` 不调用 LLM。
 - 短评四态：`ok/disabled/not_generated/unavailable` 由 `persona_snapshot` 行内列映射；旧快照默认 `not_generated`；失败降级白名单 `reason_code`；kill switch `PERSONA_COMMENT_ENABLED`（默认 true）、超时 `PERSONA_COMMENT_TIMEOUT_SECONDS`（默认 15，1..60）。
 - 画像期间：`PeriodInput` 全局新增半年度 `YYYY-H1/H2`，画像页通过 `kinds=["half","year","custom"]` 不提供月度入口，遗留月快照按自定义区间回填/展示；`classify_persona_period` 仅输出 `half|year|custom`，引擎 `persona_engine@1.2.0`。
@@ -279,7 +279,7 @@ T-PR-00（签署+契约）
 - API 冒烟：`GET /api/v1/persona` 返回 `snapshot`（旧长区间快照 `sample.period_kind=custom`，864 日）与 `comment={status:"not_generated",text:null,reason_code:null,generated_at:null}`；`GET /api/v1/prompt-templates/persona/comment` 返回 `is_default=true`、`content_hash=sha256:803d8ecf...db4ef`、`system_prompt` 非空、5 个 `variables`。
 - 真机浏览器（browser-use，固定账号登录 `/persona`，无 console error）：
   - 四个模块按顺序渲染：总体概览 → 数据源与证据（10 张证据卡）→ 与上期对比 → 历史年度卡片（2026 年 4 张卡）；
-  - 总体概览四行标签可见（仓位与结构 / 入场与决策 / 退出与持有 / 规则一致性），LLM 短评区显示「还没有生成短评」与「生成短评」按钮；
+  - 总体概览四行标签可见（仓位与结构 / 入场与决策 / 退出与持有 / 知行一致度），LLM 短评区显示「还没有生成短评」与「生成短评」按钮；
   - 期间类型下拉仅 `[半年度, 年度, 自定义]`（无「月度」）；
   - 「编辑提示词」弹窗展示只读系统提示词、可编辑用户提示词模板（含 5 占位符）、恢复默认/关闭/保存按钮；
   - 截图：`/var/folders/ny/j2bgf5d92r5frgzrw2z5800m0000gn/T/trae/screenshots/persona_viewport.jpg`、`persona_scrolled.jpg`、`persona_prompt_dialog.jpg`。

@@ -29,6 +29,7 @@ from stock_contracts.features import (
     list_features,
 )
 from stock_contracts.strategy_persona import (
+    DIMENSION_LABELS,
     MISSING_NO_EXPOSURE_DATA,
     MISSING_NO_LEDGER_DATA,
     MISSING_SNAPSHOT_NOT_BUILT,
@@ -446,7 +447,8 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
     dimensions = [
         PersonaDimensionOut(
             dimension=dimension_map[key]["dimension"],
-            label=dimension_map[key]["label"],
+            # 读路径用当前目录文案，保证旧快照也能同步维度改名。
+            label=DIMENSION_LABELS.get(key, dimension_map[key]["label"]),
             status=dimension_map[key]["status"],
             sample=dimension_map[key].get("sample") or {},
             main_tag=(

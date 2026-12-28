@@ -327,7 +327,7 @@ export function PersonaPage(): ReactElement {
             <CardHelp page="人物画像" card="人物画像" />
           </h1>
           <p className="page-sub">
-            用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、规则一致性。这是行为描述，不是能力评价。
+            用中性标签描述本人的交易结构：仓位与结构、入场与决策、退出与持有、知行一致度。这是行为描述，不是能力评价。
           </p>
         </div>
         <div className="persona-head-actions">
@@ -599,7 +599,7 @@ export function PersonaPage(): ReactElement {
               <div className="persona-comment-box" data-testid="persona-comment">
                 <div className="persona-comment-head">
                   <h3>LLM 短评</h3>
-                  <span className="muted">仅客观描述，不构成投资建议</span>
+                  <span className="muted tw-text-[12px]">仅客观描述，不构成投资建议</span>
                 </div>
                 {comment.status === "ok" ? (
                   <>

@@ -72,7 +72,7 @@ describe("人物画像展示辅助（零口径）", () => {
       "仓位与结构",
       "入场与决策",
       "退出与持有",
-      "规则一致性",
+      "知行一致度",
     ]);
     expect(PERSONA_TAG_GROUPS.flatMap((group) => group.dims)).toHaveLength(10);
   });
@@ -106,7 +106,7 @@ describe("人物画像展示辅助（零口径）", () => {
           },
           {
             dimension: "rule_consistency",
-            label: "规则一致性",
+            label: "知行一致度",
             status: "insufficient",
             main_tag: null,
           },
