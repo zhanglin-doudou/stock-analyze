@@ -126,6 +126,7 @@ def _tag(code: str) -> dict[str, Any]:
         "dimension": definition.dimension,
         "label": definition.label,
         "definition": definition.definition,
+        "negativity": definition.negativity,
     }
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -45,7 +45,6 @@ import {
 import {
   findPreviousSnapshot,
   groupPersonaHistory,
-  slotKindOf,
   slotTitleOf,
   visibleSlots,
   type PersonaSlot,
@@ -128,8 +127,19 @@ function GroupIcon({ group }: { group: PersonaTagGroup["id"] }): ReactElement {
 }
 
 function PersonaTagChip({ tag, muted = false }: { tag: PersonaTag; muted?: boolean }): ReactElement {
+  // 负面度 0~1：0.5 中性不显示底色；>0.5 红底（透明度=值-0.5），<0.5 绿底（透明度=0.5-值）。
+  const negativity = typeof tag.negativity === "number" ? tag.negativity : 0.5;
+  const tone = negativity > 0.5 ? "is-negative" : negativity < 0.5 ? "is-positive" : "";
+  const alpha = Math.round(Math.abs(negativity - 0.5) * 1_000_000) / 1_000_000;
+  const style =
+    tone === "" ? undefined : ({ "--tag-alpha": String(alpha) } as CSSProperties);
   return (
-    <span className={`persona-tag${muted ? " is-muted" : ""}`} title={tag.definition}>
+    <span
+      className={`persona-tag${muted ? " is-muted" : ""}${tone ? ` ${tone}` : ""}`}
+      style={style}
+      title={tag.definition}
+      data-negativity={negativity}
+    >
       {tag.label}
     </span>
   );
@@ -329,8 +339,8 @@ export function PersonaPage(): ReactElement {
       <StrategyDisclaimer />
 
       <div className="strategy-form-row persona-controls">
-        <label className="strategy-field">
-          <span>期间</span>
+        <label className="tw-flex tw-flex-1 tw-items-center tw-gap-2 tw-m-0">
+          <span className="tw-min-w-8">画像范围</span>
           <PeriodInput
             value={period ?? currentYearToken()}
             onChange={setPeriod}
@@ -803,19 +813,36 @@ export function PersonaPage(): ReactElement {
             <DialogTitle>{dialogGroup ? `${dialogGroup.year} 年全部画像` : "全部画像"}</DialogTitle>
           </DialogHeader>
           {dialogGroup ? (
-            <ul className="persona-history-all">
-              {dialogGroup.slots.map((slot) => (
-                <li key={slot.key}>
-                  <button type="button" className="btn-text" onClick={() => selectPeriodFromSlot(slot)}>
-                    {slot.label}
-                  </button>
-                  <span className="muted">
-                    {slot.item.period_start} ~ {slot.item.period_end} · 状态 {slot.item.status}
-                    {slotKindOf(slot.item) === "custom" ? " · 自定义期间" : ""}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <div className="persona-history-table-wrap">
+              <table className="persona-history-table" data-testid="persona-history-all-table">
+                <thead>
+                  <tr>
+                    <th scope="col">期次</th>
+                    <th scope="col">期间</th>
+                    <th scope="col">状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dialogGroup.slots.map((slot) => (
+                    <tr key={slot.key}>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-text"
+                          onClick={() => selectPeriodFromSlot(slot)}
+                        >
+                          {slot.label}
+                        </button>
+                      </td>
+                      <td>
+                        {slot.item.period_start} ~ {slot.item.period_end}
+                      </td>
+                      <td>{slot.item.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>

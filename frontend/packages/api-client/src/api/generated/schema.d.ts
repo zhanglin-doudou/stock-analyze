@@ -6611,6 +6611,8 @@ export interface components {
             dimension: string;
             /** Label */
             label: string;
+            /** Negativity */
+            negativity: number;
         };
         /** PreviewBlocking */
         PreviewBlocking: {

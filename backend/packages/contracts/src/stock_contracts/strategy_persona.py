@@ -102,13 +102,19 @@ def classify_persona_period(start: date, end: date) -> PersonaPeriodKind:
     return "custom"
 
 
-#: 中性标签定义（code → 维度 / 中文名 / 阈值说明）。
+#: 中性标签定义（code → 维度 / 中文名 / 阈值说明 / 负面度 0~1）。
 @dataclass(frozen=True, slots=True)
 class PersonaTagDef:
     code: str
     dimension: str
     label: str
     definition: str
+    #: 标签负面度（0~1）：0.5 中性（前端不显示底色），>0.5 偏负面，<0.5 偏正面。
+    negativity: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.negativity <= 1.0:
+            raise ValueError("negativity must be between 0 and 1")
 
 
 _POSITION = "position_level"
@@ -125,7 +131,7 @@ _RISK = "risk_profile"
 TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
     tag.code: tag
     for tag in (
-        PersonaTagDef("position_high", _POSITION, "仓位偏高", "期间平均仓位≥80%"),
+        PersonaTagDef("position_high", _POSITION, "仓位偏高", "期间平均仓位≥80%", negativity=0.7),
         PersonaTagDef("position_mid", _POSITION, "仓位适中", "期间平均仓位 40%~80%"),
         PersonaTagDef("position_low", _POSITION, "仓位偏低", "期间平均仓位<40%"),
         PersonaTagDef("concentration_high", _CONCENTRATION, "较集中", "权益 HHI≥0.25 或 Top1≥30%"),
@@ -150,7 +156,13 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             "距前 20 日高点≥-2% 且买入前连涨≥2 天",
         ),
         PersonaTagDef("entry_mixed", _ENTRY, "混合", "其余入场形态"),
-        PersonaTagDef("loss_exit_fast", _LOSS_EXIT, "触达后较快退出", "止损触达后≤3 个交易日退出"),
+        PersonaTagDef(
+            "loss_exit_fast",
+            _LOSS_EXIT,
+            "触达后较快退出",
+            "止损触达后≤3 个交易日退出",
+            negativity=0.4,
+        ),
         PersonaTagDef("loss_exit_wait", _LOSS_EXIT, "持有等待", "止损触达后>5 个交易日或未触达"),
         PersonaTagDef("loss_exit_mixed", _LOSS_EXIT, "混合", "其余亏损退出形态"),
         PersonaTagDef(
@@ -161,6 +173,7 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             _PROFIT_EXIT,
             "提前止盈",
             "多数盈利卖出已实现收益低于最大浮盈 5 个百分点以上",
+            negativity=0.6,
         ),
         PersonaTagDef(
             "profit_exit_drawdown",
@@ -177,8 +190,15 @@ TAG_CATALOG: Final[dict[str, PersonaTagDef]] = {
             _RULE,
             "一致性较高",
             f"M≥{RULE_CONSISTENCY_MIN_RULES} 且覆盖率≥50%、符合度≥{RULE_CONSISTENCY_PASS_PCT}%",
+            negativity=0.0,
         ),
-        PersonaTagDef("rule_deviated", _RULE, "存在偏离", "M≥3 且覆盖率≥50%、符合度低于阈值"),
+        PersonaTagDef(
+            "rule_deviated",
+            _RULE,
+            "存在偏离",
+            "M≥3 且覆盖率≥50%、符合度低于阈值",
+            negativity=0.8,
+        ),
         PersonaTagDef("rule_insufficient", _RULE, "样本不足", "可判定规则不足或数据覆盖不足"),
         PersonaTagDef("bias_disposition", _BIAS, "有处置倾向", "亏损卖出/止损/回撤卖出命中≥3 次"),
         PersonaTagDef("bias_average_down", _BIAS, "有摊平倾向", "补仓/抄底类旗标命中≥3 次"),

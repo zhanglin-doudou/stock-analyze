@@ -557,6 +557,8 @@ async def test_api_158_partial_with_eval_and_neutral_tags(
         assert dimension["status"] in {"ok", "insufficient"}
         assert isinstance(dimension["sample"], dict)
         assert dimension["main_tag"] is None or dimension["main_tag"]["code"]
+        if dimension["main_tag"] is not None:
+            assert 0.0 <= dimension["main_tag"]["negativity"] <= 1.0
     sample = payload["sample"]
     assert isinstance(sample["rule_data_coverage"], int)
     assert not isinstance(sample["rule_data_coverage"], bool)

@@ -5,11 +5,14 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+import pytest
 from stock_contracts.strategy_persona import (
     MISSING_NO_EVAL_RUN,
     MISSING_SAMPLE_INSUFFICIENT,
     PERSONA_DIMENSIONS,
     PERSONA_ENGINE_VERSION,
+    TAG_CATALOG,
+    PersonaTagDef,
 )
 from stock_core.strategy_persona import (
     ClosedRound,
@@ -716,3 +719,30 @@ def test_year_and_custom_thresholds_regression() -> None:
     assert custom_ok.dimensions["loss_exit_style"]["status"] == "ok"
     assert custom_ok.dimensions["profit_exit_style"]["status"] == "ok"
     assert custom_ok.dimensions["risk_profile"]["status"] == "ok"
+
+
+def test_persona_tag_negativity_defaults_and_ranges() -> None:
+    """负面度 0~1：默认 0.5，指定标签按目录取值并透出到画像标签。"""
+    assert TAG_CATALOG["position_high"].negativity == 0.7
+    assert TAG_CATALOG["rule_deviated"].negativity == 0.8
+    assert TAG_CATALOG["rule_consistent"].negativity == 0.0
+    assert TAG_CATALOG["profit_exit_early"].negativity == 0.6
+    assert TAG_CATALOG["loss_exit_fast"].negativity == 0.4
+    assert TAG_CATALOG["position_mid"].negativity == 0.5
+    assert PersonaTagDef("x", "d", "l", "def").negativity == 0.5
+    with pytest.raises(ValueError):
+        PersonaTagDef("x", "d", "l", "def", negativity=1.1)
+    with pytest.raises(ValueError):
+        PersonaTagDef("x", "d", "l", "def", negativity=-0.1)
+
+    high = build_persona(
+        exposures=_quarter_exposures(position=90_000_000),
+        entries=[],
+        exits=[],
+        rounds=[],
+        flags=[],
+        rule_summary=None,
+        period_kind="custom",
+    )
+    assert high.dimensions["position_level"]["main_tag"]["negativity"] == 0.7
+    assert high.tags[0]["negativity"] == 0.7

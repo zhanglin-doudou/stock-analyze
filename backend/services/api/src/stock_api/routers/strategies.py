@@ -33,6 +33,7 @@ from stock_contracts.strategy_persona import (
     MISSING_NO_LEDGER_DATA,
     MISSING_SNAPSHOT_NOT_BUILT,
     PERSONA_DIMENSIONS,
+    TAG_CATALOG,
     classify_persona_period,
 )
 from stock_contracts.strategy_rules import RULE_CATALOG_VERSION, RULE_TYPES
@@ -430,6 +431,15 @@ def _evidence_out(row: dict[str, Any]) -> StrategyEvalEvidenceOut:
 
 
 # ── 画像与对比出参（API-158~161）─────────────────────────────
+def _persona_tag_out(tag: dict[str, Any]) -> PersonaTagOut:
+    """标签出参：旧快照无 negativity 时按目录兜底，避免历史数据丢失颜色语义。"""
+    payload = dict(tag)
+    if "negativity" not in payload:
+        definition = TAG_CATALOG.get(payload.get("code", ""))
+        payload["negativity"] = definition.negativity if definition is not None else 0.5
+    return PersonaTagOut(**payload)
+
+
 def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
     sample = row["sample"] or {}
     dimension_map = row["dimensions"] or {}
@@ -440,11 +450,11 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
             status=dimension_map[key]["status"],
             sample=dimension_map[key].get("sample") or {},
             main_tag=(
-                PersonaTagOut(**dimension_map[key]["main_tag"])
+                _persona_tag_out(dimension_map[key]["main_tag"])
                 if dimension_map[key].get("main_tag")
                 else None
             ),
-            aux_tags=[PersonaTagOut(**tag) for tag in dimension_map[key].get("aux_tags") or []],
+            aux_tags=[_persona_tag_out(tag) for tag in dimension_map[key].get("aux_tags") or []],
             evidence=dimension_map[key].get("evidence") or {},
         )
         for key in PERSONA_DIMENSIONS
@@ -472,7 +482,7 @@ def _persona_summary_out(row: dict[str, Any]) -> PersonaSummaryOut:
         ),
         dimensions=dimensions,
         tags=[
-            PersonaTagOut(**tag)
+            _persona_tag_out(tag)
             for tag in row["tags"] or []
             if tag.get("dimension") in known_dimensions
         ],

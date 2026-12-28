@@ -11081,13 +11081,20 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "negativity": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Negativity",
+            "type": "number"
           }
         },
         "required": [
           "code",
           "dimension",
           "label",
-          "definition"
+          "definition",
+          "negativity"
         ],
         "title": "PersonaTagOut",
         "type": "object"
@@ -33726,7 +33733,8 @@
                             "code": "MISSING_CASH_BALANCE",
                             "definition": "示例",
                             "dimension": "示例",
-                            "label": "示例"
+                            "label": "示例",
+                            "negativity": 0.5
                           }
                         ],
                         "dimension": "示例",
@@ -33736,7 +33744,8 @@
                           "code": "MISSING_CASH_BALANCE",
                           "definition": "示例",
                           "dimension": "示例",
-                          "label": "示例"
+                          "label": "示例",
+                          "negativity": 0.5
                         },
                         "sample": {},
                         "status": "ok"
@@ -33770,7 +33779,8 @@
                         "code": "MISSING_CASH_BALANCE",
                         "definition": "示例",
                         "dimension": "示例",
-                        "label": "示例"
+                        "label": "示例",
+                        "negativity": 0.5
                       }
                     ]
                   }
@@ -33984,7 +33994,8 @@
                               "code": "MISSING_CASH_BALANCE",
                               "definition": "示例",
                               "dimension": "示例",
-                              "label": "示例"
+                              "label": "示例",
+                              "negativity": 0.5
                             }
                           ],
                           "dimension": "示例",
@@ -33994,7 +34005,8 @@
                             "code": "MISSING_CASH_BALANCE",
                             "definition": "示例",
                             "dimension": "示例",
-                            "label": "示例"
+                            "label": "示例",
+                            "negativity": 0.5
                           },
                           "sample": {},
                           "status": "ok"
@@ -34028,7 +34040,8 @@
                           "code": "MISSING_CASH_BALANCE",
                           "definition": "示例",
                           "dimension": "示例",
-                          "label": "示例"
+                          "label": "示例",
+                          "negativity": 0.5
                         }
                       ]
                     }

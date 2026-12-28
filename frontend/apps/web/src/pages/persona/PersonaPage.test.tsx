@@ -311,6 +311,11 @@ describe("人物画像页（/persona）", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "查看全部 6 期" }));
     expect(await screen.findByText("2026 年全部画像")).toBeTruthy();
+    const table = screen.getByTestId("persona-history-all-table");
+    expect(table.tagName).toBe("TABLE");
+    expect(table.querySelectorAll("thead th")).toHaveLength(3);
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(6);
+    expect(screen.queryByText(/· 自定义期间/)).toBeNull();
     const allButtons = screen.getAllByRole("button", { name: /自定义期间|年度|上半年|下半年/ });
     // 弹窗列出全部 6 期（含自定义期间 1/2/3）
     expect(allButtons.length).toBeGreaterThanOrEqual(6);
@@ -322,6 +327,48 @@ describe("人物画像页（/persona）", () => {
         period_end: "2026-04-30",
       }),
     );
+  });
+
+  it("标签按负面度着色：>0.5 红底透明度=值-0.5，<0.5 绿底透明度=0.5-值，0.5 无底色", async () => {
+    const snapshot = makeSnapshot();
+    snapshot.dimensions[0].main_tag = {
+      code: "position_high",
+      dimension: "position_level",
+      label: "仓位偏高",
+      definition: "期间平均仓位≥80%",
+      negativity: 0.7,
+    };
+    snapshot.dimensions[1].main_tag = {
+      code: "concentration_low",
+      dimension: "concentration",
+      label: "较分散",
+      definition: "权益 HHI≤0.10 且 Top1≤15%",
+      negativity: 0.3,
+    };
+    snapshot.dimensions[2].main_tag = {
+      code: "industry_balanced",
+      dimension: "industry_structure",
+      label: "行业均衡",
+      definition: "Top1 行业权重 25%~50%",
+      negativity: 0.5,
+    };
+    mockCurrent(snapshot);
+    renderPage();
+
+    const negative = (await screen.findAllByText("仓位偏高")).find(
+      (el) => el.classList.contains("persona-tag"),
+    )!;
+    expect(negative.classList.contains("is-negative")).toBe(true);
+    expect(negative.style.getPropertyValue("--tag-alpha")).toBe("0.2");
+
+    const positive = screen.getAllByText("较分散").find((el) => el.classList.contains("persona-tag"))!;
+    expect(positive.classList.contains("is-positive")).toBe(true);
+    expect(positive.style.getPropertyValue("--tag-alpha")).toBe("0.2");
+
+    const neutral = screen.getAllByText("行业均衡").find((el) => el.classList.contains("persona-tag"))!;
+    expect(neutral.classList.contains("is-negative")).toBe(false);
+    expect(neutral.classList.contains("is-positive")).toBe(false);
+    expect(neutral.style.getPropertyValue("--tag-alpha")).toBe("");
   });
 
   it("与上期对比展示同类型上一期标签变化", async () => {

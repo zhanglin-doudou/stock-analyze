@@ -3570,6 +3570,8 @@ class PersonaTagOut(StrictModel):
     dimension: str
     label: str
     definition: str
+    # 标签负面度 0~1（0.5 中性；>0.5 偏负面，<0.5 偏正面）。
+    negativity: float = Field(ge=0.0, le=1.0)
 
 
 class PersonaDimensionOut(StrictModel):
