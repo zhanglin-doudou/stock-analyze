@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { newIdempotencyKey, type Trade, type TradePage } from "@sa/api-client";
+import { type Trade } from "@sa/api-client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,8 +10,7 @@ import { formatDateTime } from "../lib/datetime";
 import { Cursor } from "../ui/Cursor";
 import { FilterBar, FilterField } from "../ui/FilterBar";
 import { PeriodInput } from "../ui/PeriodInput";
-import { ProblemView, toProblem } from "../ui/Problem";
-import { toast } from "../ui/Toast";
+import { ProblemView } from "../ui/Problem";
 import { DataTable, type DataTableColumn } from "../ui/DataTable";
 
 // 分类筛选选项：`buy` 在后端口径里已含打新中签 `new_stock`，故不单列 new_stock。
@@ -42,11 +41,11 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-interface EditState {
-  tradeId: string;
-  quantity: string;
-  price: string;
-  amount: string;
+interface TradeListState {
+  items: Trade[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  dataAsOf: string;
 }
 
 export function Trades() {
@@ -69,11 +68,10 @@ export function Trades() {
   // 连续勾选时只在停止操作 1s 后发起请求，复选框与 URL 仍即时更新。
   const debouncedCategoryQuery = useDebouncedValue(categoryQuery, CATEGORY_DEBOUNCE_MS);
 
-  const [page, setPage] = useState<TradePage | null>(null);
+  const [list, setList] = useState<TradeListState | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [includeDeleted, setIncludeDeleted] = useState(false);
-  const [edit, setEdit] = useState<EditState | null>(null);
   const [notice, setNotice] = useState("");
 
   const setPeriod = useCallback(
@@ -134,16 +132,20 @@ export function Trades() {
         // /trades 只接受日期范围（trade_date_from/to），期间 token 在客户端做日历换算；
         // 过滤仍发生在服务端，游标分页与总数语义不受影响。
         const range = periodToDateRange(period);
-        setPage(
-          await api.trades.list({
-            limit: 50,
-            cursor,
-            from: range.from || undefined,
-            to: range.to || undefined,
-            ...(debouncedCategoryQuery ? { category: debouncedCategoryQuery } : {}),
-            include_deleted: includeDeleted ? true : undefined,
-          }),
-        );
+        const result = await api.trades.list({
+          limit: 50,
+          cursor,
+          from: range.from || undefined,
+          to: range.to || undefined,
+          ...(debouncedCategoryQuery ? { category: debouncedCategoryQuery } : {}),
+          include_deleted: includeDeleted ? true : undefined,
+        });
+        setList((prev) => ({
+          items: cursor && prev ? [...prev.items, ...result.items] : result.items,
+          nextCursor: result.next_cursor ?? null,
+          hasMore: result.has_more,
+          dataAsOf: result.meta.data_as_of,
+        }));
       } catch (err) {
         setError(err);
       } finally {
@@ -156,26 +158,6 @@ export function Trades() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function saveEdit(trade: Trade): Promise<void> {
-    if (!edit) return;
-    setError(null);
-    setNotice("");
-    try {
-      await api.trades.patch(
-        trade.trade_id,
-        { quantity: edit.quantity, price: edit.price, amount: edit.amount },
-        { version: trade.version, idempotencyKey: newIdempotencyKey() },
-      );
-      setEdit(null);
-      toast.success("已保存修改。");
-      await load();
-    } catch (err) {
-      // 409 VERSION_CONFLICT / 幂等冲突等都会落到这里，由 ProblemView 渲染人话
-      setError(err);
-      toast.error(toProblem(err).user_message);
-    }
-  }
 
   async function remove(trade: Trade): Promise<void> {
     if (!window.confirm(`确认软删 ${trade.trade_id}？`)) return;
@@ -243,25 +225,9 @@ export function Trades() {
               恢复
             </button>
           ) : (
-            <>
-              <button
-                className="btn btn-ghost"
-                type="button"
-                onClick={() =>
-                  setEdit({
-                    tradeId: row.trade_id,
-                    quantity: row.quantity,
-                    price: row.price,
-                    amount: row.amount,
-                  })
-                }
-              >
-                编辑
-              </button>
-              <button className="btn btn-ghost" type="button" onClick={() => void remove(row)}>
-                软删
-              </button>
-            </>
+            <button className="btn btn-ghost" type="button" onClick={() => void remove(row)}>
+              软删
+            </button>
           )}
         </div>
       ),
@@ -271,7 +237,7 @@ export function Trades() {
   return (
     <div>
       <h1>交易流水</h1>
-      <p className="muted">数据截止（data_as_of）：{page?.meta.data_as_of || "—"}</p>
+      <p className="muted">数据截止（data_as_of）：{list?.dataAsOf || "—"}</p>
 
       <FilterBar
         ariaLabel="交易流水筛选"
@@ -340,56 +306,23 @@ export function Trades() {
       {notice ? <p className="notice">{notice}</p> : null}
       <ProblemView error={error} onRetry={() => void load()} />
 
-      {edit ? (
-        <div className="card edit-card">
-          <h3>编辑 {edit.tradeId}（提交带 If-Match 版本号）</h3>
-          <label>
-            数量
-            <input value={edit.quantity} onChange={(e) => setEdit({ ...edit, quantity: e.target.value })} />
-          </label>
-          <label>
-            价格
-            <input value={edit.price} onChange={(e) => setEdit({ ...edit, price: e.target.value })} />
-          </label>
-          <label>
-            金额
-            <input value={edit.amount} onChange={(e) => setEdit({ ...edit, amount: e.target.value })} />
-          </label>
-          <p className="muted">金额/数量/价格为定点字符串，原样提交，不做数值计算。</p>
-          <div className="row-actions">
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                const target = page?.items.find((item) => item.trade_id === edit.tradeId);
-                if (target) void saveEdit(target);
-              }}
-            >
-              保存
-            </button>
-            <button className="btn btn-ghost" type="button" onClick={() => setEdit(null)}>
-              取消
-            </button>
-          </div>
-        </div>
-      ) : null}
-
       <DataTable
         caption="交易流水列表"
         columns={columns}
-        rows={page?.items ?? []}
+        rows={list?.items ?? []}
         rowKey={(row) => row.trade_id}
-        loading={loading && page == null}
+        loading={loading && list == null}
         emptyText="没有流水；先去「导入」上传账单"
       />
 
-      {page ? (
+      {list ? (
         <Cursor
-          hasMore={page.has_more}
-          nextCursor={page.next_cursor ?? null}
+          hasMore={list.hasMore}
+          nextCursor={list.nextCursor}
           disabled={loading}
-          onNext={() => void load(page.next_cursor ?? undefined)}
-          onReset={() => void load()}
+          onNext={() => void load(list.nextCursor ?? undefined)}
+          onReset={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          resetLabel="回到顶部"
         />
       ) : null}
     </div>

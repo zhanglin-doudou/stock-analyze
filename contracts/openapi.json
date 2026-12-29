@@ -19096,6 +19096,18 @@
       },
       "TradePage": {
         "properties": {
+          "data_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
           "has_more": {
             "default": false,
             "title": "Has More",
@@ -50265,6 +50277,7 @@
             "content": {
               "application/json": {
                 "example": {
+                  "data_as_of": "2026-09-30",
                   "has_more": true,
                   "items": [
                     {

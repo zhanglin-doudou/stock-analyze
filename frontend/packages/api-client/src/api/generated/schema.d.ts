@@ -9577,6 +9577,8 @@ export interface components {
         };
         /** TradePage */
         TradePage: {
+            /** Data As Of */
+            data_as_of?: string | null;
             /**
              * Has More
              * @default false

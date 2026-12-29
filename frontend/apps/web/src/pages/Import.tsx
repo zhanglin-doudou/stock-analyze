@@ -637,7 +637,6 @@ export function Import() {
   return (
     <div className="detail-page">
       <header className="detail-head">
-        <div className="detail-eyebrow">数据 · 导入账单</div>
         <h1 className="detail-title">导入账单</h1>
         <p className="detail-sub">
           上传 → 列对应 → 账单类型 → 确认导入；列对应会记住并复用，未确认的列不会写入。

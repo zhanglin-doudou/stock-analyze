@@ -6,18 +6,6 @@
   margin-bottom: var(--s5);
 }
 
-.detail-back {
-  display: inline-block;
-  margin-bottom: var(--s4);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  text-decoration: none;
-}
-
-.detail-back:hover {
-  color: var(--accent);
-}
-
 .detail-eyebrow {
   font-size: var(--fs-xs);
   letter-spacing: 0.14em;

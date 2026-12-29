@@ -2924,6 +2924,7 @@ EXAMPLE_OVERRIDES: dict[str, dict[str, Any]] = {
             "items": [_trade_example()],
             "next_cursor": "cursor_01J9Z6ABCDEFGHJKMNPQRSTVWX",
             "has_more": True,
+            "data_as_of": _DATE,
         }
     },
     "getTrade": {"200": _trade_example()},

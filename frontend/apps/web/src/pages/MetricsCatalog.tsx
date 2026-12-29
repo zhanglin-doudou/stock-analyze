@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import type { MetricCatalog, MetricCatalogItem } from "@sa/api-client";
 import { api } from "../client";
 import { ProblemView } from "../ui/Problem";
@@ -98,10 +97,6 @@ export function MetricsCatalog() {
   return (
     <div className="detail-page">
       <header className="detail-head">
-        <Link className="detail-back" to="/metrics">
-          ← 返回指标
-        </Link>
-        <div className="detail-eyebrow">指标 · 口径说明书</div>
         <h1 className="detail-title">指标口径说明</h1>
         <p className="detail-sub">
           18 个指标的定义、方向、窗口与经验区间；经验区间仅为方向提示，非权威阈值。数值由后端计算，本页只展示。
