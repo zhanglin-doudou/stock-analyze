@@ -162,7 +162,9 @@ def build_state(
         llm_factory=LlmProviderFactory(settings, llm_registry),
         chat_checkpointer=create_chat_checkpointer(settings),
         share_screenshot=ShareScreenshotService(
-            timeout_seconds=settings.share_screenshot_timeout_seconds
+            timeout_seconds=settings.share_screenshot_timeout_seconds,
+            max_concurrency=settings.share_screenshot_max_concurrency,
+            wait_timeout_seconds=settings.share_screenshot_wait_timeout_seconds,
         ),
     )
 

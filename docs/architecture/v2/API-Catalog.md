@@ -592,9 +592,9 @@
 - 用途：登录用户把本站分享页（报告 `/s/<token>` 或画像 `/s?token=...&type=persona`）用 Playwright Chromium 截成整页 PNG，供前端下载保存；F-D8；认证：write；同步。
 - 请求：body `{url, device?}`：`url` string 1~2048（必须与 `PUBLIC_WEB_BASE_URL` 同源且路径为上述两种分享页之一，否则 422）；`device` 为 `desktop`（默认，viewport 1200×900）或 `mobile`（viewport 440×956，按 440 设备宽度排版），其他值 422。
 - 响应 200：二进制 `image/png`（`device_scale_factor=2`：桌面 2400px 宽 / 移动端 880px 宽）；响应头 `Cache-Control: private, no-store`（nosniff 由全局中间件统一加）；截图时隐藏 `[data-screenshot-hide]` 控件（如截图操作入口）。
-- 错误码：VALIDATION_ERROR(422，非本站/非分享页/畸形 URL)、SCREENSHOT_FAILED(502，浏览器加载/截图失败或超时)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)、TOKEN_REVOKED(401)。
-- 安全：仅允许同源分享页并规范化 URL，禁止任意 URL/内网地址（防 SSRF）；浏览器进程内懒启动、串行截图、超时 `SHARE_SCREENSHOT_TIMEOUT_SECONDS`（默认 20s）；不落盘、不写审计。
-- 验收断言：① 登录用户对报告/画像分享页 200 且 `Content-Type=image/png`、`Cache-Control=private, no-store`；② 非本站或非分享路径 422 且不启动浏览器；③ 截图失败/超时 502 SCREENSHOT_FAILED；④ 未登录 401、admin 403、无 write scope 403。
+- 错误码：VALIDATION_ERROR(422，非本站/非分享页/畸形 URL)、SCREENSHOT_FAILED(502，浏览器加载/截图失败或超时)、RATE_LIMITED(429，按用户限流或截图队列等待超时，附 `Retry-After`)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)、TOKEN_REVOKED(401)。
+- 安全：仅允许同源分享页并规范化 URL，禁止任意 URL/内网地址（防 SSRF）；浏览器进程内懒启动、并发信号量 `SHARE_SCREENSHOT_MAX_CONCURRENCY`（默认 1）、排队等待超时 `SHARE_SCREENSHOT_WAIT_TIMEOUT_SECONDS`（默认 10s）、按用户限流 `SHARE_SCREENSHOT_USER_RATE_LIMIT`（默认 10/60s，0 关闭）、单次截图超时 `SHARE_SCREENSHOT_TIMEOUT_SECONDS`（默认 20s）；客户端断开/取消在排队前后与截图前检查，取消时释放信号量并关闭上下文（返回 499）；不落盘、不写审计。
+- 验收断言：① 登录用户对报告/画像分享页 200 且 `Content-Type=image/png`、`Cache-Control=private, no-store`；② 非本站或非分享路径 422 且不启动浏览器；③ 截图失败/超时 502 SCREENSHOT_FAILED；④ 未登录 401、admin 403、无 write scope 403；⑤ 同用户超过窗口限流 → 429 RATE_LIMITED + 正整数 `Retry-After` 且不调用浏览器，其他用户不受影响。
 ### 2.4 日志、导出、任务、运维与对话
 #### API-050 GET /journal/prompts
 - 用途：卖出后"理由还成立吗"待对照项；FR-D4；认证：read；同步。
@@ -1144,7 +1144,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-169 | persona_share_echo | 未开启 share=null；创建后 200 含完整 url；撤销后 null；区间倒置 422 | fx_strategy | P1 |
 | API-170 | persona_share_revoke | 204；重复 204；撤销后匿名 410 SHARE_EXPIRED；可再生成新 token | fx_strategy | P1 |
 | API-171 | persona_share_anonymous | 200 仅 snapshot/comment 且显示同区间最新结果；无 user/email/账号字段；no-store/noindex；未知 404；超限 429；跨 token 不可读其他区间 | fx_strategy | P1 |
-| API-172 | share_screenshot | 登录用户对报告/画像分享页返回 image/png 且 no-store；`device=desktop` 1200 宽、`device=mobile` 440 宽（2x）；非法 device 422；非本站/非分享路径 422 且不调用浏览器；截图失败 502 SCREENSHOT_FAILED；未登录 401、admin 403 | fx_share | P1 |
+| API-172 | share_screenshot | 登录用户对报告/画像分享页返回 image/png 且 no-store；`device=desktop` 1200 宽、`device=mobile` 440 宽（2x）；非法 device 422；非本站/非分享路径 422 且不调用浏览器；截图失败 502 SCREENSHOT_FAILED；同用户超限 429 RATE_LIMITED + Retry-After 且不调用浏览器；未登录 401、admin 403 | fx_share | P1 |
 | API-131 | holding_daily_list | 200 days[] 每日一行（blocked 金额 null + missing、无持仓日仍返回）；items 仅真实持仓且限定当前页日期；未构建 200+state=missing；stale 旧行+HOLDINGS_STALE；周末不生成 day 行；游标损坏 400；admin 403 | fx_holdings | P0 |
 | API-132 | portfolio_exposure_list | 200 1 行/日；默认近 1 年；超 5 年 422；blocked 金额 null；跨账号空列表；游标损坏 400 | fx_holdings | P0 |
 | API-134 | holdings_rebuild_sector | 非 sector body 422；未构建 409 HOLDINGS_BASE_NOT_READY；202+Location；同参复用/异参 409；admin 403 | fx_holdings | P0 |

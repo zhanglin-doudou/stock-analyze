@@ -42029,6 +42029,27 @@
             },
             "description": "Validation Error"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "detail": "请求太频繁。",
+                  "request_id": "01J9Z6ABCDEFGHJKMNPQRSTVWX",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "RATE_LIMITED",
+                  "type": "https://stock-analyze.local/errors/RATE_LIMITED",
+                  "user_message": "请求太频繁。",
+                  "what_to_do": "按 Retry-After 等待后重试。"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求过于频繁"
+          },
           "502": {
             "content": {
               "application/problem+json": {
@@ -42059,6 +42080,7 @@
         "x-error-codes": [
           "VALIDATION_ERROR",
           "SCREENSHOT_FAILED",
+          "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "TOKEN_REVOKED",
           "MULTIPLE_CREDENTIALS",

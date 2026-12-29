@@ -2538,6 +2538,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "error_codes": [
             "VALIDATION_ERROR",
             "SCREENSHOT_FAILED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "TOKEN_REVOKED",
             "MULTIPLE_CREDENTIALS",

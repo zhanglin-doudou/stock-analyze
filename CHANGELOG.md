@@ -2,6 +2,13 @@
 
 本项目变更按时间倒序记录（最新在顶部）。原分散在 [README.md](README.md) 与 [AGENTS.md](AGENTS.md) 中的阶段交付说明统一迁移到本文件；新增变更请追加到顶部对应日期下。
 
+## 2026-12-29
+
+### API-172 截图资源约束
+
+- API-172 增加按用户窗口限流（`SHARE_SCREENSHOT_USER_RATE_LIMIT`，默认 10/60s，0 关闭），超限 429 `RATE_LIMITED` + `Retry-After`。
+- `ShareScreenshotService` 用 `asyncio.Semaphore` 限制并发（`SHARE_SCREENSHOT_MAX_CONCURRENCY`，默认 1），排队超过 `SHARE_SCREENSHOT_WAIT_TIMEOUT_SECONDS`（默认 10s）快速失败 429；客户端断开/取消在排队前后与截图前检查，取消时释放信号量并关闭上下文（返回 499）。
+
 ## 2026-12-28
 
 ### 人物画像重设计 + 通用提示词模板（T-PR-00~11 已交付）
