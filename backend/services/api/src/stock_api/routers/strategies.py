@@ -666,6 +666,7 @@ async def update_strategy_endpoint(
             expected_version=expected,
             content_md=payload.content_md,
             change_note=payload.change_note,
+            rule_action=payload.rule_action,
             now=state.clock.now(),
             request_id=ctx.request_id,
         )

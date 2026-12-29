@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     report_share_rate_window_seconds: int = Field(60, alias="REPORT_SHARE_RATE_WINDOW_SECONDS")
     # 分享页截图（API-172，Playwright）：单次页面加载/截图超时（秒）。
     share_screenshot_timeout_seconds: float = Field(20.0, alias="SHARE_SCREENSHOT_TIMEOUT_SECONDS")
+    # 截图按用户限流（窗口桶）；0 表示关闭（仅离线排障）。
+    share_screenshot_user_rate_limit: int = Field(10, alias="SHARE_SCREENSHOT_USER_RATE_LIMIT")
+    share_screenshot_rate_window_seconds: int = Field(
+        60, alias="SHARE_SCREENSHOT_RATE_WINDOW_SECONDS"
+    )
+    # 截图并发上限与排队等待上限（秒）：等不到信号量快速失败 429，避免请求无限挂起。
+    share_screenshot_max_concurrency: int = Field(1, alias="SHARE_SCREENSHOT_MAX_CONCURRENCY")
+    share_screenshot_wait_timeout_seconds: float = Field(
+        10.0, alias="SHARE_SCREENSHOT_WAIT_TIMEOUT_SECONDS"
+    )
 
     # ── 外部依赖 ──────────────────────────────────────────
     market_mode: Literal["replay", "live"] = Field("replay", alias="MARKET_MODE")

@@ -13,6 +13,7 @@ import { ApiProblemError } from "@sa/api-client";
 import { createQueryClient, queryKeys } from "../../data/queryClient";
 import { StrategyCenter } from "./StrategyCenter";
 import { StrategyRules } from "./StrategyRules";
+import { StrategyEditor } from "./StrategyEditor";
 import { StrategyOverview } from "./StrategyOverview";
 import { StrategyEvaluationReport } from "./StrategyEvaluationReport";
 import { StrategyTemplates } from "./StrategyTemplates";
@@ -30,6 +31,7 @@ vi.mock("../../client", () => ({
       list: vi.fn(),
       create: vi.fn(),
       get: vi.fn(),
+      update: vi.fn(),
       rules: vi.fn(),
       versions: vi.fn(),
       version: vi.fn(),
@@ -265,6 +267,97 @@ describe("策略中心", () => {
 
     expect(await screen.findByLabelText("策略名称")).toBeTruthy();
     expect(screen.getByText(/请先创建认知策略/)).toBeTruthy();
+  });
+});
+
+describe("策略正文保存规则处置", () => {
+  const currentRule: StrategyRule = {
+    rule_id: "r1",
+    rule_key: "rk_1",
+    rule_version: 1,
+    rule_type: "max_single_position_weight",
+    clause_key: "c1",
+    status: "confirmed",
+    threshold: { value: "15000000", scale: 8 },
+    threshold_max: null,
+    unit: "ratio",
+    sample_min: 3,
+    rule_params: null,
+    manual_edited: false,
+    reconfirm_required: false,
+    confirmed_at: "2026-12-19T00:00:00Z",
+    source_version_id: "v1",
+    source_quote: null,
+    source_span: null,
+    confidence_ppm: null,
+    created_at: "2026-12-19T00:00:00Z",
+    updated_at: "2026-12-19T00:00:00Z",
+  };
+
+  function renderEditor(detail: StrategyDetail): void {
+    renderWithProvider(
+      [
+        {
+          path: "/",
+          element: <Outlet context={{ ...outletContext(), detail }} />,
+          children: [{ path: "edit", element: <StrategyEditor /> }],
+        },
+      ],
+      "/edit",
+      <StrategyEditor />,
+    );
+  }
+
+  it("已有规则时先弹窗，选择保留规则传 rule_action=keep", async () => {
+    strategies.update.mockResolvedValue({ ...DETAIL, version: 2, current_version_no: 2 });
+    renderEditor({ ...DETAIL, rules: [currentRule] });
+
+    fireEvent.change(screen.getByLabelText("策略正文 Markdown"), {
+      target: { value: "# 新正文" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+
+    expect(strategies.update).not.toHaveBeenCalled();
+    expect(await screen.findByText("保存新版本，如何处理已有规则？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保留规则" }));
+
+    await waitFor(() => expect(strategies.update).toHaveBeenCalledTimes(1));
+    const [, body, ifMatch] = strategies.update.mock.calls[0];
+    expect(body).toMatchObject({
+      content_md: "# 新正文",
+      rule_action: "keep",
+    });
+    expect(ifMatch).toBe("1");
+  });
+
+  it("已有规则时选择清空规则传 rule_action=clear", async () => {
+    strategies.update.mockResolvedValue({ ...DETAIL, version: 2, current_version_no: 2 });
+    renderEditor({ ...DETAIL, rules: [currentRule] });
+
+    fireEvent.change(screen.getByLabelText("策略正文 Markdown"), {
+      target: { value: "# 新正文" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+    fireEvent.click(await screen.findByRole("button", { name: "清空规则" }));
+
+    await waitFor(() => expect(strategies.update).toHaveBeenCalledTimes(1));
+    const [, body] = strategies.update.mock.calls[0];
+    expect(body).toMatchObject({ rule_action: "clear" });
+  });
+
+  it("当前版本没有规则时直接保存不弹窗", async () => {
+    strategies.update.mockResolvedValue({ ...DETAIL, version: 2, current_version_no: 2 });
+    renderEditor({ ...DETAIL, rules: [] });
+
+    fireEvent.change(screen.getByLabelText("策略正文 Markdown"), {
+      target: { value: "# 新正文" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+
+    expect(screen.queryByText("保存新版本，如何处理已有规则？")).toBeNull();
+    await waitFor(() => expect(strategies.update).toHaveBeenCalledTimes(1));
+    const [, body] = strategies.update.mock.calls[0];
+    expect(body).toMatchObject({ rule_action: "keep" });
   });
 });
 

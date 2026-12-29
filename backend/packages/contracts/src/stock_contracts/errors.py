@@ -74,6 +74,8 @@ class ErrorCode(StrEnum):
     STRATEGY_EVAL_IN_PROGRESS = "STRATEGY_EVAL_IN_PROGRESS"
     # 规则状态/重复冲突（非 If-Match 版本冲突，2026-12-22）
     STRATEGY_RULE_CONFLICT = "STRATEGY_RULE_CONFLICT"
+    # 单激活约束：同一用户已有其他 active 策略（2026-12-29）
+    STRATEGY_ACTIVE_CONFLICT = "STRATEGY_ACTIVE_CONFLICT"
     EXPORT_EMPTY = "EXPORT_EMPTY"
     EXPORT_EXPIRED = "EXPORT_EXPIRED"
     SHARE_EXPIRED = "SHARE_EXPIRED"
@@ -327,6 +329,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             409,
             "这条规则当前状态不能这样操作。",
             "刷新规则列表；已被取代的规则请确认最新版本，已拒绝的规则请先编辑。",
+            False,
+        ),
+        _p(
+            ErrorCode.STRATEGY_ACTIVE_CONFLICT,
+            409,
+            "已有激活中的策略，同一时间只能激活一个。",
+            "先归档当前激活的策略，再激活新的策略。",
             False,
         ),
         _p(ErrorCode.EXPORT_EMPTY, 422, "当前没有可导出的数据。", "先导入交易记录。", False),

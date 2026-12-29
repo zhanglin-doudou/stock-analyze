@@ -129,11 +129,18 @@ async def _seed_exposure(
         )
 
 
-async def _create_strategy(client: httpx.AsyncClient, account: Any) -> dict[str, Any]:
+async def _create_strategy(
+    client: httpx.AsyncClient,
+    account: Any,
+    *,
+    title: str = "画像验收策略",
+    template_code: str = "balanced_v1",
+    key: str = "persona-create-doc",
+) -> dict[str, Any]:
     response = await client.post(
         f"{_API}/strategies",
-        json={"title": "画像验收策略", "template_code": "balanced_v1"},
-        headers=_headers(account, key="persona-create-doc"),
+        json={"title": title, "template_code": template_code},
+        headers=_headers(account, key=key),
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -182,6 +189,19 @@ async def _active_strategy(client: httpx.AsyncClient, account: Any) -> dict[str,
     doc["rule"] = await _add_and_confirm_rule(client, account, doc["strategy_id"])
     await _activate(client, account, doc["strategy_id"])
     return doc
+
+
+async def _archive(client: httpx.AsyncClient, account: Any, strategy_id: str) -> None:
+    detail = await client.get(f"{_API}/strategies/{strategy_id}", headers=account.headers)
+    version = detail.json()["version"]
+    response = await client.post(
+        f"{_API}/strategies/{strategy_id}/archive",
+        headers={
+            **_headers(account, key=f"persona-archive-{uuid.uuid4().hex[:8]}"),
+            "If-Match": str(version),
+        },
+    )
+    assert response.status_code == 200, response.text
 
 
 async def _run_job(
@@ -570,6 +590,135 @@ async def test_api_158_partial_with_eval_and_neutral_tags(
     forbidden = {"优秀", "差", "韭菜", "赌徒", "纪律差", "能力弱"}
     assert not (labels & forbidden)
     assert "percentile" not in snapshot.text
+
+
+async def test_persona_ignores_archived_strategy_run(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """画像只取 active 策略的评估；归档策略的 succeeded run 不得回退命中。"""
+    doc_a = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(owner_engine, user.user_id)
+    for day in range(1, 21):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=15_000_000,
+            hhi_total=35_000_000,
+        )
+    await _create_and_run_eval(client, user, settings, doc_a["strategy_id"])
+    await _archive(client, user, doc_a["strategy_id"])
+
+    doc_b = await _create_strategy(client, user, title="画像验收策略B", key="persona-create-doc-b")
+    await _add_and_confirm_rule(client, user, doc_b["strategy_id"])
+    await _activate(client, user, doc_b["strategy_id"])
+
+    rebuilt = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-ignore-archived"),
+    )
+    assert rebuilt.status_code == 202, rebuilt.text
+    body = rebuilt.json()
+    outcome = await _run_job(
+        settings,
+        user,
+        body["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert outcome["status"] == "succeeded", outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    payload = snapshot.json()["snapshot"]
+    assert {"code": "PERSONA_NO_EVAL_RUN", "dimension": None} in payload["missing"]
+    dims = {item["dimension"]: item for item in payload["dimensions"]}
+    assert dims["rule_consistency"]["status"] == "insufficient"
+
+
+async def test_persona_uses_active_run_over_newer_archived_run(
+    client: httpx.AsyncClient,
+    user: Any,
+    settings: Settings,
+    owner_engine: AsyncEngine,
+) -> None:
+    """归档策略即使有更新的 run 也不得覆盖 active 策略的规则维度。"""
+    doc_a = await _active_strategy(client, user)
+    await _seed_built_state(owner_engine, user.user_id)
+    await _seed_holdings(owner_engine, user.user_id)
+    for day in range(1, 21):
+        await _seed_exposure(
+            owner_engine,
+            user.user_id,
+            day=date(2026, 1, day),
+            hhi_equity=15_000_000,
+            hhi_total=35_000_000,
+        )
+    run_a = await _create_and_run_eval(client, user, settings, doc_a["strategy_id"])
+    await _archive(client, user, doc_a["strategy_id"])
+
+    doc_b = await _create_strategy(
+        client,
+        user,
+        title="画像验收策略B",
+        key="persona-create-doc-b2",
+    )
+    await _add_and_confirm_rule(client, user, doc_b["strategy_id"])
+    await _activate(client, user, doc_b["strategy_id"])
+    run_b = await _create_and_run_eval(client, user, settings, doc_b["strategy_id"])
+    # 新策略内容/规则与归档策略相同，也不得跨策略复用旧 run。
+    assert run_b["run_id"] != run_a["run_id"]
+
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update review.strategy_eval_run "
+                "set created_at = now() + interval '1 hour', "
+                "summary = cast(:summary as jsonb) where id = :rid"
+            ),
+            {
+                "rid": uuid.UUID(run_a["run_id"]),
+                "summary": ('{"M": 3, "N": 0, "rule_coverage": 100, "data_coverage": 100}'),
+            },
+        )
+        await conn.execute(
+            text(
+                "update review.strategy_eval_run "
+                "set summary = cast(:summary as jsonb) where id = :rid"
+            ),
+            {
+                "rid": uuid.UUID(run_b["run_id"]),
+                "summary": ('{"M": 3, "N": 3, "rule_coverage": 100, "data_coverage": 100}'),
+            },
+        )
+
+    rebuilt = await client.post(
+        f"{_API}/persona/rebuild",
+        json=_PERIOD,
+        headers=_headers(user, key="persona-prefer-active"),
+    )
+    assert rebuilt.status_code == 202, rebuilt.text
+    body = rebuilt.json()
+    outcome = await _run_job(
+        settings,
+        user,
+        body["job_id"],
+        {"period_start": _PERIOD["period_start"], "period_end": _PERIOD["period_end"]},
+    )
+    assert outcome["status"] == "succeeded", outcome
+
+    snapshot = await client.get(f"{_API}/persona", params=_PERIOD, headers=user.headers)
+    payload = snapshot.json()["snapshot"]
+    assert all(item["code"] != "PERSONA_NO_EVAL_RUN" for item in payload["missing"])
+    dims = {item["dimension"]: item for item in payload["dimensions"]}
+    rule_dim = dims["rule_consistency"]
+    assert rule_dim["status"] == "ok"
+    assert rule_dim["main_tag"]["code"] == "rule_consistent"
+    assert rule_dim["evidence"]["M"] == 3
+    assert rule_dim["evidence"]["N"] == 3
 
 
 async def test_api_158_concentration_uses_hhi_equity_not_total(

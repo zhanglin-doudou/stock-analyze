@@ -8919,6 +8919,12 @@ export interface components {
             change_note?: string | null;
             /** Content Md */
             content_md: string;
+            /**
+             * Rule Action
+             * @default keep
+             * @enum {string}
+             */
+            rule_action: "keep" | "clear";
         };
         /** StrategyVersionDetailOut */
         StrategyVersionDetailOut: {
@@ -16048,6 +16054,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/problem+json": components["schemas"]["Error"];
                 };
             };

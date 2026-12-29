@@ -2,6 +2,24 @@
 
 本项目变更按时间倒序记录（最新在顶部）。原分散在 [README.md](README.md) 与 [AGENTS.md](AGENTS.md) 中的阶段交付说明统一迁移到本文件；新增变更请追加到顶部对应日期下。
 
+## 2026-12-29
+
+### 认知策略正文保存支持保留/清空规则
+
+- API-141 `PUT /strategies/{id}` 新增 `rule_action`（`keep`/`clear`，默认 `keep`）：内容变化生成新版本时，`keep` 将旧当前版本有效规则复制到新版本（清空旧 span/quote，保留状态与 `source_missing` 标记），`clear` 新版本不携带规则；旧版本规则行保留不可变历史。
+- 前端策略编辑页在当前版本已有规则时，保存前弹出「清空规则 / 保留规则」选择；没有规则时直接保存不弹窗。
+
+### 认知策略单激活约束 + 画像取数修正
+
+- 迁移 `0042_strategy_single_active`：历史多 `active` 保留 `updated_at` 最新一条、其余降 `draft`；新增部分唯一索引 `uq_strategy_document_one_active (user_id) WHERE status='active'`。
+- API-142 激活已有其他 `active` 返回 409 `STRATEGY_ACTIVE_CONFLICT`（并发由部分唯一索引兜底），并把新错误码同步进错误码表与 OpenAPI 元数据；已 `active` 策略编辑正文保持 `active` 不回 `draft`。
+- 人物画像构建与空态诊断的评估 run 取数增加 `active_only` 过滤，只消费当前 `active` 策略的 succeeded run，归档/草稿策略旧 run 不再导致 `rule_consistency` 漂移；API-152 的 `inputs_hash` 复用增加同策略约束，禁止新激活策略复用归档策略的旧 run。
+
+### API-172 截图资源约束
+
+- API-172 增加按用户窗口限流（`SHARE_SCREENSHOT_USER_RATE_LIMIT`，默认 10/60s，0 关闭），超限 429 `RATE_LIMITED` + `Retry-After`。
+- `ShareScreenshotService` 用 `asyncio.Semaphore` 限制并发（`SHARE_SCREENSHOT_MAX_CONCURRENCY`，默认 1），排队超过 `SHARE_SCREENSHOT_WAIT_TIMEOUT_SECONDS`（默认 10s）快速失败 429；客户端断开/取消在排队前后与截图前检查，取消时释放信号量并关闭上下文（返回 499）。
+
 ## 2026-12-28
 
 ### 人物画像重设计 + 通用提示词模板（T-PR-00~11 已交付）

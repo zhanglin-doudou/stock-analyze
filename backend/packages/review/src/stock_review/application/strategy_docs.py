@@ -15,11 +15,13 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.strategy_templates import get_template
 from stock_platform.audit import record
 
+from stock_review.application.strategy_rules import carry_rules_to_version
 from stock_review.repositories.strategy import StrategyRepository
 
 #: 正文上限 64 KiB（设计 §10.6：413 STRATEGY_DOC_TOO_LARGE）。
@@ -86,6 +88,17 @@ def _conflict(strategy_id: uuid.UUID, current: int, expected: int) -> ApiError:
         ErrorCode.VERSION_CONFLICT,
         detail=f"策略文档 {strategy_id} 版本冲突：当前 {current}，提交 {expected}",
     )
+
+
+def _active_conflict(existing: dict[str, Any] | None) -> ApiError:
+    if existing is not None:
+        detail = (
+            f"策略《{existing['title']}》已处于激活状态；"
+            "同一用户只能激活一个策略，请先归档当前激活策略"
+        )
+    else:
+        detail = "同一用户只能激活一个策略，请先归档当前激活策略"
+    return ApiError(ErrorCode.STRATEGY_ACTIVE_CONFLICT, detail=detail)
 
 
 async def get_strategy(
@@ -166,10 +179,21 @@ async def update_strategy_content(
     expected_version: int,
     content_md: str,
     change_note: str | None,
+    rule_action: str = "keep",
     now: datetime,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """保存正文：内容哈希不变不建新版本；归档只读。"""
+    """保存正文：内容哈希不变不建新版本；归档只读。
+
+    `rule_action` 决定内容变化生成新版本时如何处理旧当前版本规则：
+    `keep`（默认）把有效规则复制到新版本；`clear` 新版本不携带规则。
+    """
+    if rule_action not in {"keep", "clear"}:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            detail="rule_action 只能是 keep 或 clear",
+            errors=[FieldError("rule_action", "invalid", "只能是 keep 或 clear")],
+        )
     repo = StrategyRepository(session)
     document = await repo.get_document(user_id, strategy_id)
     if document is None:
@@ -212,13 +236,27 @@ async def update_strategy_content(
     )
     if not published:
         raise _conflict(strategy_id, int(document["version"]), expected_version)
+    rules_kept = 0
+    old_version_id = document["current_version_id"]
+    if rule_action == "keep" and old_version_id is not None:
+        rules_kept = await carry_rules_to_version(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            from_version_id=uuid.UUID(str(old_version_id)),
+            to_version_id=version["version_id"],
+        )
     await record(
         session,
         action="strategy.version.create",
         actor_id=user_id,
         target_type="strategy_document",
         target_id=str(strategy_id),
-        meta={"version_no": next_no},
+        meta={
+            "version_no": next_no,
+            "rule_action": rule_action,
+            "rules_kept": rules_kept,
+        },
         request_id=request_id,
     )
     return await get_strategy(session, user_id=user_id, strategy_id=strategy_id)
@@ -257,14 +295,23 @@ async def activate_strategy(
             detail="至少需要一条已确认规则才能激活",
             errors=[FieldError("rules", "no_confirmed", "先确认规则")],
         )
-    changed = await repo.set_status(
-        user_id=user_id,
-        strategy_id=strategy_id,
-        expected_version=expected_version,
-        expected_status="draft",
-        new_status="active",
-        now=now,
-    )
+    existing_active = await repo.other_active_document(user_id, strategy_id)
+    if existing_active is not None:
+        raise _active_conflict(existing_active)
+    changed = False
+    try:
+        async with session.begin_nested():
+            changed = await repo.set_status(
+                user_id=user_id,
+                strategy_id=strategy_id,
+                expected_version=expected_version,
+                expected_status="draft",
+                new_status="active",
+                now=now,
+            )
+    except IntegrityError as exc:
+        # 迁移 0042 部分唯一索引兜住并发激活：另一个策略刚被激活。
+        raise _active_conflict(await repo.other_active_document(user_id, strategy_id)) from exc
     if not changed:
         raise _conflict(strategy_id, int(document["version"]), expected_version)
     await record(

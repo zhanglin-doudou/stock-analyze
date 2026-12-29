@@ -188,8 +188,8 @@
 | API-138 | GET | `/strategies` | 策略文档列表（`status/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-139 | POST | `/strategies` | 新建策略文档（`title/template_code?/content_md?`） | R1 | write | 必需 | 同步 | P1 | 201 |
 | API-140 | GET | `/strategies/{strategy_id}` | 文档详情 + 当前版本 + 规则计数/`rule_params` | R1 | read | — | 同步 | P1 | 200 |
-| API-141 | PUT | `/strategies/{strategy_id}` | 保存正文生成新版本（`If-Match` 乐观锁） | R1 | write | — | 同步 | P1 | 200 |
-| API-142 | POST | `/strategies/{strategy_id}/activate` | 激活策略（需 ≥1 confirmed；`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
+| API-141 | PUT | `/strategies/{strategy_id}` | 保存正文生成新版本（`If-Match`；`rule_action=keep/clear`，默认 `keep`） | R1 | write | — | 同步 | P1 | 200 |
+| API-142 | POST | `/strategies/{strategy_id}/activate` | 激活策略（单用户单激活；需 ≥1 confirmed；`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-143 | POST | `/strategies/{strategy_id}/archive` | 归档策略（只读；`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-144 | GET | `/strategies/{strategy_id}/versions` | 版本列表（不含正文） | R1 | read | — | 同步 | P1 | 200 |
 | API-145 | GET | `/strategies/{strategy_id}/versions/{version_no}` | 单版本正文（历史只读） | R1 | read | — | 同步 | P1 | 200 |
@@ -199,7 +199,7 @@
 | API-149 | POST | `/strategies/{strategy_id}/rules/{rule_id}/confirm` | 确认规则（`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-150 | POST | `/strategies/{strategy_id}/rules/{rule_id}/reject` | 拒绝规则（`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-151 | GET | `/strategy-templates` | 3 个内置模板元数据与 `content_md`（代码常量） | R1 | read | — | 同步 | P1 | 200 |
-| API-152 | POST | `/strategy-evaluations` | 创建策略评估（同 `inputs_hash` 复用 200 / force 202） | R1 | write | 必需 | 异步 | P1 | 202 |
+| API-152 | POST | `/strategy-evaluations` | 创建策略评估（同策略同 `inputs_hash` 复用 200 / force 202） | R1 | write | 必需 | 异步 | P1 | 202 |
 | API-153 | GET | `/strategy-evaluations` | 评估列表（`strategy_id/status/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-154 | GET | `/strategy-evaluations/{run_id}` | 评估详情（run + summary + `cancel_requested`） | R1 | read | — | 同步 | P1 | 200 |
 | API-155 | POST | `/strategy-evaluations/{run_id}/cancel` | 取消评估（queued/running → cancelled） | R1 | write | 必需 | 同步 | P1 | 202 |
@@ -592,9 +592,9 @@
 - 用途：登录用户把本站分享页（报告 `/s/<token>` 或画像 `/s?token=...&type=persona`）用 Playwright Chromium 截成整页 PNG，供前端下载保存；F-D8；认证：write；同步。
 - 请求：body `{url, device?}`：`url` string 1~2048（必须与 `PUBLIC_WEB_BASE_URL` 同源且路径为上述两种分享页之一，否则 422）；`device` 为 `desktop`（默认，viewport 1200×900）或 `mobile`（viewport 440×956，按 440 设备宽度排版），其他值 422。
 - 响应 200：二进制 `image/png`（`device_scale_factor=2`：桌面 2400px 宽 / 移动端 880px 宽）；响应头 `Cache-Control: private, no-store`（nosniff 由全局中间件统一加）；截图时隐藏 `[data-screenshot-hide]` 控件（如截图操作入口）。
-- 错误码：VALIDATION_ERROR(422，非本站/非分享页/畸形 URL)、SCREENSHOT_FAILED(502，浏览器加载/截图失败或超时)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)、TOKEN_REVOKED(401)。
-- 安全：仅允许同源分享页并规范化 URL，禁止任意 URL/内网地址（防 SSRF）；浏览器进程内懒启动、串行截图、超时 `SHARE_SCREENSHOT_TIMEOUT_SECONDS`（默认 20s）；不落盘、不写审计。
-- 验收断言：① 登录用户对报告/画像分享页 200 且 `Content-Type=image/png`、`Cache-Control=private, no-store`；② 非本站或非分享路径 422 且不启动浏览器；③ 截图失败/超时 502 SCREENSHOT_FAILED；④ 未登录 401、admin 403、无 write scope 403。
+- 错误码：VALIDATION_ERROR(422，非本站/非分享页/畸形 URL)、SCREENSHOT_FAILED(502，浏览器加载/截图失败或超时)、RATE_LIMITED(429，按用户限流或截图队列等待超时，附 `Retry-After`)、ADMIN_CANNOT_READ_TRADES(403)、INSUFFICIENT_SCOPE(403)、TOKEN_REVOKED(401)。
+- 安全：仅允许同源分享页并规范化 URL，禁止任意 URL/内网地址（防 SSRF）；浏览器进程内懒启动、并发信号量 `SHARE_SCREENSHOT_MAX_CONCURRENCY`（默认 1）、排队等待超时 `SHARE_SCREENSHOT_WAIT_TIMEOUT_SECONDS`（默认 10s）、按用户限流 `SHARE_SCREENSHOT_USER_RATE_LIMIT`（默认 10/60s，0 关闭）、单次截图超时 `SHARE_SCREENSHOT_TIMEOUT_SECONDS`（默认 20s）；客户端断开/取消在排队前后与截图前检查，取消时释放信号量并关闭上下文（返回 499）；不落盘、不写审计。
+- 验收断言：① 登录用户对报告/画像分享页 200 且 `Content-Type=image/png`、`Cache-Control=private, no-store`；② 非本站或非分享路径 422 且不启动浏览器；③ 截图失败/超时 502 SCREENSHOT_FAILED；④ 未登录 401、admin 403、无 write scope 403；⑤ 同用户超过窗口限流 → 429 RATE_LIMITED + 正整数 `Retry-After` 且不调用浏览器，其他用户不受影响。
 ### 2.4 日志、导出、任务、运维与对话
 #### API-050 GET /journal/prompts
 - 用途：卖出后"理由还成立吗"待对照项；FR-D4；认证：read；同步。
@@ -948,6 +948,7 @@
 | STRATEGY_EVAL_NOT_READY | 409 | 无 confirmed 规则/持仓基线未构建（P1 评估未就绪） | 还没有可评估的规则或数据。 | 先确认至少一条规则并构建好持仓/暴露基线。 | 是 |
 | STRATEGY_EVAL_IN_PROGRESS | 409 | 同用户评估在途 | 这个策略已有评估在跑。 | 等待当前评估结束，或取消后再发起。 | 是 |
 | STRATEGY_RULE_CONFLICT | 409 | 规则已被取代/已拒绝/同版本同类型重复（非 If-Match 版本冲突） | 这条规则当前状态不能这样操作。 | 刷新规则列表；已被取代的规则请确认最新版本，已拒绝的规则请先编辑。 | 否 |
+| STRATEGY_ACTIVE_CONFLICT | 409 | 同一用户已有其他 active 策略（单激活约束） | 已有激活中的策略，同一时间只能激活一个。 | 先归档当前激活的策略，再激活新的策略。 | 否 |
 | WEAK_PASSWORD | 422 | 密码强度不足 | 密码太简单。 | 至少 12 位并包含大小写与数字。 | 否 |
 | VALIDATION_ERROR | 422 | 参数/字段校验失败 | 请求参数有问题。 | 按 errors[] 修正字段后重试。 | 否 |
 | IDEMPOTENCY_KEY_REUSED | 422 | 同键不同 body | 幂等键被用于了不同请求。 | 换一个新的 Idempotency-Key。 | 否 |
@@ -1144,7 +1145,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-169 | persona_share_echo | 未开启 share=null；创建后 200 含完整 url；撤销后 null；区间倒置 422 | fx_strategy | P1 |
 | API-170 | persona_share_revoke | 204；重复 204；撤销后匿名 410 SHARE_EXPIRED；可再生成新 token | fx_strategy | P1 |
 | API-171 | persona_share_anonymous | 200 仅 snapshot/comment 且显示同区间最新结果；无 user/email/账号字段；no-store/noindex；未知 404；超限 429；跨 token 不可读其他区间 | fx_strategy | P1 |
-| API-172 | share_screenshot | 登录用户对报告/画像分享页返回 image/png 且 no-store；`device=desktop` 1200 宽、`device=mobile` 440 宽（2x）；非法 device 422；非本站/非分享路径 422 且不调用浏览器；截图失败 502 SCREENSHOT_FAILED；未登录 401、admin 403 | fx_share | P1 |
+| API-172 | share_screenshot | 登录用户对报告/画像分享页返回 image/png 且 no-store；`device=desktop` 1200 宽、`device=mobile` 440 宽（2x）；非法 device 422；非本站/非分享路径 422 且不调用浏览器；截图失败 502 SCREENSHOT_FAILED；同用户超限 429 RATE_LIMITED + Retry-After 且不调用浏览器；未登录 401、admin 403 | fx_share | P1 |
 | API-131 | holding_daily_list | 200 days[] 每日一行（blocked 金额 null + missing、无持仓日仍返回）；items 仅真实持仓且限定当前页日期；未构建 200+state=missing；stale 旧行+HOLDINGS_STALE；周末不生成 day 行；游标损坏 400；admin 403 | fx_holdings | P0 |
 | API-132 | portfolio_exposure_list | 200 1 行/日；默认近 1 年；超 5 年 422；blocked 金额 null；跨账号空列表；游标损坏 400 | fx_holdings | P0 |
 | API-134 | holdings_rebuild_sector | 非 sector body 422；未构建 409 HOLDINGS_BASE_NOT_READY；202+Location；同参复用/异参 409；admin 403 | fx_holdings | P0 |
@@ -1155,8 +1156,8 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-138 | strategy_list | 200 本人文档按 updated_at 倒序；status 过滤；游标损坏 400；跨账号空列表；admin 403 | fx_strategy | P1 |
 | API-139 | strategy_create_template | 201 + v1 正文；模板复制不改模板；缺幂等键 422；同键同体重放 201；未知模板 422；超 64 KiB 413 | fx_strategy | P1 |
 | API-140 | strategy_detail | 200 含当前版本正文/规则计数/rule_params；跨账号 404；admin 403 | fx_strategy | P1 |
-| API-141 | strategy_update_version | v1→v2；旧 If-Match 409；缺头 422；内容不变不建新版本；归档 409 STRATEGY_DOC_ARCHIVED | fx_strategy | P1 |
-| API-142 | strategy_activate | 无 confirmed 422；缺头 422；旧版本 409；已 active 重放 200；归档 409 | fx_strategy | P1 |
+| API-141 | strategy_update_version | v1→v2；旧 If-Match 409；缺头 422；内容不变不建新版本；归档 409 STRATEGY_DOC_ARCHIVED；内容变化时 `rule_action=keep`（默认）复制旧当前版本有效规则到新版本，`clear` 新版本不带规则，非法值 422 | fx_strategy | P1 |
+| API-142 | strategy_activate | 无 confirmed 422；缺头 422；旧版本 409；已 active 重放 200；归档 409；已有其他 active 409 STRATEGY_ACTIVE_CONFLICT | fx_strategy | P1 |
 | API-143 | strategy_archive | 归档后只读；PUT/activate 409；旧版本 409；跨账号 404 | fx_strategy | P1 |
 | API-144 | strategy_versions_list | 200 版本倒序不含正文；游标损坏 400；跨账号 404 | fx_strategy | P1 |
 | API-145 | strategy_version_detail | 200 历史正文只读；不存在/跨账号 404 | fx_strategy | P1 |
@@ -1166,7 +1167,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-149 | strategy_rule_confirm | 校验通过置 confirmed；已 confirmed 重放 200；缺头 422；旧版本 409；已取代/已拒绝 409 STRATEGY_RULE_CONFLICT；非法 rule_params 422 | fx_strategy | P1 |
 | API-150 | strategy_rule_reject | 置 rejected 保留 span；已 rejected 重放 200；旧版本 409；已取代规则 409 STRATEGY_RULE_CONFLICT | fx_strategy | P1 |
 | API-151 | strategy_templates_list | 200 三个模板元数据 + `content_md`；只读常量；admin 403 | fx_strategy | P1 |
-| API-152 | strategy_eval_create | 202 + Location；同 inputs_hash 已成功且 force=false → 200 reused=true；force=true → 202；在途 409 STRATEGY_EVAL_IN_PROGRESS；未激活/未构建/无 confirmed 409 STRATEGY_EVAL_NOT_READY；归档 409；跨账号 404 | fx_strategy | P1 |
+| API-152 | strategy_eval_create | 202 + Location；同策略同 inputs_hash 已成功且 force=false → 200 reused=true；force=true → 202；在途 409 STRATEGY_EVAL_IN_PROGRESS；未激活/未构建/无 confirmed 409 STRATEGY_EVAL_NOT_READY；归档 409；跨账号 404 | fx_strategy | P1 |
 | API-153 | strategy_eval_list | 200 按 strategy_id/status 过滤；游标损坏 400；admin 403 | fx_strategy | P1 |
 | API-154 | strategy_eval_detail | 200 run+summary + `cancel_requested`（读 job 标记，不改状态枚举）；不存在/跨账号 404 | fx_strategy | P1 |
 | API-155 | strategy_eval_cancel | queued→202 cancelled；running→202 置 `cancel_requested=true` 由 worker 收口（响应回显）；已终态 200（幂等）；缺幂等键 422 | fx_strategy | P1 |

@@ -218,7 +218,8 @@
 
 - 文档保存、激活、归档必须带 `If-Match: "<version>"`；缺头返回 **422 `VALIDATION_ERROR`**，版本不匹配返回 **409 `VERSION_CONFLICT`**。
 - 内容未变不建新版本；仅内容产生新版本或状态变更时 `version+1`。
-- `active` 文档内容变更后回到 `draft`；归档后只读，不可编辑/抽取/评估。
+- 同一用户任意时刻最多一个 `active` 策略；已有其他 `active` 时激活返回 **409 `STRATEGY_ACTIVE_CONFLICT`**，需先归档旧策略（2026-12-29 修订）。
+- `active` 文档内容变更后**保持 `active`**（2026-12-29 修订，不再自动回 `draft`）；归档后只读，不可编辑/抽取/评估。
 
 ---
 

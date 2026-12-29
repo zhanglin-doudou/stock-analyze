@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from stock_api.share_screenshot import ScreenshotCancelledError
 from stock_contracts.errors import ApiError, ErrorCode
 
 pytestmark = pytest.mark.api
@@ -20,7 +21,9 @@ class FakeScreenshot:
         self.error = error
         self.calls: list[tuple[str, str]] = []
 
-    async def capture(self, url: str, *, device: str = "desktop") -> bytes:
+    async def capture(
+        self, url: str, *, device: str = "desktop", is_cancelled: Any = None
+    ) -> bytes:
         self.calls.append((url, device))
         if self.error is not None:
             raise self.error
@@ -164,3 +167,51 @@ async def test_screenshot_requires_login_and_admin_forbidden(
     ok = await client.post(f"{_API}/shares/screenshot", json=body, headers=user.headers)
     assert ok.status_code == 200
     assert fake.calls == [("http://localhost:5173/s?token=shr_persona_abc&type=persona", "desktop")]
+
+
+async def test_screenshot_user_rate_limited(
+    client: httpx.AsyncClient, app: Any, user: Any, settings: Any
+) -> None:
+    limit = settings.share_screenshot_user_rate_limit
+    if limit <= 0:
+        pytest.skip("share_screenshot_user_rate_limit disabled")
+    fake = _use(app, FakeScreenshot())
+    url = f"{settings.public_web_base_url}/s/shr_report_123"
+    for _ in range(limit):
+        resp = await _post(client, user.headers, url)
+        assert resp.status_code == 200, resp.text
+    limited = await _post(client, user.headers, url)
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "RATE_LIMITED"
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert limited.headers["cache-control"] == "private, no-store"
+    assert len(fake.calls) == limit
+
+
+async def test_screenshot_rate_limit_is_per_user(
+    client: httpx.AsyncClient,
+    app: Any,
+    user: Any,
+    settings: Any,
+    account_factory: Any,
+) -> None:
+    limit = settings.share_screenshot_user_rate_limit
+    if limit <= 0:
+        pytest.skip("share_screenshot_user_rate_limit disabled")
+    _use(app, FakeScreenshot())
+    url = f"{settings.public_web_base_url}/s?token=shr_persona_abc&type=persona"
+    for _ in range(limit):
+        assert (await _post(client, user.headers, url)).status_code == 200
+    assert (await _post(client, user.headers, url)).status_code == 429
+
+    other = await account_factory()
+    resp = await _post(client, other.headers, url)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_screenshot_cancelled_returns_499(
+    client: httpx.AsyncClient, app: Any, user: Any, settings: Any
+) -> None:
+    _use(app, FakeScreenshot(error=ScreenshotCancelledError()))
+    resp = await _post(client, user.headers, f"{settings.public_web_base_url}/s/shr_report_123")
+    assert resp.status_code == 499

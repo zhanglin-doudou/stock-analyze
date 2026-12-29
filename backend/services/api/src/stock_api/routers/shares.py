@@ -50,7 +50,7 @@ from stock_api.schemas import (
     SharedReportOut,
     ShareScreenshotIn,
 )
-from stock_api.share_screenshot import canonical_share_screenshot_url
+from stock_api.share_screenshot import ScreenshotCancelledError, canonical_share_screenshot_url
 
 router = APIRouter(tags=["shares"], route_class=StrictQueryRoute)
 
@@ -555,14 +555,40 @@ async def create_share_screenshot(
 ) -> Response:
     """API-172：登录用户将本站分享页用 Playwright 截成 PNG（防 SSRF 白名单校验）。"""
     ctx.forbid_admin_trades()
-    ctx.require_write()
+    user_id = ctx.require_write()
     state = get_state(request)
-    target = canonical_share_screenshot_url(payload.url, state.settings.public_web_base_url)
+    settings = state.settings
+    target = canonical_share_screenshot_url(payload.url, settings.public_web_base_url)
+    if await request.is_disconnected():
+        return Response(status_code=499)
+    if settings.share_screenshot_user_rate_limit > 0:
+        async with state.db.session(user_id=user_id, begin=True) as session:
+            allowed, retry_after = await state.limiter.hit(
+                session,
+                f"share_screenshot:{user_id}",
+                limit=settings.share_screenshot_user_rate_limit,
+                window_seconds=settings.share_screenshot_rate_window_seconds,
+            )
+        if not allowed:
+            raise ApiError(
+                ErrorCode.RATE_LIMITED,
+                detail="截图请求过于频繁",
+                headers={
+                    "Retry-After": str(max(retry_after, 1)),
+                    "Cache-Control": "private, no-store",
+                },
+            )
     service = state.share_screenshot
     if service is None:  # pragma: no cover - build_state 始终注入
         raise ApiError(ErrorCode.SCREENSHOT_FAILED, detail="截图服务未初始化")
+
+    async def _is_cancelled() -> bool:
+        return await request.is_disconnected()
+
     try:
-        png = await service.capture(target, device=payload.device)
+        png = await service.capture(target, device=payload.device, is_cancelled=_is_cancelled)
+    except ScreenshotCancelledError:
+        return Response(status_code=499)
     except ApiError:
         raise
     except Exception as exc:  # pragma: no cover - 真实服务已映射，这里兜底第三方实现

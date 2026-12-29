@@ -67,6 +67,8 @@ export function StrategyLayout(): ReactElement {
         // 冲突后必须回读最新文档版本；否则重试仍带旧的 If-Match，必然再次冲突。
         await queryClient.invalidateQueries({ queryKey: queryKeys.strategy(strategyId) });
         toast.error("版本已变化，已刷新最新版本，请重试");
+      } else if (isApiProblemError(err) && err.code === "STRATEGY_ACTIVE_CONFLICT") {
+        toast.error("已有激活中的策略，请先归档后再激活");
       } else if (isApiProblemError(err) && err.status === 422) {
         toast.error("还没有已确认的规则，无法激活");
       }

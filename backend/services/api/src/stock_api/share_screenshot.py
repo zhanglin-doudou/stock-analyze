@@ -6,15 +6,20 @@
   URL 会被规范化为最简形式后再交给浏览器。
 - 接口本身要求登录 + write scope（见 `routers/shares.py`），不暴露给匿名访问。
 
-浏览器生命周期：进程内懒启动单个 Chromium（只在首次真正截图时 import playwright，
-避免未装浏览器的测试环境导入失败）；全局串行锁避免并发请求打爆内存。
+资源约束：
+- 进程内懒启动单个 Chromium（只在首次真正截图时 import playwright，避免未装浏览器的
+  测试环境导入失败）；`asyncio.Semaphore` 限制并发截图数，排队超过等待上限快速失败
+  （429 RATE_LIMITED），避免请求无限挂起。
+- 客户端断开/任务取消时，在排队前后与渲染关键节点检查取消，并释放信号量/关闭上下文。
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -32,6 +37,12 @@ _MOBILE_VIEWPORT = {"width": 440, "height": 956}
 # 2x 设备像素比（桌面输出 2400px 宽），提升文字/图表清晰度。
 _DEVICE_SCALE_FACTOR = 2
 _HIDE_SCREENSHOT_CHROME = "[data-screenshot-hide]{display:none!important}"
+
+CancelCheck = Callable[[], Awaitable[bool]]
+
+
+class ScreenshotCancelledError(Exception):
+    """截图请求在排队或渲染前已取消（如客户端断开）；不映射为 API 错误。"""
 
 
 def _origin(parts: Any) -> tuple[str, str, int]:
@@ -89,66 +100,121 @@ def canonical_share_screenshot_url(url: str, public_web_base_url: str) -> str:
 
 
 class ShareScreenshotService:
-    """懒启动 Chromium + 串行截图；失败统一映射 `SCREENSHOT_FAILED`(502)。"""
+    """懒启动 Chromium + 信号量限制并发 + 排队超时；失败统一映射 `SCREENSHOT_FAILED`(502)。"""
 
-    def __init__(self, timeout_seconds: float = 20.0) -> None:
+    def __init__(
+        self,
+        timeout_seconds: float = 20.0,
+        *,
+        max_concurrency: int = 1,
+        wait_timeout_seconds: float = 10.0,
+    ) -> None:
         self._timeout_seconds = max(timeout_seconds, 1.0)
-        self._lock = asyncio.Lock()
+        self._wait_timeout_seconds = max(float(wait_timeout_seconds), 0.1)
+        self._semaphore = asyncio.Semaphore(max(int(max_concurrency), 1))
+        self._browser_lock = asyncio.Lock()
         self._playwright: Any = None
         self._browser: Any = None
 
-    async def capture(self, url: str, *, device: Literal["desktop", "mobile"] = "desktop") -> bytes:
+    @staticmethod
+    async def _raise_if_cancelled(is_cancelled: CancelCheck | None) -> None:
+        if is_cancelled is not None and await is_cancelled():
+            raise ScreenshotCancelledError()
+
+    async def capture(
+        self,
+        url: str,
+        *,
+        device: Literal["desktop", "mobile"] = "desktop",
+        is_cancelled: CancelCheck | None = None,
+    ) -> bytes:
         """对已校验的分享页截图（PNG，整页）；移动端按 440 设备宽度生成。"""
         viewport = _MOBILE_VIEWPORT if device == "mobile" else _DESKTOP_VIEWPORT
-        async with self._lock:
-            context: Any = None
-            try:
-                browser = await self._ensure_browser()
-                context = await browser.new_context(
-                    viewport=dict(viewport),
-                    device_scale_factor=_DEVICE_SCALE_FACTOR,
+        await self._raise_if_cancelled(is_cancelled)
+        try:
+            await asyncio.wait_for(self._semaphore.acquire(), timeout=self._wait_timeout_seconds)
+        except TimeoutError:
+            log.warning("share_screenshot.busy", wait_timeout_seconds=self._wait_timeout_seconds)
+            raise ApiError(
+                ErrorCode.RATE_LIMITED,
+                detail="截图请求排队过久，请稍后重试",
+                headers={"Retry-After": str(max(1, math.ceil(self._wait_timeout_seconds)))},
+            ) from None
+        try:
+            await self._raise_if_cancelled(is_cancelled)
+            return await self._render(url, viewport=viewport, is_cancelled=is_cancelled)
+        finally:
+            self._semaphore.release()
+
+    async def _render(
+        self,
+        url: str,
+        *,
+        viewport: dict[str, int],
+        is_cancelled: CancelCheck | None,
+    ) -> bytes:
+        context: Any = None
+        try:
+            browser = await self._ensure_browser()
+            await self._raise_if_cancelled(is_cancelled)
+            context = await browser.new_context(
+                viewport=dict(viewport),
+                device_scale_factor=_DEVICE_SCALE_FACTOR,
+            )
+            page = await context.new_page()
+            timeout_ms = int(self._timeout_seconds * 1000)
+            page.set_default_timeout(timeout_ms)
+            await page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+            # 分享数据由前端异步加载；networkidle 已覆盖首屏接口，这里再等字体就绪。
+            with contextlib.suppress(Exception):
+                await page.evaluate(
+                    "document.fonts && document.fonts.ready"
+                    " ? document.fonts.ready.then(() => true) : true"
                 )
-                page = await context.new_page()
-                timeout_ms = int(self._timeout_seconds * 1000)
-                page.set_default_timeout(timeout_ms)
-                await page.goto(url, wait_until="networkidle", timeout=timeout_ms)
-                # 分享数据由前端异步加载；networkidle 已覆盖首屏接口，这里再等字体就绪。
+            await self._raise_if_cancelled(is_cancelled)
+            # 隐藏带 data-screenshot-hide 标记的截图控件，避免截图里出现操作入口。
+            await page.add_style_tag(content=_HIDE_SCREENSHOT_CHROME)
+            png = await page.screenshot(full_page=True, type="png")
+            return bytes(png)
+        except (ApiError, ScreenshotCancelledError, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            log.warning("share_screenshot.failed", error=str(exc))
+            raise ApiError(ErrorCode.SCREENSHOT_FAILED) from None
+        finally:
+            if context is not None:
                 with contextlib.suppress(Exception):
-                    await page.evaluate(
-                        "document.fonts && document.fonts.ready"
-                        " ? document.fonts.ready.then(() => true) : true"
-                    )
-                # 隐藏带 data-screenshot-hide 标记的截图控件，避免截图里出现操作入口。
-                await page.add_style_tag(content=_HIDE_SCREENSHOT_CHROME)
-                png = await page.screenshot(full_page=True, type="png")
-                return bytes(png)
-            except ApiError:
-                raise
-            except Exception as exc:
-                log.warning("share_screenshot.failed", error=str(exc))
-                raise ApiError(ErrorCode.SCREENSHOT_FAILED) from None
-            finally:
-                if context is not None:
-                    with contextlib.suppress(Exception):
-                        await context.close()
+                    await context.close()
 
     async def _ensure_browser(self) -> Any:
-        if self._browser is not None and self._browser.is_connected():
-            return self._browser
-        from playwright.async_api import async_playwright
+        async with self._browser_lock:
+            if self._browser is not None and self._browser.is_connected():
+                return self._browser
+            from playwright.async_api import async_playwright
 
-        if self._playwright is None:
-            self._playwright = await async_playwright().start()
-        # headless shell 在部分环境走 SwiftShader 截图会挂起，禁用软件光栅化后稳定返回。
-        self._browser = await self._playwright.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-software-rasterizer"],
-        )
-        return self._browser
+            if self._playwright is None:
+                self._playwright = await async_playwright().start()
+            try:
+                # headless shell 在部分环境走 SwiftShader 截图会挂起，禁用软件光栅化后稳定返回。
+                self._browser = await self._playwright.chromium.launch(
+                    headless=True,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-software-rasterizer",
+                    ],
+                )
+            except Exception:
+                with contextlib.suppress(Exception):
+                    await self._playwright.stop()
+                self._playwright = None
+                self._browser = None
+                raise
+            return self._browser
 
     async def aclose(self) -> None:
         """优雅关闭浏览器（应用 lifespan 退出时调用）。"""
-        async with self._lock:
+        async with self._browser_lock:
             if self._browser is not None:
                 with contextlib.suppress(Exception):
                     await self._browser.close()
@@ -159,4 +225,8 @@ class ShareScreenshotService:
                 self._playwright = None
 
 
-__all__ = ["ShareScreenshotService", "canonical_share_screenshot_url"]
+__all__ = [
+    "ScreenshotCancelledError",
+    "ShareScreenshotService",
+    "canonical_share_screenshot_url",
+]

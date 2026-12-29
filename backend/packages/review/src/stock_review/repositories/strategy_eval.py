@@ -19,6 +19,7 @@ from stock_platform.models import Job
 
 from stock_review.models import (
     MetricResult,
+    StrategyDocument,
     StrategyEvalEvidence,
     StrategyEvalResult,
     StrategyEvalRun,
@@ -140,12 +141,14 @@ class StrategyEvalRepository:
         return {str(job_id): bool(flag) for job_id, flag in rows}
 
     async def find_succeeded_by_inputs(
-        self, user_id: uuid.UUID, inputs_hash: str
+        self, user_id: uuid.UUID, strategy_id: uuid.UUID, inputs_hash: str
     ) -> dict[str, Any] | None:
+        """同策略 + 同 inputs_hash 的成功 run 才允许复用，禁止跨策略复用。"""
         row = await self.session.scalar(
             select(StrategyEvalRun)
             .where(
                 StrategyEvalRun.user_id == user_id,
+                StrategyEvalRun.strategy_id == strategy_id,
                 StrategyEvalRun.inputs_hash == inputs_hash,
                 StrategyEvalRun.status == "succeeded",
             )
@@ -173,19 +176,32 @@ class StrategyEvalRepository:
         strategy_id: uuid.UUID | None,
         period_start: date,
         period_end: date,
+        active_only: bool = False,
     ) -> dict[str, Any] | None:
-        """覆盖给定期间的最新 succeeded run（画像/对比取数，不拼接多个 run）。"""
+        """覆盖给定期间的最新 succeeded run（画像/对比取数，不拼接多个 run）。
+
+        `active_only=True` 供人物画像取数使用：只允许当前 `active` 策略的 run，
+        避免归档/草稿策略或历史多激活策略的旧评估污染画像 `rule_consistency`。
+        """
         stmt = select(StrategyEvalRun).where(
             StrategyEvalRun.user_id == user_id,
             StrategyEvalRun.status == "succeeded",
             StrategyEvalRun.period_start <= period_start,
             StrategyEvalRun.period_end >= period_end,
         )
+        if active_only:
+            stmt = stmt.join(
+                StrategyDocument, StrategyDocument.id == StrategyEvalRun.strategy_id
+            ).where(
+                StrategyDocument.user_id == user_id,
+                StrategyDocument.status == "active",
+            )
         if strategy_id is not None:
             stmt = stmt.where(StrategyEvalRun.strategy_id == strategy_id)
         stmt = stmt.order_by(
             StrategyEvalRun.created_at.desc(),
             StrategyEvalRun.period_end.desc(),
+            StrategyEvalRun.id.desc(),
         ).limit(1)
         row = await self.session.scalar(stmt)
         return _run_dict(row) if row is not None else None

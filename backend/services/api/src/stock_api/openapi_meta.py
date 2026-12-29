@@ -549,6 +549,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
             "NOT_FOUND",
             "VERSION_CONFLICT",
             "STRATEGY_DOC_ARCHIVED",
+            "STRATEGY_ACTIVE_CONFLICT",
             "VALIDATION_ERROR",
             "IDEMPOTENCY_KEY_REUSED",
             "IDEMPOTENCY_IN_PROGRESS",
@@ -2538,6 +2539,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "error_codes": [
             "VALIDATION_ERROR",
             "SCREENSHOT_FAILED",
+            "RATE_LIMITED",
             "TOKEN_EXPIRED",
             "TOKEN_REVOKED",
             "MULTIPLE_CREDENTIALS",

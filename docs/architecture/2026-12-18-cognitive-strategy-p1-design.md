@@ -394,8 +394,9 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
   └──────────── archive ────────────────────────┘
 ```
 
-- 新建 `draft`；`active` 才允许评估；`active` 内容变更后自动回 `draft`。
-- `POST /strategies/{id}/activate`：`If-Match`、`current_version_id` 存在、至少 1 条 `confirmed and source_missing=false`、文档未归档；通过置 `active`。
+- 新建 `draft`；`active` 才允许评估；`active` 内容变更后保持 `active`（2026-12-29 修订，不再自动回 `draft`）。
+- **单激活约束（2026-12-29）**：同一用户任意时刻最多一个 `active` 策略；`POST /strategies/{id}/activate` 通过 `If-Match`、`current_version_id` 存在、至少 1 条 `confirmed and source_missing=false`、文档未归档校验后，若已有其他 `active` → 409 `STRATEGY_ACTIVE_CONFLICT`（需先归档旧策略）；DB 部分唯一索引 `uq_strategy_document_one_active (user_id) WHERE status='active'` 兜住并发。
+- 人物画像取评估 run 只消费当前 `active` 策略的最新 succeeded run（归档/草稿策略的 run 不参与），避免 `rule_consistency` 漂移。
 - 归档：`active/draft → archived`；归档后只读，不可编辑/抽取/评估；v1 不提供取消归档。
 - v1 不提供硬删除；用户重置数据走数据治理。
 
@@ -407,6 +408,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 - 内容 `content_sha256` 不变不建新版本，返回当前版本。
 - 版本正文通过 `GET /strategies/{id}/versions/{version_no}` 读取；历史版本只读。
 - `change_note` 可选，随版本保存。
+- 内容变化生成新版本时支持 `rule_action`：`keep`（默认）把旧当前版本有效规则复制到新版本（同 `clause_key` 取最新非 `superseded` 行，`rule_version` 重置 1，正文已变故清空旧 `source_span/source_quote`、仅保留 `source_missing` 标记）；`clear` 新版本不携带规则。旧版本规则行保留不可变历史。前端在当前版本存在有效规则时保存前必须让用户选择清空/保留。
 
 ### 5.3 默认模板
 
@@ -661,7 +663,7 @@ queued/running → cancelled（API-155）
 ### 8.3 幂等复用与强制重跑
 
 - 请求带 `Idempotency-Key`；同 key + 同 body 返回同 run。
-- 同 `(user_id, inputs_hash)` 已有 `succeeded` 且 `force=false` → **200 + `reused=true`**。
+- 同 `(user_id, strategy_id, inputs_hash)` 已有 `succeeded` 且 `force=false` → **200 + `reused=true`**（2026-12-29 补 `strategy_id` 约束，禁止跨策略复用旧 run）。
 - `force=true` → **202** 新建 run，`force=true` 落库；允许同 hash 多 run（不做唯一索引）。
 - 同输入在途 → 409；不同 key/不同 body 复用 key → 409 `IDEMPOTENCY_KEY_REUSED`。
 
@@ -750,7 +752,7 @@ queued/running → cancelled（API-155）
 | API-138 | GET | `/strategies` | `listStrategies` | `status/limit/cursor` | 200 文档列表 | 400/403 |
 | API-139 | POST | `/strategies` | `createStrategy` | `title/template_code?/content_md?`；Idempotency-Key | 201 文档 | 409/413/422 |
 | API-140 | GET | `/strategies/{strategy_id}` | `getStrategy` | — | 200 文档+当前版本+规则计数+规则 `rule_params` | 404 |
-| API-141 | PUT | `/strategies/{strategy_id}` | `updateStrategy` | `content_md/change_note?`；If-Match | 200 新版本 | 404/409/413/422 |
+| API-141 | PUT | `/strategies/{strategy_id}` | `updateStrategy` | `content_md/change_note?/rule_action?`；If-Match | 200 新版本（按 `rule_action` 保留/清空规则） | 404/409/413/422 |
 | API-142 | POST | `/strategies/{strategy_id}/activate` | `activateStrategy` | If-Match；Idempotency-Key | 200 active | 404/409/422 |
 | API-143 | POST | `/strategies/{strategy_id}/archive` | `archiveStrategy` | If-Match；Idempotency-Key | 200 archived | 404/409 |
 | API-144 | GET | `/strategies/{strategy_id}/versions` | `listStrategyVersions` | `limit/cursor` | 200 版本列表（不含正文） | 400/404 |
@@ -842,6 +844,7 @@ If-Match: "3"
 | `STRATEGY_EVAL_NOT_READY` | 409 | P0 未构建/无 confirmed/无可用数据 |
 | `STRATEGY_EVAL_IN_PROGRESS` | 409 | 同用户评估在途 |
 | `STRATEGY_DOC_TOO_LARGE` | 413 | 正文超 64 KiB |
+| `STRATEGY_ACTIVE_CONFLICT` | 409 | 同一用户已有其他 active 策略（2026-12-29 单激活约束） |
 
 复用：`VERSION_CONFLICT`、`JOB_ALREADY_RUNNING`、`IDEMPOTENCY_KEY_REUSED`、`IDEMPOTENCY_IN_PROGRESS`、`VALIDATION_ERROR`、`NOT_FOUND`、`INVALID_CURSOR`。P1 评估未就绪统一用 `STRATEGY_EVAL_NOT_READY`。
 
