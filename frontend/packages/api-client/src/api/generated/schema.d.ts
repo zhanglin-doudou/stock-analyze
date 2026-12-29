@@ -8919,6 +8919,12 @@ export interface components {
             change_note?: string | null;
             /** Content Md */
             content_md: string;
+            /**
+             * Rule Action
+             * @default keep
+             * @enum {string}
+             */
+            rule_action: "keep" | "clear";
         };
         /** StrategyVersionDetailOut */
         StrategyVersionDetailOut: {

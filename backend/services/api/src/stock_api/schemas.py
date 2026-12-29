@@ -3319,6 +3319,8 @@ class StrategyCreateIn(StrictModel):
 class StrategyUpdateIn(StrictModel):
     content_md: str
     change_note: str | None = Field(default=None, max_length=500)
+    #: 新版本如何处置旧当前版本规则：keep 复制到新版本；clear 新版本不带规则。
+    rule_action: Literal["keep", "clear"] = "keep"
 
 
 class StrategyVersionOut(StrictModel):

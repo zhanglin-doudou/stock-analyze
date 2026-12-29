@@ -4,6 +4,11 @@
 
 ## 2026-12-29
 
+### 认知策略正文保存支持保留/清空规则
+
+- API-141 `PUT /strategies/{id}` 新增 `rule_action`（`keep`/`clear`，默认 `keep`）：内容变化生成新版本时，`keep` 将旧当前版本有效规则复制到新版本（清空旧 span/quote，保留状态与 `source_missing` 标记），`clear` 新版本不携带规则；旧版本规则行保留不可变历史。
+- 前端策略编辑页在当前版本已有规则时，保存前弹出「清空规则 / 保留规则」选择；没有规则时直接保存不弹窗。
+
 ### 认知策略单激活约束 + 画像取数修正
 
 - 迁移 `0042_strategy_single_active`：历史多 `active` 保留 `updated_at` 最新一条、其余降 `draft`；新增部分唯一索引 `uq_strategy_document_one_active (user_id) WHERE status='active'`。

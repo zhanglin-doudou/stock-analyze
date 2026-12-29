@@ -17226,6 +17226,15 @@
           "content_md": {
             "title": "Content Md",
             "type": "string"
+          },
+          "rule_action": {
+            "default": "keep",
+            "enum": [
+              "keep",
+              "clear"
+            ],
+            "title": "Rule Action",
+            "type": "string"
           }
         },
         "required": [

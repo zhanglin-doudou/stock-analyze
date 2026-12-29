@@ -6,6 +6,16 @@ import { ProblemView } from "../../ui/Problem";
 import { JobProgress } from "../../ui/JobProgress";
 import { toast } from "../../ui/Toast";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import { extractionStatusLabel } from "./format";
 import { ExtractionResultPanel, StrategyDisclaimer, StrategyMarkdown, ToneTag } from "./shared";
@@ -20,6 +30,7 @@ export function StrategyEditor(): ReactElement {
   const [changeNote, setChangeNote] = useState("");
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [saving, setSaving] = useState(false);
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -37,15 +48,23 @@ export function StrategyEditor(): ReactElement {
   }, [current?.version_id, current?.content_md]);
 
   const dirty = content !== (current?.content_md ?? "");
+  const existingRuleCount = detail.rules.filter(
+    (rule) => rule.source_version_id === detail.current_version_id && rule.status !== "superseded",
+  ).length;
 
-  async function save(): Promise<void> {
+  async function save(ruleAction: "keep" | "clear"): Promise<void> {
+    setRuleDialogOpen(false);
     setSaving(true);
     setError(null);
     setConflict(false);
     try {
       await api.strategies.update(
         strategyId,
-        { content_md: content, change_note: changeNote.trim() || null },
+        {
+          content_md: content,
+          change_note: changeNote.trim() || null,
+          rule_action: ruleAction,
+        },
         JSON.stringify(detail.version),
       );
       setChangeNote("");
@@ -57,6 +76,14 @@ export function StrategyEditor(): ReactElement {
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleSaveClick(): void {
+    if (existingRuleCount > 0) {
+      setRuleDialogOpen(true);
+      return;
+    }
+    void save("keep");
   }
 
   async function extract(): Promise<void> {
@@ -157,7 +184,7 @@ export function StrategyEditor(): ReactElement {
                 onChange={(event) => setChangeNote(event.target.value)}
               />
             </label>
-            <Button type="button" loading={saving} disabled={!dirty} onClick={() => void save()}>
+            <Button type="button" loading={saving} disabled={!dirty} onClick={handleSaveClick}>
               保存新版本
             </Button>
           </div>
@@ -168,6 +195,31 @@ export function StrategyEditor(): ReactElement {
           HTML。
         </p>
       </section>
+
+      <AlertDialog open={ruleDialogOpen} onOpenChange={setRuleDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>保存新版本，如何处理已有规则？</AlertDialogTitle>
+            <AlertDialogDescription>
+              当前版本已有 {existingRuleCount} 条规则。保留规则会将它们复制到新版本；清空规则则新版本不包含规则
+              （历史版本中的规则仍保留）。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="tw-bg-destructive tw-text-destructive-foreground hover:tw-opacity-90"
+              disabled={saving}
+              onClick={() => void save("clear")}
+            >
+              清空规则
+            </AlertDialogAction>
+            <AlertDialogAction disabled={saving} onClick={() => void save("keep")}>
+              保留规则
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {!archived ? (
         <section className="strategy-card" aria-label="抽取规则">

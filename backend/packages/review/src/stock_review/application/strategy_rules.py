@@ -231,6 +231,63 @@ def _rule_insert_fields(
     }
 
 
+async def carry_rules_to_version(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    strategy_id: uuid.UUID,
+    from_version_id: uuid.UUID,
+    to_version_id: uuid.UUID,
+) -> int:
+    """API-141 保留规则：把旧当前版本的每条规则最新有效行复制到新版本。
+
+    - 同一 `clause_key` 只取 `rule_version` 最大且非 `superseded` 的行；
+    - 新版本内 `rule_version` 重置为 1、重建 `rule_key`；
+    - 正文已变化，旧的 `source_span/source_quote` 不再可信，携带时清空；
+      仅保留原 `source_missing` 标记，避免被标记失效的 confirmed 规则被意外复活。
+    """
+    repo = StrategyRepository(session)
+    rows = await repo.rules_for_version(user_id, strategy_id, from_version_id)
+    latest: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        current = latest.get(str(row["clause_key"]))
+        if current is None or int(row["rule_version"]) > int(current["rule_version"]):
+            latest[str(row["clause_key"])] = row
+
+    copied = 0
+    for row in latest.values():
+        if row["status"] == "superseded":
+            continue
+        old_span = row.get("source_span")
+        source_missing = isinstance(old_span, Mapping) and bool(old_span.get("source_missing"))
+        await repo.insert_rule(
+            **_rule_insert_fields(
+                user_id=user_id,
+                strategy_id=strategy_id,
+                version_id=to_version_id,
+                clause_key=str(row["clause_key"]),
+                rule_version=1,
+                rule_type=str(row["rule_type"]),
+                threshold_units=int(row["threshold_units"]),
+                threshold_scale=int(row["threshold_scale"]),
+                threshold_max_units=row["threshold_max_units"],
+                threshold_max_scale=row["threshold_max_scale"],
+                sample_min=int(row["sample_min"]),
+                rule_params=row["rule_params"],
+                explanation=row["explanation_md"],
+                status=str(row["status"]),
+                confidence_ppm=row["confidence_ppm"],
+                source_span={"source_missing": True} if source_missing else None,
+                source_quote=None,
+                manual_edited=bool(row["manual_edited"]),
+                reconfirm_required=bool(row["reconfirm_required"]),
+                confirmed_at=row["confirmed_at"],
+            )
+        )
+        copied += 1
+    return copied
+
+
 # ── 抽取：入队前状态与 worker 落库 ─────────────────────────
 async def mark_extraction_pending(
     session: AsyncSession,

@@ -411,6 +411,65 @@ async def test_api_141_active_content_edit_keeps_active(
     assert payload["status"] == "active"
     assert payload["version"] == 3
     assert payload["current_version_no"] == 2
+    new_version_id = payload["current_version"]["version_id"]
+    assert any(rule["source_version_id"] == new_version_id for rule in payload["rules"])
+
+
+async def test_api_141_keep_rules_copies_and_clear_drops(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """内容变化生成新版本时：默认/keep 复制有效规则；clear 新版本不带规则。"""
+    body = await _create(client, user)
+    strategy_id = body["strategy_id"]
+    old_version_id = body["current_version"]["version_id"]
+    await _insert_confirmed_rule(
+        owner_engine,
+        user_id=user.user_id,
+        strategy_id=strategy_id,
+        version_id=old_version_id,
+    )
+
+    kept = await client.put(
+        f"{_API}/strategies/{strategy_id}",
+        json={"content_md": "# 新正文 keep"},
+        headers={**user.headers, "If-Match": '"1"'},
+    )
+    assert kept.status_code == 200, kept.text
+    kept_payload = kept.json()
+    new_version_id = kept_payload["current_version"]["version_id"]
+    assert new_version_id != old_version_id
+    copied = [rule for rule in kept_payload["rules"] if rule["source_version_id"] == new_version_id]
+    assert len(copied) == 1
+    assert copied[0]["rule_type"] == "max_single_position_weight"
+    assert copied[0]["clause_key"] == "c1"
+    assert copied[0]["status"] == "confirmed"
+    assert copied[0]["rule_version"] == 1
+    assert copied[0]["source_span"] is None
+    assert copied[0]["source_quote"] is None
+    assert any(rule["source_version_id"] == old_version_id for rule in kept_payload["rules"])
+
+    cleared = await client.put(
+        f"{_API}/strategies/{strategy_id}",
+        json={"content_md": "# 新正文 clear", "rule_action": "clear"},
+        headers={**user.headers, "If-Match": '"2"'},
+    )
+    assert cleared.status_code == 200, cleared.text
+    cleared_payload = cleared.json()
+    clear_version_id = cleared_payload["current_version"]["version_id"]
+    assert clear_version_id != new_version_id
+    assert [
+        rule for rule in cleared_payload["rules"] if rule["source_version_id"] == clear_version_id
+    ] == []
+    # clear 只影响新版本，旧版本规则行保留不可变历史。
+    assert any(rule["source_version_id"] == new_version_id for rule in cleared_payload["rules"])
+
+    invalid = await client.put(
+        f"{_API}/strategies/{strategy_id}",
+        json={"content_md": "# 新正文 invalid", "rule_action": "drop"},
+        headers={**user.headers, "If-Match": '"3"'},
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["code"] == "VALIDATION_ERROR"
 
 
 async def test_api_142_activate_then_archive_readonly(

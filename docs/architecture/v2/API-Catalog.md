@@ -188,7 +188,7 @@
 | API-138 | GET | `/strategies` | 策略文档列表（`status/limit/cursor`） | R1 | read | — | 同步 | P1 | 200 |
 | API-139 | POST | `/strategies` | 新建策略文档（`title/template_code?/content_md?`） | R1 | write | 必需 | 同步 | P1 | 201 |
 | API-140 | GET | `/strategies/{strategy_id}` | 文档详情 + 当前版本 + 规则计数/`rule_params` | R1 | read | — | 同步 | P1 | 200 |
-| API-141 | PUT | `/strategies/{strategy_id}` | 保存正文生成新版本（`If-Match` 乐观锁） | R1 | write | — | 同步 | P1 | 200 |
+| API-141 | PUT | `/strategies/{strategy_id}` | 保存正文生成新版本（`If-Match`；`rule_action=keep/clear`，默认 `keep`） | R1 | write | — | 同步 | P1 | 200 |
 | API-142 | POST | `/strategies/{strategy_id}/activate` | 激活策略（单用户单激活；需 ≥1 confirmed；`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-143 | POST | `/strategies/{strategy_id}/archive` | 归档策略（只读；`If-Match`） | R1 | write | 必需 | 同步 | P1 | 200 |
 | API-144 | GET | `/strategies/{strategy_id}/versions` | 版本列表（不含正文） | R1 | read | — | 同步 | P1 | 200 |
@@ -1156,7 +1156,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-138 | strategy_list | 200 本人文档按 updated_at 倒序；status 过滤；游标损坏 400；跨账号空列表；admin 403 | fx_strategy | P1 |
 | API-139 | strategy_create_template | 201 + v1 正文；模板复制不改模板；缺幂等键 422；同键同体重放 201；未知模板 422；超 64 KiB 413 | fx_strategy | P1 |
 | API-140 | strategy_detail | 200 含当前版本正文/规则计数/rule_params；跨账号 404；admin 403 | fx_strategy | P1 |
-| API-141 | strategy_update_version | v1→v2；旧 If-Match 409；缺头 422；内容不变不建新版本；归档 409 STRATEGY_DOC_ARCHIVED | fx_strategy | P1 |
+| API-141 | strategy_update_version | v1→v2；旧 If-Match 409；缺头 422；内容不变不建新版本；归档 409 STRATEGY_DOC_ARCHIVED；内容变化时 `rule_action=keep`（默认）复制旧当前版本有效规则到新版本，`clear` 新版本不带规则，非法值 422 | fx_strategy | P1 |
 | API-142 | strategy_activate | 无 confirmed 422；缺头 422；旧版本 409；已 active 重放 200；归档 409；已有其他 active 409 STRATEGY_ACTIVE_CONFLICT | fx_strategy | P1 |
 | API-143 | strategy_archive | 归档后只读；PUT/activate 409；旧版本 409；跨账号 404 | fx_strategy | P1 |
 | API-144 | strategy_versions_list | 200 版本倒序不含正文；游标损坏 400；跨账号 404 | fx_strategy | P1 |

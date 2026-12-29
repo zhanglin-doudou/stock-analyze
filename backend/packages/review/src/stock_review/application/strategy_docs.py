@@ -21,6 +21,7 @@ from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.strategy_templates import get_template
 from stock_platform.audit import record
 
+from stock_review.application.strategy_rules import carry_rules_to_version
 from stock_review.repositories.strategy import StrategyRepository
 
 #: 正文上限 64 KiB（设计 §10.6：413 STRATEGY_DOC_TOO_LARGE）。
@@ -178,10 +179,21 @@ async def update_strategy_content(
     expected_version: int,
     content_md: str,
     change_note: str | None,
+    rule_action: str = "keep",
     now: datetime,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """保存正文：内容哈希不变不建新版本；归档只读。"""
+    """保存正文：内容哈希不变不建新版本；归档只读。
+
+    `rule_action` 决定内容变化生成新版本时如何处理旧当前版本规则：
+    `keep`（默认）把有效规则复制到新版本；`clear` 新版本不携带规则。
+    """
+    if rule_action not in {"keep", "clear"}:
+        raise ApiError(
+            ErrorCode.VALIDATION_ERROR,
+            detail="rule_action 只能是 keep 或 clear",
+            errors=[FieldError("rule_action", "invalid", "只能是 keep 或 clear")],
+        )
     repo = StrategyRepository(session)
     document = await repo.get_document(user_id, strategy_id)
     if document is None:
@@ -224,13 +236,27 @@ async def update_strategy_content(
     )
     if not published:
         raise _conflict(strategy_id, int(document["version"]), expected_version)
+    rules_kept = 0
+    old_version_id = document["current_version_id"]
+    if rule_action == "keep" and old_version_id is not None:
+        rules_kept = await carry_rules_to_version(
+            session,
+            user_id=user_id,
+            strategy_id=strategy_id,
+            from_version_id=uuid.UUID(str(old_version_id)),
+            to_version_id=version["version_id"],
+        )
     await record(
         session,
         action="strategy.version.create",
         actor_id=user_id,
         target_type="strategy_document",
         target_id=str(strategy_id),
-        meta={"version_no": next_no},
+        meta={
+            "version_no": next_no,
+            "rule_action": rule_action,
+            "rules_kept": rules_kept,
+        },
         request_id=request_id,
     )
     return await get_strategy(session, user_id=user_id, strategy_id=strategy_id)

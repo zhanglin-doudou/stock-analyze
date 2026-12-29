@@ -408,6 +408,7 @@ draft ──activate（If-Match + ≥1 confirmed）──> active
 - 内容 `content_sha256` 不变不建新版本，返回当前版本。
 - 版本正文通过 `GET /strategies/{id}/versions/{version_no}` 读取；历史版本只读。
 - `change_note` 可选，随版本保存。
+- 内容变化生成新版本时支持 `rule_action`：`keep`（默认）把旧当前版本有效规则复制到新版本（同 `clause_key` 取最新非 `superseded` 行，`rule_version` 重置 1，正文已变故清空旧 `source_span/source_quote`、仅保留 `source_missing` 标记）；`clear` 新版本不携带规则。旧版本规则行保留不可变历史。前端在当前版本存在有效规则时保存前必须让用户选择清空/保留。
 
 ### 5.3 默认模板
 
@@ -751,7 +752,7 @@ queued/running → cancelled（API-155）
 | API-138 | GET | `/strategies` | `listStrategies` | `status/limit/cursor` | 200 文档列表 | 400/403 |
 | API-139 | POST | `/strategies` | `createStrategy` | `title/template_code?/content_md?`；Idempotency-Key | 201 文档 | 409/413/422 |
 | API-140 | GET | `/strategies/{strategy_id}` | `getStrategy` | — | 200 文档+当前版本+规则计数+规则 `rule_params` | 404 |
-| API-141 | PUT | `/strategies/{strategy_id}` | `updateStrategy` | `content_md/change_note?`；If-Match | 200 新版本 | 404/409/413/422 |
+| API-141 | PUT | `/strategies/{strategy_id}` | `updateStrategy` | `content_md/change_note?/rule_action?`；If-Match | 200 新版本（按 `rule_action` 保留/清空规则） | 404/409/413/422 |
 | API-142 | POST | `/strategies/{strategy_id}/activate` | `activateStrategy` | If-Match；Idempotency-Key | 200 active | 404/409/422 |
 | API-143 | POST | `/strategies/{strategy_id}/archive` | `archiveStrategy` | If-Match；Idempotency-Key | 200 archived | 404/409 |
 | API-144 | GET | `/strategies/{strategy_id}/versions` | `listStrategyVersions` | `limit/cursor` | 200 版本列表（不含正文） | 400/404 |
