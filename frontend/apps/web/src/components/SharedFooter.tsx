@@ -9,7 +9,6 @@ export function SharedFooter(): ReactElement {
   return (
     <footer className="shared-footer">
       <div className="shared-container shared-footer-inner">
-        <p className="shared-footer-slogan">{APP_SLOGAN}</p>
         <a
           className="shared-footer-url"
           href={origin || "/"}
@@ -19,6 +18,7 @@ export function SharedFooter(): ReactElement {
         >
           {origin || "交易复盘"}
         </a>
+        <p className="shared-footer-slogan">{APP_SLOGAN}</p>
       </div>
     </footer>
   );

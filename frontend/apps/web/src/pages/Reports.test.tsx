@@ -811,7 +811,9 @@ describe("Reports 分享卡", () => {
 
   async function openShareCard() {
     const region = await screen.findByRole("region", { name: "报告分享" });
-    fireEvent.click(within(region).getByRole("button", { name: "生成分享链接" }));
+    fireEvent.click(
+      within(region).getByRole("button", { name: /生成分享链接|查看分享链接/ }),
+    );
     return region;
   }
 
@@ -925,6 +927,11 @@ describe("Reports 分享卡", () => {
     expect(await screen.findByDisplayValue(SHARE.url)).toBeTruthy();
     expect(screen.getByText(/分享内容安全/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "撤销分享" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "报告分享" })).getByRole("button", {
+        name: "查看分享链接",
+      }),
+    ).toBeTruthy();
     expect(getReportShare).toHaveBeenCalledWith("rpt_1");
   });
 
@@ -957,6 +964,11 @@ describe("Reports 分享卡", () => {
     expect(await screen.findByText("上一版链接已失效，可重新生成。")).toBeTruthy();
     expect(screen.getByText("分享链接已撤销，可随时重新生成。")).toBeTruthy();
     expect(screen.queryByDisplayValue(SHARE.url)).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "报告分享" })).getAllByRole("button", {
+        name: "生成分享链接",
+      }).length,
+    ).toBeGreaterThan(0);
 
     await clickCreateInPopover();
     await waitFor(() => expect(createReportShare).toHaveBeenCalledTimes(1));
