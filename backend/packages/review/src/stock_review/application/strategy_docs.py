@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_contracts.strategy_templates import get_template
@@ -86,6 +87,17 @@ def _conflict(strategy_id: uuid.UUID, current: int, expected: int) -> ApiError:
         ErrorCode.VERSION_CONFLICT,
         detail=f"策略文档 {strategy_id} 版本冲突：当前 {current}，提交 {expected}",
     )
+
+
+def _active_conflict(existing: dict[str, Any] | None) -> ApiError:
+    if existing is not None:
+        detail = (
+            f"策略《{existing['title']}》已处于激活状态；"
+            "同一用户只能激活一个策略，请先归档当前激活策略"
+        )
+    else:
+        detail = "同一用户只能激活一个策略，请先归档当前激活策略"
+    return ApiError(ErrorCode.STRATEGY_ACTIVE_CONFLICT, detail=detail)
 
 
 async def get_strategy(
@@ -257,14 +269,23 @@ async def activate_strategy(
             detail="至少需要一条已确认规则才能激活",
             errors=[FieldError("rules", "no_confirmed", "先确认规则")],
         )
-    changed = await repo.set_status(
-        user_id=user_id,
-        strategy_id=strategy_id,
-        expected_version=expected_version,
-        expected_status="draft",
-        new_status="active",
-        now=now,
-    )
+    existing_active = await repo.other_active_document(user_id, strategy_id)
+    if existing_active is not None:
+        raise _active_conflict(existing_active)
+    changed = False
+    try:
+        async with session.begin_nested():
+            changed = await repo.set_status(
+                user_id=user_id,
+                strategy_id=strategy_id,
+                expected_version=expected_version,
+                expected_status="draft",
+                new_status="active",
+                now=now,
+            )
+    except IntegrityError as exc:
+        # 迁移 0042 部分唯一索引兜住并发激活：另一个策略刚被激活。
+        raise _active_conflict(await repo.other_active_document(user_id, strategy_id)) from exc
     if not changed:
         raise _conflict(strategy_id, int(document["version"]), expected_version)
     await record(

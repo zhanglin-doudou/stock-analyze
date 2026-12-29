@@ -1146,6 +1146,13 @@ class StrategyDocument(Base):
             "status",
             text("updated_at DESC"),
         ),
+        # 迁移 0042：同一用户任意时刻只允许一个 active 策略（画像取数不漂移）。
+        Index(
+            "uq_strategy_document_one_active",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
         CheckConstraint("char_length(title) between 1 and 120", name="ck_strategy_document_title"),
         CheckConstraint(
             "status in ('draft','active','archived')", name="ck_strategy_document_status"

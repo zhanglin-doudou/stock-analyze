@@ -153,6 +153,7 @@ async def diagnose_persona_gap(
         strategy_id=None,
         period_start=period_start,
         period_end=min(period_end, data_end),
+        active_only=True,
     )
     if run is None:
         codes.append(MISSING_NO_EVAL_RUN)
@@ -287,6 +288,7 @@ async def _prepare_persona_snapshot(
         period_end=await _coverage_end(
             session, user_id=user_id, period_start=period_start, period_end=period_end
         ),
+        active_only=True,
     )
     coverage_missing: str | None = None
     rule_summary: RuleSummary | None = None

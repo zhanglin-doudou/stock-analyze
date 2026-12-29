@@ -206,7 +206,7 @@ async def create_evaluation(
     )
     repo = StrategyEvalRepository(session)
     if not force:
-        existing = await repo.find_succeeded_by_inputs(user_id, context.inputs_hash)
+        existing = await repo.find_succeeded_by_inputs(user_id, strategy_id, context.inputs_hash)
         if existing is not None:
             return existing, True
     active = await repo.find_active_run(user_id)

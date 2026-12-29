@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from stock_review.models import StrategyRule
 
@@ -36,15 +38,28 @@ async def _create(
     *,
     title: str = "我的策略",
     template_code: str | None = "balanced_v1",
+    key: str = _KEY,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"title": title}
     if template_code is not None:
         payload["template_code"] = template_code
-    response = await client.post(
-        f"{_API}/strategies", json=payload, headers=_headers(account, _KEY)
-    )
+    response = await client.post(f"{_API}/strategies", json=payload, headers=_headers(account, key))
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def _activate(
+    client: httpx.AsyncClient,
+    account: Any,
+    *,
+    strategy_id: str,
+    version: int,
+    key: str,
+) -> httpx.Response:
+    return await client.post(
+        f"{_API}/strategies/{strategy_id}/activate",
+        headers={**_headers(account, key), "If-Match": f'"{version}"'},
+    )
 
 
 async def _insert_confirmed_rule(
@@ -317,6 +332,85 @@ async def test_api_142_activate_requires_confirmed_rule(
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_api_142_single_active_conflict_and_switch(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """同一用户只能有一个 active 策略；归档旧策略后才能激活新策略。"""
+    first = await _create(client, user, title="策略A", key="idem-strategy-a001")
+    await _insert_confirmed_rule(
+        owner_engine,
+        user_id=user.user_id,
+        strategy_id=first["strategy_id"],
+        version_id=first["current_version"]["version_id"],
+    )
+    activated = await _activate(
+        client, user, strategy_id=first["strategy_id"], version=1, key="idem-activate-a001"
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["status"] == "active"
+
+    second = await _create(client, user, title="策略B", key="idem-strategy-b001")
+    await _insert_confirmed_rule(
+        owner_engine,
+        user_id=user.user_id,
+        strategy_id=second["strategy_id"],
+        version_id=second["current_version"]["version_id"],
+    )
+    conflict = await _activate(
+        client, user, strategy_id=second["strategy_id"], version=1, key="idem-activate-b001"
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["code"] == "STRATEGY_ACTIVE_CONFLICT"
+
+    # DB 部分唯一索引兜底并发/绕过应用层写入。
+    with pytest.raises(IntegrityError):
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("update review.strategy_document set status = 'active' where id = :sid"),
+                {"sid": uuid.UUID(second["strategy_id"])},
+            )
+
+    archived = await client.post(
+        f"{_API}/strategies/{first['strategy_id']}/archive",
+        headers={**_headers(user, "idem-archive-a001"), "If-Match": '"2"'},
+    )
+    assert archived.status_code == 200, archived.text
+    switched = await _activate(
+        client, user, strategy_id=second["strategy_id"], version=1, key="idem-activate-b002"
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["status"] == "active"
+
+
+async def test_api_141_active_content_edit_keeps_active(
+    client: httpx.AsyncClient, user: Any, owner_engine: AsyncEngine
+) -> None:
+    """已 active 策略编辑正文后仍保持 active（2026-12-29 口径）。"""
+    body = await _create(client, user)
+    strategy_id = body["strategy_id"]
+    await _insert_confirmed_rule(
+        owner_engine,
+        user_id=user.user_id,
+        strategy_id=strategy_id,
+        version_id=body["current_version"]["version_id"],
+    )
+    activated = await _activate(
+        client, user, strategy_id=strategy_id, version=1, key="idem-activate-edit1"
+    )
+    assert activated.status_code == 200, activated.text
+
+    updated = await client.put(
+        f"{_API}/strategies/{strategy_id}",
+        json={"content_md": body["current_version"]["content_md"] + "\n- 新增一条"},
+        headers={**user.headers, "If-Match": '"2"'},
+    )
+    assert updated.status_code == 200, updated.text
+    payload = updated.json()
+    assert payload["status"] == "active"
+    assert payload["version"] == 3
+    assert payload["current_version_no"] == 2
 
 
 async def test_api_142_activate_then_archive_readonly(

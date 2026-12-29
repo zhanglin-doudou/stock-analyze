@@ -121,6 +121,22 @@ class StrategyRepository:
         )
         return _document_dict(row) if row is not None else None
 
+    async def other_active_document(
+        self, user_id: uuid.UUID, strategy_id: uuid.UUID
+    ) -> dict[str, Any] | None:
+        """同用户除当前文档外的 active 策略（单激活冲突校验）。"""
+        row = await self.session.scalar(
+            select(StrategyDocument)
+            .where(
+                StrategyDocument.user_id == user_id,
+                StrategyDocument.status == "active",
+                StrategyDocument.id != strategy_id,
+            )
+            .order_by(StrategyDocument.updated_at.desc(), StrategyDocument.id.desc())
+            .limit(1)
+        )
+        return _document_dict(row) if row is not None else None
+
     async def list_documents(
         self,
         user_id: uuid.UUID,

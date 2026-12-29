@@ -4,6 +4,12 @@
 
 ## 2026-12-29
 
+### 认知策略单激活约束 + 画像取数修正
+
+- 迁移 `0042_strategy_single_active`：历史多 `active` 保留 `updated_at` 最新一条、其余降 `draft`；新增部分唯一索引 `uq_strategy_document_one_active (user_id) WHERE status='active'`。
+- API-142 激活已有其他 `active` 返回 409 `STRATEGY_ACTIVE_CONFLICT`（并发由部分唯一索引兜底），并把新错误码同步进错误码表与 OpenAPI 元数据；已 `active` 策略编辑正文保持 `active` 不回 `draft`。
+- 人物画像构建与空态诊断的评估 run 取数增加 `active_only` 过滤，只消费当前 `active` 策略的 succeeded run，归档/草稿策略旧 run 不再导致 `rule_consistency` 漂移；API-152 的 `inputs_hash` 复用增加同策略约束，禁止新激活策略复用归档策略的旧 run。
+
 ### API-172 截图资源约束
 
 - API-172 增加按用户窗口限流（`SHARE_SCREENSHOT_USER_RATE_LIMIT`，默认 10/60s，0 关闭），超限 429 `RATE_LIMITED` + `Retry-After`。
