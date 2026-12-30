@@ -535,11 +535,14 @@ export function Assets() {
             nextCursor={page.next_cursor ?? null}
             disabled={loading || executing}
             onNext={() => void load(page.next_cursor ?? undefined)}
-            onReset={() => void load()}
+            onReset={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            resetLabel="回到顶部"
           />
-          <p className="muted">
-            没有数据？先到 <Link to="/import">导入账单</Link>，再点「构建资产表」。
-          </p>
+          {page.items.length === 0 ? (
+            <p className="muted">
+              没有数据？先到 <Link to="/import">导入账单</Link>，再点「构建资产表」。
+            </p>
+          ) : null}
         </>
       ) : loading ? (
         <p className="muted">加载中…</p>

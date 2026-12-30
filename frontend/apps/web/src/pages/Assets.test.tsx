@@ -643,6 +643,29 @@ describe("Assets 资产表页", () => {
     expect(screen.getAllByText("2026-06-30").length).toBe(1);
   });
 
+  it("回到顶部仅滚动页面，且有数据时不显示「没有数据？」", async () => {
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    renderPage();
+    await screen.findByText("2026-06-30");
+
+    expect(screen.queryByText(/没有数据？/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+    const callsBefore = listAssets.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "回到顶部" }));
+
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(listAssets.mock.calls.length).toBe(callsBefore);
+    scrollSpy.mockRestore();
+  });
+
+  it("空列表才显示「没有数据？」提示", async () => {
+    listAssets.mockResolvedValue(makePage({ items: [] }));
+    renderPage();
+
+    expect(await screen.findByText(/没有数据？/)).toBeTruthy();
+  });
+
   it("FT-06 列表错误：RFC 7807 展示 user_message/what_to_do/错误码并可重试", async () => {
     listAssets.mockRejectedValueOnce(new ApiProblemError(assetProblem()));
 
