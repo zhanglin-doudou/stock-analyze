@@ -116,10 +116,13 @@ async def test_auto_report_enqueues_once_and_dedupes(
     async with owner_db.session() as session:
         jobs = list(await session.scalars(select(Job).where(Job.user_id == user_id)))
     assert len(jobs) == 1
-    assert jobs[0].kind == "rebuild_period"
-    assert jobs[0].scope_key == f"{user_id}:period:2026-04"
-    assert jobs[0].params["follow_up"] == "report_generate"
+    assert jobs[0].kind == "sync_asset_quotes"
+    assert jobs[0].scope_key == f"{user_id}:assets"
+    assert jobs[0].params["mode"] == "auto"
+    assert jobs[0].params["follow_up"] == "rebuild_period"
+    assert jobs[0].params["period"] == "2026-04"
     assert jobs[0].params["report_id"] == rows[0]["report_id"]
+    assert jobs[0].params["report_type"] == "monthly"
     assert jobs[0].params["trigger"] == "auto"
 
     second = await _run(owner_db, clock, cfg, monkeypatch)

@@ -4,6 +4,13 @@
 
 ## 2026-12-30
 
+### 报告链统一改为 `sync_asset_quotes → rebuild_period → report_generate`（统一单飞语义）
+
+- API-039 与自动报告调度入口改为 `sync_asset_quotes`（单飞 `{user}:assets`，`params={mode:"auto", follow_up:"rebuild_period", period, include_exploratory:false, rf_annual:"0.015", report_id, report_type, trigger}`）；补拉后链式 `rebuild_period` 透传 `quotes_pull_attempted` 与 `follow_up:"report_generate"` + `report_id/report_type/trigger`，成功再链式 `report_generate`；202 响应 `type` 保持 `"report_generate"`，`job_id` 指向入口 sync job，逐段 `result_ref=/api/v1/jobs/{id}` 暴露。
+- 统一单飞语义：API-082/083/039 与自动调度共享入口 `{user}:assets`（sync 同参复用/异参 409）、同 period `{user}:period:{period}`（rebuild 异参 409）、`report_generate` 按 `{user}:report:{type}:{period}:{trigger}` 单飞；API-039/调度器入队前预检活跃 `report_generate`/`rebuild_period`，命中直接 409。
+- API-129 报告 SSE 支持多段前置链同流逐段切换（sync 进度 → `build_done` → rebuild 进度 → `build_done` → `report_generate` step/done）；`get_latest_for_report` 按 `report_id` 不限 kind 取最新 job。
+- 测试：更新/新增 API-039 入口断言与 API-083 跨入口单飞 409、调度器入口 job、sync 透传报告字段、API-129 三段链 SSE；同步 API-Catalog API-039/083/129、设计文档 §2.3/决策 7/风险 5 与 CHANGELOG。
+
 ### `sync_asset_quotes` 按持仓区间按需拉取行情（清仓后不再计入）
 
 - 缺口检测 `detect_asset_quote_gaps` 改为按买卖数量经 `PositionReplay` 推演每只证券的持仓区间（与估值持仓重放同源；跳过债券/伪代码/货基、可转债归并 canonical），多段持仓分别求需求区间；清仓后需求区间止于清仓前最后一个工作日，不再拉到 `end`，部分卖出仍持有则延续到 `end`。

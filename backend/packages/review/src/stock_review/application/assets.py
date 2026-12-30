@@ -1503,6 +1503,19 @@ async def _enqueue_asset_follow_up(
             "rf_annual": str(params.get("rf_annual") or "0.015"),
             "quotes_pull_attempted": quotes_pull_attempted,
         }
+        report_id = str(params.get("report_id") or "")
+        report_type = str(params.get("report_type") or "")
+        if report_id or report_type:
+            if not report_id or report_type not in {"monthly", "annual"}:
+                raise ApiError(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="报告前置链需要 report_id 与合法的 report_type",
+                )
+            # 报告链：补拉 → rebuild_period → report_generate，透传报告元数据。
+            follow_params["follow_up"] = "report_generate"
+            follow_params["report_id"] = report_id
+            follow_params["report_type"] = report_type
+            follow_params["trigger"] = str(params.get("trigger") or "manual")
         job_id, _reused = await queue.enqueue(
             session,
             kind="rebuild_period",

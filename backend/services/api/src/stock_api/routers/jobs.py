@@ -280,6 +280,7 @@ async def rebuild_period_endpoint(
     任务链：入口 `sync_asset_quotes`（单飞 scope `{user_id}:assets`，同参复用/异参 409）
     → 链式 `rebuild_period`（`scope={user_id}:period:{period}`）；202 响应体 `type` 保持
     `"rebuild_period"`，`job_id` 指向入口补拉 job（后续 rebuild job 通过 `result_ref` 暴露）。
+    与 API-082/039/自动调度统一单飞：同一用户共享入口补拉 scope，同 period 共享重建 scope。
     """
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()

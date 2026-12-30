@@ -2407,6 +2407,46 @@ async def test_sync_asset_quotes_chains_rebuild_period_params(
     assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
 
 
+async def test_sync_asset_quotes_chains_rebuild_period_with_report_fields(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """报告前置链：sync → rebuild_period 透传报告元数据（follow_up=report_generate）。"""
+    user_id = await _insert_user(owner_engine)
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {
+            "mode": "auto",
+            "follow_up": "rebuild_period",
+            "period": "2026-06",
+            "include_exploratory": False,
+            "rf_annual": "0.015",
+            "report_id": "rpt_chain",
+            "report_type": "monthly",
+            "trigger": "manual",
+        },
+    }
+    market = _PullableMarket(as_of=date(2026, 6, 30))
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["quotes_pull_attempted"] is False
+    assert queue.enqueued[0]["kind"] == "rebuild_period"
+    assert queue.enqueued[0]["scope_key"] == f"{user_id}:period:2026-06"
+    assert queue.enqueued[0]["params"] == {
+        "period": "2026-06",
+        "include_exploratory": False,
+        "rf_annual": "0.015",
+        "quotes_pull_attempted": False,
+        "follow_up": "report_generate",
+        "report_id": "rpt_chain",
+        "report_type": "monthly",
+        "trigger": "manual",
+    }
+    assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
+
+
 async def test_detect_cleared_position_stops_quote_window_before_clear(
     owner_engine: AsyncEngine, app_db: Database
 ) -> None:

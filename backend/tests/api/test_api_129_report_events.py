@@ -177,13 +177,13 @@ async def test_report_events_resume_from_header(
     assert "event: progress" not in query_text
 
 
-async def test_report_events_follows_rebuild_to_report_generate(
+async def test_report_events_follows_full_chain_to_report_generate(
     client: httpx.AsyncClient,
     api_prefix: str,
     user: object,
     app_db: Database,
 ) -> None:
-    """前置 rebuild_period 成功后同一条 SSE 流切到 report_generate 并收到终态 done。"""
+    """前置 sync_asset_quotes → rebuild_period → report_generate 同一条 SSE 流逐段切换。"""
     headers = user.headers  # type: ignore[attr-defined]
     user_id = user.user_id  # type: ignore[attr-defined]
     created = await _create_report(client, api_prefix, headers)
@@ -192,7 +192,24 @@ async def test_report_events_follows_rebuild_to_report_generate(
     queue = JobQueue(app_db, FrozenClock(datetime(2026, 5, 31, 8, 0, tzinfo=UTC)))
 
     async with app_db.tenant_tx(user_id) as session:
-        next_job_id, _ = await queue.enqueue(
+        rebuild_job_id, _ = await queue.enqueue(
+            session,
+            kind="rebuild_period",
+            user_id=user_id,
+            scope_key=f"{user_id}:period:2026-05",
+            params={
+                "period": "2026-05",
+                "include_exploratory": False,
+                "rf_annual": "0.015",
+                "quotes_pull_attempted": True,
+                "follow_up": "report_generate",
+                "report_id": report_id,
+                "report_type": "monthly",
+                "trigger": "manual",
+            },
+            exclude_job_id=entry_job_id,
+        )
+        report_job_id, _ = await queue.enqueue(
             session,
             kind="report_generate",
             user_id=user_id,
@@ -203,25 +220,32 @@ async def test_report_events_follows_rebuild_to_report_generate(
                 "period": "2026-05",
                 "trigger": "manual",
             },
-            exclude_job_id=entry_job_id,
+            exclude_job_id=rebuild_job_id,
         )
-        # 让入口 rebuild job 保持「最新任务」（真实链路里入口先创建、后续再入队；
+        # 让入口 sync job 保持「最新任务」（真实链路里入口先创建、后续再入队；
         # 这里先入队后续 job 再模拟建链，故把后续 job 的 created_at 拨早）。
         await session.execute(
             update(Job)
-            .where(Job.id == next_job_id)
+            .where(Job.id.in_([rebuild_job_id, report_job_id]))
             .values(created_at=datetime(2000, 1, 1, tzinfo=UTC))
         )
         await queue.finish(
             session,
             entry_job_id,
             status=JobStatus.SUCCEEDED,
-            result={"next_job_id": next_job_id},
-            result_ref=f"/api/v1/jobs/{next_job_id}",
+            result={"next_job_id": rebuild_job_id},
+            result_ref=f"/api/v1/jobs/{rebuild_job_id}",
         )
         await queue.finish(
             session,
-            next_job_id,
+            rebuild_job_id,
+            status=JobStatus.SUCCEEDED,
+            result={"next_job_id": report_job_id},
+            result_ref=f"/api/v1/jobs/{report_job_id}",
+        )
+        await queue.finish(
+            session,
+            report_job_id,
             status=JobStatus.SUCCEEDED,
             result={"turn_id": "trn_chain", "data_as_of": "2026-05-31"},
             result_ref=report_id,
@@ -235,7 +259,7 @@ async def test_report_events_follows_rebuild_to_report_generate(
             text_body = await _read_stream(resp)
 
     assert "event: meta" in text_body
-    assert '"stage": "build_done"' in text_body
+    assert text_body.count('"stage": "build_done"') == 2
     assert "event: error" not in text_body
     assert "event: done" in text_body
     frames = [

@@ -1,7 +1,8 @@
 """报告生成 / 列表 / 详情（API-039~041，2026-12-13 报告设计）。
 
 * API-039 POST：校验 type/period → 写 `review.report(pending)`（模板快照）→ 入队
-  前置 `rebuild_period`（单飞 `{user}:period:{period}`，完成后链式入队 `report_generate`）
+  前置链入口 `sync_asset_quotes`（单飞 `{user}:assets`）→ 链式 `rebuild_period`
+  （`{user}:period:{period}`）→ `report_generate`（`{user}:report:{type}:{period}:{trigger}`）
   → 202 `report_id/job_id` + Location；同 `Idempotency-Key` 重放同一 `report_id`。
 * API-040 GET：按 period 倒序分组，默认每 period 最新 2 份；`include_all=true` 必须
   带 period（返回该期全量）。
@@ -211,7 +212,10 @@ async def create_report_endpoint(
             skill_content=skill_content,
             skill_hash=skill_hash,
         )
-        # 同报告 scope 已有生成任务（前置重建已完成、report_generate 在跑）→ 409。
+        # 统一单飞语义（与 API-082/083/自动调度共享队列 scope）：
+        # 1) 同报告 scope 已有 report_generate 在跑 → 409；
+        # 2) 同 period 已有 rebuild_period 在跑（含其他输入的链）→ 409；
+        # 3) 入口 sync_asset_quotes 共享 `{user}:assets`（同参复用、异参 409）。
         report_scope = f"{user_id}:report:{payload.type}:{payload.period}:manual"
         existing_report = await state.queue.find_active(
             session, kind="report_generate", scope_key=report_scope
@@ -221,18 +225,29 @@ async def create_report_endpoint(
                 ErrorCode.JOB_ALREADY_RUNNING,
                 detail=f"已有任务 {existing_report.id} 正在执行",
             )
-        # 入口改为前置 `rebuild_period`（单飞共享 `{user}:period:{period}`，复用一键构建）；
-        # 完成后链式入队 `report_generate`，`result_ref=/api/v1/jobs/{next_job_id}`。
-        job_id, reused = await state.queue.enqueue(
+        active_rebuild = await state.queue.find_active(
             session,
             kind="rebuild_period",
-            user_id=user_id,
             scope_key=f"{user_id}:period:{payload.period}",
+        )
+        if active_rebuild is not None:
+            raise ApiError(
+                ErrorCode.JOB_ALREADY_RUNNING,
+                detail="该时间区间的重建任务正在执行，请稍后重试",
+            )
+        # 报告链：sync_asset_quotes（补拉行情）→ rebuild_period（数据构建）
+        # → report_generate（只读取数 + LLM 生成），逐段 result_ref 切换。
+        job_id, reused = await state.queue.enqueue(
+            session,
+            kind="sync_asset_quotes",
+            user_id=user_id,
+            scope_key=f"{user_id}:assets",
             params={
+                "mode": "auto",
+                "follow_up": "rebuild_period",
                 "period": payload.period,
                 "include_exploratory": False,
                 "rf_annual": "0.015",
-                "follow_up": "report_generate",
                 "report_id": report_id,
                 "report_type": payload.type,
                 "trigger": "manual",
