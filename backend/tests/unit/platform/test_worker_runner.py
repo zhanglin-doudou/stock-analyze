@@ -25,7 +25,12 @@ from stock_platform.models import Job, JobEvent
 from stock_platform.repositories.chat import ChatRepository
 from stock_review.repositories.report import ReportRepository
 from stock_worker.handlers import HANDLERS, STATELESS_HANDLERS
-from stock_worker.runner import ASSETS_JOB_KINDS, WorkerRunner
+from stock_worker.runner import (
+    ASSETS_JOB_KINDS,
+    BUILD_ASSETS_JOB_KINDS,
+    REBUILD_PERIOD_JOB_KINDS,
+    WorkerRunner,
+)
 
 JobPayload = dict[str, Any]
 
@@ -369,13 +374,22 @@ async def test_claim_respects_lane_kind_filters(
     runner: WorkerRunner,
     user_id: uuid.UUID,
 ) -> None:
-    assets_id = await _enqueue(runner, user_id, kind="build_assets")
+    build_id = await _enqueue(runner, user_id, kind="build_assets")
+    rebuild_id = await _enqueue(runner, user_id, kind="rebuild_period")
     general_id = await _enqueue(runner, user_id, kind="general_test")
 
-    assets_job = await runner._claim_one(kinds=ASSETS_JOB_KINDS)
-    assert assets_job is not None and assets_job["id"] == assets_id
+    build_job = await runner._claim_one(kinds=BUILD_ASSETS_JOB_KINDS)
+    assert build_job is not None and build_job["id"] == build_id
+    rebuild_job = await runner._claim_one(kinds=REBUILD_PERIOD_JOB_KINDS)
+    assert rebuild_job is not None and rebuild_job["id"] == rebuild_id
     general_job = await runner._claim_one(exclude_kinds=ASSETS_JOB_KINDS)
     assert general_job is not None and general_job["id"] == general_id
+
+
+def test_worker_heavy_quota_defaults_to_2_plus_2() -> None:
+    fields = Settings.model_fields
+    assert fields["worker_build_assets_concurrency"].default == 2
+    assert fields["worker_rebuild_period_concurrency"].default == 2
 
 
 async def test_run_wires_lane_kind_filters_and_reaper(settings: Settings, monkeypatch: Any) -> None:
@@ -391,13 +405,19 @@ async def test_run_wires_lane_kind_filters_and_reaper(settings: Settings, monkey
     assets_runner = WorkerRunner(
         cfg,
         lane="assets",
-        build_assets_concurrency=1,
+        build_assets_concurrency=2,
+        rebuild_period_concurrency=2,
         clock=FrozenClock("2026-07-01T00:00:00+00:00"),
     )
     monkeypatch.setattr(assets_runner, "_loop", fake_loop)
     monkeypatch.setattr(assets_runner, "_reaper", fake_reaper)
     await assets_runner.run()
-    assert calls == [(ASSETS_JOB_KINDS, None)]
+    assert calls == [
+        (BUILD_ASSETS_JOB_KINDS, None),
+        (BUILD_ASSETS_JOB_KINDS, None),
+        (REBUILD_PERIOD_JOB_KINDS, None),
+        (REBUILD_PERIOD_JOB_KINDS, None),
+    ]
 
     calls.clear()
     general_runner = WorkerRunner(

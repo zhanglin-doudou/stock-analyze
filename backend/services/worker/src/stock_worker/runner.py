@@ -27,8 +27,10 @@ from stock_worker.handlers import HANDLERS, STATELESS_HANDLERS, WorkerServices
 
 log = get_logger("stock_worker")
 
-# 重计算单车道：`build_assets` 与 `rebuild_period` 共享多进程并发上限（跨进程 ≤2 由部署保证）。
-ASSETS_JOB_KINDS: tuple[str, ...] = ("build_assets", "rebuild_period")
+# 重计算车道内部按 kind 独立配额：`build_assets` 与 `rebuild_period` 互不占槽（默认 2+2）。
+BUILD_ASSETS_JOB_KINDS: tuple[str, ...] = ("build_assets",)
+REBUILD_PERIOD_JOB_KINDS: tuple[str, ...] = ("rebuild_period",)
+ASSETS_JOB_KINDS: tuple[str, ...] = BUILD_ASSETS_JOB_KINDS + REBUILD_PERIOD_JOB_KINDS
 
 
 class WorkerRunner:
@@ -47,6 +49,7 @@ class WorkerRunner:
         *,
         concurrency: int | None = None,
         build_assets_concurrency: int | None = None,
+        rebuild_period_concurrency: int | None = None,
         general_concurrency: int | None = None,
         lane: Literal["all", "assets", "general"] | None = None,
         job_timeout_seconds: float | None = None,
@@ -64,11 +67,17 @@ class WorkerRunner:
         self._services: WorkerServices | None = None
         self.queue = JobQueue(self.db, self.clock)
         self.lane: Literal["all", "assets", "general"] = lane or self.settings.worker_lane
-        # 旧 `concurrency` 参数映射 general（兼容测试）；重计算车道默认每进程 1 协程。
+        # 旧 `concurrency` 参数映射 general（兼容测试）；重计算车道内部按 kind 独立配额
+        # （build_assets / rebuild_period，默认各 2 协程）。
         self.build_assets_concurrency = (
             build_assets_concurrency
             if build_assets_concurrency is not None
             else self.settings.worker_build_assets_concurrency
+        )
+        self.rebuild_period_concurrency = (
+            rebuild_period_concurrency
+            if rebuild_period_concurrency is not None
+            else self.settings.worker_rebuild_period_concurrency
         )
         if general_concurrency is not None:
             self.general_concurrency = general_concurrency
@@ -145,6 +154,7 @@ class WorkerRunner:
             lane=self.lane,
             general_concurrency=self.general_concurrency,
             build_assets_concurrency=self.build_assets_concurrency,
+            rebuild_period_concurrency=self.rebuild_period_concurrency,
         )
         tasks: list[asyncio.Task[None]] = []
         if self.lane in {"all", "general"}:
@@ -157,10 +167,14 @@ class WorkerRunner:
             if self.settings.auto_report_scheduler_enabled:
                 tasks.append(asyncio.create_task(self._scheduler()))
         if self.lane in {"all", "assets"}:
-            # 重计算单车道：build_assets + rebuild_period（跨进程并发 ≤2 由编排保证）。
+            # 重计算车道内部按 kind 独立配额（2+2）：build_assets 与 rebuild_period 互不占槽。
             tasks.extend(
-                asyncio.create_task(self._loop(kinds=ASSETS_JOB_KINDS))
+                asyncio.create_task(self._loop(kinds=BUILD_ASSETS_JOB_KINDS))
                 for _ in range(self.build_assets_concurrency)
+            )
+            tasks.extend(
+                asyncio.create_task(self._loop(kinds=REBUILD_PERIOD_JOB_KINDS))
+                for _ in range(self.rebuild_period_concurrency)
             )
         try:
             with contextlib.suppress(asyncio.CancelledError):

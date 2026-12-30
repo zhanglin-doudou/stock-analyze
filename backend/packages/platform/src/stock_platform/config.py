@@ -214,9 +214,15 @@ class Settings(BaseSettings):
         15.0, alias="PERSONA_COMMENT_TIMEOUT_SECONDS", ge=1, le=60
     )
     # ── Worker 车道与统一超时（2026-12-30 资产链路重构）──────
-    # 进程角色：all=单进程开发/测试；assets=多进程重计算单车道；general=协程通用车道。
+    # 进程角色：all=单进程开发/测试；assets=重计算车道（build_assets 与
+    # rebuild_period 各自独立配额）；general=协程通用车道。
     worker_lane: Literal["all", "assets", "general"] = Field("all", alias="WORKER_LANE")
-    worker_build_assets_concurrency: int = Field(1, alias="WORKER_BUILD_ASSETS_CONCURRENCY", ge=1)
+    # 重计算车道每进程协程配额（2+2，两类 kind 互不占槽）；跨进程总并发由
+    # compose 副本数 × 每进程配额决定。
+    worker_build_assets_concurrency: int = Field(2, alias="WORKER_BUILD_ASSETS_CONCURRENCY", ge=1)
+    worker_rebuild_period_concurrency: int = Field(
+        2, alias="WORKER_REBUILD_PERIOD_CONCURRENCY", ge=1
+    )
     worker_general_concurrency: int = Field(2, alias="WORKER_GENERAL_CONCURRENCY", ge=1)
     # 所有 job kind 统一最大执行时长（秒）；超时终态 failed + JOB_TIMEOUT，不重试。
     worker_job_timeout_seconds: float = Field(300.0, alias="WORKER_JOB_TIMEOUT_SECONDS", gt=0)

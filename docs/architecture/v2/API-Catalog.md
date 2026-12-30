@@ -1049,7 +1049,7 @@ enqueue ─▶ pending ─claim(SKIP LOCKED)─▶ running ─成功─▶ succe
 ```
 - 合法迁移：`pending→running/cancelled`、`running→succeeded/failed/pending(重试)/cancelled`；终态不可变，重复取消 → 409 `JOB_NOT_CANCELLABLE`。
 - 租约：领取写 `heartbeat_at` 每 10s 续；>60s 无心跳回收 `pending` 且 `attempt+1`；`attempt≥max_attempts` → `failed(JOB_LEASE_EXPIRED)`。单飞：`dedupe_key=hash(user_id,type,canonical_params)`，同键运行中返回同一 `job_id`，参数不同且超并发 → 429 `QUOTA_EXCEEDED`。
-- 统一超时（2026-12-30）：所有 job kind 最大执行时长 300s（`WORKER_JOB_TIMEOUT_SECONDS`）；超时回滚事务并终态 `failed(JOB_TIMEOUT)`、不重试；重计算 `build_assets/rebuild_period` 走独立多进程单车道（跨进程并发 ≤2），其余 kind 走协程通用车道（`sync_asset_quotes` 为无状态 handler，网络阶段不持有业务长事务）。
+- 统一超时（2026-12-30）：所有 job kind 最大执行时长 300s（`WORKER_JOB_TIMEOUT_SECONDS`）；超时回滚事务并终态 `failed(JOB_TIMEOUT)`、不重试；重计算 `build_assets/rebuild_period` 走 `assets` 车道（车道内两类各自独立并发配额，默认每进程 2+2 协程，互不占槽；多进程由 compose 编排，跨进程总并发 = 副本数 × 每进程配额），其余 kind 走协程通用车道（`sync_asset_quotes` 为无状态 handler，网络阶段不持有业务长事务）。
 ### 5.2 可取消性与进度
 | 任务类型 | 可取消 | 说明 |
 |---|---|---|

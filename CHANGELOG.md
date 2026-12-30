@@ -29,7 +29,7 @@
 - 新增前置 job `sync_asset_quotes`（无状态 handler，短读事务检测 → 无事务整批补拉 → 短事务入队后续 + finish 并暴露 `result_ref=/api/v1/jobs/{next_job_id}`）：`full`/`auto` 目标区间 → 账单涉及证券/需求日期（增量含窗口起点持仓，缺失保守回退）→ `market.daily_bar` 覆盖求缺口（含 `end` stale 缺口）→ 调 `sync_daily_bars` 一次；**不调用 `compute_daily_valuations`/`load_prices`** 做纯内存推演。
 - `build_assets` 移除所有行情检测/补拉分支（新增内部参数 `quotes_pull_attempted` 仅影响缺行情最终提示）；`rebuild_period` 透传 `quotes_pull_attempted`；`report_generate` 不再拉取行情（默认 false）。
 - API-082 202 响应 `type` 保持 `"build_assets"`、API-083 保持 `"rebuild_period"`；`job_id` 均指向入口 `sync_asset_quotes`，后续 job 由 `result_ref` 承接；链路入队排除自身并发配额（`enqueue(..., exclude_job_id=...)`）；同参复用/异参 409 与补拉取消（终态 cancelled 不投递）语义落地；API-134 增加活跃补拉前置检查。
-- Worker 按 kind 分车道：`WORKER_LANE=assets` 只消费 `build_assets` + `rebuild_period`（多进程单车道，默认每进程 1 协程，跨进程并发 ≤2 由部署保证）；`general` 消费其余 kind（单进程 2 协程，含 `sync_asset_quotes`）；`all` 为单机开发/测试兼容。`JobQueue.claim` 支持 `exclude_kinds`；`_reaper`/自动报告调度仅在 general 车道。
+- Worker 按 kind 分车道：`WORKER_LANE=assets` 只消费 `build_assets` + `rebuild_period`，车道内两类任务各自独立并发配额（默认每进程 2+2 协程，`WORKER_BUILD_ASSETS_CONCURRENCY` / `WORKER_REBUILD_PERIOD_CONCURRENCY`，互不占槽；多进程仍由 compose 编排管理，跨进程总并发 = 副本数 × 每进程配额）；`general` 消费其余 kind（单进程 2 协程，含 `sync_asset_quotes`）；`all` 为单机开发/测试兼容。`JobQueue.claim` 支持 `exclude_kinds`；`_reaper`/自动报告调度仅在 general 车道。
 - 所有 job kind 统一最大执行时长 300s（`WORKER_JOB_TIMEOUT_SECONDS`，`WorkerRunner` 可覆盖）；超时回滚事务、终态 `failed` + 新增错误码 `JOB_TIMEOUT`、不重试。
 - 前端 `useStaleAssetBuild` 接管匹配 `sync_asset_quotes` + `build_assets`，收到入口 job 终态后按 `result_ref` 续订后续 build job。
 - 设计见 [资产行情补拉与 Worker 车道设计](docs/architecture/2026-12-30-assets-quote-prefetch-and-worker-lanes.md)；同步 API-Catalog §2/§3/§4/§5 与 `make api-snapshot`。

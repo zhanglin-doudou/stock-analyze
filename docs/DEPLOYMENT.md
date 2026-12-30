@@ -45,7 +45,7 @@
 | caddy | 宿主机已有（编排外） | 1 | 80/443、TLS 自动签发/续期、入口反代到 `127.0.0.1:8002` |
 | web | `stock-analyze/web` | 1 | `vite build` 产物 + nginx（栈内唯一前端入口：静态 + /api 反代/限流/安全头） |
 | api | `stock-analyze/api` | ≥2 | 同镜像入口 `api`，无状态，可水平扩（nginx 经 Docker DNS 自动发现）；默认不发布宿主端口，需要宿主抓指标时叠加 `docker-compose.metrics.yml`（限单副本） |
-| worker | `stock-analyze/api` | 1 | 同镜像入口 `worker`（JobQueue 租约天然单飞，扩容前先评估） |
+| worker | `stock-analyze/api` | 1 | 同镜像入口 `worker`（JobQueue 租约天然单飞）；`WORKER_LANE` 分车道，`assets` 车道内 `build_assets`/`rebuild_period` 默认每进程 2+2 独立配额，多进程由 compose 副本编排管理，扩副本前先评估连接池与 `max_connections` 预算 |
 | migrate | `stock-analyze/api` | 一次性 | `alembic upgrade head`，api 依赖其成功退出 |
 | db | 云主机 PostgreSQL:16+ | — | **不在编排内**：5432 由云主机提供；角色由 `init-prod/00-bootstrap.sh` 手工初始化 |
 | cron | 复用 api 镜像 | 1 | 收盘同步、清理任务（P1，可先用宿主 cron） |

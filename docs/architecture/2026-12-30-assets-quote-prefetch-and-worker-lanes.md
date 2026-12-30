@@ -11,7 +11,7 @@
 | 2 | 统一超时 | **所有 job kind** 统一最大执行时长 300s；超时**终态 `failed`、不重试** |
 | 3 | 行情补拉归属 | API-083 的行情补拉**同样走独立 job**；`report_generate` **不拉取行情**，去掉补拉逻辑 |
 | 4 | 失败/取消语义 | 补拉 job 取消时不投递后续 job；补拉报错/超时仍继续投递后续 job；后续入队本身失败按前置 job 失败重试 |
-| 5 | 重计算车道 | `build_assets` 与 `rebuild_period` **一起**由**多进程 worker 单车道**执行（共享全局并发上限 2，默认 2 个独立进程各 1 协程）；其它通用任务由**协程 worker** 执行（单进程内 2 个协程） |
+| 5 | 重计算车道 | `assets` worker 车道内 `build_assets` 与 `rebuild_period` 各自独立并发配额（默认每进程 **2+2** 协程，互不占槽）；多进程仍由 compose 编排管理（跨进程总并发 = 副本数 × 每进程配额）；其它通用任务由**协程 worker** 执行（单进程内 2 个协程） |
 | 6 | `sync_asset_quotes` 检测方式 | **不做 `compute_daily_valuations` 纯内存推演**；按买卖数量经 `PositionReplay` 推演每只证券的持仓区间（清仓后不再计入），再查行情缓存覆盖求补拉区间并触发补拉（2026-12-30 增补：按持仓区间替代原「证券 × 全区间」保守并集） |
 | 7 | `report_generate` 范围 | 本次去掉行情补拉；**2026-12-30 增补**：报告链统一改为 `sync_asset_quotes → rebuild_period → report_generate` 并统一三层单飞语义（见 §2.3），`report_generate` 不再内嵌 `build_period`，仍留在通用协程 worker |
 
@@ -21,7 +21,7 @@
 
 1. 把 `build_assets` 内的行情补拉（网络 I/O）从长事务中拆出，改为独立前置 job `sync_asset_quotes`：按买卖数量推演持仓区间并与行情缓存覆盖检测缺口、生成补拉列表（不跑估值推演；清仓后不再计入区间），补拉完成后（无论成功/失败/超时）再进入 `build_assets_job`。
 2. `build_assets_job` 不再检测/补拉行情，只做纯计算与落库；成功后仍触发 `build_trade_context`。
-3. 按 job kind 隔离并发：`build_assets` 与 `rebuild_period` 共用独立**多进程单车道**（共享并发上限 2），其他任务额外 2 个协程并发；worker 统一 300s 超时。
+3. 按 job kind 隔离并发：`assets` 车道内 `build_assets` 与 `rebuild_period` 各自独立并发配额（默认每进程 2+2，互不占槽），其他任务额外 2 个协程并发；worker 统一 300s 超时。
 4. 保持外部 API 契约稳定（API-082 202 `type:"build_assets"`）。
 
 **非目标**
@@ -43,7 +43,7 @@ POST /assets/build
         ├─ 取消检查点
         └─ 阶段 chaining  [短事务]       enqueue build_assets(mode, quotes_pull_attempted)
                                           + finish 本 job（result_ref=/api/v1/jobs/{build_job_id}）
-            └─ build_assets_job（多进程 worker，跨进程并发≤2）
+            └─ build_assets_job（assets 车道；build_assets 独立配额，默认每进程 2）
                  ├─ progress 10 → 取消检查
                  ├─ progress 80 → build_assets()（纯计算 + 四表/state 落库，无网络）
                  ├─ progress 100 → finish
@@ -195,17 +195,17 @@ POST /reports (API-039) / 自动报告调度
 
 ## 7. Worker 并发车道与超时
 
-### 7.1 按 kind 隔离：多进程重计算单车道 + 协程通用 worker（决策 5/7）
+### 7.1 按 kind 隔离：`assets` 车道内 2+2 独立配额 + 协程通用 worker（决策 5/7）
 
 | 角色 | 消费 kind | 并发模型 | 进程模型 |
 |---|---|---|---|
-| `assets` 多进程 worker（重计算单车道） | `kinds=("build_assets","rebuild_period")` | 每进程 1 协程；默认 **2 个独立进程**，两类任务共享跨进程并发上限 **2** | 多进程（默认 2 实例，可配置但不得使并发 >2） |
+| `assets` worker（重计算车道） | `build_assets` 与 `rebuild_period` 各自独立循环 | 每进程 `build_assets` **2 协程** + `rebuild_period` **2 协程**（独立配额、互不占槽）；跨进程总并发 = 副本数 × 每进程配额 | 多进程由 **compose 编排**管理（应用内不起子进程） |
 | `general` 通用 worker | `exclude_kinds=("build_assets","rebuild_period")` | 单进程内 **2 个协程**（额外新增，含前置 `sync_asset_quotes`、`rebuild_rounds`、`build_trade_context`、`report_generate` 等其余任务） | 协程 worker（单进程，可横向扩展） |
 
-- 两者共享事务级 advisory lock 语义：`rebuild_period_job` 的 assets 阶段也取 `{user}:assets`；同车道串行争抢 2 个槽位（先 `priority, available_at, created_at` 先到先得），避免 `rebuild_period` 在通用协程 worker 内阻塞事件循环/心跳。
+- 两者共享事务级 advisory lock 语义：`rebuild_period_job` 的 assets 阶段也取 `{user}:assets`；`assets` 车道内两类重计算各自独立配额（先 `priority, available_at, created_at` 先到先得），`build_assets` 与 `rebuild_period` 互不占槽，避免在通用协程 worker 内阻塞事件循环/心跳。
 - `JobQueue.claim` 增加 `exclude_kinds` 参数（`kind NOT IN (...)`）；默认无参行为不变。多进程 worker 仍依赖 `FOR UPDATE SKIP LOCKED` 保证各进程领到不同 job。
-- `WorkerRunner` 新增 `build_assets_concurrency`（重计算车道每进程协程数，默认 1）、`general_concurrency`（`general` 角色协程数，默认 2）；旧 `concurrency` 参数保留（映射 `general`，兼容测试）。并发上限由 **进程数 × 每进程协程数** 决定：默认 `2 进程 × 1 协程 = 2`；配置校验需保证 `assets 进程数 × build_assets_concurrency ≤ 2`。
-- 进程角色（目标部署）：`WORKER_LANE=assets`（多进程实例，默认 2 个，消费 `build_assets` + `rebuild_period`）/ `general`（单进程 2 协程，消费其余 kind，含 `sync_asset_quotes`，可按需扩展副本）；单机开发/测试允许 `WORKER_LANE=all`（单进程内同时起 2 协程重计算车道 + 2 协程通用车道）。**不变量：`build_assets` + `rebuild_period` 全局同时执行数 ≤ 2**。
+- `WorkerRunner` 新增 `build_assets_concurrency`（每进程 `build_assets` 协程配额，默认 2）、`rebuild_period_concurrency`（每进程 `rebuild_period` 协程配额，默认 2）、`general_concurrency`（`general` 角色协程数，默认 2）；旧 `concurrency` 参数保留（映射 `general`，兼容测试）。对应环境变量 `WORKER_BUILD_ASSETS_CONCURRENCY` / `WORKER_REBUILD_PERIOD_CONCURRENCY` / `WORKER_GENERAL_CONCURRENCY`。跨进程总并发由 **compose 副本数 × 每进程配额** 决定。
+- 进程角色（目标部署）：`WORKER_LANE=assets`（多进程实例由 compose 编排，默认每进程 `build_assets` 2 + `rebuild_period` 2 独立配额）/ `general`（单进程 2 协程，消费其余 kind，含 `sync_asset_quotes`，可按需扩展副本）；单机开发/测试允许 `WORKER_LANE=all`（单进程内同时起 2+2 重计算协程 + 2 协程通用车道）。**配额口径：`build_assets` 与 `rebuild_period` 各自跨进程同时执行数 = `assets` 副本数 × 对应每进程配额（默认 1 副本 = 2+2）**。
 - 进程入口：`python -m stock_worker` 按 `WORKER_LANE` 选择角色；多进程由编排（compose 副本/进程守护）拉起，每进程独立 `Database` 连接池 —— 需按角色配置 `STOCK_DB_POOL_SIZE / STOCK_DB_MAX_OVERFLOW`（assets 进程仅需少量连接），保证 `所有 worker 进程池 + api 池 + PG 保留 ≤ max_connections`。
 - `_reaper` 由 `general` 进程运行（本身 `SKIP LOCKED` 并发安全，且只需一个实例）；自动报告调度仅在一个 `general` 进程启用，避免多进程重复入队；`assets` 进程不启动 `_reaper`/`_scheduler`。
 - 链式衔接：`sync_asset_quotes` 在 `general` 协程车道执行（检测已不做 CPU 重的推演）；`build_assets` / `rebuild_period` 由任一个 `assets` 进程领取执行（进程间通过 PG 队列解耦，不依赖同进程内传递）。
@@ -224,7 +224,7 @@ POST /reports (API-039) / 自动报告调度
 
 - 单测（platform）：`claim(exclude_kinds)`；链式 `enqueue(exclude_job_id)` 配额；`quotes_pull_attempted` 不入 digest。
 - 单测/集成（review/worker）：`sync_asset_quotes` 检测不调用 `compute_daily_valuations`/`load_prices`（spy 断言）；full/auto 目标区间；证券集合含增量窗口起点持仓与保守回退；`market.daily_bar` 覆盖缺口（含 `end` 当日 stale 缺口）计算；周末/停牌/新股/可转债别名；无流水/时钟回拨空计划。补拉成功/异常/超时均继续后续 job；取消不投递；build 无网络调用（spy）；`build_assets` 成功后仍入队 `build_trade_context`；API-083 链式与 `report_generate` 不拉行情。
-- worker：车道隔离（2 个慢 `build_assets`/`rebuild_period` 占满时通用车道仍能消费）；超时终态 failed + `JOB_TIMEOUT` + 回滚 + 循环继续；stateless handler 无外层长事务。
+- worker：车道隔离（`assets` 车道内 `build_assets` 2 + `rebuild_period` 2 独立配额、互不占槽，占满时通用车道仍能消费）；超时终态 failed + `JOB_TIMEOUT` + 回滚 + 循环继续；stateless handler 无外层长事务。
 - API：`test_api_082_assets_build.py`（202 `type=build_assets` 不变、drain 链式两 job、活跃复用/异参 409）；`test_api_083_rebuild_period.py` 链式回归；隔离矩阵无新端点应保持通过。
 - 前端：`useStaleAssetBuild` 按 `result_ref` 跟随链、takeover 匹配两类 kind、相关 mock/断言更新。
 - 门禁：`make lint`、`make typecheck`、`make api-snapshot && make api-check && make sdk`、`make test-p2`、`make test-metrics`、`make test-isolation`。
@@ -234,5 +234,5 @@ POST /reports (API-039) / 自动报告调度
 1. 300s 超时可能截断重任务（`rebuild_period`/`strategy_eval`/大用户全量），需上线后观测，必要时另立设计讨论按 kind 预算（本期按决策统一 300s）。
 2. 缺口检测按 `PositionReplay` 买卖数量推演的持仓区间（多段、清仓后不计、周一~周五、窗口裁剪）与行情缓存覆盖求缺口：需用交易日历、周末、停牌、新股、可转债别名、清仓/部分卖出/再次买入等用例防止漏拉或多拉；已清仓后不再要求 `end` 行情。
 3. 补拉 job 与 API-134 共享 kind 不同但 scope 相同，仍存在一次无效补拉的窄竞态，由前置检查 + 失败重试兜底。
-4. `build_assets` + `rebuild_period` 多进程并发上限依赖部署配置（`WORKER_LANE=assets` 副本数 × `build_assets_concurrency` ≤ 2），且多进程各自持有独立连接池，上线前须核对编排副本数与连接池预算（`max_connections`）；两 kind 共享 2 槽位，长时间 `rebuild_period` 会占用槽位使 `build_assets` 排队。
+4. `build_assets` 与 `rebuild_period` 各自跨进程并发上限依赖 compose 编排配置（`WORKER_LANE=assets` 副本数 × 对应每进程配额；默认每进程 2+2），且多进程各自持有独立连接池，上线前须核对编排副本数与连接池预算（`max_connections`）；两类 kind 配额独立，长时间 `rebuild_period` 不再占用 `build_assets` 槽位（反之亦然）。
 5. 报告链为 `sync_asset_quotes → rebuild_period → report_generate` 并统一三层单飞：同用户共享入口 `{user}:assets`（与 API-082/083/调度器并发异参 → 409）、同 period 共享 `{user}:period:{period}`（含报告与 API-083 互斥）、`report_generate` 按 report scope 单飞；API-039/调度器预检活跃 report/rebuild 后入队。任一段前置取消/失败不投递后续（报告按最新 job 终态映射 failed）；SSE 同流逐段切换并重置事件游标（断线重连跨 job 时可能少收部分中间进度帧，终态仍补发）。行情补拉失败/超时仍继续重建，缺行情按 blocked/degraded 语义表达。
