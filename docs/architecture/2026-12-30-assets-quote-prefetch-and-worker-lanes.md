@@ -12,14 +12,14 @@
 | 3 | 行情补拉归属 | API-083 的行情补拉**同样走独立 job**；`report_generate` **不拉取行情**，去掉补拉逻辑 |
 | 4 | 失败/取消语义 | 补拉 job 取消时不投递后续 job；补拉报错/超时仍继续投递后续 job；后续入队本身失败按前置 job 失败重试 |
 | 5 | 重计算车道 | `build_assets` 与 `rebuild_period` **一起**由**多进程 worker 单车道**执行（共享全局并发上限 2，默认 2 个独立进程各 1 协程）；其它通用任务由**协程 worker** 执行（单进程内 2 个协程） |
-| 6 | `sync_asset_quotes` 检测方式 | **不做 `compute_daily_valuations` 纯内存推演**；按 `full`/`auto` 目标日期区间查询账单涉及的证券代码、记录需要行情的日期，再查行情缓存覆盖求补拉区间并触发补拉 |
+| 6 | `sync_asset_quotes` 检测方式 | **不做 `compute_daily_valuations` 纯内存推演**；按买卖数量经 `PositionReplay` 推演每只证券的持仓区间（清仓后不再计入），再查行情缓存覆盖求补拉区间并触发补拉（2026-12-30 增补：按持仓区间替代原「证券 × 全区间」保守并集） |
 | 7 | `report_generate` 范围 | 本次去掉行情补拉；**2026-12-30 增补**：再改为前置链式复用 `rebuild_period`，`report_generate` 不再内嵌 `build_period`（见 §2.3），仍留在通用协程 worker |
 
 ## 1. 目标与非目标
 
 **目标**
 
-1. 把 `build_assets` 内的行情补拉（网络 I/O）从长事务中拆出，改为独立前置 job `sync_asset_quotes`：按账单/目标日期区间与行情缓存覆盖检测缺口、生成补拉列表（不跑估值推演），补拉完成后（无论成功/失败/超时）再进入 `build_assets_job`。
+1. 把 `build_assets` 内的行情补拉（网络 I/O）从长事务中拆出，改为独立前置 job `sync_asset_quotes`：按买卖数量推演持仓区间并与行情缓存覆盖检测缺口、生成补拉列表（不跑估值推演；清仓后不再计入区间），补拉完成后（无论成功/失败/超时）再进入 `build_assets_job`。
 2. `build_assets_job` 不再检测/补拉行情，只做纯计算与落库；成功后仍触发 `build_trade_context`。
 3. 按 job kind 隔离并发：`build_assets` 与 `rebuild_period` 共用独立**多进程单车道**（共享并发上限 2），其他任务额外 2 个协程并发；worker 统一 300s 超时。
 4. 保持外部 API 契约稳定（API-082 202 `type:"build_assets"`）。
@@ -37,7 +37,7 @@
 ```
 POST /assets/build
   └─ enqueue  sync_asset_quotes   scope={user}:assets   params={mode, follow_up:"build_assets"}
-        ├─ 阶段 detecting [短只读事务] 目标日期区间 → 账单涉及证券/需求日期 → 行情缓存覆盖求缺口
+        ├─ 阶段 detecting [短只读事务] 目标日期区间 → 买卖数量推演持仓区间（清仓后不计）→ 行情缓存覆盖求缺口
         ├─ 取消检查点（取消 → finish CANCELLED，不投递后续）
         ├─ 阶段 pulling   [无 DB 事务]   整批补拉一次（单次、不递归；内部预算 240s）
         ├─ 取消检查点
@@ -92,7 +92,7 @@ POST /reports (API-039) / 自动报告调度
 
 ### 3.1 目标日期区间（full / auto）
 
-只做窗口与账单级查询，**不调用 `compute_daily_valuations` / `load_prices`，不做逐日持仓推演**：
+只做窗口与账单级查询，**不调用 `compute_daily_valuations` / `load_prices`，不做逐日估值/行情推演**（仅用 `PositionReplay` 逐笔买卖数量推演持仓区间，与估值持仓重放同源）：
 
 - `mode="full"`：目标区间 `[start, end]`，`start = min(live trade.trade_date)`，`end = valuation_end(clock, 用户偏好 data_ready_after)`。
 - `mode="auto"`：复用构建的水位线/指纹判定确定目标区间：
@@ -103,26 +103,25 @@ POST /reports (API-039) / 自动报告调度
 
 ### 3.2 账单证券代码与需要行情的日期
 
-1. **证券集合**（目标区间内账单涉及的证券）：
-   - `full`：`trade_date <= end` 的全部 live 流水涉及的证券（归一 `canonical_code`，含可转债别名；按 `needs_quote` 跳过债券/伪代码/货基）；
-   - `auto`：目标区间内 live 流水的证券 **∪** 窗口起点持仓证券（取上次构建落的 `review.asset_daily_holding` / `trade_position_snapshot` 在 `rebuild_from - 1` 及之前最近一日的非零持仓代码）；若持仓表缺失/口径版本不匹配 → 保守回退为 `trade_date <= end` 全部 live 流水证券。
-2. **需要行情的日期记录**（按证券）：
-   - 对每只证券记录其在目标区间内的需求起点 `need_from` 与终点 `need_to`：
-     - `need_from` = 该证券在窗口内的首次出现日（增量且窗口起点已持有 → `window_from`）；
-     - `need_to` = `end`（末日 stale 检查也需要 `end` 当日行情）；
-   - 用于补拉的行情窗口 = `[need_from − PRICE_LOOKBACK(45d), end]`（向前多留回溯窗以找停牌/长假后的前收盘，不拉资产表窗口以外的更早区间）。
-   - 该记录是“证券 × 日期区间”的保守并集（不做逐日持仓精确推演）：宁可多拉覆盖，不可漏拉；`sync_daily_bars` 内部会按真实缺口与负缓存跳过已有数据。
+1. **持仓区间（按买卖数量推演，口径与估值同源）**：
+   - 全部 live 流水经 `PositionReplay(alias=bond_alias, rights=rights_resolution(...), fund_codes=money_fund_codes(...))` 逐笔推演 `quantity_after_units`（买入/送转/配股/新股中签加数量、卖出减数量、超卖截断到 0）；按 `needs_quote` 跳过债券/伪代码/货基（可转债归并 canonical 上市代码）。
+   - 证券数量从 0 → 正数的交易日开一段持仓区间，从正数 → 0（清仓）时区间止于**清仓前最后一个工作日**（清仓当日资产表按 qty=0 跳过估值，之后不再计入需求）；再次买入另起一段区间。
+   - 每段区间按目标窗口 `[window_from, end]` 裁剪，再收敛到周一~周五（资产表周末不写行）；`auto` 增量窗口起点已持仓的标的自然从 `window_from` 起算，不再依赖持仓表回退。
+2. **需要行情的日期区间**：
+   - 每只证券的需求区间 = 上述持仓区间列表（可能多段）；用于补拉的窗口 = 各段 `[start − PRICE_LOOKBACK(45d), end]`（向前多留回溯窗以找停牌/长假后的前收盘）；
+   - 若需求起点前回溯窗内已有收盘价，则该段只对 `[start, end]` 内缺失的交易日求缺口；否则整段补拉。
+   - 末日 stale 检查只对区间覆盖到 `end` 的证券要求 `end` 当日行情；已清仓证券不再要求 `end` 行情。
 
 ### 3.3 查询需要补拉的日期区间并触发拉取
 
-1. **查缓存覆盖**：在短读事务内按证券批量查询 `market.daily_bar` 在 `[need_from − 45d, end]` 内的已有交易日（`SELECT symbol, trade_date ...`），得到每只证券的缺口区间：
+1. **查缓存覆盖**：在短读事务内按证券批量查询 `market.daily_bar` 在 `[min_start − 45d, end]` 内的已有交易日（`SELECT symbol, trade_date ...`），按各持仓区间求缺口：
    - 区间内缺失的工作日段（可用交易日历/已有缓存最大最小值求补集）；
-   - `end` 当日最新缓存 bar 日期 `< end` 的持有标的 → 缺口 `[last_bar+1, end]`（对应 stale 队列）。
+   - 区间最后一日（仅持有到 `end` 的标的会落到 `end`）最新缓存 bar 日期 `< last_needed` 的 → 缺口 `[last_bar+1, last_needed]`（对应 stale 队列）。
 2. **生成补拉计划**：`QuoteGapPlan{by_symbol: {symbol: [(from, to), ...]}, attempted}`；`attempted = 缺口非空`。
 3. **触发拉取（pulling 阶段）**：按标的缺口调用 `market_data.sync_daily_bars(targets, from, to)`（仅 `SyncableMarketSource`；replay/无缓存端口跳过）；整批/单标的失败只记录 failed 列表与日志，不抛错。
 4. 补拉完成后即进入链式交付：`build_assets` 自己再用 `load_prices` + `compute_daily_valuations` 重算并判定 blocked/degraded；检测阶段不产出 `missing_quotes`/`stale_quotes` 文案。
 
-> 设计取舍：取消检测阶段的纯内存推演，换取低 CPU 与短事务；缺口由“证券涉及区间 × 缓存覆盖”求得，可能比精确持仓日多补少量日期/标的，由 `sync_daily_bars` 的真实缺口/负缓存过滤，不会写入错误数据。
+> 设计取舍：检测阶段不做估值/行情纯内存推演（不调 `compute_daily_valuations` / `load_prices`），但按买卖数量复用 `PositionReplay` 推演持仓区间：清仓后不再浪费拉取，避免原「证券 × 全区间至 end」对已清仓标的的多余补拉；缺口仍由交易日历/缓存覆盖求得，保守留有 45d 回溯窗，`sync_daily_bars` 内部按真实缺口/负缓存过滤。
 
 ### 3.4 补拉阶段约束
 
@@ -226,7 +225,7 @@ POST /reports (API-039) / 自动报告调度
 ## 9. 风险与后续
 
 1. 300s 超时可能截断重任务（`rebuild_period`/`strategy_eval`/大用户全量），需上线后观测，必要时另立设计讨论按 kind 预算（本期按决策统一 300s）。
-2. 缺口检测改为“账单证券区间 × 行情缓存覆盖”的保守并集（不做逐日持仓推演）：可能多补少量日期/标的，由 `sync_daily_bars` 的真实缺口/负缓存过滤；需用交易日历、周末、停牌、新股、可转债别名等用例防止漏拉；`auto` 起点持仓表缺失时回退为全区间证券集合。
+2. 缺口检测按 `PositionReplay` 买卖数量推演的持仓区间（多段、清仓后不计、周一~周五、窗口裁剪）与行情缓存覆盖求缺口：需用交易日历、周末、停牌、新股、可转债别名、清仓/部分卖出/再次买入等用例防止漏拉或多拉；已清仓后不再要求 `end` 行情。
 3. 补拉 job 与 API-134 共享 kind 不同但 scope 相同，仍存在一次无效补拉的窄竞态，由前置检查 + 失败重试兜底。
 4. `build_assets` + `rebuild_period` 多进程并发上限依赖部署配置（`WORKER_LANE=assets` 副本数 × `build_assets_concurrency` ≤ 2），且多进程各自持有独立连接池，上线前须核对编排副本数与连接池预算（`max_connections`）；两 kind 共享 2 槽位，长时间 `rebuild_period` 会占用槽位使 `build_assets` 排队。
 5. `report_generate` 改为前置链式 `rebuild_period`：同 period 的 API-083 与报告前重建共用单飞 scope `{user}:period:{period}`（并发 409）；前置重建取消/失败不投递 `report_generate`，列表/详情按最新 job 终态映射 failed；SSE 同流切换并重置事件游标（断线重连跨 job 时可能少收部分中间进度帧，终态仍补发）。缺行情按 blocked/degraded 语义表达。

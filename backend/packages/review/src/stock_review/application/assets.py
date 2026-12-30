@@ -25,9 +25,9 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import hashlib
 import uuid
-from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -1174,6 +1174,96 @@ def _missing_calendar_intervals(
     return intervals
 
 
+def _weekday_span(start: date, end: date) -> tuple[date, date] | None:
+    """把持仓区间收敛到资产表实际写行的周一~周五；无工作日返回 None。"""
+    while start.weekday() >= 5:
+        start += timedelta(days=1)
+    while end.weekday() >= 5:
+        end -= timedelta(days=1)
+    return (start, end) if start <= end else None
+
+
+def _quote_holding_intervals(
+    live: list[Trade],
+    *,
+    window_from: date,
+    end: date,
+    bond_alias: dict[str, str],
+    fund_codes: frozenset[str],
+    rights: RightsResolution,
+) -> dict[str, list[tuple[date, date]]]:
+    """按买卖数量推演每只证券需要行情的持仓区间（纯计算，不估值/不读行情）。
+
+    口径与 `build_assets` 持仓重放同源（`PositionReplay`）：买入/送转/配股/新股中签
+    加数量，卖出减数量，超卖截断到 0；清仓（买后数量归 0）当日资产表按 qty=0 跳过
+    估值，需求区间止于清仓前最后一个工作日，清仓之后不再计入补拉区间；再次买入则
+    另起一段持仓区间。区间按目标窗口 `[window_from, end]` 裁剪（auto 增量窗口起点
+    已持仓的标的自动从 `window_from` 起算）。
+    """
+    open_from: dict[str, date] = {}
+    raw: dict[str, list[tuple[date, date]]] = {}
+    for step in PositionReplay(alias=bond_alias, rights=rights, fund_codes=fund_codes).run(live):
+        symbol = step.security_code
+        if not symbol or not needs_quote(symbol):
+            continue
+        if step.quantity_after_units > 0:
+            open_from.setdefault(symbol, step.trade_date)
+            continue
+        started = open_from.pop(symbol, None)
+        if started is not None:
+            raw.setdefault(symbol, []).append((started, step.trade_date - timedelta(days=1)))
+    for symbol, started in open_from.items():
+        raw.setdefault(symbol, []).append((started, end))
+
+    intervals: dict[str, list[tuple[date, date]]] = {}
+    for symbol, segments in raw.items():
+        clipped: list[tuple[date, date]] = []
+        for segment_start, segment_end in segments:
+            span = _weekday_span(max(segment_start, window_from), min(segment_end, end))
+            if span is not None:
+                clipped.append(span)
+        if clipped:
+            intervals[symbol] = clipped
+    return intervals
+
+
+def _symbol_quote_gaps(
+    *,
+    calendar: list[date],
+    calendar_set: set[date],
+    cached_sorted: list[date],
+    cached: set[date],
+    intervals: list[tuple[date, date]],
+) -> list[tuple[date, date]]:
+    """按持仓区间求单只证券的行情缺口（区间外尤其是清仓后不再要求覆盖）。"""
+    gaps: list[tuple[date, date]] = []
+    for first_needed, last_needed in intervals:
+        pull_from = first_needed - PRICE_LOOKBACK
+        prior_index = bisect.bisect_right(cached_sorted, first_needed)
+        prior_last = cached_sorted[prior_index - 1] if prior_index > 0 else None
+        if prior_last is None or prior_last < pull_from:
+            # 需求起点之前（含回溯窗）没有任何收盘价 → 该持有区间整段补拉。
+            gaps.append((pull_from, last_needed))
+            continue
+        gaps.extend(
+            _missing_calendar_intervals(calendar, cached, pull_from=first_needed, end=last_needed)
+        )
+        last_index = bisect.bisect_right(cached_sorted, last_needed)
+        last_before_end = cached_sorted[last_index - 1] if last_index > 0 else None
+        if (
+            last_needed not in cached
+            and (last_before_end is None or last_before_end < last_needed)
+            and (not calendar or last_needed in calendar_set or calendar[-1] < last_needed)
+        ):
+            gap_start = (
+                max(pull_from, last_before_end + timedelta(days=1))
+                if last_before_end is not None
+                else pull_from
+            )
+            gaps.append((gap_start, last_needed))
+    return gaps
+
+
 async def detect_asset_quote_gaps(
     session: AsyncSession,
     *,
@@ -1181,10 +1271,11 @@ async def detect_asset_quote_gaps(
     clock: Clock,
     mode: str,
 ) -> QuoteGapPlan:
-    """`sync_asset_quotes` 检测阶段：目标日期区间 → 涉及证券/需求日期 → 缓存覆盖求缺口。
+    """`sync_asset_quotes` 检测阶段：目标日期区间 → 持仓区间 → 缓存覆盖求缺口。
 
-    只做窗口与账单级查询（不调用 `compute_daily_valuations` / `load_prices`，不做逐日
-    持仓推演）；缺口是「证券 × 区间」的保守并集，宁可多拉不可漏拉。
+    持仓区间由账单买卖数量经 `PositionReplay` 推演（与估值同源，不调用
+    `compute_daily_valuations` / `load_prices`，不读行情）；清仓后不再计入需求区间，
+    只按实际持仓区间求缺口。
     """
     if mode not in {"auto", "full"}:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知构建模式: {mode}")
@@ -1269,54 +1360,31 @@ async def detect_asset_quote_gaps(
                 full = True
     window_from = start if full else rebuild_from
 
-    # ── 2) 账单证券代码与需要行情的日期 ──────────────────────────
+    # ── 2) 按买卖数量推演各证券需行情的持仓区间（清仓后不再计入）──
     bond_alias, _ = build_bond_alias((trade.security_code, trade.security_name) for trade in live)
     fund_codes = money_fund_codes(live)
-    need_from: dict[str, date] = {}
-
-    def _record(code: str, first: date) -> None:
-        symbol = _quote_symbol(code, bond_alias=bond_alias, fund_codes=fund_codes)
-        if symbol is None:
-            return
-        prev = need_from.get(symbol)
-        if prev is None or first < prev:
-            need_from[symbol] = first
-
-    for trade in live:
-        if window_from <= trade.trade_date <= end:
-            _record(trade.security_code, trade.trade_date)
-    if window_from > start:
-        holding_repo = HoldingDailyRepository(session)
-        holdings_ready = (
-            state is not None
-            and state.holdings_definition_version
-            == holding_definition_version(ASSET_DEFINITION_VERSION)
-            and state.holdings_built_through is not None
-        )
-        holding_date: date | None = None
-        if holdings_ready:
-            holding_date = await holding_repo.latest_date_on_or_before(
-                user_id, on_or_before=window_from - timedelta(days=1)
-            )
-        if holding_date is None:
-            # 持仓表缺失/口径不匹配 → 保守回退为 trade_date <= end 的全部 live 流水证券。
-            for trade in live:
-                if trade.trade_date <= end:
-                    _record(trade.security_code, trade.trade_date)
-        else:
-            for row in await holding_repo.load_for_date(user_id, trade_date=holding_date):
-                _record(row.security_code, window_from)
-
-    if not need_from:
+    rights = rights_resolution(live, bond_alias=bond_alias)
+    hold_intervals = _quote_holding_intervals(
+        live,
+        window_from=window_from,
+        end=end,
+        bond_alias=bond_alias,
+        fund_codes=fund_codes,
+        rights=rights,
+    )
+    if not hold_intervals:
         return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end)
 
     # ── 3) 查缓存覆盖并求补拉区间 ────────────────────────────────
-    query_from = min(first for first in need_from.values()) - PRICE_LOOKBACK
-    cached: dict[str, set[date]] = {symbol: set() for symbol in need_from}
+    query_from = (
+        min(segment[0] for segments in hold_intervals.values() for segment in segments)
+        - PRICE_LOOKBACK
+    )
+    cached: dict[str, set[date]] = {symbol: set() for symbol in hold_intervals}
     rows = await session.execute(
         select(DailyBar.symbol, DailyBar.trade_date).where(
             DailyBar.adjust == "",
-            DailyBar.symbol.in_(list(need_from)),
+            DailyBar.symbol.in_(list(hold_intervals)),
             DailyBar.trade_date >= query_from,
             DailyBar.trade_date <= end,
         )
@@ -1340,35 +1408,18 @@ async def detect_asset_quote_gaps(
     calendar_set = set(calendar)
 
     by_symbol: dict[str, list[tuple[date, date]]] = {}
-    for symbol, first_needed in sorted(need_from.items()):
-        pull_from = first_needed - PRICE_LOOKBACK
-        dates = sorted(cached[symbol])
-        if not dates:
-            by_symbol[symbol] = [(pull_from, end)]
-            continue
-        gaps: list[tuple[date, date]] = []
-        if dates[0] > first_needed:
-            # 需求起点之前（含回溯窗）没有任何收盘价 → 整段补拉。
-            gaps.append((pull_from, end))
-        else:
-            gaps.extend(
-                _missing_calendar_intervals(calendar, cached[symbol], pull_from=dates[0], end=end)
-            )
-            if dates[-1] < end and (not calendar or end in calendar_set or calendar[-1] < end):
-                gaps.append((max(pull_from, dates[-1] + timedelta(days=1)), end))
+    for symbol, intervals in sorted(hold_intervals.items()):
+        gaps = _symbol_quote_gaps(
+            calendar=calendar,
+            calendar_set=calendar_set,
+            cached_sorted=sorted(cached[symbol]),
+            cached=cached[symbol],
+            intervals=intervals,
+        )
         merged = _merge_gap_intervals([(s, e) for s, e in gaps if s <= e])
         if merged:
             by_symbol[symbol] = merged
     return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end, by_symbol=by_symbol)
-
-
-def _quote_symbol(
-    code: str, *, bond_alias: dict[str, str], fund_codes: Collection[str]
-) -> str | None:
-    """账单证券代码 → 需请求行情的 canonical 代码（跳过债券/伪代码/货基）。"""
-    if not code or code in fund_codes or not needs_quote(code):
-        return None
-    return canonical_code(bond_alias, code)
 
 
 async def pull_quote_gaps(

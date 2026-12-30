@@ -92,17 +92,6 @@ class HoldingDailyRepository:
         )
         return list(await self._session.scalars(stmt))
 
-    async def latest_date_on_or_before(
-        self, user_id: uuid.UUID, *, on_or_before: date
-    ) -> date | None:
-        """≤ on_or_before 的最近一条持仓行日期（用于增量窗口起点持仓定位）。"""
-        return await self._session.scalar(
-            select(func.max(HoldingDaily.trade_date)).where(
-                HoldingDaily.user_id == user_id,
-                HoldingDaily.trade_date <= on_or_before,
-            )
-        )
-
     async def load_range(
         self,
         user_id: uuid.UUID,

@@ -4,6 +4,12 @@
 
 ## 2026-12-30
 
+### `sync_asset_quotes` 按持仓区间按需拉取行情（清仓后不再计入）
+
+- 缺口检测 `detect_asset_quote_gaps` 改为按买卖数量经 `PositionReplay` 推演每只证券的持仓区间（与估值持仓重放同源；跳过债券/伪代码/货基、可转债归并 canonical），多段持仓分别求需求区间；清仓后需求区间止于清仓前最后一个工作日，不再拉到 `end`，部分卖出仍持有则延续到 `end`。
+- 按持仓区间与 `market.daily_bar` 缓存覆盖求缺口（回溯窗 45d 仅在有需求时生效）；`auto` 增量窗口起点持仓直接从买卖推演裁剪到 `window_from`，不再读取 `review.asset_daily_holding` 及「持仓表缺失回退全区间」保守分支；移除 `HoldingDailyRepository.latest_date_on_or_before`。
+- 新增集成测试覆盖清仓不拉到 end、清仓后已覆盖不产生缺口、部分卖出仍拉至 end；同步设计文档 §3.2/§3.3/风险 2 与决策 6。
+
 ### 报告生成改为前置链式 job（复用 `rebuild_period`）
 
 - API-039 / 自动报告调度入口改为前置 `rebuild_period`（`scope={user}:period:{period}`，`params={period, include_exploratory:false, rf_annual:"0.015", follow_up:"report_generate", report_id, report_type, trigger}`）；重建成功同事务链式入队 `report_generate` 并 `finish result_ref=/api/v1/jobs/{report_job_id}`；前置重建取消/失败不投递后续 job；202 响应 `type` 保持 `"report_generate"`，`job_id` 指向前置 job。

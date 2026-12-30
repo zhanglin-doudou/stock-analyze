@@ -2405,3 +2405,149 @@ async def test_sync_asset_quotes_chains_rebuild_period_params(
         "quotes_pull_attempted": False,
     }
     assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
+
+
+async def test_detect_cleared_position_stops_quote_window_before_clear(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """清仓后不再计入拉取行情区间：需求区间止于清仓前最后一个工作日（06-29）。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("100"),
+        price_units=price("1750.00"),
+        amount_units=cents("175000.00"),
+        line_no=3,
+    )
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.window_to == date(2026, 6, 30)
+    gaps = plan.by_symbol["600519"]
+    assert gaps[-1][1] == date(2026, 6, 29)  # 清仓日 06-30 起不再需要行情
+    assert all(end < plan.window_to for _, end in gaps)
+
+
+async def test_detect_covered_cleared_position_has_no_gap(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """持有区间缓存已覆盖、清仓后日期不再要求覆盖 → 不产生缺口。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("100"),
+        price_units=price("1750.00"),
+        amount_units=cents("175000.00"),
+        line_no=3,
+    )
+    for day in (date(2026, 6, 25), date(2026, 6, 26), date(2026, 6, 29), date(2026, 6, 30)):
+        await _seed_market_bar(owner_engine, "510300", day, price("4000.00"))
+    for day in (date(2026, 6, 24), date(2026, 6, 25), date(2026, 6, 26), date(2026, 6, 29)):
+        await _seed_market_bar(owner_engine, "600519", day, price("1700.00"))
+
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.by_symbol == {}  # 清除后 06-30 无 600519 行情也不算缺口
+
+
+async def test_detect_partial_sell_still_requires_quotes_through_end(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """部分卖出仍持有 → 需求区间延续到 window_to。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("50"),
+        price_units=price("1750.00"),
+        amount_units=cents("87500.00"),
+        line_no=3,
+    )
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.by_symbol["600519"][-1][1] == date(2026, 6, 30)
