@@ -438,7 +438,7 @@ async def _report_generate(
     clock: Clock,
     services: WorkerServices,
 ) -> dict[str, Any] | None:
-    """API-039 / 自动调度：先建期数据，再调 LLM plan-execute 生成报告并写 trace。"""
+    """API-039 / 自动调度：消费前置 `rebuild_period` 已构建的数据，调 LLM 生成报告并写 trace。"""
     from stock_contracts.prompts import compute_prompt_hash
     from stock_contracts.reports import REPORT_TYPES
     from stock_delivery.chat.tools import ToolExecutor, ToolRegistry
@@ -451,7 +451,6 @@ async def _report_generate(
     from stock_review.application.assets import market_data_cutoff
     from stock_review.application.chat.facade import ChatQueryFacade
     from stock_review.application.chat.provider import BuiltinToolProvider
-    from stock_review.application.report_build import build_period
     from stock_review.repositories.report import PromptTemplateRepository, ReportRepository
 
     user_id = uuid.UUID(str(job["user_id"]))
@@ -512,19 +511,8 @@ async def _report_generate(
             return True
         return False
 
-    # ① 前置重建：报告必须读到与 /nav 同口径的最新 rounds/assets/nav/metrics。
-    await queue.progress_committed(user_id, job_id, percent=5, stage="build")
-    built = await build_period(
-        session,
-        user_id=user_id,
-        clock=clock,
-        market_data=services.market_data,
-        period=period,
-        checkpoint=checkpoint,
-    )
-    if built.get("cancelled"):
-        return {"job_id": job_id, "report_id": report_id, "status": "failed", "cancelled": True}
-
+    # 数据已由前置 `rebuild_period` job 构建并提交（与 /nav 同口径的最新
+    # rounds/assets/nav/metrics）；本 handler 只做只读工具取数 + LLM 生成。
     # 数据截止：本月/本年未结束时，封顶到最近已收盘且盘后就绪的交易日（不让报告指向未来）。
     data_cutoff = await market_data_cutoff(session, user_id=user_id, clock=clock)
 

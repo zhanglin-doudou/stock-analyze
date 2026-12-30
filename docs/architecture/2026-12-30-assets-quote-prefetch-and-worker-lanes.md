@@ -13,7 +13,7 @@
 | 4 | 失败/取消语义 | 补拉 job 取消时不投递后续 job；补拉报错/超时仍继续投递后续 job；后续入队本身失败按前置 job 失败重试 |
 | 5 | 重计算车道 | `build_assets` 与 `rebuild_period` **一起**由**多进程 worker 单车道**执行（共享全局并发上限 2，默认 2 个独立进程各 1 协程）；其它通用任务由**协程 worker** 执行（单进程内 2 个协程） |
 | 6 | `sync_asset_quotes` 检测方式 | **不做 `compute_daily_valuations` 纯内存推演**；按 `full`/`auto` 目标日期区间查询账单涉及的证券代码、记录需要行情的日期，再查行情缓存覆盖求补拉区间并触发补拉 |
-| 7 | `report_generate` 范围 | 本次仅去掉行情补拉；其 CPU/编排问题**后续单独立项分析重构**，本次仍留在通用协程 worker |
+| 7 | `report_generate` 范围 | 本次去掉行情补拉；**2026-12-30 增补**：再改为前置链式复用 `rebuild_period`，`report_generate` 不再内嵌 `build_period`（见 §2.3），仍留在通用协程 worker |
 
 ## 1. 目标与非目标
 
@@ -68,10 +68,24 @@ POST /jobs/rebuild-period
 - 入口 job 统一 `sync_asset_quotes`（单飞 scope `{user}:assets`，保证同一用户同一时刻只有一次行情补拉；跨 period 并发 083 或 082/083 并发由单飞挡下，返回既有 409 `JOB_ALREADY_RUNNING`）。
 - 后续 job 由补拉 job 在**同一短事务**里入队并 `finish`，提交后 `GET /jobs/{id}` 可见 `result_ref`，前端按 `result_ref` 续订。
 
-### 2.3 `report_generate`
+### 2.3 `report_generate`（2026-12-30 增补：前置链式复用 `rebuild_period`）
 
-- `report_generate` 内部 `build_period` 调用 `build_assets(..., quotes_pull_attempted=False)`，**不检测、不补拉行情**；缺行情按既有 blocked/degraded 行语义表达。
-- `report_generate` 的 CPU/编排问题本次不处理（仍在通用协程 worker），后续单独立项分析重构（决策 7）。
+```
+POST /reports (API-039) / 自动报告调度
+  └─ enqueue rebuild_period   scope={user}:period:{period}
+              params={period, include_exploratory:false, rf_annual:"0.015",
+                      follow_up:"report_generate", report_id, report_type, trigger}
+        └─ rebuild_period_job（单事务 rounds → assets → nav → metrics）
+              ├─ 成功：同事务 enqueue report_generate（exclude_job_id=当前 rebuild job）
+              │        + finish 本 job（result_ref=/api/v1/jobs/{report_job_id}）
+              └─ 取消/失败：不投递 report_generate
+            └─ report_generate_job（只读工具取数 + LLM 生成，不再调用 build_period）
+```
+
+- `report_generate` 移除内嵌 `build_period`：数据由前置 `rebuild_period` 构建提交（与 `/nav`/`/metrics` 同口径）；**仍不检测、不补拉行情**，缺行情按既有 blocked/degraded 行语义表达。
+- API-039 202 `type` 保持 `"report_generate"`，`job_id` 指向前置 `rebuild_period` job；后续 `report_generate` job id 通过前置 job 终态 `result_ref=/api/v1/jobs/{id}` 暴露。
+- `get_latest_for_report` 改为按 `params.report_id` 不限 kind 取最新 job（前置 rebuild 同样带 `report_id`）；API-129 SSE 在前置重建成功后**同流切换**到 `report_generate`，切换时重置事件游标。
+- 同 period 的 API-083 与报告前置共享重建单飞 scope `{user}:period:{period}`；前置重建在重计算车道执行，`report_generate` 仍在通用协程 worker 车道。
 - `build_assets` 函数本身移除所有补拉分支（不再调用 `_pull_missing_quotes` / `_pull_stale_quotes`，不再二次 `load_prices` / 重算）。
 
 ## 3. 缺口检测（`sync_asset_quotes` 的 detecting 阶段）
@@ -152,7 +166,7 @@ POST /jobs/rebuild-period
   - `params.scope == "sector"` 分支（API-134）保持在最前，逻辑不变。
 - 其余调用方：
   - `rebuild_period_job`：从 params 读取 `quotes_pull_attempted` 并透传 `build_period(..., quotes_pull_attempted=...)`；
-  - `report_generate`：调用 `build_period` 时不拉行情（默认 `quotes_pull_attempted=False`）；
+  - `report_generate`：数据由前置 `rebuild_period` 构建（不拉行情）；handler 本身不再调用 `build_period`（见 §2.3）；
   - `handlers._sync_asset_quotes` 链式投递时按 §2 写入参数。
 
 ## 5. 队列与同飞
@@ -215,4 +229,4 @@ POST /jobs/rebuild-period
 2. 缺口检测改为“账单证券区间 × 行情缓存覆盖”的保守并集（不做逐日持仓推演）：可能多补少量日期/标的，由 `sync_daily_bars` 的真实缺口/负缓存过滤；需用交易日历、周末、停牌、新股、可转债别名等用例防止漏拉；`auto` 起点持仓表缺失时回退为全区间证券集合。
 3. 补拉 job 与 API-134 共享 kind 不同但 scope 相同，仍存在一次无效补拉的窄竞态，由前置检查 + 失败重试兜底。
 4. `build_assets` + `rebuild_period` 多进程并发上限依赖部署配置（`WORKER_LANE=assets` 副本数 × `build_assets_concurrency` ≤ 2），且多进程各自持有独立连接池，上线前须核对编排副本数与连接池预算（`max_connections`）；两 kind 共享 2 槽位，长时间 `rebuild_period` 会占用槽位使 `build_assets` 排队。
-5. `report_generate` 去掉补拉后，缺行情会直接落 blocked/degraded，需在报告侧文案中沿用最终提示语义；其内部 `build_period` 的高 CPU 与编排问题后续单独立项重构（本次仍在通用协程 worker）。
+5. `report_generate` 改为前置链式 `rebuild_period`：同 period 的 API-083 与报告前重建共用单飞 scope `{user}:period:{period}`（并发 409）；前置重建取消/失败不投递 `report_generate`，列表/详情按最新 job 终态映射 failed；SSE 同流切换并重置事件游标（断线重连跨 job 时可能少收部分中间进度帧，终态仍补发）。缺行情按 blocked/degraded 语义表达。

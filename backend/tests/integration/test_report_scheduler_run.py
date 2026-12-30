@@ -15,12 +15,13 @@ from datetime import UTC, date, datetime
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from stock_contracts.clock import FrozenClock
 from stock_platform.config import Settings
 from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
-from stock_platform.models import UserSetting
+from stock_platform.models import Job, UserSetting
 from stock_review.application.report_scheduler import run_auto_reports
 from stock_review.repositories.report import ReportRepository
 from stock_worker.runner import WorkerRunner
@@ -111,6 +112,15 @@ async def test_auto_report_enqueues_once_and_dedupes(
     async with owner_db.session() as session:
         rows = await ReportRepository(session).list_reports(user_id, "monthly")
     assert len(rows) == 1 and rows[0]["trigger"] == "auto" and rows[0]["period"] == "2026-04"
+
+    async with owner_db.session() as session:
+        jobs = list(await session.scalars(select(Job).where(Job.user_id == user_id)))
+    assert len(jobs) == 1
+    assert jobs[0].kind == "rebuild_period"
+    assert jobs[0].scope_key == f"{user_id}:period:2026-04"
+    assert jobs[0].params["follow_up"] == "report_generate"
+    assert jobs[0].params["report_id"] == rows[0]["report_id"]
+    assert jobs[0].params["trigger"] == "auto"
 
     second = await _run(owner_db, clock, cfg, monkeypatch)
     assert second["enqueued"] == 0

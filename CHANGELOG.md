@@ -4,6 +4,13 @@
 
 ## 2026-12-30
 
+### 报告生成改为前置链式 job（复用 `rebuild_period`）
+
+- API-039 / 自动报告调度入口改为前置 `rebuild_period`（`scope={user}:period:{period}`，`params={period, include_exploratory:false, rf_annual:"0.015", follow_up:"report_generate", report_id, report_type, trigger}`）；重建成功同事务链式入队 `report_generate` 并 `finish result_ref=/api/v1/jobs/{report_job_id}`；前置重建取消/失败不投递后续 job；202 响应 `type` 保持 `"report_generate"`，`job_id` 指向前置 job。
+- `report_generate` 移除内嵌 `build_period`（只读工具取数 + LLM 生成，不拉行情），终态 `result_ref=report_id`；修复内嵌重计算导致的职责混合与 300s 超时风险。
+- `JobQueue.get_latest_for_report` 按 `params.report_id` 不限 kind 取最新 job（前置 rebuild 也带 `report_id`）；API-129 报告 SSE 在前置重建成功后同一条流自动切换到 `report_generate`（`build_done` progress 提示、切换重置事件游标），列表/详情按最新 job 终态映射失败/取消。
+- 同步 API-Catalog API-039/083/129 与 §5.2、设计文档 §2.3/风险 5、旧报告设计数据流说明；新增/更新 API-039/129 与 worker 链式集成测试。
+
 ### 资产构建链路重构：行情补拉独立 job + Worker 车道隔离 + 统一 300s 超时
 
 - 新增前置 job `sync_asset_quotes`（无状态 handler，短读事务检测 → 无事务整批补拉 → 短事务入队后续 + finish 并暴露 `result_ref=/api/v1/jobs/{next_job_id}`）：`full`/`auto` 目标区间 → 账单涉及证券/需求日期（增量含窗口起点持仓，缺失保守回退）→ `market.daily_bar` 覆盖求缺口（含 `end` stale 缺口）→ 调 `sync_daily_bars` 一次；**不调用 `compute_daily_valuations`/`load_prices`** 做纯内存推演。

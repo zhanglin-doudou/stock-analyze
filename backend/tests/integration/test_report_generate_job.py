@@ -1,7 +1,9 @@
 """worker `report_generate` 集成验收（TR-9.1~9.3）。
 
 覆盖：
-- 手动触发时先调用抽取的 `build_period`，最终报告 succeeded 且正文/回合落库；
+- 前置 `rebuild_period` 链式投递 `report_generate`（result_ref 指向后续 job）；
+  取消前置重建不投递；
+- `report_generate` 本身不再调用 `build_period`，最终报告 succeeded 且正文/回合落库；
 - 同 scope 单飞（同参复用、异参 409）与取消 → failed；
 - 失败重试上限 3；
 - `GET /jobs/{id}`（API-062）`result_ref=report_id` 且终态正确。
@@ -30,6 +32,7 @@ from stock_platform.jobs import JobQueue
 from stock_platform.models import Job
 from stock_platform.repositories.chat import ChatRepository
 from stock_platform.sector_source import create_sector_source
+from stock_review.application.rebuild_period import rebuild_period_job
 from stock_review.repositories.report import ReportRepository
 from stock_worker.handlers import WorkerServices, _report_generate
 
@@ -187,10 +190,112 @@ def _job_payload(job_id: str, user_id: uuid.UUID, report_id: str) -> dict[str, o
     }
 
 
-# ── TR-9.1 / TR-9.3：build_period 前置 + 成功落库 + job.result_ref ──
+# ── TR-9.1 / TR-9.3：前置 rebuild_period 链式投递 + 成功落库 + job.result_ref ──
 
 
-async def test_report_generate_runs_build_then_succeeds(
+async def test_rebuild_period_chains_report_generate(
+    app_db: Database,
+    clock: FrozenClock,
+    user: object,
+    services: WorkerServices,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """前置重建成功 → 投递 report_generate（result_ref 指向后续），参数与 scope 正确。"""
+    user_id = user.user_id  # type: ignore[attr-defined]
+    report_id = await _seed_report(app_db, user_id)
+    queue = JobQueue(app_db, clock)
+    params = {
+        "period": "2026-05",
+        "include_exploratory": False,
+        "rf_annual": "0.015",
+        "follow_up": "report_generate",
+        "report_id": report_id,
+        "report_type": "monthly",
+        "trigger": "manual",
+    }
+    async with app_db.tenant_tx(user_id) as session:
+        entry_id, _ = await queue.enqueue(
+            session,
+            kind="rebuild_period",
+            user_id=user_id,
+            scope_key=f"{user_id}:period:2026-05",
+            params=params,
+        )
+
+    async def fake_build(session: object, **kwargs: object) -> dict[str, object]:
+        return {"period": kwargs["period"], "rounds": {}, "assets": {}, "nav": {}, "metrics": {}}
+
+    monkeypatch.setattr("stock_review.application.rebuild_period.build_period", fake_build)
+    payload = {"id": entry_id, "user_id": str(user_id), "params": params}
+    async with app_db.tenant_tx(user_id) as session:
+        result = await rebuild_period_job(queue, session, payload, clock, services.market_data)  # type: ignore[arg-type]
+
+    next_job_id = result["next_job_id"]
+    async with app_db.tenant_tx(user_id) as session:
+        entry = await queue.get(session, entry_id)
+        next_job = await queue.get(session, next_job_id)
+    assert entry is not None and entry.status == JobStatus.SUCCEEDED.value
+    assert entry.result_ref == f"/api/v1/jobs/{next_job_id}"
+    assert entry.result["next_job_id"] == next_job_id
+    assert next_job is not None and next_job.kind == "report_generate"
+    assert next_job.scope_key == f"{user_id}:report:monthly:2026-05:manual"
+    assert next_job.params["report_id"] == report_id
+    assert next_job.params["type"] == "monthly"
+
+
+async def test_rebuild_period_cancelled_does_not_chain_report(
+    app_db: Database,
+    clock: FrozenClock,
+    user: object,
+    services: WorkerServices,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """前置重建取消 → 终态 cancelled 且不投递 report_generate。"""
+    user_id = user.user_id  # type: ignore[attr-defined]
+    report_id = await _seed_report(app_db, user_id)
+    queue = JobQueue(app_db, clock)
+    params = {
+        "period": "2026-05",
+        "include_exploratory": False,
+        "rf_annual": "0.015",
+        "follow_up": "report_generate",
+        "report_id": report_id,
+        "report_type": "monthly",
+        "trigger": "manual",
+    }
+    async with app_db.tenant_tx(user_id) as session:
+        entry_id, _ = await queue.enqueue(
+            session,
+            kind="rebuild_period",
+            user_id=user_id,
+            scope_key=f"{user_id}:period:2026-05",
+            params=params,
+        )
+    async with app_db.tenant_tx(user_id) as session:
+        await session.execute(
+            update(Job).where(Job.id == entry_id).values(status=JobStatus.RUNNING.value)
+        )
+        await queue.request_cancel(session, entry_id)
+
+    async def fake_build(session: object, **kwargs: object) -> dict[str, object]:
+        checkpoint = kwargs["checkpoint"]
+        if await checkpoint(10, "rounds"):  # type: ignore[operator]
+            return {"cancelled": True}
+        return {"period": kwargs["period"]}
+
+    monkeypatch.setattr("stock_review.application.rebuild_period.build_period", fake_build)
+    payload = {"id": entry_id, "user_id": str(user_id), "params": params}
+    async with app_db.tenant_tx(user_id) as session:
+        await rebuild_period_job(queue, session, payload, clock, services.market_data)  # type: ignore[arg-type]
+
+    async with app_db.tenant_tx(user_id) as session:
+        entry = await queue.get(session, entry_id)
+        chained = await queue.get_latest_for_report(session, user_id, report_id)
+    assert entry is not None and entry.status == JobStatus.CANCELLED.value
+    assert chained is not None and chained.id == entry_id  # 没有后续 report_generate
+
+
+async def test_report_generate_succeeds_without_calling_build_period(
     client: object,
     api_prefix: str,
     user: object,
@@ -210,13 +315,7 @@ async def test_report_generate_runs_build_then_succeeds(
 
     async def fake_build(session: object, **kwargs: object) -> dict[str, object]:
         calls.append(str(kwargs["period"]))
-        return {
-            "period": kwargs["period"],
-            "rounds": {"rounds_total": 0},
-            "assets": {"status": "ok"},
-            "nav": {"status": "ok"},
-            "metrics": {"computed": 0},
-        }
+        return {"period": kwargs["period"], "cancelled": False}
 
     monkeypatch.setattr("stock_review.application.report_build.build_period", fake_build)
     services = replace(services, llm=FakeProvider([_PLAN, _MARKDOWN]))
@@ -229,7 +328,7 @@ async def test_report_generate_runs_build_then_succeeds(
         )  # type: ignore[arg-type]
 
     assert result is not None and result["status"] == "succeeded"
-    assert calls == ["2026-05"]
+    assert calls == []  # report_generate 不再内嵌 build_period
 
     async with app_db.tenant_tx(user_id) as session:
         row = await ReportRepository(session).get_for_user(user_id, report_id)

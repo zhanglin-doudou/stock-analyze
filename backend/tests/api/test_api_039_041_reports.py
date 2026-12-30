@@ -16,7 +16,8 @@ from datetime import UTC, date, datetime
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import update
+from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncEngine
 from stock_contracts.enums import JobStatus
 from stock_platform.config import Settings
 from stock_platform.db import Database
@@ -132,6 +133,49 @@ async def test_create_report_accepted_and_idempotent(
     assert replay.json()["report_id"] == body["report_id"]
     assert replay.json()["job_id"] == body["job_id"]
     assert replay.headers.get("Idempotency-Replayed") == "true"
+
+
+async def test_create_report_enqueues_rebuild_period_precondition(
+    client: httpx.AsyncClient,
+    api_prefix: str,
+    user: object,
+    owner_engine: AsyncEngine | None,
+) -> None:
+    """API-039 入口 job 为前置 rebuild_period（链式后续 report_generate）。"""
+    assert owner_engine is not None
+    user_id = user.user_id  # type: ignore[attr-defined]
+    created = await _create_report(client, api_prefix, user.headers)  # type: ignore[attr-defined]
+
+    async with owner_engine.begin() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text("select kind, scope_key, params, status from platform.job where id = :id"),
+                    {"id": created["job_id"]},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    assert row is not None
+    assert row["kind"] == "rebuild_period"
+    assert row["scope_key"] == f"{user_id}:period:2026-05"
+    assert row["status"] == "pending"
+    params = row["params"]
+    assert params["period"] == "2026-05"
+    assert params["follow_up"] == "report_generate"
+    assert params["report_id"] == created["report_id"]
+    assert params["report_type"] == "monthly"
+    assert params["trigger"] == "manual"
+
+    # 同 period 前置重建运行中再次发起（新幂等键）→ 409 JOB_ALREADY_RUNNING。
+    conflict = await client.post(
+        f"{api_prefix}/reports",
+        json={"type": "monthly", "period": "2026-05"},
+        headers={**user.headers, **_idem()},  # type: ignore[attr-defined]
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "JOB_ALREADY_RUNNING"
 
 
 async def test_create_report_validation(

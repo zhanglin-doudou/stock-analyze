@@ -290,13 +290,16 @@ async def run_auto_reports(
             try:
                 await queue.enqueue(
                     session,
-                    kind="report_generate",
+                    kind="rebuild_period",
                     user_id=user_id,
-                    scope_key=f"{user_id}:report:{plan.report_type}:{plan.period}:auto",
+                    scope_key=f"{user_id}:period:{plan.period}",
                     params={
-                        "report_id": report_id,
-                        "type": plan.report_type,
                         "period": plan.period,
+                        "include_exploratory": False,
+                        "rf_annual": "0.015",
+                        "follow_up": "report_generate",
+                        "report_id": report_id,
+                        "report_type": plan.report_type,
                         "trigger": "auto",
                     },
                 )

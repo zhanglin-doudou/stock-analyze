@@ -1,7 +1,8 @@
 """报告前置数据构建（2026-12-13 报告设计）：rounds → assets → nav → metrics。
 
-从 `rebuild_period_job` 抽取的共享编排：API-083 一键构建与 worker
-`report_generate` 共用，保证报告读到的是同一口径的最新数据。
+从 `rebuild_period_job` 抽取的共享编排：API-083 一键构建与 CLI 共用；
+报告生成改为链式前置 `rebuild_period` 复用本编排（`report_generate` 不再
+内嵌调用），保证报告读到的是同一口径的最新数据。
 
 与 job 的边界：
 - 本函数只做业务编排，不碰 `platform.job`（不 finish/progress）；

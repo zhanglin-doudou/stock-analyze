@@ -350,22 +350,21 @@ class JobQueue:
         user_id: uuid.UUID,
         report_id: str,
         *,
-        kind: str = "report_generate",
+        kind: str | None = None,
     ) -> Job | None:
-        """按 `params.report_id` 反查该报告最近一次生成任务（SSE 订阅入口）。
+        """按 `params.report_id` 反查该报告最近一次任务（SSE 订阅入口）。
 
         报告与 job 之间没有外键，任务参数里带 `report_id` 是唯一稳定关联。
+        默认不限 kind：链式前置 `rebuild_period` 同样带 `report_id`，后续
+        `report_generate` 入队后 created_at 更晚，自然成为最新任务。
         """
-        return await session.scalar(
-            select(Job)
-            .where(
-                Job.user_id == user_id,
-                Job.kind == kind,
-                Job.params["report_id"].astext == report_id,
-            )
-            .order_by(Job.created_at.desc(), Job.id.desc())
-            .limit(1)
+        stmt = select(Job).where(
+            Job.user_id == user_id,
+            Job.params["report_id"].astext == report_id,
         )
+        if kind is not None:
+            stmt = stmt.where(Job.kind == kind)
+        return await session.scalar(stmt.order_by(Job.created_at.desc(), Job.id.desc()).limit(1))
 
     async def request_cancel(self, session: AsyncSession, job_id: str) -> JobStatus | None:
         """请求取消：PENDING 直接终态 cancelled（立即可见）；RUNNING 仅置 flag。

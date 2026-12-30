@@ -459,7 +459,7 @@
 - 用途：按月一键构建编排——单 job 内顺序执行 rounds（脏窗口）→ assets（auto 增量）→ nav → metrics（默认核心 10 个，`include_exploratory=true` 含 M1 探索 8 个）；FR-R2/D1；认证：write；幂等：**必需**；异步。NAV 页面的“构建净值与收益”（API-032 链路）行为不变，本端点独立入口。
 - 请求：头 `Idempotency-Key`(必填 16~128)；body `period`(必填，统期间 token：`YYYY-MM` 自然月 / `YYYY` 自然年 1/1~12/31 / `YYYY-MM-DD..YYYY-MM-DD` 自定义闭区间，上限 366 天) / `include_exploratory`(默认 false)。`request_hash` 基于规范化后的 period token + 解析默认值后的 body。年度/月度结果物化落 `metric_result`；自定义区间只计算不落库（cacheable=false，statuses 仍统计）。
 - 响应 202：`job_id` / `type:"rebuild_period"` / `status:"pending"` / `links{self,events}`；`Location: /api/v1/jobs/{job_id}`、`Retry-After: 1`；同参复用 `X-Job-Reused: true`；幂等重放 `Idempotency-Replayed: true`。`type` 保持 `"rebuild_period"`；`job_id` 指向入口 `sync_asset_quotes` job，链尾 `rebuild_period` job id 通过前置 job 终态 `result_ref=/api/v1/jobs/{id}` 暴露。
-- Job（2026-12-30 重构）：入口 `kind=sync_asset_quotes`（单飞 `scope_key={user_id}:assets`，`params={"mode":"auto","follow_up":"rebuild_period","period","include_exploratory","rf_annual"}`；同用户跨 period 并发/异参 → 409 `JOB_ALREADY_RUNNING`），行情补拉完成后链式入队 `rebuild_period`（`params` 透传 `quotes_pull_attempted`，仅影响缺行情提示）；`report_generate` 不拉取行情。`rebuild_period` 单飞 `scope_key={user_id}:period:{period}`（与同 period 的 API-028 rebuild_rounds 不共享 scope_key）；阶段 `rounds(10) → assets(40) → nav(60) → metrics(85)`（progress 单调不减），阶段间检查取消标记（API-064 检查点语义）。整 job 单事务：任一阶段失败整体回滚，重跑即阶段级恢复（各阶段幂等：rounds 确定性 ID 删后重插、assets 指纹/水位线增量、nav UPSERT、metrics UPSERT）。
+- Job（2026-12-30 重构）：入口 `kind=sync_asset_quotes`（单飞 `scope_key={user_id}:assets`，`params={"mode":"auto","follow_up":"rebuild_period","period","include_exploratory","rf_annual"}`；同用户跨 period 并发/异参 → 409 `JOB_ALREADY_RUNNING`），行情补拉完成后链式入队 `rebuild_period`（`params` 透传 `quotes_pull_attempted`，仅影响缺行情提示）；`report_generate` 不拉取行情。`rebuild_period` 单飞 `scope_key={user_id}:period:{period}`（与同 period 的 API-028 rebuild_rounds 不共享 scope_key；报告生成前置链同样复用该 scope，见 API-039）；阶段 `rounds(10) → assets(40) → nav(60) → metrics(85)`（progress 单调不减），阶段间检查取消标记（API-064 检查点语义）。整 job 单事务：任一阶段失败整体回滚，重跑即阶段级恢复（各阶段幂等：rounds 确定性 ID 删后重插、assets 指纹/水位线增量、nav UPSERT、metrics UPSERT）。带 `params.follow_up="report_generate"` 的报告前置调用在成功同事务链式入队 `report_generate` 并 `result_ref=/api/v1/jobs/{report_job_id}`；API-083 自身不传该参数，`job.result` 仍为原四阶段键集。
 - 一致性：metrics 阶段前置校验 `asset_build.state=="current"`（不 current → 指标按状态矩阵评估为 blocked/stale 落库，不硬算）；`data_as_of = min(clock.today, market.as_of, asset_build.data_as_of)`（与 `_build_context` 同口径）；交叉断言：job 内 nav 与 metrics 消费同一事务内的 asset_daily（同一资产口径）。
 - 结果：`job.result` 键 `{period, include_exploratory, rounds{rounds_rebuilt}, assets{mode,rows_written,status,data_as_of}, nav{status}, metrics{computed,persisted,statuses,data_as_of}}`；metrics 物化写 `metric_result`（**含 blocked/stale 状态行**，与读路径 E-01 只写 ok 不同——构建路径显式落状态供指标页展示；缓存读取仍按 `is_stale` 把非 ok 行视为过期）；自定义区间 token 不落库（`persisted` 计 0，`statuses` 照常返回）。
 - 错误码：IDEMPOTENCY_KEY_REUSED(422)、IDEMPOTENCY_IN_PROGRESS(409)、JOB_ALREADY_RUNNING(409)、QUOTA_EXCEEDED(429)、VALIDATION_ERROR(422)、INVALID_PERIOD(422)、INSUFFICIENT_SCOPE(403)、ADMIN_CANNOT_READ_TRADES(403)。
@@ -508,9 +508,10 @@
 #### API-039 POST /reports
 - 用途：异步生成月报/年报（LLM 按可编辑 `skill.md` 指令 + 只读工具取数自由生成 Markdown）；FR-D2；认证：write；幂等：必需（`Idempotency-Key` 重放返回同一 `report_id`）；异步。
 - 请求：body `type`(必填，`monthly|annual`) / `period`(必填，monthly=`YYYY-MM`、annual=`YYYY`)；头 `Idempotency-Key`。
-- 响应 202：`report_id` / `job_id` / `type:"report_generate"` / `status:"pending"` / `links{self,events}`；头 `Location: /api/v1/jobs/{job_id}`。
+- 响应 202：`report_id` / `job_id` / `type:"report_generate"` / `status:"pending"` / `links{self,events}`；头 `Location: /api/v1/jobs/{job_id}`。`type` 保持 `"report_generate"`（2026-12-30 起入口改为前置 `rebuild_period` job，`job_id` 指向前置 job；后续 `report_generate` job id 通过前置 job 终态 `result_ref=/api/v1/jobs/{id}` 暴露）。
+- Job（2026-12-30 重构，设计 `2026-12-30-assets-quote-prefetch-and-worker-lanes.md` §2.3）：入口 `kind=rebuild_period`（单飞 `scope_key={user_id}:period:{period}`，单事务 rounds→assets→nav→metrics；与同 period API-083 共享单飞），`params={period, include_exploratory:false, rf_annual:"0.015", follow_up:"report_generate", report_id, report_type, trigger}`；成功同事务链式入队 `report_generate`（`scope_key={user_id}:report:{type}:{period}:{trigger}`，`exclude_job_id` 排除自身并发配额）并 `finish result_ref=/api/v1/jobs/{report_job_id}`；前置重建取消/失败**不投递** `report_generate`。`report_generate` 不再内嵌 `build_period`（只做只读工具取数 + LLM 生成，不拉行情），终态 `result_ref=report_id`。自动调度入队同样以前置 `rebuild_period` 为准。
 - 错误码：INVALID_PERIOD(422)、VALIDATION_ERROR(422)、IDEMPOTENCY_KEY_REUSED(422)、QUOTA_EXCEEDED(429)、JOB_ALREADY_RUNNING(409)、ADMIN_CANNOT_READ_TRADES(403)。
-- 验收断言：① 202 且 `report_id` 非空、`Location` 指向 job；② 同 `Idempotency-Key` 重放 → 同一 `report_id`；③ `type`/`period` 不匹配（如 annual 给 `YYYY-MM`）→ 422 INVALID_PERIOD；④ 跨用户不可见（404）；admin → 403；⑤ 终态后 `GET /jobs/{job_id}` 的 `result_ref` == `/api/v1/reports/{report_id}`。
+- 验收断言：① 202 且 `report_id` 非空、`Location` 指向 job；② 同 `Idempotency-Key` 重放 → 同一 `report_id`；③ `type`/`period` 不匹配（如 annual 给 `YYYY-MM`）→ 422 INVALID_PERIOD；④ 跨用户不可见（404）；admin → 403；⑤ 前置 `rebuild_period` 终态后 `GET /jobs/{job_id}` 的 `result_ref` == `/api/v1/jobs/{report_job_id}`，`report_generate` 终态后 `result_ref` == `/api/v1/reports/{report_id}`；前置重建取消/失败不产生 `report_generate` job；⑥ API-129 SSE 在前置重建成功后同流切换到 `report_generate` 并最终收到 `done`；⑦ 同 period 前置重建运行中再次发起（新幂等键）→ 409 `JOB_ALREADY_RUNNING`。
 #### API-040 GET /reports
 - 用途：报告列表（按 period 倒序分组，默认每 period 最新 2 份）；FR-D2；认证：read；同步。
 - 请求：query `type`(必填，`monthly|annual`) / `period`(可选，精确过滤) / `include_all`(可选，默认 false；为 true 时必须带 `period`，返回该 period 全部历史) / `limit`(可选，每 period 条数，默认 2、上限 20)。
@@ -529,12 +530,12 @@
 - 响应 200：`text/event-stream`，帧格式 `id: N` / `event: <name>` / `data: <单行 JSON>`，事件：
   - `meta`（id=0）：`report_id` / `type` / `period` / `status` / `turn_id` / `job_id` / `latest_message` / `timeline_version=1`。
   - `step`（id=job_event.seq）：报告生成时间线事件，`data{report_id,period,seq,kind,phase,payload,message,latest_message,status,at}`；`kind∈{report.started, report.plan.created, report.plan.tool_skipped, tool.call.started, tool.call.succeeded, tool.call.failed, model.thinking.started, model.thinking.completed, report.compose.started, report.validation.failed, report.completed, report.failed}`。
-  - `progress`（id=job_event.seq）：任务进度，`data{report_id,period,seq,progress,stage,message,latest_message,status,at}`（含 `queued` 排队态与 `build/generate` 阶段）。
+  - `progress`（id=job_event.seq）：任务进度，`data{report_id,period,seq,progress,stage,message,latest_message,status,at}`（含 `queued` 排队态；前置 `rebuild_period` 阶段 `rounds/assets/nav/metrics` 与切换提示 `build_done`，之后 `generate` 阶段）。前置重建 job 成功且 `result_ref` 指向后续 `report_generate` 时，同一条流自动切换并重置事件游标继续推送，不发中间 `done`。
   - `done`：终态成功/取消，`data{report_id,period,status,turn_id,data_as_of,message,latest_message}`。
   - `error`：终态失败，`data{report_id,period,status,code,user_message,what_to_do,retryable,detail,error,message,latest_message}`。
   - 心跳：`:keep-alive`（15s 无事件）。
 - 错误码：NOT_FOUND(404，报告不存在/跨租户/无生成任务；**不建立事件流**)、INVALID_CURSOR(400，`Last-Event-ID` 非整数/负数；**建立流之前**拒绝，不挂起)、ADMIN_CANNOT_READ_TRADES(403)。
-- 验收断言：① 未知 report_id 或跨租户 → 404 且不返回 event-stream；② 生成中订阅收到 `meta` + `step`（含 `report.started`）→ 终态 `done`；③ 失败任务推送 `error` 且含 code/detail；④ 断开后带 `Last-Event-ID` 重连只补发 `seq > Last-Event-ID` 的事件；⑤ 既有 `GET /jobs/{job_id}` 与 `GET /reports/{report_id}` 行为不变。
+- 验收断言：① 未知 report_id 或跨租户 → 404 且不返回 event-stream；② 生成中订阅收到 `meta` + `step`（含 `report.started`）→ 终态 `done`；③ 失败任务推送 `error` 且含 code/detail；④ 断开后带 `Last-Event-ID` 重连只补发 `seq > Last-Event-ID` 的事件；⑤ 既有 `GET /jobs/{job_id}` 与 `GET /reports/{report_id}` 行为不变；⑥ 前置 `rebuild_period` 阶段收到 progress（`stage∈{rounds,assets,nav,metrics}`），前置成功后同流收到 `build_done` 并继续 `report_generate` 的 `step`/`done`。
 #### API-043 POST /reports/{report_id}/shares
 - 用途：创建报告分享链接（永久到撤销、可撤销；一报告一活跃）；FR-D8；认证：write；幂等：支持；同步。
 - 请求：无 body（不设有效期、不导出 PDF）；头 `Idempotency-Key` 可选（当前实现天然幂等）。
@@ -1055,7 +1056,7 @@ enqueue ─▶ pending ─claim(SKIP LOCKED)─▶ running ─成功─▶ succe
 | `rebuild_rounds` / `diagnostics_selection` | 是 | 计算阶段检查点取消；已提交派生数据保留并可重算 |
 | `rebuild_period` | 是（阶段边界） | rounds→assets→nav→metrics 四阶段之间检查取消；整 job 单事务，取消即回滚，重跑按阶段幂等恢复 |
 | `rebuild_trade_flags` | 是（逐月检查点） | 逐月「先删后插」；取消后已完成月份保留，重跑幂等 |
-| `report_generate` / `export_create` | 是 | 渲染/打包前检查点取消 |
+| `report_generate` / `export_create` | 是 | 渲染/打包前检查点取消；`report_generate` 由前置 `rebuild_period` 链式投递，前置重建取消/失败则不投递（报告按终态映射 failed） |
 | `sync_asset_quotes` | 是（detecting 后 / pulling 后检查点） | 检测缺口 → 整批补拉一次 → 链式入队后续构建；取消则终态 cancelled 且不投递后续 job；补拉报错/超时仍继续投递后续 job |
 | `build_assets` | 是（写事务前检查点） | 派生重建（不再检测/补拉行情）；写事务前取消无副作用，写事务内不可中断（与 `rebuild_rounds` 一致） |
 | `backup` / `restore_drill` | 否（running 后） | 一致性快照，取消即损坏风险 |
