@@ -27,6 +27,7 @@ from stock_contracts.benchmark import CHART_DEFINITION_VERSION as CURRENT_CHART_
 from stock_contracts.errors import ApiError, ErrorCode, FieldError
 from stock_core.values import Money, Ratio
 from stock_platform.idempotency import IdempotencyStore
+from stock_platform.jobs import semantic_params
 from stock_platform.tenant import TenantContext
 
 from stock_api.deps import get_market_data, get_state, get_tenant
@@ -299,10 +300,14 @@ async def build_assets_endpoint(
 ) -> AssetBuildAccepted | JSONResponse:
     """API-082：入队构建/增量更新资产表（202）；单飞复用 / 异参 409。
 
+    任务链：入口 `sync_asset_quotes`（检测缺口 + 行情补拉）→ 链式 `build_assets`；
+    202 响应体 `type` 保持 `"build_assets"`，`job_id` 指向入口补拉 job（后续 build job
+    通过其 `result_ref=/api/v1/jobs/{id}` 暴露，前端据此续订）。
+
     缺行情（有本地缓存但**无法补拉**的行情源，且缓存完全没有覆盖资产表窗口）→
     **200 + 失败构建状态 + 提示**，不入队 doomed job（自动触发路径据此静默跳过）。
-    live+本地缓存的行情源不再前置拦截：构建内会按缺失标的与缺失区间补拉一次，补拉后
-    仍缺则以 blocked 行 + 「缺少行情数据，请联系技术支持解决」表达。
+    live+本地缓存的行情源不再前置拦截：前置补拉完成后仍缺则以 blocked 行 +
+    「缺少行情数据，请联系技术支持解决」表达。
     """
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()
@@ -367,14 +372,28 @@ async def build_assets_endpoint(
                     },
                 )
 
-        # params 必须是解析默认值后的真实 mode（禁止把 auto 写死，否则 full 会被静默复用）。
-        job_id, reused = await state.queue.enqueue(
-            session,
-            kind="build_assets",
-            user_id=user_id,
-            scope_key=f"{user_id}:assets",
-            params={"mode": mode},
+        # 前置 `sync_asset_quotes` 已完成、后续 `build_assets` 仍在跑 → 同参复用/异参 409。
+        assets_scope = f"{user_id}:assets"
+        active_build = await state.queue.find_active(
+            session, kind="build_assets", scope_key=assets_scope
         )
+        if active_build is not None:
+            if semantic_params(dict(active_build.params)) == {"mode": mode}:
+                job_id, reused = active_build.id, True
+            else:
+                raise ApiError(
+                    ErrorCode.JOB_ALREADY_RUNNING,
+                    detail="该用户的资产构建正在执行，请稍后重试",
+                )
+        else:
+            # params 必须是解析默认值后的真实 mode（禁止把 auto 写死，否则 full 会被静默复用）。
+            job_id, reused = await state.queue.enqueue(
+                session,
+                kind="sync_asset_quotes",
+                user_id=user_id,
+                scope_key=assets_scope,
+                params={"mode": mode, "follow_up": "build_assets"},
+            )
         accepted = AssetBuildAccepted(
             job_id=job_id,
             links=JobLinks(

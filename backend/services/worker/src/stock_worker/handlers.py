@@ -25,6 +25,7 @@ from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_delivery.chat.provider import LlmProvider, LlmProviderFactory
 from stock_platform.config import Settings
+from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
 from stock_platform.obs import get_logger
 from stock_platform.ports import MarketDataSource, SectorDataSource
@@ -45,6 +46,13 @@ class WorkerServices:
 
 JobHandler = Callable[
     [JobQueue, AsyncSession, JobPayload, Clock, WorkerServices],
+    Awaitable[dict[str, Any] | None],
+]
+
+# 无状态 handler：不开启外层租户长事务，自行管理短事务边界（如 sync_asset_quotes
+# 的网络补拉阶段不能持有业务数据库事务）。
+StatelessJobHandler = Callable[
+    [JobQueue, Database, JobPayload, Clock, WorkerServices],
     Awaitable[dict[str, Any] | None],
 ]
 
@@ -183,6 +191,19 @@ async def _rebuild_period(
     if not result.get("cancelled"):
         await _enqueue_trade_context(queue, session, job)
     return result
+
+
+async def _sync_asset_quotes(
+    queue: JobQueue,
+    db: Database,
+    job: JobPayload,
+    clock: Clock,
+    services: WorkerServices,
+) -> dict[str, Any] | None:
+    """资产行情补拉前置 job（无状态）：检测缺口 → 整批补拉 → 链式入队后续构建。"""
+    from stock_review.application.assets import sync_asset_quotes_job
+
+    return await sync_asset_quotes_job(queue, db, job, clock, services.market_data)
 
 
 async def _build_trade_context(
@@ -596,4 +617,9 @@ HANDLERS: dict[str, JobHandler] = {
     "strategy_extract": _strategy_extract,
     "strategy_eval": _strategy_eval,
     "persona_build": _persona_build,
+}
+
+# 无状态 handler（自行管理事务边界；runner 不包外层 tenant_tx）。
+STATELESS_HANDLERS: dict[str, StatelessJobHandler] = {
+    "sync_asset_quotes": _sync_asset_quotes,
 }

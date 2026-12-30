@@ -32,6 +32,8 @@ class JobType(StrEnum):
     REBUILD_NAV = "rebuild_nav"
     # Period2-16 资产表（每日资产快照）构建/增量更新任务。
     BUILD_ASSETS = "build_assets"
+    # 2026-12-30：资产构建前置行情补拉（检测缺口 → 补拉 → 链式入队后续构建）。
+    SYNC_ASSET_QUOTES = "sync_asset_quotes"
     DIAGNOSTICS_SELECTION = "diagnostics_selection"
     REPORT_GENERATE = "report_generate"
     EXPORT_CREATE = "export_create"

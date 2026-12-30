@@ -73,14 +73,16 @@ async def _drain_worker(
     owner_engine: AsyncEngine,
 ) -> None:
     """执行全部 pending 任务（available_at 拨到过去，桥接测试侧时间注入）。"""
-    async with owner_engine.begin() as conn:
-        await conn.execute(
-            text("update platform.job set available_at = :ts where status = 'pending'"),
-            {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
-        )
     runner = WorkerRunner(settings, clock=clock)
     try:
         while True:
+            # 链式入队的新 job 默认 available_at 来自 DB now()（真实时钟）；每轮都拨到过去，
+            # 保证同步 job 链式投递的后续 rebuild_period job 也能在同一 drain 内被消费。
+            async with owner_engine.begin() as conn:
+                await conn.execute(
+                    text("update platform.job set available_at = :ts where status = 'pending'"),
+                    {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
+                )
             claimed = await runner._claim_one()
             if claimed is None:
                 break
@@ -114,7 +116,7 @@ async def _job_row(engine: AsyncEngine, job_id: str) -> dict[str, Any] | None:
             (
                 await conn.execute(
                     text(
-                        "select status, stage, attempt, error_code, error, result "
+                        "select id, status, stage, attempt, error_code, error, result, result_ref "
                         "from platform.job where id = :id"
                     ),
                     {"id": job_id},
@@ -124,6 +126,19 @@ async def _job_row(engine: AsyncEngine, job_id: str) -> dict[str, Any] | None:
             .first()
         )
     return dict(row) if row is not None else None
+
+
+async def _follow_final_job(engine: AsyncEngine, entry_job_id: str) -> dict[str, Any]:
+    """入口 sync_asset_quotes 终态 → result_ref 指向的 rebuild_period job 行。"""
+    entry = await _job_row(engine, entry_job_id)
+    assert entry is not None and entry["status"] == "succeeded", entry
+    result = entry["result"]
+    assert isinstance(result, dict), entry
+    rebuild_job_id = result["next_job_id"]
+    assert entry["result_ref"] == f"/api/v1/jobs/{rebuild_job_id}"
+    job = await _job_row(engine, rebuild_job_id)
+    assert job is not None, rebuild_job_id
+    return job
 
 
 async def _metric_rows(
@@ -242,8 +257,8 @@ async def test_api_083_happy_orchestration(
 
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None
+    job = await _follow_final_job(owner_engine, job_id)
+    final_job_id = str(job["id"])
     assert job["status"] == "succeeded", job
     assert job["stage"] == "done"
     result = job["result"]
@@ -295,7 +310,7 @@ async def test_api_083_happy_orchestration(
     assert job_detail.json()["stage"] == "done"
 
     # SSE：阶段序列 rounds→assets→nav→metrics，progress 单调、终态 done
-    events = await period_client.get(f"/api/v1/jobs/{job_id}/events", headers=acc.headers)
+    events = await period_client.get(f"/api/v1/jobs/{final_job_id}/events", headers=acc.headers)
     assert events.status_code == 200
     stream = events.text
     assert "event: done" in stream
@@ -333,8 +348,8 @@ async def test_api_083_include_exploratory_persists_all(
 
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None and job["status"] == "succeeded", job
+    job = await _follow_final_job(owner_engine, job_id)
+    assert job["status"] == "succeeded", job
     result = job["result"]
     assert result["include_exploratory"] is True
     assert result["metrics"]["computed"] == _ALL_METRIC_COUNT
@@ -366,8 +381,8 @@ async def test_api_083_annual_period_persists(
 
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None and job["status"] == "succeeded", job
+    job = await _follow_final_job(owner_engine, job_id)
+    assert job["status"] == "succeeded", job
     result = job["result"]
     assert result["period"] == "2026"
     assert result["metrics"]["persisted"] == _CORE_METRIC_COUNT
@@ -394,8 +409,8 @@ async def test_api_083_custom_period_not_persisted(
 
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None and job["status"] == "succeeded", job
+    job = await _follow_final_job(owner_engine, job_id)
+    assert job["status"] == "succeeded", job
     result = job["result"]
     assert result["period"] == period
     assert result["metrics"]["computed"] == _CORE_METRIC_COUNT
@@ -475,10 +490,10 @@ async def test_api_083_single_flight(
     assert flipped.status_code == 409, flipped.text
     assert flipped.json()["code"] == ErrorCode.JOB_ALREADY_RUNNING.value
 
-    # 不同 period 是不同 scope，不受单飞影响
+    # 入口 sync_asset_quotes 单飞共享 `{user}:assets`：跨 period 并发异参 → 409
     other = await _post_rebuild(period_client, acc.headers, period="2026-05")
-    assert other.status_code == 202, other.text
-    assert other.json()["job_id"] != first.json()["job_id"]
+    assert other.status_code == 409, other.text
+    assert other.json()["code"] == ErrorCode.JOB_ALREADY_RUNNING.value
 
 
 # ── 校验：幂等键 / period ───────────────────────────────────

@@ -90,15 +90,16 @@ async def rebuild_client(settings: Any, frozen_clock: FrozenClock) -> Any:
 
 async def _drain_worker(settings: Any, *, clock: FrozenClock, owner_engine: AsyncEngine) -> None:
     """执行全部 pending 任务（把 DB `now()` 生成的 available_at 拨到过去）。"""
-    async with owner_engine.begin() as conn:
-        await conn.execute(
-            text("update platform.job set available_at = :ts where status = 'pending'"),
-            {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
-        )
     runner = WorkerRunner(settings, clock=clock)
     runner._market_data = _FakeMarket()
     try:
         while True:
+            # 链式入队的新 job 默认 available_at 来自 DB now()（真实时钟）；每轮都拨到过去。
+            async with owner_engine.begin() as conn:
+                await conn.execute(
+                    text("update platform.job set available_at = :ts where status = 'pending'"),
+                    {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
+                )
             claimed = await runner._claim_one()
             if claimed is None:
                 break

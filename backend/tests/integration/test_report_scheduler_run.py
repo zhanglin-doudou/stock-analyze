@@ -154,7 +154,7 @@ async def test_worker_run_starts_scheduler_task(
         calls.append(1)
         return {"enqueued": 0, "missed": 0}
 
-    async def idle() -> None:
+    async def idle(*_args: object, **_kwargs: object) -> None:
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(runner, "scheduler_once", fake_once)

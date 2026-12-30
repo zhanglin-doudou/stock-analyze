@@ -3,6 +3,7 @@
 > 状态：**v1.1 — 三方交叉审核 + 第二轮独立验证 + 人工批准已通过；实现与验收完成（2026-10-25），见 [Implementation Log](../reviews/2026-10-25-asset-daily-table-Implementation-Log.md)**
 > 日期：2026-10-25 ｜ 作者：AI（Team Lead） ｜ 交叉审核记录：[2026-10-25-DevDesign-Review-asset-daily-table.md](../reviews/2026-10-25-DevDesign-Review-asset-daily-table.md)
 > 需求来源：用户原始诉求——"新增一个资产表方便后续显示资产变化，以及后续计算回撤等指标；web 界面以列表形式展示，同时新增『构建/更新资产表』按钮，非首次点击则增量更新资产表。先设计表字段和测试用例并生成文档、交叉审核、人工审核后再执行。"
+> **2026-12-30 修订**：行情补拉已从 `build_assets` 迁出为独立前置 job `sync_asset_quotes`，且 worker 改为按 kind 车道隔离 + 统一 300s 超时；本文 §6.3 第 14 条、§6.5、§7.2 的补拉描述以 [资产构建链路重构](2026-12-30-assets-quote-prefetch-and-worker-lanes.md) 为准（历史实现说明保留于 §6.5）。
 
 ---
 
@@ -359,7 +360,7 @@ await repo.update_state_cas(                       # WHERE version=:expected
 11. **FIFO 异常集合**：`last_fifo_error` 变化 → 全量；保证"全局 degraded"在增量后与全量等价（IT-01）。
 12. **周末不写行（定义版本 1.7）**：`compute_daily_valuations` 跳过 `weekday>=5` 的日期；周末 `transfer` 现金流累加到 `pending_cashflow`，写入下一个工作日行；写行后清零。`prev_total` 取"上一已写工作日"；增量窗口前置行用 `repo.latest(on_or_before=rebuild_from-1)`（`rebuild_from` 为周一时前一日是周日无行，不能用精确日期查询）。
 13. **整体状态**：写完后 `EXISTS(status != 'ok')` 决定 `last_status`（有逐日 blocked/degraded → degraded），不要仅看本次窗口。
-14. **缺行情自愈（2026-11-15）**：推演出现 blocked 行时，向**可补拉**的行情源按「缺失标的 + 缺失日期区间」补拉一次并重算一次（见 §6.5）；补拉后仍缺才把「缺少行情数据，请联系技术支持解决」写入行级原因与 `state.status_reason`。
+14. **缺行情自愈（2026-11-15；2026-12-30 已改为独立前置 job）**：推演出现 blocked 行时，向**可补拉**的行情源按「缺失标的 + 缺失日期区间」补拉一次并重算一次（见 §6.5）；补拉后仍缺才把「缺少行情数据，请联系技术支持解决」写入行级原因与 `state.status_reason`。**2026-12-30 起补拉已迁出 `build_assets`，由前置 `sync_asset_quotes` job 完成，详见 [重构设计](2026-12-30-assets-quote-prefetch-and-worker-lanes.md)。**
 
 ### 6.4 边界行为表
 
@@ -385,6 +386,8 @@ await repo.update_state_cas(                       # WHERE version=:expected
 | 构建中途失败 | — | — | 事务回滚，旧数据/旧 state 完好 |
 
 ### 6.5 缺行情自愈：构建内单次补拉（2026-11-15）
+
+> **已失效（2026-12-30 决策 3/4）**：补拉已迁出 `build_assets`，改由独立前置 job `sync_asset_quotes` 执行（API-082 与 API-083 均走 job 补拉）；`build_assets` 不再检测/补拉行情，`report_generate` 不拉取行情。现行设计见 [资产构建链路重构 §3–§4](2026-12-30-assets-quote-prefetch-and-worker-lanes.md)。以下保留为历史实现说明。
 
 **问题**：缺行情时整日 blocked（数值 0、链路断开），用户只能等收盘后的 `make sync-market` 或手工排查；个股缺口（新买入、补拉漏掉的标的）往往要等到下一次全量同步。
 
@@ -481,6 +484,7 @@ await repo.update_state_cas(                       # WHERE version=:expected
 - Job `kind=build_assets`；handler 上报阶段（**合法枚举**）：`queued(0) → recomputing(40) → writing(80) → finalizing(100)`；progress 单调、粒度 ≥5。平台层 claim 会把 stage 置 `parsing`、finish 置 `done`（既有行为，AT 不按 handler 枚举断言终态 stage）。
 - Job `result` 仍写入 `platform.job.result`，键固定为 `{mode, rebuild_from, rows_written, rows_total, built_through, status, assumption, data_as_of}`（**不扩 `GET /jobs` 响应**，测试用 owner 直读 job 行断言）；对外摘要一律读 `GET /assets` 的 `build` 对象（`last_*` 命名，无 `rows_total` 键）。
 - Job 单飞：`scope_key=f"{user_id}:assets"`；`params={"mode": <真实值>}`。
+- **2026-12-30 修订**：API-082 对外 202 响应体 `type:"build_assets"` **保持不变**；实际入队入口 job 为 `sync_asset_quotes`（scope `{user}:assets`），补拉完成后链式入队 `build_assets`（`result_ref=/api/v1/jobs/{build_job_id}`）；`build_assets` 不再补拉行情。详见 [资产构建链路重构](2026-12-30-assets-quote-prefetch-and-worker-lanes.md)。
 
 ### 7.3 契约/门禁同步清单（v1.0 补全）
 

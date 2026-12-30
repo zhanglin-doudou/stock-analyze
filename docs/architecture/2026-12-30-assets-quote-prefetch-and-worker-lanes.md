@@ -1,0 +1,218 @@
+# 资产构建链路重构：行情补拉独立 job + Worker 车道隔离与统一超时
+
+> 状态：**已实施（人工决策已确认并落地）** ｜ 日期：2026-12-30
+> 关联：[资产表设计 §6.5](2026-10-25-asset-daily-table.md#65-缺行情自愈构建内单次补拉2026-11-15)、[认知策略数据设计](2026-12-18-cognitive-strategy-data-design.md)、[API-Catalog](../v2/API-Catalog.md)
+
+## 0. 人工决策（已确认，实施不得偏离）
+
+| # | 决策点 | 决定 |
+|---|---|---|
+| 1 | API-082 202 响应 | 响应体 `type` **保持 `"build_assets"`**（`AssetBuildAccepted.type` 不改） |
+| 2 | 统一超时 | **所有 job kind** 统一最大执行时长 300s；超时**终态 `failed`、不重试** |
+| 3 | 行情补拉归属 | API-083 的行情补拉**同样走独立 job**；`report_generate` **不拉取行情**，去掉补拉逻辑 |
+| 4 | 失败/取消语义 | 补拉 job 取消时不投递后续 job；补拉报错/超时仍继续投递后续 job；后续入队本身失败按前置 job 失败重试 |
+| 5 | 重计算车道 | `build_assets` 与 `rebuild_period` **一起**由**多进程 worker 单车道**执行（共享全局并发上限 2，默认 2 个独立进程各 1 协程）；其它通用任务由**协程 worker** 执行（单进程内 2 个协程） |
+| 6 | `sync_asset_quotes` 检测方式 | **不做 `compute_daily_valuations` 纯内存推演**；按 `full`/`auto` 目标日期区间查询账单涉及的证券代码、记录需要行情的日期，再查行情缓存覆盖求补拉区间并触发补拉 |
+| 7 | `report_generate` 范围 | 本次仅去掉行情补拉；其 CPU/编排问题**后续单独立项分析重构**，本次仍留在通用协程 worker |
+
+## 1. 目标与非目标
+
+**目标**
+
+1. 把 `build_assets` 内的行情补拉（网络 I/O）从长事务中拆出，改为独立前置 job `sync_asset_quotes`：按账单/目标日期区间与行情缓存覆盖检测缺口、生成补拉列表（不跑估值推演），补拉完成后（无论成功/失败/超时）再进入 `build_assets_job`。
+2. `build_assets_job` 不再检测/补拉行情，只做纯计算与落库；成功后仍触发 `build_trade_context`。
+3. 按 job kind 隔离并发：`build_assets` 与 `rebuild_period` 共用独立**多进程单车道**（共享并发上限 2），其他任务额外 2 个协程并发；worker 统一 300s 超时。
+4. 保持外部 API 契约稳定（API-082 202 `type:"build_assets"`）。
+
+**非目标**
+
+- 不改资产估值口径、增量/全量判定、blocked/degraded 语义（仅来源时机变化）。
+- 不把 `rebuild_period` 拆成多 job 或拆事务（API-083 仍单 job 单事务；仅行情补拉前置为独立 job）。
+- 不引入外部 broker。
+
+## 2. 任务链
+
+### 2.1 API-082（`POST /assets/build`）
+
+```
+POST /assets/build
+  └─ enqueue  sync_asset_quotes   scope={user}:assets   params={mode, follow_up:"build_assets"}
+        ├─ 阶段 detecting [短只读事务] 目标日期区间 → 账单涉及证券/需求日期 → 行情缓存覆盖求缺口
+        ├─ 取消检查点（取消 → finish CANCELLED，不投递后续）
+        ├─ 阶段 pulling   [无 DB 事务]   整批补拉一次（单次、不递归；内部预算 240s）
+        ├─ 取消检查点
+        └─ 阶段 chaining  [短事务]       enqueue build_assets(mode, quotes_pull_attempted)
+                                          + finish 本 job（result_ref=/api/v1/jobs/{build_job_id}）
+            └─ build_assets_job（多进程 worker，跨进程并发≤2）
+                 ├─ progress 10 → 取消检查
+                 ├─ progress 80 → build_assets()（纯计算 + 四表/state 落库，无网络）
+                 ├─ progress 100 → finish
+                 └─ 成功且未取消 → enqueue build_trade_context（保持现状）
+```
+
+### 2.2 API-083（`POST /jobs/rebuild-period`）
+
+```
+POST /jobs/rebuild-period
+  └─ enqueue  sync_asset_quotes   scope={user}:assets
+              params={mode:"auto", follow_up:"rebuild_period",
+                      period, include_exploratory, rf_annual}
+        ├─ detecting / pulling / chaining 同上
+        └─ chaining: enqueue rebuild_period(scope={user}:period:{period},
+                                           params={period, include_exploratory, rf_annual,
+                                                   quotes_pull_attempted})
+            └─ rebuild_period_job（单事务：rounds → assets → nav → metrics）
+                 └─ assets 阶段：build_assets(quotes_pull_attempted=params)（不再补拉）
+```
+
+- 入口 job 统一 `sync_asset_quotes`（单飞 scope `{user}:assets`，保证同一用户同一时刻只有一次行情补拉；跨 period 并发 083 或 082/083 并发由单飞挡下，返回既有 409 `JOB_ALREADY_RUNNING`）。
+- 后续 job 由补拉 job 在**同一短事务**里入队并 `finish`，提交后 `GET /jobs/{id}` 可见 `result_ref`，前端按 `result_ref` 续订。
+
+### 2.3 `report_generate`
+
+- `report_generate` 内部 `build_period` 调用 `build_assets(..., quotes_pull_attempted=False)`，**不检测、不补拉行情**；缺行情按既有 blocked/degraded 行语义表达。
+- `report_generate` 的 CPU/编排问题本次不处理（仍在通用协程 worker），后续单独立项分析重构（决策 7）。
+- `build_assets` 函数本身移除所有补拉分支（不再调用 `_pull_missing_quotes` / `_pull_stale_quotes`，不再二次 `load_prices` / 重算）。
+
+## 3. 缺口检测（`sync_asset_quotes` 的 detecting 阶段）
+
+### 3.1 目标日期区间（full / auto）
+
+只做窗口与账单级查询，**不调用 `compute_daily_valuations` / `load_prices`，不做逐日持仓推演**：
+
+- `mode="full"`：目标区间 `[start, end]`，`start = min(live trade.trade_date)`，`end = valuation_end(clock, 用户偏好 data_ready_after)`。
+- `mode="auto"`：复用构建的水位线/指纹判定确定目标区间：
+  - 可安全增量 → `[rebuild_from, end]`（`rebuild_from = max(start, min(last_built_through+1, end-(SAFETY_DAYS-1)))`，脏行最小日期可前移）；
+  - 无 state / 定义版本变化 / `start` 变化 / `last_built_through IS NULL` / `end < last_built_through` / 存在 blocked 行 / 指纹变化但脏行查询不可定位 → 回退为全量区间 `[start, end]`；
+  - 无有效流水或 `end < start` → 空计划（直接链式进入后续 job，不补拉）。
+- 区间判定仅依赖 `trade` 明细与 `asset_build_state`（及 blocked 行存在性），均为轻量 DB 读；不涉及估值计算。
+
+### 3.2 账单证券代码与需要行情的日期
+
+1. **证券集合**（目标区间内账单涉及的证券）：
+   - `full`：`trade_date <= end` 的全部 live 流水涉及的证券（归一 `canonical_code`，含可转债别名；按 `needs_quote` 跳过债券/伪代码/货基）；
+   - `auto`：目标区间内 live 流水的证券 **∪** 窗口起点持仓证券（取上次构建落的 `review.asset_daily_holding` / `trade_position_snapshot` 在 `rebuild_from - 1` 及之前最近一日的非零持仓代码）；若持仓表缺失/口径版本不匹配 → 保守回退为 `trade_date <= end` 全部 live 流水证券。
+2. **需要行情的日期记录**（按证券）：
+   - 对每只证券记录其在目标区间内的需求起点 `need_from` 与终点 `need_to`：
+     - `need_from` = 该证券在窗口内的首次出现日（增量且窗口起点已持有 → `window_from`）；
+     - `need_to` = `end`（末日 stale 检查也需要 `end` 当日行情）；
+   - 用于补拉的行情窗口 = `[need_from − PRICE_LOOKBACK(45d), end]`（向前多留回溯窗以找停牌/长假后的前收盘，不拉资产表窗口以外的更早区间）。
+   - 该记录是“证券 × 日期区间”的保守并集（不做逐日持仓精确推演）：宁可多拉覆盖，不可漏拉；`sync_daily_bars` 内部会按真实缺口与负缓存跳过已有数据。
+
+### 3.3 查询需要补拉的日期区间并触发拉取
+
+1. **查缓存覆盖**：在短读事务内按证券批量查询 `market.daily_bar` 在 `[need_from − 45d, end]` 内的已有交易日（`SELECT symbol, trade_date ...`），得到每只证券的缺口区间：
+   - 区间内缺失的工作日段（可用交易日历/已有缓存最大最小值求补集）；
+   - `end` 当日最新缓存 bar 日期 `< end` 的持有标的 → 缺口 `[last_bar+1, end]`（对应 stale 队列）。
+2. **生成补拉计划**：`QuoteGapPlan{by_symbol: {symbol: [(from, to), ...]}, attempted}`；`attempted = 缺口非空`。
+3. **触发拉取（pulling 阶段）**：按标的缺口调用 `market_data.sync_daily_bars(targets, from, to)`（仅 `SyncableMarketSource`；replay/无缓存端口跳过）；整批/单标的失败只记录 failed 列表与日志，不抛错。
+4. 补拉完成后即进入链式交付：`build_assets` 自己再用 `load_prices` + `compute_daily_valuations` 重算并判定 blocked/degraded；检测阶段不产出 `missing_quotes`/`stale_quotes` 文案。
+
+> 设计取舍：取消检测阶段的纯内存推演，换取低 CPU 与短事务；缺口由“证券涉及区间 × 缓存覆盖”求得，可能比精确持仓日多补少量日期/标的，由 `sync_daily_bars` 的真实缺口/负缓存过滤，不会写入错误数据。
+
+### 3.4 补拉阶段约束
+
+- 阶段内超时预算 `PULL_TIMEOUT_SECONDS=240`（`< 300s` 总超时），超时按「attempted、补拉失败」处理并继续链式交付；
+- 该阶段**不持有业务数据库事务**：`market_live` 自身用独立短事务/跨进程 advisory lock 写缓存；handler 不借用租户长事务；
+- 沿用 `_pull_missing_quotes` / `_pull_stale_quotes` 的日志事件与 failed 汇总字段（`assets.quotes_pull` / `assets.stale_quotes_pull` 可合并为 `assets.quotes_pull` 带 from/to 缺口列表）。
+
+### 3.5 链式交付与失败矩阵
+
+| 情况 | 行为 |
+|---|---|
+| 无缺口（缓存已覆盖 / 无流水 / 回拨 / 无持仓证券） | 直接入队后续 job，`quotes_pull_attempted=false` |
+| 补拉成功 | 入队后续 job，`quotes_pull_attempted=true` |
+| 补拉整批异常 / 单标的失败 / 阶段超时 | 记录 `log.warning` 与 job.result，**仍入队后续 job**，`quotes_pull_attempted=true`（行级/state 呈现最终提示） |
+| 运行中取消 | `finish(CANCELLED)`，**不投递后续 job**，不补拉后续步骤 |
+| 入队后续 job 失败（异参冲突 409 / 配额等） | 本 job 抛错走 runner `_mark_failed`（可重试失败，`attempt<3` 回 `pending` 退避重试） |
+| 超时（300s 总超时） | runner 终止任务，终态 `failed` + `JOB_TIMEOUT`，不重试 |
+
+- **配额**：链式入队后续 job 时，`JobQueue.enqueue(..., exclude_job_id=当前补拉 job)` 的并发计数排除自身，避免 `USER_CONCURRENT_LIMIT=4` 因“补拉 job 仍 running”误触 `QUOTA_EXCEEDED`。
+- **取消检查点**：detecting 后、pulling 后（入队前）各一次。
+
+### 3.6 事务与执行模式
+
+- 新增无状态 handler 注册表 `STATELESS_HANDLERS`（签名 `(queue, db, job, clock, services)`），`sync_asset_quotes` 属于此类；`WorkerRunner._execute` 对其**不开启外层 `tenant_tx`**。
+- handler 内三段事务边界：
+  1. `db.tenant_tx(user_id)` 短读事务：检测 → 立即提交释放连接；
+  2. 无事务：网络补拉；
+  3. `db.tenant_tx(user_id)` 短事务：取消检查 + 入队后续 job + `finish` 本 job（`emit` 先 flush 再取 seq）。
+- 进度通过 `queue.progress_committed`（独立短事务）上报，SSE 阶段边界立即可见。
+- 其余 handler 仍沿用现有 `tenant_tx` 长事务模型。
+
+## 4. `build_assets_job` 改造
+
+- `build_assets(session, *, ..., mode, quotes_pull_attempted: bool = False)`：
+  - 删除 `isinstance(market_data, SyncableMarketSource)` 下的 `_pull_missing_quotes` / `_pull_stale_quotes` / 重读 `load_prices` / `_valuate()` 分支；
+  - `quotes_pull_attempted` 仅用于缺行情最终提示（行级 `请联系技术支持解决` 与 `state.status_reason`）。
+- `build_assets_job`：
+  - 从 job params 读取 `quotes_pull_attempted`（布尔，默认 `false`）；
+  - 阶段、`job.result` 键、单飞语义保持不变；`quotes_pull_attempted` 加入 `_INTERNAL_PARAMS`（不参与单飞/幂等 digest）；
+  - 成功且未取消后仍由 `handlers._build_assets` 投递 `build_trade_context`（不变）；
+  - `params.scope == "sector"` 分支（API-134）保持在最前，逻辑不变。
+- 其余调用方：
+  - `rebuild_period_job`：从 params 读取 `quotes_pull_attempted` 并透传 `build_period(..., quotes_pull_attempted=...)`；
+  - `report_generate`：调用 `build_period` 时不拉行情（默认 `quotes_pull_attempted=False`）；
+  - `handlers._sync_asset_quotes` 链式投递时按 §2 写入参数。
+
+## 5. 队列与同飞
+
+- 新增 job kind：`sync_asset_quotes`；scope `{user_id}:assets`。
+- 单飞索引 `(kind, scope_key) WHERE status IN (pending,running)` 对两类 job 分别生效；链式交接在同一事务中“先入队后续 job、再 finish 前置 job”，不存在双活跃窗口。
+- API-082 复用逻辑：
+  - 幂等 begin 后，先查同 scope 活跃 `build_assets`（前置已完成）：`semantic_params` 对比 `{"mode"}`，同参复用该 `job_id`（`X-Job-Reused`），异参 409 `JOB_ALREADY_RUNNING`；
+  - 否则 `enqueue(kind="sync_asset_quotes", params={"mode", "follow_up":"build_assets"})`（同参复用 / 异参 409 / 唯一索引竞态复用沿用现状）。
+- API-083：入队前活跃检查扩展为 `sync_asset_quotes` + `build_assets`（沿用对 `rebuild_period` 已有检查）；`sync_asset_quotes` 异参（不同 period）并发 → 409 `JOB_ALREADY_RUNNING`。
+- API-134（`scope=sector` 的 `build_assets`）：可选前置检查 `sync_asset_quotes` 活跃则 409；运行期锁冲突仍按可重试失败 `JOB_ALREADY_RUNNING`。
+
+## 6. API 契约（对外保持稳定）
+
+- **API-082 202**：`{job_id, type:"build_assets", status:"pending", links{self,events}}` **不变**（决策 1）；`job_id` 指向入口 `sync_asset_quotes` job；后续构建 job id 通过 `result_ref=/api/v1/jobs/{build_job_id}` 暴露，客户端（`useStaleAssetBuild`）收到终态后按 `result_ref` 续订 build job。
+- **API-083 202**：`JobAcceptedOut.type` 保持 `"rebuild_period"`；`job_id` 同样指向入口 `sync_asset_quotes`，链尾为 `rebuild_period`，`result_ref` 同机制。
+- `GET /jobs/{id}` 的 `type` 返回实际 kind；`sync_asset_quotes` 终态 `result_ref` 指向后续 job 的 `/api/v1/jobs/{id}`。
+- 错误码新增：`JOB_TIMEOUT`（超时终态失败；需同步 `stock_contracts/errors.py`、API-Catalog §3、`make api-check`）。
+- 文档同步：API-Catalog §4 API-082/083 说明、§5.1 任务表（新增 `sync_asset_quotes` 行、修订 `build_assets` 行“不再补拉”）、§2/§3 错误码表；`make api-snapshot && make api-check && make sdk`。
+
+## 7. Worker 并发车道与超时
+
+### 7.1 按 kind 隔离：多进程重计算单车道 + 协程通用 worker（决策 5/7）
+
+| 角色 | 消费 kind | 并发模型 | 进程模型 |
+|---|---|---|---|
+| `assets` 多进程 worker（重计算单车道） | `kinds=("build_assets","rebuild_period")` | 每进程 1 协程；默认 **2 个独立进程**，两类任务共享跨进程并发上限 **2** | 多进程（默认 2 实例，可配置但不得使并发 >2） |
+| `general` 通用 worker | `exclude_kinds=("build_assets","rebuild_period")` | 单进程内 **2 个协程**（额外新增，含前置 `sync_asset_quotes`、`rebuild_rounds`、`build_trade_context`、`report_generate` 等其余任务） | 协程 worker（单进程，可横向扩展） |
+
+- 两者共享事务级 advisory lock 语义：`rebuild_period_job` 的 assets 阶段也取 `{user}:assets`；同车道串行争抢 2 个槽位（先 `priority, available_at, created_at` 先到先得），避免 `rebuild_period` 在通用协程 worker 内阻塞事件循环/心跳。
+- `JobQueue.claim` 增加 `exclude_kinds` 参数（`kind NOT IN (...)`）；默认无参行为不变。多进程 worker 仍依赖 `FOR UPDATE SKIP LOCKED` 保证各进程领到不同 job。
+- `WorkerRunner` 新增 `build_assets_concurrency`（重计算车道每进程协程数，默认 1）、`general_concurrency`（`general` 角色协程数，默认 2）；旧 `concurrency` 参数保留（映射 `general`，兼容测试）。并发上限由 **进程数 × 每进程协程数** 决定：默认 `2 进程 × 1 协程 = 2`；配置校验需保证 `assets 进程数 × build_assets_concurrency ≤ 2`。
+- 进程角色（目标部署）：`WORKER_LANE=assets`（多进程实例，默认 2 个，消费 `build_assets` + `rebuild_period`）/ `general`（单进程 2 协程，消费其余 kind，含 `sync_asset_quotes`，可按需扩展副本）；单机开发/测试允许 `WORKER_LANE=all`（单进程内同时起 2 协程重计算车道 + 2 协程通用车道）。**不变量：`build_assets` + `rebuild_period` 全局同时执行数 ≤ 2**。
+- 进程入口：`python -m stock_worker` 按 `WORKER_LANE` 选择角色；多进程由编排（compose 副本/进程守护）拉起，每进程独立 `Database` 连接池 —— 需按角色配置 `STOCK_DB_POOL_SIZE / STOCK_DB_MAX_OVERFLOW`（assets 进程仅需少量连接），保证 `所有 worker 进程池 + api 池 + PG 保留 ≤ max_connections`。
+- `_reaper` 由 `general` 进程运行（本身 `SKIP LOCKED` 并发安全，且只需一个实例）；自动报告调度仅在一个 `general` 进程启用，避免多进程重复入队；`assets` 进程不启动 `_reaper`/`_scheduler`。
+- 链式衔接：`sync_asset_quotes` 在 `general` 协程车道执行（检测已不做 CPU 重的推演）；`build_assets` / `rebuild_period` 由任一个 `assets` 进程领取执行（进程间通过 PG 队列解耦，不依赖同进程内传递）。
+- `report_generate` 本次不迁入重计算车道（仍在 `general` 协程 worker），后续单独立项分析（决策 7）。
+
+### 7.2 统一 300s 超时（决策 2）
+
+- 配置：`WORKER_JOB_TIMEOUT_SECONDS`（默认 300，`gt=0`），`WorkerRunner` 可构造覆盖（测试用）。
+- `runner._execute`：以 `asyncio.timeout(job_timeout_seconds)` 包住 handler 执行（含长事务/无状态 handler）：
+  - 超时 → 退出 `tenant_tx` 自动回滚（写入全部丢弃）；捕获 `TimeoutError` → 独立事务 `_mark_failed(retryable=False, error_code=JOB_TIMEOUT)`，终态 `failed`、emit `failed` 事件；
+  - `finally` 取消心跳协程；外部取消仍抛 `CancelledError` 不落失败，由 90s 租约/reaper 回收；
+  - 需核对现有 handler 不外吞 `CancelledError`（吞取消会使超时失效）。
+- 影响：`rebuild_period`（已进入重计算车道）、`strategy_eval`、大用户全量 `build_assets`、`report_generate` 等超过 300s 将被终止为 `failed`（人工已确认）。
+
+## 8. 测试与门禁要点
+
+- 单测（platform）：`claim(exclude_kinds)`；链式 `enqueue(exclude_job_id)` 配额；`quotes_pull_attempted` 不入 digest。
+- 单测/集成（review/worker）：`sync_asset_quotes` 检测不调用 `compute_daily_valuations`/`load_prices`（spy 断言）；full/auto 目标区间；证券集合含增量窗口起点持仓与保守回退；`market.daily_bar` 覆盖缺口（含 `end` 当日 stale 缺口）计算；周末/停牌/新股/可转债别名；无流水/时钟回拨空计划。补拉成功/异常/超时均继续后续 job；取消不投递；build 无网络调用（spy）；`build_assets` 成功后仍入队 `build_trade_context`；API-083 链式与 `report_generate` 不拉行情。
+- worker：车道隔离（2 个慢 `build_assets`/`rebuild_period` 占满时通用车道仍能消费）；超时终态 failed + `JOB_TIMEOUT` + 回滚 + 循环继续；stateless handler 无外层长事务。
+- API：`test_api_082_assets_build.py`（202 `type=build_assets` 不变、drain 链式两 job、活跃复用/异参 409）；`test_api_083_rebuild_period.py` 链式回归；隔离矩阵无新端点应保持通过。
+- 前端：`useStaleAssetBuild` 按 `result_ref` 跟随链、takeover 匹配两类 kind、相关 mock/断言更新。
+- 门禁：`make lint`、`make typecheck`、`make api-snapshot && make api-check && make sdk`、`make test-p2`、`make test-metrics`、`make test-isolation`。
+
+## 9. 风险与后续
+
+1. 300s 超时可能截断重任务（`rebuild_period`/`strategy_eval`/大用户全量），需上线后观测，必要时另立设计讨论按 kind 预算（本期按决策统一 300s）。
+2. 缺口检测改为“账单证券区间 × 行情缓存覆盖”的保守并集（不做逐日持仓推演）：可能多补少量日期/标的，由 `sync_daily_bars` 的真实缺口/负缓存过滤；需用交易日历、周末、停牌、新股、可转债别名等用例防止漏拉；`auto` 起点持仓表缺失时回退为全区间证券集合。
+3. 补拉 job 与 API-134 共享 kind 不同但 scope 相同，仍存在一次无效补拉的窄竞态，由前置检查 + 失败重试兜底。
+4. `build_assets` + `rebuild_period` 多进程并发上限依赖部署配置（`WORKER_LANE=assets` 副本数 × `build_assets_concurrency` ≤ 2），且多进程各自持有独立连接池，上线前须核对编排副本数与连接池预算（`max_connections`）；两 kind 共享 2 槽位，长时间 `rebuild_period` 会占用槽位使 `build_assets` 排队。
+5. `report_generate` 去掉补拉后，缺行情会直接落 blocked/degraded，需在报告侧文案中沿用最终提示语义；其内部 `build_period` 的高 CPU 与编排问题后续单独立项重构（本次仍在通用协程 worker）。

@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from stock_contracts.enums import JobStage, JobStatus
 from stock_contracts.errors import ApiError, ErrorCode, FieldError, NotFoundError
 from stock_platform.idempotency import IdempotencyStore
-from stock_platform.jobs import JobQueue
+from stock_platform.jobs import JobQueue, semantic_params
 from stock_platform.models import Job
 from stock_platform.obs import get_logger
 from stock_platform.tenant import TenantContext
@@ -277,8 +277,9 @@ async def rebuild_period_endpoint(
 ) -> JobAcceptedOut | JSONResponse:
     """API-083：按月一键编排 rounds → assets → nav → metrics（202 + Location）。
 
-    单飞 `scope_key={user_id}:period:{period}`：同参复用同一 job（X-Job-Reused），
-    异参运行中 → 409 JOB_ALREADY_RUNNING。
+    任务链：入口 `sync_asset_quotes`（单飞 scope `{user_id}:assets`，同参复用/异参 409）
+    → 链式 `rebuild_period`（`scope={user_id}:period:{period}`）；202 响应体 `type` 保持
+    `"rebuild_period"`，`job_id` 指向入口补拉 job（后续 rebuild job 通过 `result_ref` 暴露）。
     """
     ctx.forbid_admin_trades()
     user_id = ctx.require_write()
@@ -303,7 +304,8 @@ async def rebuild_period_endpoint(
 
     async with state.db.session(user_id=user_id, begin=True) as session:
         # 083 入队前检查：已有活跃 build_assets（082/134）时直接 409，避免跨 kind
-        # 运行期拿不到 `{user}:assets` advisory lock 后才以可重试失败暴露。
+        # 运行期拿不到 `{user}:assets` advisory lock 后才以可重试失败暴露；活跃
+        # sync_asset_quotes 由入口 `enqueue` 的同飞语义挡下（同参复用 / 异参 409）。
         if await state.queue.has_active(
             session, kind="build_assets", scope_key=f"{user_id}:assets"
         ):
@@ -342,13 +344,28 @@ async def rebuild_period_endpoint(
                     },
                 )
 
-        job_id, reused = await state.queue.enqueue(
-            session,
-            kind="rebuild_period",
-            user_id=user_id,
-            scope_key=f"{user_id}:period:{payload.period}",
-            params=params,
+        # 前置补拉已完成、同 period 的 rebuild_period 仍在跑 → 同参复用/异参 409
+        # （避免重复入队补拉 job 后才在链式入队阶段撞单飞）。
+        period_scope = f"{user_id}:period:{payload.period}"
+        active_rebuild = await state.queue.find_active(
+            session, kind="rebuild_period", scope_key=period_scope
         )
+        if active_rebuild is not None:
+            if semantic_params(dict(active_rebuild.params)) == params:
+                job_id, reused = active_rebuild.id, True
+            else:
+                raise ApiError(
+                    ErrorCode.JOB_ALREADY_RUNNING,
+                    detail="该时间区间的重建任务正在执行，请稍后重试",
+                )
+        else:
+            job_id, reused = await state.queue.enqueue(
+                session,
+                kind="sync_asset_quotes",
+                user_id=user_id,
+                scope_key=f"{user_id}:assets",
+                params={"mode": "auto", "follow_up": "rebuild_period", **params},
+            )
         accepted = JobAcceptedOut(
             job_id=job_id,
             type="rebuild_period",

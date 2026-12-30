@@ -52,8 +52,13 @@ async def build_period(
     include_exploratory: bool = False,
     rf_annual: Decimal = Decimal("0.015"),
     checkpoint: Checkpoint | None = None,
+    quotes_pull_attempted: bool = False,
 ) -> dict[str, Any]:
-    """按 `period` 构建 rounds/assets/nav/metrics；取消返回 `{"cancelled": True}`。"""
+    """按 `period` 构建 rounds/assets/nav/metrics；取消返回 `{"cancelled": True}`。
+
+    `quotes_pull_attempted` 由 API-083 前置 `sync_asset_quotes` 透传（仅影响缺行情提示）；
+    `report_generate` 不拉取行情，保持默认 False。
+    """
     if not period:
         raise ApiError(
             ErrorCode.INVALID_PERIOD,
@@ -81,7 +86,12 @@ async def build_period(
     if await _checkpoint(40, "assets"):
         return {"cancelled": True}
     assets = await build_assets(
-        session, user_id=user_id, clock=clock, market_data=market_data, mode="auto"
+        session,
+        user_id=user_id,
+        clock=clock,
+        market_data=market_data,
+        mode="auto",
+        quotes_pull_attempted=quotes_pull_attempted,
     )
 
     # 阶段③：nav（消费同事务 asset_daily）

@@ -44,7 +44,7 @@ def canonical_params(params: dict[str, Any]) -> str:
 # 服务端内部参数：同一业务请求重试时会重新生成，不能参与单飞语义比较。
 # 例：/imports 每次请求预建 PENDING 批次并写入 params.batch_id；若把它算进 digest，
 # 同 preview 同参数的第二次提交会被误判为“异参”而 409，而不是复用同一 job。
-_INTERNAL_PARAMS = frozenset({"batch_id"})
+_INTERNAL_PARAMS = frozenset({"batch_id", "quotes_pull_attempted"})
 
 
 def semantic_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -77,11 +77,16 @@ class JobQueue:
         priority: int = 100,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         concurrent_limit: int = USER_CONCURRENT_LIMIT,
+        exclude_job_id: str | None = None,
     ) -> tuple[str, bool]:
-        """返回 (job_id, reused)。reused=True 表示复用同参数的既有任务。"""
+        """返回 (job_id, reused)。reused=True 表示复用同参数的既有任务。
+
+        `exclude_job_id`：并发配额计数时排除自身（链式入队后续 job 时当前前置 job
+        仍处于 running，不应占用用户并发槽位）。
+        """
         digest = params_digest(params)
 
-        existing = await self._find_active(session, kind=kind, scope_key=scope_key)
+        existing = await self.find_active(session, kind=kind, scope_key=scope_key)
         if existing is not None:
             if params_digest(existing.params) == digest:
                 return existing.id, True
@@ -91,7 +96,7 @@ class JobQueue:
                 detail=f"已有任务 {existing.id} 正在执行",
             )
 
-        running = await session.scalar(
+        running_query = (
             select(func.count())
             .select_from(Job)
             .where(
@@ -99,6 +104,9 @@ class JobQueue:
                 Job.status.in_((JobStatus.PENDING.value, JobStatus.RUNNING.value)),
             )
         )
+        if exclude_job_id is not None:
+            running_query = running_query.where(Job.id != exclude_job_id)
+        running = await session.scalar(running_query)
         if int(running or 0) >= concurrent_limit:
             raise ApiError(ErrorCode.QUOTA_EXCEEDED)
 
@@ -128,7 +136,7 @@ class JobQueue:
             return inserted, False
 
         # 竞态：并发入队被单飞索引挡住 → 同参复用；异参同样 409（不能返回旧 job 骗调用方）。
-        raced = await self._find_active(session, kind=kind, scope_key=scope_key)
+        raced = await self.find_active(session, kind=kind, scope_key=scope_key)
         if raced is None:  # pragma: no cover - 理论上不可达
             raise ApiError(ErrorCode.INTERNAL_ERROR)
         if params_digest(raced.params) != digest:
@@ -138,7 +146,8 @@ class JobQueue:
             )
         return raced.id, True
 
-    async def _find_active(self, session: AsyncSession, *, kind: str, scope_key: str) -> Job | None:
+    async def find_active(self, session: AsyncSession, *, kind: str, scope_key: str) -> Job | None:
+        """同 kind/scope 的 pending/running 任务（不存在返回 None）。"""
         return await session.scalar(
             select(Job).where(
                 Job.kind == kind,
@@ -149,7 +158,7 @@ class JobQueue:
 
     async def has_active(self, session: AsyncSession, *, kind: str, scope_key: str) -> bool:
         """是否存在同 kind/scope 的 pending/running 任务（跨 kind 入队前检查用）。"""
-        return await self._find_active(session, kind=kind, scope_key=scope_key) is not None
+        return await self.find_active(session, kind=kind, scope_key=scope_key) is not None
 
     async def get(self, session: AsyncSession, job_id: str) -> Job | None:
         return await session.scalar(select(Job).where(Job.id == job_id))
@@ -207,7 +216,11 @@ class JobQueue:
 
     # ── 领取 / 心跳 ─────────────────────────────────────────
     async def claim(
-        self, session: AsyncSession, *, kinds: tuple[str, ...] | None = None
+        self,
+        session: AsyncSession,
+        *,
+        kinds: tuple[str, ...] | None = None,
+        exclude_kinds: tuple[str, ...] | None = None,
     ) -> Job | None:
         now = self._clock.now()
         selection = (
@@ -223,6 +236,8 @@ class JobQueue:
         )
         if kinds:
             selection = selection.where(Job.kind.in_(kinds))
+        if exclude_kinds:
+            selection = selection.where(Job.kind.not_in(exclude_kinds))
         claimed = await session.scalar(
             update(Job)
             .where(Job.id == selection.scalar_subquery())

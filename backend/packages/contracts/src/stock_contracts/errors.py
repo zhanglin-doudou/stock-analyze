@@ -39,6 +39,7 @@ class ErrorCode(StrEnum):
     JOB_ALREADY_RUNNING = "JOB_ALREADY_RUNNING"
     JOB_NOT_CANCELLABLE = "JOB_NOT_CANCELLABLE"
     JOB_LEASE_EXPIRED = "JOB_LEASE_EXPIRED"
+    JOB_TIMEOUT = "JOB_TIMEOUT"
     # ── 导入 ──────────────────────────────────────────────
     IMPORT_ALREADY_REVOKED = "IMPORT_ALREADY_REVOKED"
     IMPORT_COLUMNS_UNRESOLVED = "IMPORT_COLUMNS_UNRESOLVED"
@@ -253,6 +254,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
             "任务执行中断了。",
             "系统会自动重试；如持续失败请联系支持。",
             True,
+        ),
+        _p(
+            ErrorCode.JOB_TIMEOUT,
+            500,
+            "任务执行超时了。",
+            "稍后重新发起；如持续超时请联系支持。",
+            False,
         ),
         _p(
             ErrorCode.IMPORT_ALREADY_REVOKED, 409, "这次导入已经撤销过了。", "无需重复操作。", False
@@ -566,7 +574,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 74
+SEED_ERROR_COUNT = 75
 
 
 def problem_catalog() -> list[Problem]:

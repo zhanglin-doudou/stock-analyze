@@ -42,6 +42,7 @@ async def rebuild_period_job(
     period = str(params.get("period") or "")
     include_exploratory = bool(params.get("include_exploratory", False))
     rf_annual = Decimal(str(params.get("rf_annual") or "0.015"))
+    quotes_pull_attempted = bool(params.get("quotes_pull_attempted", False))
     if not period:
         raise ApiError(
             ErrorCode.INVALID_PERIOD,
@@ -66,6 +67,7 @@ async def rebuild_period_job(
         include_exploratory=include_exploratory,
         rf_annual=rf_annual,
         checkpoint=checkpoint,
+        quotes_pull_attempted=quotes_pull_attempted,
     )
     if result.get("cancelled"):
         return {"job_id": job_id, "cancelled": True}

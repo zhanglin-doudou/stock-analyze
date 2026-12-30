@@ -85,14 +85,16 @@ async def _drain_worker(
     时钟固定在 2026-07-01；`claim` 的条件 `available_at <= clock.now()` 需要先把
     pending 任务的 available_at 拨到过去（测试侧时间注入的桥接）。
     """
-    async with owner_engine.begin() as conn:
-        await conn.execute(
-            text("update platform.job set available_at = :ts where status = 'pending'"),
-            {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
-        )
     runner = WorkerRunner(settings, clock=clock)
     try:
         while True:
+            # 链式入队的新 job 默认 available_at 来自 DB now()（真实时钟）；每轮都拨到过去，
+            # 保证同步 job 链式投递的后续 build job 也能在同一 drain 内被消费。
+            async with owner_engine.begin() as conn:
+                await conn.execute(
+                    text("update platform.job set available_at = :ts where status = 'pending'"),
+                    {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
+                )
             claimed = await runner._claim_one()
             if claimed is None:
                 break
@@ -136,7 +138,7 @@ async def _job_row(engine: AsyncEngine, job_id: str) -> dict[str, Any] | None:
             (
                 await conn.execute(
                     text(
-                        "select status, stage, attempt, error_code, error, result "
+                        "select id, status, stage, attempt, error_code, error, result, result_ref "
                         "from platform.job where id = :id"
                     ),
                     {"id": job_id},
@@ -146,6 +148,19 @@ async def _job_row(engine: AsyncEngine, job_id: str) -> dict[str, Any] | None:
             .first()
         )
     return dict(row) if row is not None else None
+
+
+async def _follow_build_job(engine: AsyncEngine, entry_job_id: str) -> dict[str, Any]:
+    """入口 sync_asset_quotes 终态 → result_ref 指向的 build_assets job 行。"""
+    entry = await _job_row(engine, entry_job_id)
+    assert entry is not None and entry["status"] == "succeeded", entry
+    result = entry["result"]
+    assert isinstance(result, dict), entry
+    build_job_id = result["next_job_id"]
+    assert entry["result_ref"] == f"/api/v1/jobs/{build_job_id}"
+    job = await _job_row(engine, build_job_id)
+    assert job is not None, build_job_id
+    return job
 
 
 # ── 造数 ────────────────────────────────────────────────────
@@ -300,9 +315,8 @@ async def test_api_082_happy_first_build(
 
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    # owner 直读 job.result（固定键集合；GET /jobs 不扩 result 字段）
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None
+    # 入口 sync_asset_quotes 终态 → result_ref 指向 build_assets job（固定 result 键集合）。
+    job = await _follow_build_job(owner_engine, job_id)
     assert job["status"] == "succeeded"
     assert job["stage"] == "done"
     result = job["result"]
@@ -315,6 +329,7 @@ async def test_api_082_happy_first_build(
     # 05-29 起（含）→ 07-01：周末不写行，只统计工作日。
     expected_rows = _workdays(date(2026, 5, 29), date(2026, 7, 1))
     assert result["rows_written"] == result["rows_total"] == expected_rows
+    build_job_id = str(job["id"])
 
     job_detail = await assets_client.get(f"/api/v1/jobs/{job_id}", headers=acc.headers)
     assert job_detail.status_code == 200
@@ -335,8 +350,8 @@ async def test_api_082_happy_first_build(
     assert build["state"] == "current"
     assert body["data_as_of"] == "2026-09-30"
 
-    # AT-26：SSE 终态 done；handler 阶段的 stage 合法、progress 单调
-    events = await assets_client.get(f"/api/v1/jobs/{job_id}/events", headers=acc.headers)
+    # AT-26：SSE 终态 done；链式后续 build job 的 stage 合法、progress 单调
+    events = await assets_client.get(f"/api/v1/jobs/{build_job_id}/events", headers=acc.headers)
     assert events.status_code == 200
     assert events.headers["content-type"].startswith("text/event-stream")
     stream = events.text
@@ -533,8 +548,8 @@ async def test_api_082_incremental_summary_equals_full(
     first_job = full.json()["job_id"]
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    first_result = await _job_row(owner_engine, first_job)
-    assert first_result is not None and isinstance(first_result["result"], dict)
+    first_result = await _follow_build_job(owner_engine, first_job)
+    assert isinstance(first_result["result"], dict)
     rows_total = first_result["result"]["rows_total"]
     expected_total = _workdays(date(2026, 3, 1), date(2026, 7, 1))
     assert rows_total == expected_total
@@ -564,8 +579,8 @@ async def test_api_082_incremental_summary_equals_full(
     incremental_job = incremental.json()["job_id"]
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, incremental_job)
-    assert job is not None and isinstance(job["result"], dict)
+    job = await _follow_build_job(owner_engine, incremental_job)
+    assert isinstance(job["result"], dict)
     result = job["result"]
     assert result["mode"] == "incremental"
     assert result["rebuild_from"] == "2026-05-18"
@@ -613,8 +628,8 @@ async def test_api_082_no_data_is_ok(
     job_id = resp.json()["job_id"]
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None and isinstance(job["result"], dict)
+    job = await _follow_build_job(owner_engine, job_id)
+    assert isinstance(job["result"], dict)
     assert job["status"] == "succeeded"
     assert job["result"]["rows_total"] == 0
     assert job["result"]["status"] == "ok"
@@ -650,8 +665,8 @@ async def test_api_082_no_anchor_is_blocked(
     job_id = resp.json()["job_id"]
     await _drain_worker(settings, clock=frozen_clock, owner_engine=owner_engine)
 
-    job = await _job_row(owner_engine, job_id)
-    assert job is not None and isinstance(job["result"], dict)
+    job = await _follow_build_job(owner_engine, job_id)
+    assert isinstance(job["result"], dict)
     assert job["status"] == "succeeded"
     assert job["result"]["status"] == "blocked"
     assert job["result"]["rows_total"] == 0
@@ -715,8 +730,9 @@ async def test_api_082_missing_market_data_returns_200_failed(
     async with owner_engine.begin() as conn:
         created = await conn.execute(
             text(
-                "select count(*) from platform.job where user_id = :uid and kind = 'build_assets'"
+                "select count(*) from platform.job where user_id = :uid "
+                "and kind in ('sync_asset_quotes', 'build_assets')"
             ),
             {"uid": acc.user_id},
         )
-        assert created.scalar_one() == 0, "缺行情前置失败不应入队 build_assets job"
+        assert created.scalar_one() == 0, "缺行情前置失败不应入队 sync/build job"

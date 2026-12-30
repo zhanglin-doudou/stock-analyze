@@ -25,7 +25,7 @@ export interface StaleAssetBuild {
   /** 失败后手动重试：丢弃该 stale 代次的失败记录再重新 POST。 */
   retry(): void;
   /** 透传给 `<JobProgress onDone>`：SSE 与兜底轮询收敛到同一完成路径。 */
-  handleJobDone(status: JobStatus, _resultRef: string | null, error?: unknown): void;
+  handleJobDone(status: JobStatus, resultRef: string | null, error?: unknown): void;
 }
 
 export interface UseStaleAssetBuildOptions {
@@ -75,6 +75,13 @@ export function staleFingerprint(build: AssetBuildState): string {
 export function resetAutoBuildGuard(): void {
   autoBuildSubmissions.clear();
   missingProbes.clear();
+}
+
+/** 链式后续 job：入口 `sync_asset_quotes` 成功后 `result_ref=/api/v1/jobs/{id}`。 */
+function followUpJobId(resultRef: string | null): string | null {
+  if (!resultRef) return null;
+  const match = /^\/api\/v1\/jobs\/([^/?#]+)$/.exec(resultRef);
+  return match ? match[1] : null;
 }
 
 /** job failed 且后端未给出 7807 错误体时，用错误码兜底渲染。 */
@@ -195,8 +202,17 @@ export function useStaleAssetBuild({
   );
 
   const handleJobDone = useCallback(
-    (status: JobStatus, _resultRef: string | null, jobError?: unknown): void => {
+    (status: JobStatus, resultRef: string | null, jobError?: unknown): void => {
       if (!activeJobId) return;
+      if (status === "succeeded") {
+        const nextJobId = followUpJobId(resultRef);
+        if (nextJobId && nextJobId !== activeJobId) {
+          // 入口补拉 job 完成 → 切到链式后续构建 job 继续订阅（JobProgress 按 jobId 重连）。
+          handledJobRef.current = activeJobId;
+          setActiveJobId(nextJobId);
+          return;
+        }
+      }
       void finishJob(activeJobId, status, jobError);
     },
     [activeJobId, finishJob],
@@ -213,7 +229,9 @@ export function useStaleAssetBuild({
     async function takeover(): Promise<void> {
       try {
         const jobs = await api.jobs.list({ status: "pending,running", limit: 50 });
-        const active = jobs.items.find((item) => item.type === "build_assets");
+        const active =
+          jobs.items.find((item) => item.type === "sync_asset_quotes") ??
+          jobs.items.find((item) => item.type === "build_assets");
         if (active && !cancelled) {
           handledJobRef.current = null;
           setActiveJobId((current) => current ?? active.job_id);

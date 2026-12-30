@@ -90,14 +90,15 @@ async def _drain_worker(
     app/worker 时钟固定在 2026-07-01；`claim` 的条件是 `available_at <= clock.now()`，
     因此测试侧必须先把 pending 任务的 `available_at` 拨到过去，才能模拟“执行时刻已到”。
     """
-    async with owner_engine.begin() as conn:
-        await conn.execute(
-            text("update platform.job set available_at = :ts where status = 'pending'"),
-            {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
-        )
     runner = WorkerRunner(settings, clock=clock)
     try:
         while True:
+            # 链式入队的新 job 默认 available_at 来自 DB now()（真实时钟）；每轮都拨到过去。
+            async with owner_engine.begin() as conn:
+                await conn.execute(
+                    text("update platform.job set available_at = :ts where status = 'pending'"),
+                    {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
+                )
             claimed = await runner._claim_one()
             if claimed is None:
                 break
