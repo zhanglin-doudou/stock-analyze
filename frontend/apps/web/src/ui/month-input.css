@@ -24,7 +24,7 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  min-width: 60px;
+  min-width: 80px;
   max-width: 120px;
 }
 

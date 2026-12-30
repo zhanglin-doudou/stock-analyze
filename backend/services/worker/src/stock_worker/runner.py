@@ -7,7 +7,7 @@ import contextlib
 import os
 import signal
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from stock_contracts.clock import Clock, SystemClock
 from stock_contracts.enums import JobStatus
@@ -23,9 +23,14 @@ from stock_platform.obs import configure_logging, get_logger
 from stock_platform.ports import MarketDataSource, SectorDataSource
 from stock_platform.sector_source import create_sector_source
 
-from stock_worker.handlers import HANDLERS, WorkerServices
+from stock_worker.handlers import HANDLERS, STATELESS_HANDLERS, WorkerServices
 
 log = get_logger("stock_worker")
+
+# 重计算车道内部按 kind 独立配额：`build_assets` 与 `rebuild_period` 互不占槽（默认 2+2）。
+BUILD_ASSETS_JOB_KINDS: tuple[str, ...] = ("build_assets",)
+REBUILD_PERIOD_JOB_KINDS: tuple[str, ...] = ("rebuild_period",)
+ASSETS_JOB_KINDS: tuple[str, ...] = BUILD_ASSETS_JOB_KINDS + REBUILD_PERIOD_JOB_KINDS
 
 
 class WorkerRunner:
@@ -42,7 +47,12 @@ class WorkerRunner:
         self,
         settings: Settings | None = None,
         *,
-        concurrency: int = 2,
+        concurrency: int | None = None,
+        build_assets_concurrency: int | None = None,
+        rebuild_period_concurrency: int | None = None,
+        general_concurrency: int | None = None,
+        lane: Literal["all", "assets", "general"] | None = None,
+        job_timeout_seconds: float | None = None,
         clock: Clock | None = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -56,7 +66,31 @@ class WorkerRunner:
         self._sector_data: SectorDataSource | None = None
         self._services: WorkerServices | None = None
         self.queue = JobQueue(self.db, self.clock)
-        self.concurrency = concurrency
+        self.lane: Literal["all", "assets", "general"] = lane or self.settings.worker_lane
+        # 旧 `concurrency` 参数映射 general（兼容测试）；重计算车道内部按 kind 独立配额
+        # （build_assets / rebuild_period，默认各 2 协程）。
+        self.build_assets_concurrency = (
+            build_assets_concurrency
+            if build_assets_concurrency is not None
+            else self.settings.worker_build_assets_concurrency
+        )
+        self.rebuild_period_concurrency = (
+            rebuild_period_concurrency
+            if rebuild_period_concurrency is not None
+            else self.settings.worker_rebuild_period_concurrency
+        )
+        if general_concurrency is not None:
+            self.general_concurrency = general_concurrency
+        elif concurrency is not None:
+            self.general_concurrency = concurrency
+        else:
+            self.general_concurrency = self.settings.worker_general_concurrency
+        self.concurrency = self.general_concurrency
+        self.job_timeout_seconds = (
+            job_timeout_seconds
+            if job_timeout_seconds is not None
+            else self.settings.worker_job_timeout_seconds
+        )
         self._stopping = False
         # `stop()` 立即唤醒所有等待中的循环（等 15s/900s 的 sleep 不再阻塞退出）。
         self._stop_event = asyncio.Event()
@@ -114,11 +148,34 @@ class WorkerRunner:
 
     async def run(self) -> None:  # pragma: no cover - 长驻进程
         configure_logging(self.settings.log_level, json_output=self.settings.env == "prod")
-        log.info("worker.start", worker=self.worker_id, concurrency=self.concurrency)
-        tasks = [asyncio.create_task(self._loop()) for _ in range(self.concurrency)]
-        tasks.append(asyncio.create_task(self._reaper()))
-        if self.settings.auto_report_scheduler_enabled:
-            tasks.append(asyncio.create_task(self._scheduler()))
+        log.info(
+            "worker.start",
+            worker=self.worker_id,
+            lane=self.lane,
+            general_concurrency=self.general_concurrency,
+            build_assets_concurrency=self.build_assets_concurrency,
+            rebuild_period_concurrency=self.rebuild_period_concurrency,
+        )
+        tasks: list[asyncio.Task[None]] = []
+        if self.lane in {"all", "general"}:
+            # 通用协程车道（消费除重计算外的所有 kind，含 sync_asset_quotes）。
+            tasks.extend(
+                asyncio.create_task(self._loop(exclude_kinds=ASSETS_JOB_KINDS))
+                for _ in range(self.general_concurrency)
+            )
+            tasks.append(asyncio.create_task(self._reaper()))
+            if self.settings.auto_report_scheduler_enabled:
+                tasks.append(asyncio.create_task(self._scheduler()))
+        if self.lane in {"all", "assets"}:
+            # 重计算车道内部按 kind 独立配额（2+2）：build_assets 与 rebuild_period 互不占槽。
+            tasks.extend(
+                asyncio.create_task(self._loop(kinds=BUILD_ASSETS_JOB_KINDS))
+                for _ in range(self.build_assets_concurrency)
+            )
+            tasks.extend(
+                asyncio.create_task(self._loop(kinds=REBUILD_PERIOD_JOB_KINDS))
+                for _ in range(self.rebuild_period_concurrency)
+            )
         try:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.gather(*tasks)
@@ -161,10 +218,18 @@ class WorkerRunner:
                 log.error("worker.scheduler_failed", error=str(exc))
             await self._sleep(max(1, self.settings.auto_report_tick_seconds))
 
-    async def _loop(self) -> None:
+    async def _loop(
+        self,
+        *,
+        kinds: tuple[str, ...] | None = None,
+        exclude_kinds: tuple[str, ...] | None = None,
+    ) -> None:
         while not self._stopping:
             try:
-                claimed = await self._claim_one()
+                if kinds is None and exclude_kinds is None:
+                    claimed = await self._claim_one()
+                else:
+                    claimed = await self._claim_one(kinds=kinds, exclude_kinds=exclude_kinds)
             except Exception as exc:  # pragma: no cover - 池故障
                 log.error("worker.claim_failed", error=str(exc))
                 await self._sleep(2)
@@ -180,10 +245,15 @@ class WorkerRunner:
                 # 消费循环绝不能因单个任务的异常退出（否则并发度永久-1）。
                 log.error("worker.execute_crashed", job=claimed.get("id"), error=str(exc))
 
-    async def _claim_one(self) -> dict[str, Any] | None:
+    async def _claim_one(
+        self,
+        *,
+        kinds: tuple[str, ...] | None = None,
+        exclude_kinds: tuple[str, ...] | None = None,
+    ) -> dict[str, Any] | None:
         # 跨租户认领：任何用户的 pending 任务都要能被本 worker 领走 → owner 控制面。
         async with self.queue_db.session(begin=True) as session:
-            job = await self.queue.claim(session)
+            job = await self.queue.claim(session, kinds=kinds, exclude_kinds=exclude_kinds)
             if job is None:
                 return None
             return {
@@ -273,7 +343,8 @@ class WorkerRunner:
     async def _execute(self, job: dict[str, Any]) -> None:  # pragma: no cover - 集成测试覆盖
         job_id = str(job["id"])
         handler = HANDLERS.get(job["kind"])
-        if handler is None:
+        stateless = STATELESS_HANDLERS.get(job["kind"])
+        if handler is None and stateless is None:
             # job 行受 RLS 约束：收口必须在该任务所属租户的会话里做。
             async with self.db.tenant_tx(uuid.UUID(str(job["user_id"]))) as session:
                 await self.queue.finish(
@@ -287,10 +358,28 @@ class WorkerRunner:
             return
         heartbeat = asyncio.create_task(self._heartbeat_loop(job_id))
         try:
-            # 必须带租户上下文：ledger 业务表都启用了 RLS，会话未 SET LOCAL app.user_id
-            # 时仓储查询会看不到任何行（表现为 IMPORT_PREVIEW_NOT_FOUND 之类的假 404）。
-            async with self.db.tenant_tx(uuid.UUID(str(job["user_id"]))) as session:
-                await handler(self.queue, session, job, self.clock, self.services)
+            # 统一最大执行时长：超时 → 退出 tenant_tx 自动回滚、终态 failed + JOB_TIMEOUT，不重试。
+            async with asyncio.timeout(self.job_timeout_seconds):
+                if stateless is not None:
+                    # 无状态 handler 自行管理短事务（网络阶段不持有业务长事务）。
+                    await stateless(self.queue, self.db, job, self.clock, self.services)
+                else:
+                    assert handler is not None
+                    # 必须带租户上下文：ledger 业务表都启用了 RLS，会话未 SET LOCAL app.user_id
+                    # 时仓储查询会看不到任何行（表现为 IMPORT_PREVIEW_NOT_FOUND 之类的假 404）。
+                    async with self.db.tenant_tx(uuid.UUID(str(job["user_id"]))) as session:
+                        await handler(self.queue, session, job, self.clock, self.services)
+        except TimeoutError:
+            await self._mark_failed(
+                job,
+                error_code=ErrorCode.JOB_TIMEOUT.value,
+                error={
+                    "code": ErrorCode.JOB_TIMEOUT.value,
+                    "detail": f"任务执行超过 {self.job_timeout_seconds:g}s 上限",
+                },
+                retryable=False,
+            )
+            log.warning("worker.job_timeout", job=job_id, timeout=self.job_timeout_seconds)
         except asyncio.CancelledError:
             raise
         except ApiError as exc:

@@ -129,7 +129,7 @@ export function Nav() {
     },
     {
       key: "twr",
-      header: "月度收益（%）",
+      header: "日收益率（%）",
       render: (row) =>
         row.blocked ? (
           <span className="muted">—</span>

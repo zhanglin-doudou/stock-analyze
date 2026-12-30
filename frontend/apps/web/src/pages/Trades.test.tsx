@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import type { Trade } from "@sa/api-client";
 
 const tradeApi = vi.hoisted(() => ({ list: vi.fn() }));
 
@@ -189,41 +190,43 @@ describe("Trades · 分类多选筛选", () => {
   });
 });
 
+function makeTrade(id: string, tradeDate: string): Trade {
+  return {
+    trade_id: id,
+    trade_date: tradeDate,
+    security_code: "600519",
+    security_name: "贵州茅台",
+    side: "buy",
+    category: "buy",
+    category_label: "买入",
+    quantity: "100.0000",
+    price: "1.000000",
+    amount: "-6048.00",
+    commission: "0.00",
+    stamp_tax: "0.00",
+    other_fee: "0.00",
+    cash_balance: null,
+    cash_balance_available: false,
+    account_masked: null,
+    summary: null,
+    summary_code: null,
+    dedupe_key: `ddk_${id}`,
+    version: 1,
+    source: "import",
+    batch_id: null,
+    note: null,
+    deleted_at: null,
+    created_at: "2021-07-15T00:00:00Z",
+    updated_at: "2021-07-15T00:00:00Z",
+    provenance: null,
+    reason: null,
+  };
+}
+
 describe("Trades · 明细类型列", () => {
   it("列表用「明细类型」替代「方向」，直接渲染后端 category_label", async () => {
     tradeApi.list.mockResolvedValue({
-      items: [
-        {
-          trade_id: "trd_1",
-          trade_date: "2021-07-15",
-          security_code: "600519",
-          security_name: "贵州茅台",
-          side: "buy",
-          category: "buy",
-          category_label: "买入",
-          quantity: "100.0000",
-          price: "1.000000",
-          amount: "-6048.00",
-          commission: "0.00",
-          stamp_tax: "0.00",
-          other_fee: "0.00",
-          cash_balance: null,
-          cash_balance_available: false,
-          account_masked: null,
-          summary: null,
-          summary_code: null,
-          dedupe_key: "ddk_1",
-          version: 1,
-          source: "import",
-          batch_id: null,
-          note: null,
-          deleted_at: null,
-          created_at: "2021-07-15T00:00:00Z",
-          updated_at: "2021-07-15T00:00:00Z",
-          provenance: null,
-          reason: null,
-        },
-      ],
+      items: [makeTrade("trd_1", "2021-07-15")],
       next_cursor: null,
       has_more: false,
       meta: { data_as_of: "2026-11-06" },
@@ -235,5 +238,51 @@ describe("Trades · 明细类型列", () => {
     expect(await screen.findByText("买入")).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "明细类型" })).toBeTruthy();
     expect(screen.queryByRole("columnheader", { name: "方向" })).toBeNull();
+  });
+});
+
+describe("Trades · 追加分页与操作", () => {
+  it("点击下一页追加行而不覆盖，操作列无编辑按钮", async () => {
+    tradeApi.list
+      .mockResolvedValueOnce({
+        items: [makeTrade("trd_1", "2026-11-06")],
+        next_cursor: "cursor-2",
+        has_more: true,
+        meta: { data_as_of: "2026-11-06" },
+        etag: null,
+      })
+      .mockResolvedValueOnce({
+        items: [makeTrade("trd_2", "2026-11-05")],
+        next_cursor: null,
+        has_more: false,
+        meta: { data_as_of: "2026-11-06" },
+        etag: null,
+      });
+
+    renderTrades("/trades");
+    expect(await screen.findByText("2026-11-06")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(screen.getByRole("button", { name: "软删" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+
+    expect(await screen.findByText("2026-11-05")).toBeTruthy();
+    expect(screen.getByText("2026-11-06")).toBeTruthy();
+    expect(tradeApi.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "cursor-2" }),
+    );
+  });
+
+  it("回到顶部仅滚动页面，不重新请求", async () => {
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    renderTrades("/trades");
+    await waitFor(() => expect(tradeApi.list).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "回到顶部" }));
+
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(tradeApi.list).toHaveBeenCalledTimes(1);
+    scrollSpy.mockRestore();
   });
 });

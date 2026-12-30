@@ -410,3 +410,69 @@ async def test_fail_or_retry_does_not_overwrite_terminal_job(
     job = await _load(db, queue, job_id)
     assert job.status == JobStatus.SUCCEEDED.value
     assert job.error_code is None
+
+
+# ── 链式入队：配额排除自身 / 内部参数不入 digest ────────────
+
+
+async def test_enqueue_exclude_job_id_skips_self_in_quota(
+    db: Database, queue: JobQueue, user_id: uuid.UUID
+) -> None:
+    first_id, _ = await _enqueue(db, queue, user_id)
+    with pytest.raises(ApiError) as excinfo:
+        await _enqueue(db, queue, user_id, concurrent_limit=1)
+    assert excinfo.value.code is ErrorCode.QUOTA_EXCEEDED
+
+    second_id, reused = await _enqueue(
+        db, queue, user_id, concurrent_limit=1, exclude_job_id=first_id
+    )
+    assert reused is False
+    assert second_id != first_id
+    assert await _load(db, queue, second_id) is not None
+
+
+async def test_internal_param_quotes_pull_attempted_not_in_digest(
+    db: Database, queue: JobQueue, user_id: uuid.UUID
+) -> None:
+    scope = f"{user_id}:assets"
+    first_id, reused = await _enqueue(
+        db,
+        queue,
+        user_id,
+        kind="build_assets",
+        scope=scope,
+        params={"mode": "auto", "quotes_pull_attempted": False},
+    )
+    assert reused is False
+    same_id, reused = await _enqueue(
+        db,
+        queue,
+        user_id,
+        kind="build_assets",
+        scope=scope,
+        params={"mode": "auto", "quotes_pull_attempted": True},
+    )
+    assert reused is True
+    assert same_id == first_id
+
+
+# ── 车道过滤：claim(kinds/exclude_kinds) ────────────────────
+
+
+async def test_claim_supports_kinds_and_exclude_kinds(
+    db: Database, queue: JobQueue, user_id: uuid.UUID
+) -> None:
+    assets_id, _ = await _enqueue(
+        db, queue, user_id, kind="build_assets", scope=f"{user_id}:assets"
+    )
+    general_id, _ = await _enqueue(
+        db, queue, user_id, kind="import_commit", scope=f"{user_id}:general"
+    )
+    async with db.session(begin=True) as session:
+        claimed_assets = await queue.claim(session, kinds=("build_assets", "rebuild_period"))
+    assert claimed_assets is not None and claimed_assets.id == assets_id
+    async with db.session(begin=True) as session:
+        claimed_general = await queue.claim(
+            session, exclude_kinds=("build_assets", "rebuild_period")
+        )
+    assert claimed_general is not None and claimed_general.id == general_id

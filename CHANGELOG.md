@@ -2,6 +2,38 @@
 
 本项目变更按时间倒序记录（最新在顶部）。原分散在 [README.md](README.md) 与 [AGENTS.md](AGENTS.md) 中的阶段交付说明统一迁移到本文件；新增变更请追加到顶部对应日期下。
 
+## 2026-12-30
+
+### 报告链统一改为 `sync_asset_quotes → rebuild_period → report_generate`（统一单飞语义）
+
+- API-039 与自动报告调度入口改为 `sync_asset_quotes`（单飞 `{user}:assets`，`params={mode:"auto", follow_up:"rebuild_period", period, include_exploratory:false, rf_annual:"0.015", report_id, report_type, trigger}`）；补拉后链式 `rebuild_period` 透传 `quotes_pull_attempted` 与 `follow_up:"report_generate"` + `report_id/report_type/trigger`，成功再链式 `report_generate`；202 响应 `type` 保持 `"report_generate"`，`job_id` 指向入口 sync job，逐段 `result_ref=/api/v1/jobs/{id}` 暴露。
+- 统一单飞语义：API-082/083/039 与自动调度共享入口 `{user}:assets`（sync 同参复用/异参 409）、同 period `{user}:period:{period}`（rebuild 异参 409）、`report_generate` 按 `{user}:report:{type}:{period}:{trigger}` 单飞；API-039/调度器入队前预检活跃 `report_generate`/`rebuild_period`，命中直接 409。
+- API-129 报告 SSE 支持多段前置链同流逐段切换（sync 进度 → `build_done` → rebuild 进度 → `build_done` → `report_generate` step/done）；`get_latest_for_report` 按 `report_id` 不限 kind 取最新 job。
+- 测试：更新/新增 API-039 入口断言与 API-083 跨入口单飞 409、调度器入口 job、sync 透传报告字段、API-129 三段链 SSE；同步 API-Catalog API-039/083/129、设计文档 §2.3/决策 7/风险 5 与 CHANGELOG。
+
+### `sync_asset_quotes` 按持仓区间按需拉取行情（清仓后不再计入）
+
+- 缺口检测 `detect_asset_quote_gaps` 改为按买卖数量经 `PositionReplay` 推演每只证券的持仓区间（与估值持仓重放同源；跳过债券/伪代码/货基、可转债归并 canonical），多段持仓分别求需求区间；清仓后需求区间止于清仓前最后一个工作日，不再拉到 `end`，部分卖出仍持有则延续到 `end`。
+- 按持仓区间与 `market.daily_bar` 缓存覆盖求缺口（回溯窗 45d 仅在有需求时生效）；`auto` 增量窗口起点持仓直接从买卖推演裁剪到 `window_from`，不再读取 `review.asset_daily_holding` 及「持仓表缺失回退全区间」保守分支；移除 `HoldingDailyRepository.latest_date_on_or_before`。
+- 新增集成测试覆盖清仓不拉到 end、清仓后已覆盖不产生缺口、部分卖出仍拉至 end；同步设计文档 §3.2/§3.3/风险 2 与决策 6。
+
+### 报告生成改为前置链式 job（复用 `rebuild_period`）
+
+- API-039 / 自动报告调度入口改为前置 `rebuild_period`（`scope={user}:period:{period}`，`params={period, include_exploratory:false, rf_annual:"0.015", follow_up:"report_generate", report_id, report_type, trigger}`）；重建成功同事务链式入队 `report_generate` 并 `finish result_ref=/api/v1/jobs/{report_job_id}`；前置重建取消/失败不投递后续 job；202 响应 `type` 保持 `"report_generate"`，`job_id` 指向前置 job。
+- `report_generate` 移除内嵌 `build_period`（只读工具取数 + LLM 生成，不拉行情），终态 `result_ref=report_id`；修复内嵌重计算导致的职责混合与 300s 超时风险。
+- `JobQueue.get_latest_for_report` 按 `params.report_id` 不限 kind 取最新 job（前置 rebuild 也带 `report_id`）；API-129 报告 SSE 在前置重建成功后同一条流自动切换到 `report_generate`（`build_done` progress 提示、切换重置事件游标），列表/详情按最新 job 终态映射失败/取消。
+- 同步 API-Catalog API-039/083/129 与 §5.2、设计文档 §2.3/风险 5、旧报告设计数据流说明；新增/更新 API-039/129 与 worker 链式集成测试。
+
+### 资产构建链路重构：行情补拉独立 job + Worker 车道隔离 + 统一 300s 超时
+
+- 新增前置 job `sync_asset_quotes`（无状态 handler，短读事务检测 → 无事务整批补拉 → 短事务入队后续 + finish 并暴露 `result_ref=/api/v1/jobs/{next_job_id}`）：`full`/`auto` 目标区间 → 账单涉及证券/需求日期（增量含窗口起点持仓，缺失保守回退）→ `market.daily_bar` 覆盖求缺口（含 `end` stale 缺口）→ 调 `sync_daily_bars` 一次；**不调用 `compute_daily_valuations`/`load_prices`** 做纯内存推演。
+- `build_assets` 移除所有行情检测/补拉分支（新增内部参数 `quotes_pull_attempted` 仅影响缺行情最终提示）；`rebuild_period` 透传 `quotes_pull_attempted`；`report_generate` 不再拉取行情（默认 false）。
+- API-082 202 响应 `type` 保持 `"build_assets"`、API-083 保持 `"rebuild_period"`；`job_id` 均指向入口 `sync_asset_quotes`，后续 job 由 `result_ref` 承接；链路入队排除自身并发配额（`enqueue(..., exclude_job_id=...)`）；同参复用/异参 409 与补拉取消（终态 cancelled 不投递）语义落地；API-134 增加活跃补拉前置检查。
+- Worker 按 kind 分车道：`WORKER_LANE=assets` 只消费 `build_assets` + `rebuild_period`，车道内两类任务各自独立并发配额（默认每进程 2+2 协程，`WORKER_BUILD_ASSETS_CONCURRENCY` / `WORKER_REBUILD_PERIOD_CONCURRENCY`，互不占槽；多进程仍由 compose 编排管理，跨进程总并发 = 副本数 × 每进程配额）；`general` 消费其余 kind（单进程 2 协程，含 `sync_asset_quotes`）；`all` 为单机开发/测试兼容。`JobQueue.claim` 支持 `exclude_kinds`；`_reaper`/自动报告调度仅在 general 车道。
+- 所有 job kind 统一最大执行时长 300s（`WORKER_JOB_TIMEOUT_SECONDS`，`WorkerRunner` 可覆盖）；超时回滚事务、终态 `failed` + 新增错误码 `JOB_TIMEOUT`、不重试。
+- 前端 `useStaleAssetBuild` 接管匹配 `sync_asset_quotes` + `build_assets`，收到入口 job 终态后按 `result_ref` 续订后续 build job。
+- 设计见 [资产行情补拉与 Worker 车道设计](docs/architecture/2026-12-30-assets-quote-prefetch-and-worker-lanes.md)；同步 API-Catalog §2/§3/§4/§5 与 `make api-snapshot`。
+
 ## 2026-12-29
 
 ### 认知策略正文保存支持保留/清空规则

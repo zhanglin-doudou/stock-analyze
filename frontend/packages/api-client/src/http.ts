@@ -978,8 +978,10 @@ export function createClient(options: ClientOptions) {
 
   const trades = {
     async list(query: ListTradesQuery = {}): Promise<TradePage> {
-      // 契约 TradePage + 客户端附加的 meta（响应头 data_as_of 由后端 meta 中间件注入）。
-      const { data, headers } = await send<TradePageDocument & { meta?: { data_as_of?: string } }>({
+      // 契约 TradePage + 客户端附加的 meta（data_as_of 来自响应体最近有效流水业务日）。
+      const { data, headers } = await send<
+        TradePageDocument & { data_as_of?: string | null }
+      >({
         path: "/trades",
         query: {
           limit: query.limit,
@@ -1001,7 +1003,7 @@ export function createClient(options: ClientOptions) {
         items: data.items ?? [],
         next_cursor: nextCursor,
         has_more: data.has_more ?? nextCursor !== null,
-        meta: { data_as_of: data.meta?.data_as_of ?? "" },
+        meta: { data_as_of: data.data_as_of ?? "" },
         etag: headers.get("ETag"),
       };
     },

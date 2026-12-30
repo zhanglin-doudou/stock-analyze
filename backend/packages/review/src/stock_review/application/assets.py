@@ -24,6 +24,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import bisect
 import hashlib
 import uuid
 from dataclasses import dataclass, field
@@ -33,6 +35,7 @@ from typing import Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_contracts.benchmark import CALENDAR_BENCHMARK_ID, bar_symbol_for
 from stock_contracts.clock import SHANGHAI, Clock
 from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.enums import JobStatus
@@ -40,6 +43,7 @@ from stock_contracts.errors import ApiError, ErrorCode
 from stock_contracts.preferences import DEFAULT_MARKET_SESSIONS
 from stock_core.fifo import build_rounds
 from stock_ledger.models import Trade
+from stock_platform.db import Database
 from stock_platform.jobs import JobQueue
 from stock_platform.market_models import DailyBar
 from stock_platform.obs import get_logger
@@ -130,6 +134,12 @@ ASSET_DEFINITION_VERSION = "2.9"
 SAFETY_DAYS = 45
 # 水位线重叠窗：PG `now()` = 事务开始时间，覆盖「长事务晚提交」竞态。
 WATERMARK_OVERLAP = timedelta(hours=1)
+# 交易日历参考标的（与日历基准同源；`market.daily_bar` 只存真实交易日）。
+QUOTE_CALENDAR_SYMBOL = bar_symbol_for(CALENDAR_BENCHMARK_ID)
+# 补拉阶段内部预算（< 300s 总超时；超时按「attempted、补拉失败」继续链式交付）。
+PULL_TIMEOUT_SECONDS = 240
+# 链式后续 job 的 result_ref：`/api/v1/jobs/{job_id}`（前端据此续订）。
+JOB_RESULT_REF_PREFIX = "/api/v1/jobs/"
 
 # 行状态（asset_daily.status）
 ROW_STATUS_OK = "ok"
@@ -183,6 +193,31 @@ class AssetPoint:
     status_reason: str | None
     remark: str | None
     definition_version: str
+
+
+@dataclass(slots=True)
+class QuoteGapPlan:
+    """`sync_asset_quotes` 检测结果：按标的的行情缺口区间（闭区间）。
+
+    只由账单/持仓/`asset_build_state` 与 `market.daily_bar` 缓存覆盖求得，
+    不做估值推演；`by_symbol` 只包含有缺口的标的。
+    """
+
+    mode: str
+    window_from: date | None
+    window_to: date | None
+    by_symbol: dict[str, list[tuple[date, date]]] = field(default_factory=dict)
+
+    @property
+    def has_gaps(self) -> bool:
+        return bool(self.by_symbol)
+
+    def summary(self) -> dict[str, list[list[str]]]:
+        """JSON 友好摘要（job.result / 日志用）。"""
+        return {
+            symbol: [[start.isoformat(), end.isoformat()] for start, end in gaps]
+            for symbol, gaps in sorted(self.by_symbol.items())
+        }
 
 
 @dataclass(slots=True)
@@ -1055,9 +1090,9 @@ async def precheck_market_data(
     与 `build_assets` 的 `_market_as_of` 同源判定（`market.daily_bar` 最大交易日）：
     - 仅对 live+本地缓存端口生效；replay / 纯透传端口没有本地缓存，缺个别标的属于
       既有 blocked/degraded 行语义（设计 §4.1 AT-08），不在前置拦截；
-    - 缓存全空/整段未覆盖时也不再拦：可补拉的行情源由 `build_assets` 在构建内补拉一次
-      （设计 §6.5），补拉后仍缺才以 blocked 行 + 最终提示表达；只有「有本地缓存却无法
-      补拉」的端口保留前置拦截；
+    - 缓存全空/整段未覆盖时也不再拦：可补拉的行情源由前置独立 job `sync_asset_quotes`
+      补拉一次（2026-12-30 设计），补拉后仍缺才以 blocked 行 + 最终提示表达；只有
+      「有本地缓存却无法补拉」的端口保留前置拦截；
     - 无有效流水（构建=清空 + reset）或构建窗口为空（时钟回拨）→ 不算缺行情；
     - 缓存最新交易日 ≥ 窗口起点 → 可建（个别日期/标的缺行情仍走既有降级语义）。
 
@@ -1066,7 +1101,7 @@ async def precheck_market_data(
     if getattr(market_data, "get_cached_bars", None) is None:
         return None
     if isinstance(market_data, SyncableMarketSource):
-        # 构建内会按缺失标的 + 缺失区间补拉一次，不再判成「doomed job」。
+        # 前置 `sync_asset_quotes` 会按账单涉及的证券/日期区间补齐缺口，不再判成 doomed job。
         return None
     repo = AssetRepository(session)
     trades_all = await repo.load_trades_including_deleted(user_id)
@@ -1096,88 +1131,491 @@ async def precheck_market_data(
     )
 
 
-async def _pull_missing_quotes(
-    market_data: SyncableMarketSource,
-    missing: dict[str, tuple[date, date]],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """按「缺失标的 + 缺失日期区间」补拉一次日线，返回 (补拉的标的, 失败的标的)。
-
-    区间取「首个缺行情日期 − `PRICE_LOOKBACK`」到「最后一个缺行情日期」：估值只需要当日
-    或之前最近一个收盘价，向前多留回溯窗是为了在停牌/节假日/上市首日之前也能找到可用
-    的前收盘；不拉资产表窗口以外的更早区间。`sync_daily_bars` 内部只补真实缺口（已覆盖
-    区间与「上游确认无数据」的负缓存都不会重复请求），因此退市/停牌标的不会被反复拉取。
-    **整批一次调用**（同步层按标的做跨进程单飞 + 3 次重试）；单个标的失败不影响其余标的。
-    """
-    targets: list[str] = []
-    starts: list[date] = []
-    ends: list[date] = []
-    pulled: list[str] = []
-    failed: list[str] = []
-    for symbol, (first, last) in sorted(missing.items()):
-        start = first - PRICE_LOOKBACK
-        if start > last:
-            continue
-        targets.append(symbol)
-        starts.append(start)
-        ends.append(last)
-        pulled.append(symbol)
-    if targets:
-        # 统一区间 [最早起点, 最晚终点]：plan_fetch 逐标的判缺口，不会多拉已覆盖段。
-        try:
-            _bars, symbol_failed = await market_data.sync_daily_bars(
-                targets, min(starts), max(ends)
-            )
-        except (ApiError, RuntimeError) as exc:
-            # 整批失败（行情源不可用/连接中断）：不影响本轮构建，行级仍按缺行情降级。
-            failed.extend(targets)
-            log.warning(
-                "assets.quotes_pull_failed",
-                symbols=len(targets),
-                start=min(starts).isoformat(),
-                end=max(ends).isoformat(),
-                error=f"{type(exc).__name__}: {exc}",
-            )
+def _merge_gap_intervals(gaps: list[tuple[date, date]]) -> list[tuple[date, date]]:
+    """合并重叠/相邻的缺口区间（闭区间）。"""
+    if not gaps:
+        return []
+    ordered = sorted(gaps)
+    merged: list[tuple[date, date]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + timedelta(days=1):
+            merged[-1] = (prev_start, max(prev_end, end))
         else:
-            failed.extend(symbol_failed)
-    return tuple(pulled), tuple(failed)
+            merged.append((start, end))
+    return merged
 
 
-async def _pull_stale_quotes(
-    market_data: SyncableMarketSource,
-    stale: dict[str, date],
-    target: date,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """对 data_as_of 当天行情不是最新的标的定向补拉一次（最近收盘次日 ~ `target`）。
-
-    与缺行情补拉同样**整批一次调用**（同步层按标的做跨进程单飞 + 3 次重试）；
-    `sync_daily_bars` 内部只补真实缺口，停牌/退市标的不会产生无意义的上游请求。
-    """
-    pulled: list[str] = []
-    failed: list[str] = []
-    targets: list[str] = []
-    starts: list[date] = []
-    for symbol, last_bar in sorted(stale.items()):
-        start = last_bar + timedelta(days=1)
-        if start > target:
+def _missing_calendar_intervals(
+    calendar: list[date],
+    cached: set[date],
+    *,
+    pull_from: date,
+    end: date,
+) -> list[tuple[date, date]]:
+    """按交易日历求 `[pull_from, end]` 内缺失的连续交易日段。"""
+    intervals: list[tuple[date, date]] = []
+    run_start: date | None = None
+    run_last: date | None = None
+    for day in calendar:
+        if day < pull_from or day > end:
             continue
-        targets.append(symbol)
-        starts.append(start)
-        pulled.append(symbol)
-    if targets:
-        try:
-            _bars, symbol_failed = await market_data.sync_daily_bars(targets, min(starts), target)
-        except (ApiError, RuntimeError) as exc:
-            failed.extend(targets)
-            log.warning(
-                "assets.stale_quotes_pull_failed",
-                symbols=len(targets),
-                start=min(starts).isoformat(),
-                end=target.isoformat(),
-                error=f"{type(exc).__name__}: {exc}",
+        if day in cached:
+            if run_start is not None and run_last is not None:
+                intervals.append((run_start, run_last))
+            run_start = None
+            run_last = None
+            continue
+        if run_start is None:
+            run_start = day
+        run_last = day
+    if run_start is not None and run_last is not None:
+        intervals.append((run_start, run_last))
+    return intervals
+
+
+def _weekday_span(start: date, end: date) -> tuple[date, date] | None:
+    """把持仓区间收敛到资产表实际写行的周一~周五；无工作日返回 None。"""
+    while start.weekday() >= 5:
+        start += timedelta(days=1)
+    while end.weekday() >= 5:
+        end -= timedelta(days=1)
+    return (start, end) if start <= end else None
+
+
+def _quote_holding_intervals(
+    live: list[Trade],
+    *,
+    window_from: date,
+    end: date,
+    bond_alias: dict[str, str],
+    fund_codes: frozenset[str],
+    rights: RightsResolution,
+) -> dict[str, list[tuple[date, date]]]:
+    """按买卖数量推演每只证券需要行情的持仓区间（纯计算，不估值/不读行情）。
+
+    口径与 `build_assets` 持仓重放同源（`PositionReplay`）：买入/送转/配股/新股中签
+    加数量，卖出减数量，超卖截断到 0；清仓（买后数量归 0）当日资产表按 qty=0 跳过
+    估值，需求区间止于清仓前最后一个工作日，清仓之后不再计入补拉区间；再次买入则
+    另起一段持仓区间。区间按目标窗口 `[window_from, end]` 裁剪（auto 增量窗口起点
+    已持仓的标的自动从 `window_from` 起算）。
+    """
+    open_from: dict[str, date] = {}
+    raw: dict[str, list[tuple[date, date]]] = {}
+    for step in PositionReplay(alias=bond_alias, rights=rights, fund_codes=fund_codes).run(live):
+        symbol = step.security_code
+        if not symbol or not needs_quote(symbol):
+            continue
+        if step.quantity_after_units > 0:
+            open_from.setdefault(symbol, step.trade_date)
+            continue
+        started = open_from.pop(symbol, None)
+        if started is not None:
+            raw.setdefault(symbol, []).append((started, step.trade_date - timedelta(days=1)))
+    for symbol, started in open_from.items():
+        raw.setdefault(symbol, []).append((started, end))
+
+    intervals: dict[str, list[tuple[date, date]]] = {}
+    for symbol, segments in raw.items():
+        clipped: list[tuple[date, date]] = []
+        for segment_start, segment_end in segments:
+            span = _weekday_span(max(segment_start, window_from), min(segment_end, end))
+            if span is not None:
+                clipped.append(span)
+        if clipped:
+            intervals[symbol] = clipped
+    return intervals
+
+
+def _symbol_quote_gaps(
+    *,
+    calendar: list[date],
+    calendar_set: set[date],
+    cached_sorted: list[date],
+    cached: set[date],
+    intervals: list[tuple[date, date]],
+) -> list[tuple[date, date]]:
+    """按持仓区间求单只证券的行情缺口（区间外尤其是清仓后不再要求覆盖）。"""
+    gaps: list[tuple[date, date]] = []
+    for first_needed, last_needed in intervals:
+        pull_from = first_needed - PRICE_LOOKBACK
+        prior_index = bisect.bisect_right(cached_sorted, first_needed)
+        prior_last = cached_sorted[prior_index - 1] if prior_index > 0 else None
+        if prior_last is None or prior_last < pull_from:
+            # 需求起点之前（含回溯窗）没有任何收盘价 → 该持有区间整段补拉。
+            gaps.append((pull_from, last_needed))
+            continue
+        gaps.extend(
+            _missing_calendar_intervals(calendar, cached, pull_from=first_needed, end=last_needed)
+        )
+        last_index = bisect.bisect_right(cached_sorted, last_needed)
+        last_before_end = cached_sorted[last_index - 1] if last_index > 0 else None
+        if (
+            last_needed not in cached
+            and (last_before_end is None or last_before_end < last_needed)
+            and (not calendar or last_needed in calendar_set or calendar[-1] < last_needed)
+        ):
+            gap_start = (
+                max(pull_from, last_before_end + timedelta(days=1))
+                if last_before_end is not None
+                else pull_from
             )
-        else:
-            failed.extend(symbol_failed)
-    return tuple(pulled), tuple(failed)
+            gaps.append((gap_start, last_needed))
+    return gaps
+
+
+async def detect_asset_quote_gaps(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    clock: Clock,
+    mode: str,
+) -> QuoteGapPlan:
+    """`sync_asset_quotes` 检测阶段：目标日期区间 → 持仓区间 → 缓存覆盖求缺口。
+
+    持仓区间由账单买卖数量经 `PositionReplay` 推演（与估值同源，不调用
+    `compute_daily_valuations` / `load_prices`，不读行情）；清仓后不再计入需求区间，
+    只按实际持仓区间求缺口。
+    """
+    if mode not in {"auto", "full"}:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知构建模式: {mode}")
+    repo = AssetRepository(session)
+    _, data_ready_after, _ = await _load_market_prefs(session, user_id)
+    trades_all = await repo.load_trades_including_deleted(user_id)
+    live = [trade for trade in trades_all if trade.deleted_at is None]
+    end = valuation_end(clock, data_ready_after=data_ready_after)
+    if not live:
+        return QuoteGapPlan(mode=mode, window_from=None, window_to=None)
+    start = min(trade.trade_date for trade in live)
+    if end < start:
+        return QuoteGapPlan(mode=mode, window_from=None, window_to=None)
+
+    count_all, version_sum, max_updated = _fingerprint(trades_all)
+    state = await repo.get_state(user_id)
+
+    # ── 1) 目标日期区间（与 build_assets 增量判定同源；不涉及估值计算）──
+    full = (
+        mode == "full"
+        or state is None
+        or state.definition_version != ASSET_DEFINITION_VERSION
+        or state.last_built_through is None
+        or start != state.start_date
+        or end < state.last_built_through
+    )
+    if not full and state is not None and await repo.has_blocked_rows(user_id):
+        full = True
+    if not full and state is not None:
+        latest_bar = await session.scalar(
+            select(func.max(DailyBar.trade_date)).where(DailyBar.trade_date <= clock.today())
+        )
+        market_changed = state.data_as_of != latest_bar
+        if market_changed and (
+            state.data_as_of is None or (end - state.data_as_of).days > SAFETY_DAYS - 1
+        ):
+            full = True
+    dirty_date: date | None = None
+    if not full and state is not None:
+        fingerprint_changed = (count_all, version_sum, max_updated) != (
+            state.last_trade_count,
+            state.last_trade_version_sum,
+            state.last_trade_updated_at,
+        )
+        if fingerprint_changed:
+            watermark = state.last_trade_updated_at
+            if watermark is None:
+                full = True
+            else:
+                dirty_rows = await repo.dirty_trades(
+                    user_id, since_updated_at=watermark - WATERMARK_OVERLAP
+                )
+                if any(trade.version > 1 for trade in dirty_rows) or not dirty_rows:
+                    full = True
+                else:
+                    dirty_date = min(trade.trade_date for trade in dirty_rows)
+    rebuild_from = start
+    if not full and state is not None:
+        last = state.last_built_through
+        assert last is not None
+        rebuild_from = max(
+            start, min(last + timedelta(days=1), end - timedelta(days=SAFETY_DAYS - 1))
+        )
+        if dirty_date is not None:
+            rebuild_from = min(rebuild_from, dirty_date)
+        first_balance_date = min(
+            (trade.trade_date for trade in live if is_cash_balance(trade)), default=None
+        )
+        if (
+            first_balance_date is not None
+            and start < first_balance_date
+            and rebuild_from <= first_balance_date
+        ):
+            full = True
+        elif rebuild_from > start:
+            prev_row = await repo.latest(
+                user_id,
+                definition_version=ASSET_DEFINITION_VERSION,
+                on_or_before=rebuild_from - timedelta(days=1),
+            )
+            if prev_row is None:
+                full = True
+    window_from = start if full else rebuild_from
+
+    # ── 2) 按买卖数量推演各证券需行情的持仓区间（清仓后不再计入）──
+    bond_alias, _ = build_bond_alias((trade.security_code, trade.security_name) for trade in live)
+    fund_codes = money_fund_codes(live)
+    rights = rights_resolution(live, bond_alias=bond_alias)
+    hold_intervals = _quote_holding_intervals(
+        live,
+        window_from=window_from,
+        end=end,
+        bond_alias=bond_alias,
+        fund_codes=fund_codes,
+        rights=rights,
+    )
+    if not hold_intervals:
+        return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end)
+
+    # ── 3) 查缓存覆盖并求补拉区间 ────────────────────────────────
+    query_from = (
+        min(segment[0] for segments in hold_intervals.values() for segment in segments)
+        - PRICE_LOOKBACK
+    )
+    cached: dict[str, set[date]] = {symbol: set() for symbol in hold_intervals}
+    rows = await session.execute(
+        select(DailyBar.symbol, DailyBar.trade_date).where(
+            DailyBar.adjust == "",
+            DailyBar.symbol.in_(list(hold_intervals)),
+            DailyBar.trade_date >= query_from,
+            DailyBar.trade_date <= end,
+        )
+    )
+    for symbol, trade_date in rows:
+        if symbol in cached:
+            cached[symbol].add(trade_date)
+    calendar_values = await session.scalars(
+        select(DailyBar.trade_date)
+        .where(
+            DailyBar.adjust == "",
+            DailyBar.symbol == QUOTE_CALENDAR_SYMBOL,
+            DailyBar.trade_date >= query_from,
+            DailyBar.trade_date <= end,
+        )
+        .distinct()
+    )
+    calendar = sorted(
+        set(calendar_values) | {trade_date for dates in cached.values() for trade_date in dates}
+    )
+    calendar_set = set(calendar)
+
+    by_symbol: dict[str, list[tuple[date, date]]] = {}
+    for symbol, intervals in sorted(hold_intervals.items()):
+        gaps = _symbol_quote_gaps(
+            calendar=calendar,
+            calendar_set=calendar_set,
+            cached_sorted=sorted(cached[symbol]),
+            cached=cached[symbol],
+            intervals=intervals,
+        )
+        merged = _merge_gap_intervals([(s, e) for s, e in gaps if s <= e])
+        if merged:
+            by_symbol[symbol] = merged
+    return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end, by_symbol=by_symbol)
+
+
+async def pull_quote_gaps(
+    market_data: SyncableMarketSource,
+    plan: QuoteGapPlan,
+) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
+    """按缺口计划整批补拉一次，返回 (尝试标的, 失败标的, 是否阶段超时)。
+
+    整批/单标的失败/阶段超时只记录日志，不抛错（后续链式交付仍继续）。
+    """
+    targets = sorted(plan.by_symbol)
+    if not targets:
+        return (), (), False
+    starts = [start for gaps in plan.by_symbol.values() for start, _ in gaps]
+    ends = [end for gaps in plan.by_symbol.values() for _, end in gaps]
+    pull_start = min(starts)
+    pull_end = max(ends)
+    try:
+        async with asyncio.timeout(PULL_TIMEOUT_SECONDS):
+            _bars, symbol_failed = await market_data.sync_daily_bars(targets, pull_start, pull_end)
+    except TimeoutError:
+        log.warning(
+            "assets.quotes_pull_timeout",
+            symbols=len(targets),
+            start=pull_start.isoformat(),
+            end=pull_end.isoformat(),
+        )
+        return tuple(targets), tuple(targets), True
+    except Exception as exc:
+        # 整批失败（行情源不可用/连接中断）：不影响链式交付，行级仍按缺行情降级。
+        log.warning(
+            "assets.quotes_pull_failed",
+            symbols=len(targets),
+            start=pull_start.isoformat(),
+            end=pull_end.isoformat(),
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return tuple(targets), tuple(targets), False
+    log.info(
+        "assets.quotes_pull",
+        symbols=len(targets),
+        failed=list(symbol_failed),
+        start=pull_start.isoformat(),
+        end=pull_end.isoformat(),
+    )
+    return tuple(targets), tuple(symbol_failed), False
+
+
+async def _enqueue_asset_follow_up(
+    queue: JobQueue,
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    follow_up: str,
+    params: dict[str, Any],
+    quotes_pull_attempted: bool,
+    exclude_job_id: str,
+) -> str:
+    """链式入队后续构建 job（并发配额排除当前补拉 job 自身）。"""
+    if follow_up == "build_assets":
+        mode = str(params.get("mode") or "auto")
+        job_id, _reused = await queue.enqueue(
+            session,
+            kind="build_assets",
+            user_id=user_id,
+            scope_key=f"{user_id}:assets",
+            params={"mode": mode, "quotes_pull_attempted": quotes_pull_attempted},
+            exclude_job_id=exclude_job_id,
+        )
+        return job_id
+    if follow_up == "rebuild_period":
+        period = str(params.get("period") or "")
+        if not period:
+            raise ApiError(
+                ErrorCode.INVALID_PERIOD,
+                detail="rebuild_period 需要 period(YYYY-MM / YYYY / YYYY-MM-DD..YYYY-MM-DD)",
+            )
+        follow_params: dict[str, Any] = {
+            "period": period,
+            "include_exploratory": bool(params.get("include_exploratory", False)),
+            "rf_annual": str(params.get("rf_annual") or "0.015"),
+            "quotes_pull_attempted": quotes_pull_attempted,
+        }
+        report_id = str(params.get("report_id") or "")
+        report_type = str(params.get("report_type") or "")
+        if report_id or report_type:
+            if not report_id or report_type not in {"monthly", "annual"}:
+                raise ApiError(
+                    ErrorCode.VALIDATION_ERROR,
+                    detail="报告前置链需要 report_id 与合法的 report_type",
+                )
+            # 报告链：补拉 → rebuild_period → report_generate，透传报告元数据。
+            follow_params["follow_up"] = "report_generate"
+            follow_params["report_id"] = report_id
+            follow_params["report_type"] = report_type
+            follow_params["trigger"] = str(params.get("trigger") or "manual")
+        job_id, _reused = await queue.enqueue(
+            session,
+            kind="rebuild_period",
+            user_id=user_id,
+            scope_key=f"{user_id}:period:{period}",
+            params=follow_params,
+            exclude_job_id=exclude_job_id,
+        )
+        return job_id
+    raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知后续任务: {follow_up or '(空)'}")
+
+
+async def sync_asset_quotes_job(
+    queue: JobQueue,
+    db: Database,
+    job: dict[str, Any],
+    clock: Clock,
+    market_data: MarketDataSource,
+) -> dict[str, Any]:
+    """无状态 handler：detecting → 取消检查 → pulling → 取消检查 → chaining。
+
+    三段事务边界：短读事务检测 → 无事务网络补拉 → 短事务入队后续 job + finish 本 job。
+    """
+    user_id = uuid.UUID(str(job["user_id"]))
+    job_id = str(job["id"])
+    params: dict[str, Any] = dict(job.get("params") or {})
+    mode = str(params.get("mode") or "auto")
+    follow_up = str(params.get("follow_up") or "")
+    if follow_up not in {"build_assets", "rebuild_period"}:
+        raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知后续任务: {follow_up or '(空)'}")
+
+    await queue.progress_committed(user_id, job_id, percent=10, stage="detecting")
+    async with db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=clock, mode=mode)
+
+    # 取消检查点（detecting 后）：取消 → finish CANCELLED，不补拉、不投递后续。
+    async with db.tenant_tx(user_id) as session:
+        if await queue.is_cancel_requested(session, job_id):
+            await queue.finish(
+                session,
+                job_id,
+                status=JobStatus.CANCELLED,
+                result={"cancelled": True, "gaps": plan.summary()},
+            )
+            return {"job_id": job_id, "cancelled": True}
+
+    pulled: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+    timed_out = False
+    pull_attempted = plan.has_gaps and isinstance(market_data, SyncableMarketSource)
+    if pull_attempted:
+        assert isinstance(market_data, SyncableMarketSource)
+        await queue.progress_committed(user_id, job_id, percent=40, stage="pulling")
+        pulled, failed, timed_out = await pull_quote_gaps(market_data, plan)
+
+    await queue.progress_committed(user_id, job_id, percent=80, stage="chaining")
+    async with db.tenant_tx(user_id) as session:
+        if await queue.is_cancel_requested(session, job_id):
+            await queue.finish(
+                session,
+                job_id,
+                status=JobStatus.CANCELLED,
+                result={
+                    "cancelled": True,
+                    "quotes_pull_attempted": pull_attempted,
+                    "pulled": list(pulled),
+                    "failed": list(failed),
+                    "gaps": plan.summary(),
+                },
+            )
+            return {"job_id": job_id, "cancelled": True}
+        next_job_id = await _enqueue_asset_follow_up(
+            queue,
+            session,
+            user_id=user_id,
+            follow_up=follow_up,
+            params=params,
+            quotes_pull_attempted=pull_attempted,
+            exclude_job_id=job_id,
+        )
+        payload: dict[str, Any] = {
+            "mode": mode,
+            "follow_up": follow_up,
+            "next_job_id": next_job_id,
+            "window_from": _jsonable(plan.window_from),
+            "window_to": _jsonable(plan.window_to),
+            "quotes_pull_attempted": pull_attempted,
+            "pulled": list(pulled),
+            "failed": list(failed),
+            "timed_out": timed_out,
+            "gaps": plan.summary(),
+        }
+        await queue.finish(
+            session,
+            job_id,
+            status=JobStatus.SUCCEEDED,
+            result=payload,
+            result_ref=f"{JOB_RESULT_REF_PREFIX}{next_job_id}",
+        )
+    return {"job_id": job_id, **payload}
 
 
 async def acquire_assets_lock(session: AsyncSession, user_id: uuid.UUID) -> bool:
@@ -1208,10 +1646,13 @@ async def build_assets(
     clock: Clock,
     market_data: MarketDataSource,
     mode: str = "auto",
+    quotes_pull_attempted: bool = False,
 ) -> AssetBuildSummary:
     """构建/增量更新该用户资产表；事务由调用方持有（不 commit / rollback）。
 
     `mode="full"` 强制全量；`"auto"` 按指纹 + 水位线 + 安全窗增量（无变化 → no-op）。
+    行情补拉由前置独立 job `sync_asset_quotes` 完成，本函数**不检测/不补拉行情**；
+    `quotes_pull_attempted` 仅用于缺行情的最终提示文案。
     """
     if mode not in {"auto", "full"}:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知构建模式: {mode}")
@@ -1455,7 +1896,6 @@ async def build_assets(
     oversell_proceeds = {
         e.trade_id: e.proceeds_units for e in fifo_result.data_errors if e.kind == "oversell"
     }
-    quotes_pull_attempted = False
 
     def _valuate() -> _DailyValuations:
         """用当前行情视图（`ladder` / `market_causes` / `market_as_of`）做一次纯内存推演。"""
@@ -1500,43 +1940,8 @@ async def build_assets(
                 frac,
             )
 
-    # 7b) 缺行情自愈（设计 §6.5）：先按 blocked 行定位「缺的标的 + 缺失日期区间」，向
-    #     可补拉的行情源（live + 本地缓存）**补拉一次**，再用补拉后的行情重算一次。
-    #     只补拉一次、不循环不递归；补拉后仍缺则 blocked 行与 state 原因给出最终提示。
-    # 7c) 估值末日 end 当天「行情不是最新」的持仓标的（同步失败/晚发布，或整个缓存落后
-    #     于 end）同样定向补拉一次，区间为最近收盘次日 ~ end；放在缺行情补拉重算之后，
-    #     确保本轮新出现的陈旧标的也被覆盖；补拉成功则该日行恢复 ok，仍陈旧则由 state
-    #     原因与 `_build_state_view` 判为 stale。
-    if isinstance(market_data, SyncableMarketSource):
-        if valuations.missing_quotes:
-            quotes_pull_attempted = True
-            pulled, pull_failed = await _pull_missing_quotes(market_data, valuations.missing_quotes)
-            log.info(
-                "assets.quotes_pull",
-                user_id=str(user_id),
-                symbols=pulled,
-                failed=pull_failed,
-            )
-            if pulled:
-                ladder, market_causes = await load_prices(market_data, symbols, price_from, end)
-                # 补拉可能推进行情覆盖日：重算 as_of，避免把刚补齐的日期仍按「未覆盖」降级。
-                market_as_of = await _market_as_of(session, market_data, clock)
-                valuations = _valuate()
-        if valuations.stale_quotes:
-            quotes_pull_attempted = True
-            pulled_stale, stale_failed = await _pull_stale_quotes(
-                market_data, valuations.stale_quotes, end
-            )
-            log.info(
-                "assets.stale_quotes_pull",
-                user_id=str(user_id),
-                symbols=pulled_stale,
-                failed=stale_failed,
-            )
-            if pulled_stale:
-                ladder, market_causes = await load_prices(market_data, symbols, price_from, end)
-                market_as_of = await _market_as_of(session, market_data, clock)
-                valuations = _valuate()
+    # 行情补拉已前置到独立 job `sync_asset_quotes`：本函数只做纯计算与落库。
+    pull_attempted = quotes_pull_attempted
 
     build_mode = BUILD_MODE_FULL if full else BUILD_MODE_INCREMENTAL
 
@@ -1683,7 +2088,7 @@ async def build_assets(
         holdings_status = BUILD_STATUS_OK
     state_reason = _state_reason(overall_status, fifo_error=fifo_error_now, oversell=oversell_now)
     blocked_rows = sum(1 for row in valuations.rows if row["status"] == ROW_STATUS_BLOCKED)
-    if blocked_rows and quotes_pull_attempted:
+    if blocked_rows and pull_attempted:
         # 补拉一次后仍缺行情：state 原因给用户最终提示（前端直接渲染后端文案，不做判断）。
         state_reason = (
             f"{state_reason}；{MISSING_QUOTE_FINAL_REASON}"
@@ -2042,6 +2447,7 @@ async def build_assets_job(
     job_id = str(job["id"])
     params: dict[str, Any] = dict(job.get("params") or {})
     mode = str(params.get("mode") or "auto")
+    quotes_pull_attempted = bool(params.get("quotes_pull_attempted", False))
 
     await queue.progress_committed(user_id, job_id, percent=10, stage="recomputing", message=None)
     if await queue.is_cancel_requested(session, job_id):
@@ -2050,7 +2456,12 @@ async def build_assets_job(
 
     await queue.progress_committed(user_id, job_id, percent=80, stage="writing", message=None)
     summary = await build_assets(
-        session, user_id=user_id, clock=clock, market_data=market_data, mode=mode
+        session,
+        user_id=user_id,
+        clock=clock,
+        market_data=market_data,
+        mode=mode,
+        quotes_pull_attempted=quotes_pull_attempted,
     )
     await queue.progress_committed(user_id, job_id, percent=100, stage="finalizing", message=None)
 
@@ -2091,19 +2502,24 @@ __all__ = [
     "MISSING_QUOTE_FINAL_REASON",
     "NO_ANCHOR_REASON",
     "OVERSELL_REASON",
+    "PULL_TIMEOUT_SECONDS",
     "SAFETY_DAYS",
     "WATERMARK_OVERLAP",
     "AssetBuildState",
     "AssetBuildSummary",
     "AssetPoint",
     "MarketDataMissing",
+    "QuoteGapPlan",
     "align_to_trading_day",
     "build_assets",
     "build_assets_job",
     "compute_daily_valuations",
+    "detect_asset_quote_gaps",
     "last_trading_day",
     "list_assets",
     "market_data_cutoff",
     "precheck_market_data",
+    "pull_quote_gaps",
+    "sync_asset_quotes_job",
     "valuation_end",
 ]

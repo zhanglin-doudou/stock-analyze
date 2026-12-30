@@ -16,7 +16,8 @@ from datetime import UTC, date, datetime
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import update
+from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncEngine
 from stock_contracts.enums import JobStatus
 from stock_platform.config import Settings
 from stock_platform.db import Database
@@ -134,6 +135,63 @@ async def test_create_report_accepted_and_idempotent(
     assert replay.headers.get("Idempotency-Replayed") == "true"
 
 
+async def test_create_report_enqueues_sync_asset_quotes_precondition(
+    client: httpx.AsyncClient,
+    api_prefix: str,
+    user: object,
+    owner_engine: AsyncEngine | None,
+) -> None:
+    """API-039 入口 job 为前置 sync_asset_quotes（→ rebuild_period → report_generate）。"""
+    assert owner_engine is not None
+    user_id = user.user_id  # type: ignore[attr-defined]
+    created = await _create_report(client, api_prefix, user.headers)  # type: ignore[attr-defined]
+
+    async with owner_engine.begin() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text("select kind, scope_key, params, status from platform.job where id = :id"),
+                    {"id": created["job_id"]},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    assert row is not None
+    assert row["kind"] == "sync_asset_quotes"
+    assert row["scope_key"] == f"{user_id}:assets"
+    assert row["status"] == "pending"
+    params = row["params"]
+    assert params == {
+        "mode": "auto",
+        "follow_up": "rebuild_period",
+        "period": "2026-05",
+        "include_exploratory": False,
+        "rf_annual": "0.015",
+        "report_id": created["report_id"],
+        "report_type": "monthly",
+        "trigger": "manual",
+    }
+
+    # 同报告/同 period 链路运行中再次发起（新幂等键）→ 409 JOB_ALREADY_RUNNING。
+    conflict = await client.post(
+        f"{api_prefix}/reports",
+        json={"type": "monthly", "period": "2026-05"},
+        headers={**user.headers, **_idem()},  # type: ignore[attr-defined]
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "JOB_ALREADY_RUNNING"
+
+    # 统一单飞：入口补拉共享 `{user}:assets`，同 period 的 API-083 异参 → 409。
+    rebuild = await client.post(
+        f"{api_prefix}/jobs/rebuild-period",
+        json={"period": "2026-05"},
+        headers={**user.headers, **_idem()},  # type: ignore[attr-defined]
+    )
+    assert rebuild.status_code == 409, rebuild.text
+    assert rebuild.json()["code"] == "JOB_ALREADY_RUNNING"
+
+
 async def test_create_report_validation(
     client: httpx.AsyncClient,
     api_prefix: str,
@@ -190,10 +248,18 @@ async def test_get_report_cross_tenant_not_found(
 
 
 async def test_list_reports_latest_two_per_period(
-    client: httpx.AsyncClient, api_prefix: str, user: object
+    client: httpx.AsyncClient, api_prefix: str, user: object, app_db: Database
 ) -> None:
     for period in ("2025-04", "2026-04", "2026-05"):
-        await _create_report(client, api_prefix, user.headers, period=period)  # type: ignore[attr-defined]
+        created = await _create_report(client, api_prefix, user.headers, period=period)  # type: ignore[attr-defined]
+        # 统一单飞：入口 sync_asset_quotes 共享 `{user}:assets`；先把上一期入口
+        # job 置终态，才能继续创建下一期的报告（仅测列表分组，不执行真实任务）。
+        async with app_db.tenant_tx(user.user_id) as session:  # type: ignore[attr-defined]
+            await session.execute(
+                update(Job)
+                .where(Job.id == str(created["job_id"]))
+                .values(status=JobStatus.SUCCEEDED.value)
+            )
 
     resp = await client.get(f"{api_prefix}/reports?type=monthly", headers=user.headers)  # type: ignore[attr-defined]
     assert resp.status_code == 200, resp.text

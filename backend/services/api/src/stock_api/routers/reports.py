@@ -1,8 +1,9 @@
 """报告生成 / 列表 / 详情（API-039~041，2026-12-13 报告设计）。
 
 * API-039 POST：校验 type/period → 写 `review.report(pending)`（模板快照）→ 入队
-  `report_generate`（单飞 scope 含 trigger）→ 202 `report_id/job_id` + Location；同
-  `Idempotency-Key` 重放同一 `report_id`。
+  前置链入口 `sync_asset_quotes`（单飞 `{user}:assets`）→ 链式 `rebuild_period`
+  （`{user}:period:{period}`）→ `report_generate`（`{user}:report:{type}:{period}:{trigger}`）
+  → 202 `report_id/job_id` + Location；同 `Idempotency-Key` 重放同一 `report_id`。
 * API-040 GET：按 period 倒序分组，默认每 period 最新 2 份；`include_all=true` 必须
   带 period（返回该期全量）。
 * API-041 GET：薄元数据 + assistant 正文 + `turn_id`（前端据此拉 trace）；
@@ -211,15 +212,44 @@ async def create_report_endpoint(
             skill_content=skill_content,
             skill_hash=skill_hash,
         )
+        # 统一单飞语义（与 API-082/083/自动调度共享队列 scope）：
+        # 1) 同报告 scope 已有 report_generate 在跑 → 409；
+        # 2) 同 period 已有 rebuild_period 在跑（含其他输入的链）→ 409；
+        # 3) 入口 sync_asset_quotes 共享 `{user}:assets`（同参复用、异参 409）。
+        report_scope = f"{user_id}:report:{payload.type}:{payload.period}:manual"
+        existing_report = await state.queue.find_active(
+            session, kind="report_generate", scope_key=report_scope
+        )
+        if existing_report is not None:
+            raise ApiError(
+                ErrorCode.JOB_ALREADY_RUNNING,
+                detail=f"已有任务 {existing_report.id} 正在执行",
+            )
+        active_rebuild = await state.queue.find_active(
+            session,
+            kind="rebuild_period",
+            scope_key=f"{user_id}:period:{payload.period}",
+        )
+        if active_rebuild is not None:
+            raise ApiError(
+                ErrorCode.JOB_ALREADY_RUNNING,
+                detail="该时间区间的重建任务正在执行，请稍后重试",
+            )
+        # 报告链：sync_asset_quotes（补拉行情）→ rebuild_period（数据构建）
+        # → report_generate（只读取数 + LLM 生成），逐段 result_ref 切换。
         job_id, reused = await state.queue.enqueue(
             session,
-            kind="report_generate",
+            kind="sync_asset_quotes",
             user_id=user_id,
-            scope_key=f"{user_id}:report:{payload.type}:{payload.period}:manual",
+            scope_key=f"{user_id}:assets",
             params={
-                "report_id": report_id,
-                "type": payload.type,
+                "mode": "auto",
+                "follow_up": "rebuild_period",
                 "period": payload.period,
+                "include_exploratory": False,
+                "rf_annual": "0.015",
+                "report_id": report_id,
+                "report_type": payload.type,
                 "trigger": "manual",
             },
         )
@@ -484,6 +514,19 @@ async def stream_report_events(
     )
 
 
+def _follow_up_job_id(result_ref: str | None) -> str | None:
+    """解析 `result_ref=/api/v1/jobs/{job_id}` 的后续 job id（与前端续订正则同口径）。"""
+    if not result_ref:
+        return None
+    prefix = f"{_JOBS_PREFIX}/"
+    if not result_ref.startswith(prefix):
+        return None
+    candidate = result_ref[len(prefix) :]
+    if not candidate or any(ch in candidate for ch in "/?#"):
+        return None
+    return candidate
+
+
 async def _report_event_stream(
     state: AppState,
     user_id: UUID,
@@ -492,11 +535,17 @@ async def _report_event_stream(
     initial_status: str,
     after_seq: int,
 ) -> AsyncIterator[str]:
-    """轮询 job_event 转 SSE：`report`→step，终态→done/error，其余→progress。"""
+    """轮询 job_event 转 SSE：`report`→step，终态→done/error，其余→progress。
+
+    报告链路为 `rebuild_period`（前置数据构建）→ `report_generate`；前置 job
+    成功且 `result_ref` 指向后续 job 时，同一条流自动切换并继续推送后续 job
+    事件（切换时重置事件游标，避免不同 job 的 seq 混用）。
+    """
     queue: JobQueue = state.queue
     report_id = str(meta["report_id"])
     period = meta["period"]
     last_seq = after_seq
+    current_job_id = job_id
     last_keepalive = time.monotonic()
     status = initial_status
     latest_message: str | None = None
@@ -506,11 +555,13 @@ async def _report_event_stream(
     while True:
         emitted_terminal = False
         job_status = status
+        job_kind = "report_generate"
+        next_job_id: str | None = None
         result: dict[str, Any] = {}
         error_code: str | None = None
         error_body: dict[str, Any] | None = None
         async with state.db.session(user_id=user_id, begin=True) as session:
-            job = await queue.get_for_user(session, user_id, job_id)
+            job = await queue.get_for_user(session, user_id, current_job_id)
             if job is None:
                 yield _sse_frame(
                     "error",
@@ -523,6 +574,9 @@ async def _report_event_stream(
                     },
                 )
                 return
+            job_kind = str(job.kind or "")
+            if job_kind != "report_generate":
+                next_job_id = _follow_up_job_id(job.result_ref)
             job_status = job.status
             status = job.status
             result = dict(job.result or {})
@@ -530,7 +584,7 @@ async def _report_event_stream(
             error_body = dict(job.error or {}) if job.error else None
             if job.message:
                 latest_message = job.message
-            events = await queue.events_since(session, job_id, after_seq=last_seq)
+            events = await queue.events_since(session, current_job_id, after_seq=last_seq)
             for ev in events:
                 last_seq = ev.seq
                 payload = dict(ev.payload or {})
@@ -555,7 +609,25 @@ async def _report_event_stream(
                         event_id=ev.seq,
                     )
                     continue
-                if ev.type in (JobStatus.SUCCEEDED.value, JobStatus.CANCELLED.value):
+                if ev.type == JobStatus.SUCCEEDED.value:
+                    if job_kind != "report_generate" and next_job_id is not None:
+                        # 前置数据构建完成：不发 done，由外层切换到后续生成 job。
+                        continue
+                    emitted_terminal = True
+                    yield _sse_frame(
+                        "done",
+                        _done_payload(
+                            report_id=report_id,
+                            period=period,
+                            status=ev.type,
+                            result=result,
+                            latest_message=latest_message,
+                            at=at,
+                        ),
+                        event_id=ev.seq,
+                    )
+                    continue
+                if ev.type == JobStatus.CANCELLED.value:
                     emitted_terminal = True
                     yield _sse_frame(
                         "done",
@@ -605,6 +677,28 @@ async def _report_event_stream(
                 )
 
         if job_status in _TERMINAL_STATUSES:
+            if job_status == JobStatus.SUCCEEDED.value and next_job_id is not None:
+                # 前置重建成功 → 切到后续 report_generate job 继续推送同一事件流。
+                build_done_message = "数据准备完成，开始生成报告"
+                latest_message = build_done_message
+                yield _sse_frame(
+                    "progress",
+                    {
+                        "report_id": report_id,
+                        "period": period,
+                        "seq": last_seq,
+                        "progress": 100,
+                        "stage": "build_done",
+                        "message": build_done_message,
+                        "latest_message": latest_message,
+                        "status": JobStatus.RUNNING.value,
+                        "at": None,
+                    },
+                )
+                current_job_id = next_job_id
+                last_seq = 0
+                status = JobStatus.PENDING.value
+                continue
             if not emitted_terminal:
                 # 重连落在终态之后：补发一次终态，保证客户端能收尾。
                 if job_status == JobStatus.FAILED.value:

@@ -269,6 +269,7 @@ async def list_trades_endpoint(
             filters=filters,
             sort=sort or "-trade_date",
         )
+        data_as_of = await TradeRepository(session).latest_trade_date(user_id)
         reason_map: dict[str, ReasonDTO] = {}
         if dtos:
             rows = await reason_service.active_by_dedupe(
@@ -293,7 +294,12 @@ async def list_trades_endpoint(
             for dto in dtos
         ]
         return JSONResponse(
-            content={"items": projected, "next_cursor": next_cursor, "has_more": has_more},
+            content={
+                "items": projected,
+                "next_cursor": next_cursor,
+                "has_more": has_more,
+                "data_as_of": data_as_of.isoformat() if data_as_of else None,
+            },
             headers={"ETag": etag_header},
         )
 
@@ -302,6 +308,7 @@ async def list_trades_endpoint(
         items=[_trade_out(dto, reason_map.get(compute_dedupe_key(dto))) for dto in dtos],
         next_cursor=next_cursor,
         has_more=has_more,
+        data_as_of=data_as_of,
     )
 
 

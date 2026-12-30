@@ -472,10 +472,6 @@ export function RoundDetail() {
   return (
     <div className="detail-page">
       <header className="detail-head">
-        <Link className="detail-back" to="/rounds">
-          ← 返回回合列表
-        </Link>
-        <div className="detail-eyebrow">交易 · 回合详情</div>
         {round ? (
           <h1 className="detail-title">
             {round.security_code} {round.security_name}

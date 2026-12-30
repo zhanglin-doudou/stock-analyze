@@ -50,11 +50,13 @@ if await queue.is_cancel_requested(session, job_id):
 ```python
 # WorkerRunner.run() 启动
 tasks = [
-    asyncio.create_task(self._loop()),       # concurrency 个（默认 2）
-    asyncio.create_task(self._reaper()),     # 定时扫 lease_until 过期的 running 任务
+    asyncio.create_task(self._loop()),       # general 协程数（默认 2）；assets 车道按 kind 拆两组
+    asyncio.create_task(self._reaper()),     # 定时扫 lease_until 过期的 running 任务（仅 general/all）
 ]
 ```
-**为什么要 reaper**：worker 进程崩溃后，running 状态的任务会"悬挂"——租约回收把它们标记 expired / 重试，不让它们永远卡住。
+**为什么 reaper**：worker 进程崩溃后，running 状态的任务会"悬挂"——租约回收把它们标记 expired / 重试，不让它们永远卡住。
+
+**车道与配额**：`WORKER_LANE=assets` 只消费 `build_assets` 与 `rebuild_period`，车道内按 kind 拆成两套独立循环——`build_assets` 每进程 2 协程、`rebuild_period` 每进程 2 协程（`WORKER_BUILD_ASSETS_CONCURRENCY` / `WORKER_REBUILD_PERIOD_CONCURRENCY`，默认 2+2，互不占槽）；`general` 消费其余 kind（`exclude_kinds=("build_assets","rebuild_period")`，默认 2 协程）；`all` 为单机开发/测试兼容（同时起 2+2 + 2）。多进程由 compose 编排管理（应用内不 fork/不起 `multiprocessing.Process`），跨进程总并发 = 副本数 × 每进程配额；每进程独立连接池，扩副本前先核对 `max_connections` 预算。
 
 ### 5. 双连接池：数据面必须 `app`，队列控制面用 `owner`
 

@@ -232,6 +232,7 @@ describe("人物画像页（/persona）", () => {
     expect(
       await screen.findByDisplayValue("http://localhost:5173/s?token=shr_x&type=persona"),
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看分享链接" })).toBeTruthy();
   });
 
   it("缺少规则评估时展示调整认知策略入口并携带期间参数", async () => {

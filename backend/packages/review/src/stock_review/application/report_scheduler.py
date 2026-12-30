@@ -5,7 +5,8 @@
   用 FrozenClock + 假日历单测；不做 I/O。
 - `run_auto_reports` 负责跨租户编排（worker 以 owner 会话调用）：
   `insert ... on conflict do nothing` 先占位（部分唯一索引硬去重）→ 入队
-  `report_generate` → 记 `enqueued`；超窗未生成则记 `missed`（不补跑）。
+  `sync_asset_quotes`（→ `rebuild_period` → `report_generate` 前置链）→ 记 `enqueued`；
+  超窗未生成则记 `missed`（不补跑）。
 - 触发窗口：上一 period 的最后交易日 T 的 `trigger_time`（Asia/Shanghai）起，
   宽限 `grace_days` 个自然日内；bars 未同步则窗口内只重试不入队。
 """
@@ -21,7 +22,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
-from stock_contracts.errors import ApiError
+from stock_contracts.errors import ApiError, ErrorCode
 from stock_core.trading_calendar import last_trading_day_of_month, last_trading_day_of_year
 from stock_platform.config import Settings
 from stock_platform.ids import new_id
@@ -288,15 +289,31 @@ async def run_auto_reports(
             if created is None:
                 continue
             try:
+                if (
+                    await queue.find_active(
+                        session,
+                        kind="rebuild_period",
+                        scope_key=f"{user_id}:period:{plan.period}",
+                    )
+                    is not None
+                ):
+                    raise ApiError(
+                        ErrorCode.JOB_ALREADY_RUNNING,
+                        detail="该时间区间的重建任务正在执行，请稍后重试",
+                    )
                 await queue.enqueue(
                     session,
-                    kind="report_generate",
+                    kind="sync_asset_quotes",
                     user_id=user_id,
-                    scope_key=f"{user_id}:report:{plan.report_type}:{plan.period}:auto",
+                    scope_key=f"{user_id}:assets",
                     params={
-                        "report_id": report_id,
-                        "type": plan.report_type,
+                        "mode": "auto",
+                        "follow_up": "rebuild_period",
                         "period": plan.period,
+                        "include_exploratory": False,
+                        "rf_annual": "0.015",
+                        "report_id": report_id,
+                        "report_type": plan.report_type,
                         "trigger": "auto",
                     },
                 )

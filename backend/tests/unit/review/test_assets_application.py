@@ -21,15 +21,14 @@ from stock_review.application.assets import (
     MISSING_PRICE_PREFIX,
     MISSING_QUOTE_HINT,
     OVERSELL_REASON,
-    PRICE_LOOKBACK,
     STALE_QUOTE_REASON_PREFIX,
-    _pull_missing_quotes,
-    _pull_stale_quotes,
+    QuoteGapPlan,
     _ratio_units,
     _session_notice,
     align_to_trading_day,
     compute_daily_valuations,
     market_data_cutoff,
+    pull_quote_gaps,
     valuation_end,
 )
 from stock_review.application.rebuild import rights_resolution
@@ -1304,55 +1303,109 @@ class _RecordingSyncSource:
         return 0, tuple(symbol for symbol in symbols if symbol in self._failed)
 
 
-async def test_pull_missing_quotes_batches_all_symbols_into_one_call() -> None:
-    """缺行情补拉：所有标的合并成**一次** sync_daily_bars（而非逐标的 N 次）。"""
+async def test_pull_quote_gaps_batches_all_symbols_into_one_call() -> None:
+    """缺口补拉：所有标的合并成**一次** sync_daily_bars（而非逐标的 N 次）。"""
     source = _RecordingSyncSource()
-    missing = {
-        "000938": (date(2026, 11, 20), date(2026, 11, 27)),
-        "600519": (date(2026, 11, 18), date(2026, 11, 25)),
-    }
-    pulled, failed = await _pull_missing_quotes(source, missing)  # type: ignore[arg-type]
+    plan = QuoteGapPlan(
+        mode="auto",
+        window_from=date(2026, 11, 18),
+        window_to=date(2026, 11, 27),
+        by_symbol={
+            "000938": [(date(2026, 11, 20), date(2026, 11, 27))],
+            "600519": [(date(2026, 11, 18), date(2026, 11, 25))],
+        },
+    )
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
 
     assert pulled == ("000938", "600519")
     assert failed == ()
+    assert timed_out is False
     assert len(source.calls) == 1
     symbols, start, end = source.calls[0]
     assert symbols == ("000938", "600519")
-    # 区间 = [最早缺失日 − 回溯窗, 最晚缺失日]
-    assert start == date(2026, 11, 18) - PRICE_LOOKBACK
+    assert start == date(2026, 11, 18)
     assert end == date(2026, 11, 27)
 
 
-async def test_pull_missing_quotes_reports_failed_symbols() -> None:
+async def test_pull_quote_gaps_reports_failed_symbols() -> None:
     source = _RecordingSyncSource(failed=("600519",))
-    pulled, failed = await _pull_missing_quotes(
-        source,
-        {
-            "000938": (date(2026, 11, 27), date(2026, 11, 27)),
-            "600519": (date(2026, 11, 27), date(2026, 11, 27)),
+    plan = QuoteGapPlan(
+        mode="auto",
+        window_from=date(2026, 11, 27),
+        window_to=date(2026, 11, 27),
+        by_symbol={
+            "000938": [(date(2026, 11, 27), date(2026, 11, 27))],
+            "600519": [(date(2026, 11, 27), date(2026, 11, 27))],
         },
-    )  # type: ignore[arg-type]
+    )
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
 
     assert pulled == ("000938", "600519")
     assert failed == ("600519",)
+    assert timed_out is False
 
 
-async def test_pull_stale_quotes_batches_all_symbols_into_one_call() -> None:
+class _RaisingSyncSource:
+    async def sync_daily_bars(
+        self, symbols, start: date, end: date, *, skip_up_to_date: bool = False
+    ) -> tuple[int, tuple[str, ...]]:
+        raise RuntimeError("upstream down")
+
+
+async def test_pull_quote_gaps_swallows_batch_error() -> None:
+    source = _RaisingSyncSource()
+    plan = QuoteGapPlan(
+        mode="auto",
+        window_from=date(2026, 11, 27),
+        window_to=date(2026, 11, 27),
+        by_symbol={"600519": [(date(2026, 11, 18), date(2026, 11, 27))]},
+    )
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
+
+    assert pulled == ("600519",)
+    assert failed == ("600519",)
+    assert timed_out is False
+
+
+async def test_pull_quote_gaps_returns_noop_when_no_gaps() -> None:
     source = _RecordingSyncSource()
-    target = date(2026, 11, 27)
-    pulled, failed = await _pull_stale_quotes(
-        source,
-        {"000938": date(2026, 11, 26), "600519": date(2026, 11, 24)},
-        target,
-    )  # type: ignore[arg-type]
+    plan = QuoteGapPlan(mode="auto", window_from=None, window_to=None)
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
+    assert (pulled, failed, timed_out) == ((), (), False)
+    assert source.calls == []
 
-    assert pulled == ("000938", "600519")
-    assert failed == ()
-    assert len(source.calls) == 1
-    symbols, start, end = source.calls[0]
-    assert symbols == ("000938", "600519")
-    assert start == date(2026, 11, 25)  # 最早「最近收盘次日」
-    assert end == target
+
+async def test_pull_quote_gaps_marks_timeout() -> None:
+    from stock_review.application import assets as assets_module
+
+    class _SlowSyncSource:
+        async def sync_daily_bars(
+            self, symbols, start: date, end: date, *, skip_up_to_date: bool = False
+        ) -> tuple[int, tuple[str, ...]]:
+            import asyncio
+
+            await asyncio.sleep(0.05)
+            return 0, ()
+
+    original = assets_module.PULL_TIMEOUT_SECONDS
+    assets_module.PULL_TIMEOUT_SECONDS = 0.001
+    try:
+        plan = QuoteGapPlan(
+            mode="auto",
+            window_from=date(2026, 11, 27),
+            window_to=date(2026, 11, 27),
+            by_symbol={"600519": [(date(2026, 11, 18), date(2026, 11, 27))]},
+        )
+        pulled, failed, timed_out = await pull_quote_gaps(
+            _SlowSyncSource(),
+            plan,  # type: ignore[arg-type]
+        )
+    finally:
+        assets_module.PULL_TIMEOUT_SECONDS = original
+
+    assert pulled == ("600519",)
+    assert failed == ("600519",)
+    assert timed_out is True
 
 
 class TestMarketDataCutoff:

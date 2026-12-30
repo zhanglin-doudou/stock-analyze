@@ -50,7 +50,7 @@ const total = trades.reduce((sum, trade) => sum + Number(trade.amount), 0);
 
 ### 报告分享（2026-12-18）
 
-- `/reports` 右侧 `.reports-period` 日历上方是统一分享入口 `components/SharePopover.tsx`（报告分享与画像分享共用）：按钮文案统一「生成链接」，弹层只保留分享内容安全提示 + 链接/复制/图片分享/撤销；「图片分享」使用下载图标，调 API-172 对 `share.url` 截图并按 `html title_时间戳.png` 下载，`device` 由 `lib/shareImage.ts` 按移动端/桌面端区分（移动端 440 设备宽度）；报告侧打开时用 API-130 回显活跃链接，创建 API-043 直接使用后端 `share.url`，撤销 API-045 走 `AlertDialog` 二次确认，失败留在弹层内重试。
+- `/reports` 右侧 `.reports-period` 日历上方是统一分享入口 `components/SharePopover.tsx`（报告分享与画像分享共用）：按钮文案无活跃链接为「生成分享链接」、已有链接为「查看分享链接」，弹层只保留分享内容安全提示 + 链接/复制/图片分享/撤销；「图片分享」使用下载图标，调 API-172 对 `share.url` 截图并按 `html title_时间戳.png` 下载，`device` 由 `lib/shareImage.ts` 按移动端/桌面端区分（移动端 440 设备宽度）；报告侧打开时用 API-130 回显活跃链接，创建 API-043 直接使用后端 `share.url`，撤销 API-045 走 `AlertDialog` 二次确认，失败留在弹层内重试。
 - 仅 `status=succeeded` 且有正文的报告可分享；弹层只提示分享内容安全，不再展示有效期/创建时间等业务说明，前端不自行拼有效期。
 - 公开页 `/s/:token` 只渲染 API-044 快照；正文抽到 `src/ui/ReportBody.tsx` 共用，不展示 trace/工具/用户信息，也不做任何金额/比例计算。
 - 复制逻辑统一走 `src/lib/useCopy.ts`；新增复制入口不要重复写 clipboard 状态机。

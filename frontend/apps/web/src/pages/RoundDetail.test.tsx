@@ -231,7 +231,6 @@ describe("RoundDetail 回合详情页", () => {
     expect(screen.getAllByText("trd_buy_1").length).toBeGreaterThan(0);
     expect(screen.getAllByText("trd_buy_2").length).toBeGreaterThan(0);
     expect(screen.getAllByText("trd_sell_1").length).toBeGreaterThan(0);
-    expect(screen.getByRole("link", { name: "← 返回回合列表" }).getAttribute("href")).toBe("/rounds");
   });
 
   it("持仓中回合给出「暂无配对明细」说明，不展示负数/伪造数据", async () => {

@@ -78,7 +78,12 @@ export function Rounds() {
           }),
           api.rounds.list({ limit: 100, status: "oversell" }),
         ]);
-        setPage(list);
+        setPage((previous) => {
+          if (!cursor || !previous) return list;
+          const seen = new Set(previous.items.map((row) => row.round_id));
+          const appended = list.items.filter((row) => !seen.has(row.round_id));
+          return { ...list, items: [...previous.items, ...appended] };
+        });
         setOversellRows(oversell.items);
       } catch (err) {
         setError(err);
@@ -272,7 +277,7 @@ export function Rounds() {
 
       <FilterBar
         ariaLabel="回合筛选"
-        count={page ? `本页 ${page.items.length} 条` : undefined}
+        count={page ? `已加载 ${page.items.length} 条` : undefined}
         actions={
           <>
             <button className="btn" type="button" onClick={() => setFilters(draft)}>
@@ -346,13 +351,16 @@ export function Rounds() {
           nextCursor={page.next_cursor ?? null}
           disabled={loading}
           onNext={() => void load(page.next_cursor ?? undefined)}
-          onReset={() => void load()}
+          onReset={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          resetLabel="回到顶部"
         />
       ) : null}
 
-      <p className="muted">
-        没有数据？先到 <Link to="/import">导入账单</Link>；导入完成会自动建立回合。
-      </p>
+      {page && page.items.length === 0 ? (
+        <p className="muted">
+          没有数据？先到 <Link to="/import">导入账单</Link>；导入完成会自动建立回合。
+        </p>
+      ) : null}
     </div>
   );
 }

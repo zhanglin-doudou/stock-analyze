@@ -798,6 +798,13 @@ class TradeRepository:
         )
         return {str(batch_id): int(count) for batch_id, count in rows}
 
+    async def latest_trade_date(self, user_id: uuid.UUID) -> date | None:
+        """用户最近一条有效流水的业务日（页面 data_as_of 血缘）。"""
+        stmt = select(func.max(Trade.trade_date)).where(
+            Trade.user_id == user_id, Trade.deleted_at.is_(None)
+        )
+        return await self._session.scalar(stmt)
+
     async def count_by_filters(
         self,
         user_id: uuid.UUID,

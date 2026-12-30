@@ -32,7 +32,7 @@ from stock_contracts.enums import JobStatus
 from stock_contracts.errors import ApiError, ErrorCode
 from stock_platform.config import Settings
 from stock_platform.db import Database
-from stock_platform.ports import Bar
+from stock_platform.ports import Bar, SyncableMarketSource
 from stock_review.application.assets import (
     ASSET_DEFINITION_VERSION,
     FIFO_ERROR_REASON,
@@ -42,9 +42,13 @@ from stock_review.application.assets import (
     OVERSELL_REASON,
     STALE_QUOTE_REASON_PREFIX,
     AssetBuildSummary,
+    QuoteGapPlan,
     build_assets,
     build_assets_job,
+    detect_asset_quote_gaps,
     list_assets,
+    pull_quote_gaps,
+    sync_asset_quotes_job,
 )
 from stock_review.application.revisions import upsert_revision
 from stock_review.models import AssetBuildState, AssetDaily
@@ -360,6 +364,63 @@ async def _build(
         return await build_assets(
             session, user_id=user_id, clock=clock, market_data=market_data, mode=mode
         )
+
+
+async def _prefetch_and_build(
+    db: Database,
+    user_id: uuid.UUID,
+    market_data: Any,
+    *,
+    engine: AsyncEngine | None = None,
+    clock: FrozenClock = CLOCK,
+    mode: str = "auto",
+) -> tuple[AssetBuildSummary, QuoteGapPlan, tuple[str, ...], tuple[str, ...]]:
+    """模拟任务链：detect_asset_quote_gaps → pull_quote_gaps → build_assets（不补拉）。"""
+    async with db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=clock, mode=mode)
+    pulled: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+    pull_attempted = plan.has_gaps and isinstance(market_data, SyncableMarketSource)
+    if pull_attempted:
+        pulled, failed, _timed_out = await pull_quote_gaps(market_data, plan)
+        if engine is not None:
+            # 桩行情源的 sync 只写内存缓存；真实 CachedMarketDataSource 会同步写 DB，
+            # 这里重新镜像以保持 `_market_as_of`（读 DB 最大交易日）与缓存一致。
+            await _mirror_market_cache(engine, market_data)
+    async with db.tenant_tx(user_id) as session:
+        summary = await build_assets(
+            session,
+            user_id=user_id,
+            clock=clock,
+            market_data=market_data,
+            mode=mode,
+            quotes_pull_attempted=pull_attempted,
+        )
+    return summary, plan, pulled, failed
+
+
+async def _mirror_market_cache(
+    engine: AsyncEngine,
+    market: Any,
+    *,
+    symbols: tuple[str, ...] = ("600519", "000001"),
+) -> None:
+    """把桩行情源的本地缓存镜像进 `market.daily_bar`（检测阶段读 DB 缓存覆盖）。
+
+    同时把日历基准（510300）在 `market.as_of` 的 bar 写入/对齐 DB，模拟真实市场中
+    「全市场行情覆盖日 = as_of」；否则 `_market_as_of` 会退回个股自身最后收盘日。
+    """
+    targets = (*symbols, "510300")
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("delete from market.daily_bar where symbol = any(:symbols) and adjust = ''"),
+            {"symbols": list(targets)},
+        )
+    for bar in market.cache:
+        if bar.symbol in symbols:
+            await _seed_market_bar(engine, bar.symbol, bar.trade_date, bar.close_units)
+    if getattr(market, "as_of", None) is not None:
+        await _seed_market_bar(engine, "510300", market.as_of, price("4000.00"))
 
 
 async def _rows(db: Database, user_id: uuid.UUID) -> list[AssetDaily]:
@@ -898,9 +959,15 @@ async def test_build_pulls_missing_quotes_once_and_fills_blocked_rows(
         ],
     )
 
-    summary = await _build(app_db, user_id, market)
+    await _mirror_market_cache(owner_engine, market)
+    summary, plan, pulled, failed = await _prefetch_and_build(
+        app_db, user_id, market, engine=owner_engine
+    )
     assert summary.mode == "full"
     assert summary.status == "ok"
+    assert plan.has_gaps is True
+    assert pulled == ("000001", "600519")
+    assert failed == ()
 
     # 整批一次调用（同步层再按标的做跨进程单飞）；
     # 区间 = 最早缺行情日 − 45 天回溯窗 ~ 最晚缺行情日。
@@ -945,7 +1012,8 @@ async def test_build_degrades_data_as_of_day_when_held_quote_is_stale(
         ],
     )
 
-    await _build(app_db, user_id, market)
+    await _mirror_market_cache(owner_engine, market)
+    await _prefetch_and_build(app_db, user_id, market, engine=owner_engine)
 
     rows = await _rows(app_db, user_id)
     last = rows[-1]
@@ -955,10 +1023,10 @@ async def test_build_degrades_data_as_of_day_when_held_quote_is_stale(
     assert reason.startswith(STALE_QUOTE_REASON_PREFIX)
     assert "600519" in reason
     assert "000001" in reason
-    # 陈旧标的整批定向补拉一次：最早「最近收盘次日」~ as_of。
-    assert market.pull_calls[-2:] == [
-        ("000001", date(2026, 6, 25), date(2026, 6, 30)),
-        ("600519", date(2026, 6, 25), date(2026, 6, 30)),
+    # 缺口整批一次补拉（含末日 stale 区间）：最早缺口起点 ~ 估值末日。
+    assert market.pull_calls == [
+        ("000001", date(2026, 5, 11), date(2026, 6, 30)),
+        ("600519", date(2026, 5, 11), date(2026, 6, 30)),
     ]
     # 补拉后仍非最新 → 整体状态 stale（不是 current），原因透传代码+名称。
     async with app_db.tenant_tx(user_id) as session:
@@ -1019,7 +1087,10 @@ async def test_build_pulls_stale_quotes_and_recovers_current(
         ]
     )
 
-    summary = await _build(app_db, user_id, market)
+    await _mirror_market_cache(owner_engine, market)
+    summary, _plan, _pulled, _failed = await _prefetch_and_build(
+        app_db, user_id, market, engine=owner_engine
+    )
 
     assert summary.status == "ok"
     assert market.pull_calls == [
@@ -1096,7 +1167,8 @@ async def test_lagging_cache_pulls_holdings_through_valuation_end(
         ]
     )
 
-    await _build(app_db, user_id, market, mode="full")
+    await _mirror_market_cache(owner_engine, market)
+    await _prefetch_and_build(app_db, user_id, market, engine=owner_engine, mode="full")
 
     # 补拉目标应为估值末日 06-30（而非行情覆盖日 06-25）；整批调用起点取最早次日。
     assert ("600519", date(2026, 6, 25), date(2026, 6, 30)) in market.pull_calls
@@ -1111,8 +1183,12 @@ async def test_build_shows_support_hint_when_pull_still_missing(
     await _seed_two_missing_symbols(owner_engine, user_id)
     market = _PullableMarket(as_of=date(2026, 6, 30), upstream=[])
 
-    await _build(app_db, user_id, market)
+    await _mirror_market_cache(owner_engine, market)
+    summary, _plan, _pulled, _failed = await _prefetch_and_build(
+        app_db, user_id, market, engine=owner_engine
+    )
 
+    assert summary.status != "ok"
     # 每只标的只补拉一次（整批调用、不循环、不递归重建）。
     assert market.pull_calls == [
         ("000001", date(2026, 5, 11), date(2026, 6, 30)),
@@ -1150,7 +1226,8 @@ async def test_pull_once_when_previous_close_covers_suspension(
             return_units=0,
         )
     )
-    await _build(app_db, user_id, market)
+    await _mirror_market_cache(owner_engine, market)
+    await _prefetch_and_build(app_db, user_id, market, engine=owner_engine)
 
     assert market.pull_calls == [("600519", date(2026, 2, 28), date(2026, 6, 30))]
     rows = await _rows(app_db, user_id)
@@ -2098,3 +2175,419 @@ async def test_job_queue_has_active_build_assets(
             params={"mode": "auto"},
         )
         assert await queue.has_active(session, kind="build_assets", scope_key=f"{user_id}:assets")
+
+
+# ── sync_asset_quotes 无状态 job：检测不推演、链式交付、取消/失败语义 ──
+
+
+class _StubQuoteQueue:
+    """记录 progress / enqueue / finish 的极简队列桩（不落 platform.job 表）。"""
+
+    def __init__(self, *, cancelled: bool = False) -> None:
+        self.cancelled = cancelled
+        self.next_job_id = "job_follow_up"
+        self.progress: list[tuple[int, str]] = []
+        self.enqueued: list[dict[str, Any]] = []
+        self.finished: list[dict[str, Any]] = []
+
+    async def progress_committed(
+        self,
+        user_id: uuid.UUID,
+        job_id: str,
+        *,
+        percent: int,
+        stage: str,
+        message: str | None = None,
+    ) -> bool:
+        self.progress.append((percent, stage))
+        return True
+
+    async def is_cancel_requested(self, session: Any, job_id: str) -> bool:
+        return self.cancelled
+
+    async def enqueue(
+        self,
+        session: Any,
+        *,
+        kind: str,
+        user_id: uuid.UUID,
+        scope_key: str,
+        params: dict[str, Any],
+        **kwargs: Any,
+    ) -> tuple[str, bool]:
+        self.enqueued.append(
+            {
+                "kind": kind,
+                "user_id": user_id,
+                "scope_key": scope_key,
+                "params": params,
+                "exclude_job_id": kwargs.get("exclude_job_id"),
+            }
+        )
+        return self.next_job_id, False
+
+    async def finish(self, session: Any, job_id: str, **kwargs: Any) -> None:
+        self.finished.append(kwargs)
+
+
+async def test_sync_asset_quotes_detects_without_valuation_and_chains(
+    owner_engine: AsyncEngine,
+    app_db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """检测不调用 compute_daily_valuations / load_prices；补拉后链式入队 build_assets。"""
+    from stock_review.application import assets as assets_module
+
+    user_id = await _insert_user(owner_engine)
+    await _seed_two_missing_symbols(owner_engine, user_id)
+    market = _PullableMarket(
+        as_of=date(2026, 6, 30),
+        upstream=[
+            Bar(
+                symbol="600519",
+                trade_date=date(2026, 6, 30),
+                close_units=price("1700.00"),
+                return_units=0,
+            ),
+            Bar(
+                symbol="000001",
+                trade_date=date(2026, 6, 30),
+                close_units=price("12.40"),
+                return_units=0,
+            ),
+        ],
+    )
+    await _mirror_market_cache(owner_engine, market)
+
+    def _bomb(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("sync_asset_quotes 检测阶段禁止估值推演/读价")
+
+    monkeypatch.setattr(assets_module, "compute_daily_valuations", _bomb)
+    monkeypatch.setattr(assets_module, "load_prices", _bomb)
+
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {"mode": "full", "follow_up": "build_assets"},
+    }
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["quotes_pull_attempted"] is True
+    assert result["next_job_id"] == "job_follow_up"
+    assert [stage for _, stage in queue.progress] == ["detecting", "pulling", "chaining"]
+    assert len(queue.enqueued) == 1
+    enqueued = queue.enqueued[0]
+    assert enqueued["kind"] == "build_assets"
+    assert enqueued["scope_key"] == f"{user_id}:assets"
+    assert enqueued["params"] == {"mode": "full", "quotes_pull_attempted": True}
+    assert enqueued["exclude_job_id"] == "job_sync"
+    assert queue.finished[-1]["status"] is JobStatus.SUCCEEDED
+    assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
+
+
+async def test_sync_asset_quotes_cancel_stops_without_follow_up(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    user_id = await _insert_user(owner_engine)
+    await _seed_two_missing_symbols(owner_engine, user_id)
+    market = _PullableMarket(as_of=date(2026, 6, 30))
+    await _mirror_market_cache(owner_engine, market)
+    queue = _StubQuoteQueue(cancelled=True)
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {"mode": "full", "follow_up": "build_assets"},
+    }
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["cancelled"] is True
+    assert queue.enqueued == []
+    assert market.pull_calls == []
+    assert queue.finished[-1]["status"] is JobStatus.CANCELLED
+
+
+async def test_sync_asset_quotes_pull_error_still_chains(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    user_id = await _insert_user(owner_engine)
+    await _seed_two_missing_symbols(owner_engine, user_id)
+    market = _PullableMarket(as_of=date(2026, 6, 30))
+    await _mirror_market_cache(owner_engine, market)
+
+    async def boom(symbols: Any, start: date, end: date) -> tuple[int, tuple[str, ...]]:
+        raise RuntimeError("upstream down")
+
+    market.sync_daily_bars = boom  # type: ignore[method-assign]
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {"mode": "full", "follow_up": "build_assets"},
+    }
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["quotes_pull_attempted"] is True
+    assert result["failed"] == ["000001", "600519"]
+    assert result["timed_out"] is False
+    assert len(queue.enqueued) == 1
+    assert queue.enqueued[0]["params"]["quotes_pull_attempted"] is True
+    assert queue.finished[-1]["status"] is JobStatus.SUCCEEDED
+
+
+async def test_detect_auto_window_includes_window_start_holdings(
+    owner_engine: AsyncEngine, app_db: Database, replay_market: Any
+) -> None:
+    """auto 增量窗口：证券集合 = 窗口内流水 ∪ 窗口起点持仓（不含窗口外已清仓标的）。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_baseline(owner_engine, user_id)
+    await _build(app_db, user_id, replay_market, mode="full")
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 29),
+        code="000001",
+        category="buy",
+        side="buy",
+        quantity_units=shares("10"),
+        price_units=price("12.00"),
+        amount_units=-cents("120.00"),
+        line_no=4,
+        updated_at=LATER_UPDATED_AT,
+    )
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("delete from market.daily_bar where symbol = any(:symbols)"),
+            {"symbols": ["600519", "000001", "510300"]},
+        )
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="auto")
+
+    assert plan.window_to == date(2026, 6, 30)
+    assert plan.window_from == date(2026, 5, 17)
+    assert "600519" in plan.by_symbol  # 窗口起点已持仓
+    assert "000001" in plan.by_symbol  # 窗口内新增买入
+
+
+async def test_sync_asset_quotes_chains_rebuild_period_params(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """无流水（无缺口）→ 直接链式 rebuild_period，透传参数且 attempted=false。"""
+    user_id = await _insert_user(owner_engine)
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {
+            "mode": "auto",
+            "follow_up": "rebuild_period",
+            "period": "2026-06",
+            "include_exploratory": True,
+            "rf_annual": "0.02",
+        },
+    }
+    market = _PullableMarket(as_of=date(2026, 6, 30))
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["quotes_pull_attempted"] is False
+    assert result["failed"] == []
+    assert [stage for _, stage in queue.progress] == ["detecting", "chaining"]
+    assert queue.enqueued[0]["kind"] == "rebuild_period"
+    assert queue.enqueued[0]["scope_key"] == f"{user_id}:period:2026-06"
+    assert queue.enqueued[0]["params"] == {
+        "period": "2026-06",
+        "include_exploratory": True,
+        "rf_annual": "0.02",
+        "quotes_pull_attempted": False,
+    }
+    assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
+
+
+async def test_sync_asset_quotes_chains_rebuild_period_with_report_fields(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """报告前置链：sync → rebuild_period 透传报告元数据（follow_up=report_generate）。"""
+    user_id = await _insert_user(owner_engine)
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {
+            "mode": "auto",
+            "follow_up": "rebuild_period",
+            "period": "2026-06",
+            "include_exploratory": False,
+            "rf_annual": "0.015",
+            "report_id": "rpt_chain",
+            "report_type": "monthly",
+            "trigger": "manual",
+        },
+    }
+    market = _PullableMarket(as_of=date(2026, 6, 30))
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert result["quotes_pull_attempted"] is False
+    assert queue.enqueued[0]["kind"] == "rebuild_period"
+    assert queue.enqueued[0]["scope_key"] == f"{user_id}:period:2026-06"
+    assert queue.enqueued[0]["params"] == {
+        "period": "2026-06",
+        "include_exploratory": False,
+        "rf_annual": "0.015",
+        "quotes_pull_attempted": False,
+        "follow_up": "report_generate",
+        "report_id": "rpt_chain",
+        "report_type": "monthly",
+        "trigger": "manual",
+    }
+    assert queue.finished[-1]["result_ref"] == "/api/v1/jobs/job_follow_up"
+
+
+async def test_detect_cleared_position_stops_quote_window_before_clear(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """清仓后不再计入拉取行情区间：需求区间止于清仓前最后一个工作日（06-29）。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("100"),
+        price_units=price("1750.00"),
+        amount_units=cents("175000.00"),
+        line_no=3,
+    )
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.window_to == date(2026, 6, 30)
+    gaps = plan.by_symbol["600519"]
+    assert gaps[-1][1] == date(2026, 6, 29)  # 清仓日 06-30 起不再需要行情
+    assert all(end < plan.window_to for _, end in gaps)
+
+
+async def test_detect_covered_cleared_position_has_no_gap(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """持有区间缓存已覆盖、清仓后日期不再要求覆盖 → 不产生缺口。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("100"),
+        price_units=price("1750.00"),
+        amount_units=cents("175000.00"),
+        line_no=3,
+    )
+    for day in (date(2026, 6, 25), date(2026, 6, 26), date(2026, 6, 29), date(2026, 6, 30)):
+        await _seed_market_bar(owner_engine, "510300", day, price("4000.00"))
+    for day in (date(2026, 6, 24), date(2026, 6, 25), date(2026, 6, 26), date(2026, 6, 29)):
+        await _seed_market_bar(owner_engine, "600519", day, price("1700.00"))
+
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.by_symbol == {}  # 清除后 06-30 无 600519 行情也不算缺口
+
+
+async def test_detect_partial_sell_still_requires_quotes_through_end(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """部分卖出仍持有 → 需求区间延续到 window_to。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("300000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 30),
+        code="600519",
+        category="sell",
+        side="sell",
+        quantity_units=shares("50"),
+        price_units=price("1750.00"),
+        amount_units=cents("87500.00"),
+        line_no=3,
+    )
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+
+    assert plan.by_symbol["600519"][-1][1] == date(2026, 6, 30)

@@ -928,6 +928,7 @@ async def test_api_017_list_cursor_paging(client, api_prefix, user, owner_engine
     assert len(body["items"]) == 2
     assert body["has_more"] is True
     assert body["next_cursor"]
+    assert body["data_as_of"] == "2026-06-12"
     second = await client.get(
         f"{api_prefix}/trades?limit=2&cursor={body['next_cursor']}", headers=user.headers
     )

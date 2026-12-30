@@ -643,6 +643,29 @@ describe("Assets 资产表页", () => {
     expect(screen.getAllByText("2026-06-30").length).toBe(1);
   });
 
+  it("回到顶部仅滚动页面，且有数据时不显示「没有数据？」", async () => {
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    renderPage();
+    await screen.findByText("2026-06-30");
+
+    expect(screen.queryByText(/没有数据？/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+    const callsBefore = listAssets.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "回到顶部" }));
+
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(listAssets.mock.calls.length).toBe(callsBefore);
+    scrollSpy.mockRestore();
+  });
+
+  it("空列表才显示「没有数据？」提示", async () => {
+    listAssets.mockResolvedValue(makePage({ items: [] }));
+    renderPage();
+
+    expect(await screen.findByText(/没有数据？/)).toBeTruthy();
+  });
+
   it("FT-06 列表错误：RFC 7807 展示 user_message/what_to_do/错误码并可重试", async () => {
     listAssets.mockRejectedValueOnce(new ApiProblemError(assetProblem()));
 
@@ -794,6 +817,60 @@ describe("Assets 资产表页", () => {
     await waitFor(() => expect(listAssets.mock.calls.length).toBeGreaterThanOrEqual(2));
     // 兜底收敛后不再占用按钮
     expect(screen.getByRole("button", { name: "更新资产表" })).toBeTruthy();
+  });
+
+  it("FT-11b 进入页面接管 pending/running 的 sync_asset_quotes 入口 job", async () => {
+    listJobs.mockResolvedValue({
+      items: [
+        makeJob({
+          job_id: "job_sync",
+          type: "sync_asset_quotes",
+          status: "running",
+          progress: 40,
+        }),
+      ],
+      next_cursor: null,
+      backlog: {},
+    });
+    getJob.mockResolvedValue(
+      makeJob({ job_id: "job_sync", type: "sync_asset_quotes", status: "running", progress: 40 }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByTestId("assets-job-progress")).toBeTruthy();
+    expect(screen.getByText(/job_sync/)).toBeTruthy();
+    expect(buildAssets).not.toHaveBeenCalled();
+  });
+
+  it("FT-12b 入口 sync_asset_quotes 完成后按 result_ref 续订 build_assets 并刷新", async () => {
+    listAssets.mockResolvedValueOnce(missingPage()).mockResolvedValue(
+      makePage({ build: makeBuild({ state: "current", last_mode: "full", last_rows_written: 5 }) }),
+    );
+    buildAssets.mockResolvedValue({ ...accepted(), job_id: "job_sync" });
+    jobEvents.mockImplementation((jobId: string) => {
+      if (jobId === "job_sync") {
+        async function* first(): AsyncGenerator<JobEvent, void, void> {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          yield {
+            id: "1",
+            event: "done",
+            data: { job_id: "job_sync", status: "succeeded", result_ref: "/api/v1/jobs/job_build" },
+          };
+        }
+        return first();
+      }
+      return doneEvents();
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "构建资产表" }));
+
+    await waitFor(() =>
+      expect(jobEvents.mock.calls.some(([jobId]) => jobId === "job_build")).toBe(true),
+    );
+    expect(await screen.findByTestId("assets-notice")).toBeTruthy();
+    expect(screen.getByTestId("assets-notice").textContent).toContain("已构建 5 天资产记录");
   });
 
   it("FT-07 零口径：源码不含 Number(/parseFloat/parseInt/toFixed", () => {

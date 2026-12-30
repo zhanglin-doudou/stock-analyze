@@ -87,15 +87,16 @@ async def _client(settings: Any, market: _ShiftingMarket) -> AsyncIterator[httpx
 
 
 async def _drain_worker(settings: Any, market: _ShiftingMarket, owner_engine: AsyncEngine) -> None:
-    async with owner_engine.begin() as conn:
-        await conn.execute(
-            text("update platform.job set available_at = :ts where status = 'pending'"),
-            {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
-        )
     runner = WorkerRunner(settings, clock=FrozenClock(_CLOCK_TEXT))
     runner._market_data = market
     try:
         while True:
+            # 链式入队的新 job 默认 available_at 来自 DB now()（真实时钟）；每轮都拨到过去。
+            async with owner_engine.begin() as conn:
+                await conn.execute(
+                    text("update platform.job set available_at = :ts where status = 'pending'"),
+                    {"ts": datetime(2000, 1, 1, tzinfo=UTC)},
+                )
             claimed = await runner._claim_one()
             if claimed is None:
                 break

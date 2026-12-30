@@ -119,6 +119,7 @@ describe("Rounds 回合列表页", () => {
 
     const detail = screen.getByRole("link", { name: "详情" });
     expect(detail.getAttribute("href")).toBe("/rounds/rnd_1");
+    expect(screen.queryByText(/没有数据？/)).toBeNull();
   });
 
   it("超卖回合单独成区块展示在回合列表之上，并预留人工修订说明", async () => {
@@ -147,6 +148,7 @@ describe("Rounds 回合列表页", () => {
     renderPage();
 
     expect(await screen.findByText(/导入账单后系统会自动按 FIFO 建立回合/)).toBeTruthy();
+    expect(screen.getByText(/没有数据？/)).toBeTruthy();
     const importLinks = screen.getAllByRole("link", { name: "导入账单" });
     expect(importLinks.length).toBeGreaterThan(0);
     expect(importLinks[0].getAttribute("href")).toBe("/import");
@@ -176,5 +178,38 @@ describe("Rounds 回合列表页", () => {
 
     expect(await screen.findByText(/回合已重建完成/)).toBeTruthy();
     await waitFor(() => expect(listRounds.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("点击下一页追加回合行而不覆盖，回到顶部仅滚动不重新请求", async () => {
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    listRounds.mockImplementation(async (params) => {
+      if (params?.status === "oversell") return makePage([]);
+      if (params?.cursor === "cursor-2") {
+        return makePage([
+          makeRound({
+            round_id: "rnd_2",
+            security_code: "000001",
+            security_name: "平安银行",
+          }),
+        ]);
+      }
+      return { items: [makeRound()], next_cursor: "cursor-2", has_more: true };
+    });
+    renderPage();
+    await screen.findByText("600519 贵州茅台");
+
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+
+    expect(await screen.findByText("000001 平安银行")).toBeTruthy();
+    expect(screen.getByText("600519 贵州茅台")).toBeTruthy();
+    expect(listRounds).toHaveBeenCalledWith(expect.objectContaining({ cursor: "cursor-2" }));
+
+    const callsBefore = listRounds.mock.calls.length;
+    expect(screen.queryByRole("button", { name: "回到第一页" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "回到顶部" }));
+
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(listRounds.mock.calls.length).toBe(callsBefore);
+    scrollSpy.mockRestore();
   });
 });

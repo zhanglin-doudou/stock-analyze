@@ -577,6 +577,7 @@ class TradePage(BaseModel):
     items: list[TradeOut]
     next_cursor: str | None = None
     has_more: bool = False
+    data_as_of: date | None = None
 
 
 class TradePatchIn(StrictModel):

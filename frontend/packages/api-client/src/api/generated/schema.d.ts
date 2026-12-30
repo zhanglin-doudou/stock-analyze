@@ -122,10 +122,14 @@ export interface paths {
          * Build Assets Endpoint
          * @description API-082：入队构建/增量更新资产表（202）；单飞复用 / 异参 409。
          *
+         *     任务链：入口 `sync_asset_quotes`（检测缺口 + 行情补拉）→ 链式 `build_assets`；
+         *     202 响应体 `type` 保持 `"build_assets"`，`job_id` 指向入口补拉 job（后续 build job
+         *     通过其 `result_ref=/api/v1/jobs/{id}` 暴露，前端据此续订）。
+         *
          *     缺行情（有本地缓存但**无法补拉**的行情源，且缓存完全没有覆盖资产表窗口）→
          *     **200 + 失败构建状态 + 提示**，不入队 doomed job（自动触发路径据此静默跳过）。
-         *     live+本地缓存的行情源不再前置拦截：构建内会按缺失标的与缺失区间补拉一次，补拉后
-         *     仍缺则以 blocked 行 + 「缺少行情数据，请联系技术支持解决」表达。
+         *     live+本地缓存的行情源不再前置拦截：前置补拉完成后仍缺则以 blocked 行 +
+         *     「缺少行情数据，请联系技术支持解决」表达。
          */
         post: operations["buildAssets"];
         delete?: never;
@@ -955,8 +959,9 @@ export interface paths {
          * Rebuild Period Endpoint
          * @description API-083：按月一键编排 rounds → assets → nav → metrics（202 + Location）。
          *
-         *     单飞 `scope_key={user_id}:period:{period}`：同参复用同一 job（X-Job-Reused），
-         *     异参运行中 → 409 JOB_ALREADY_RUNNING。
+         *     任务链：入口 `sync_asset_quotes`（单飞 scope `{user_id}:assets`，同参复用/异参 409）
+         *     → 链式 `rebuild_period`（`scope={user_id}:period:{period}`）；202 响应体 `type` 保持
+         *     `"rebuild_period"`，`job_id` 指向入口补拉 job（后续 rebuild job 通过 `result_ref` 暴露）。
          */
         post: operations["rebuildPeriod"];
         delete?: never;
@@ -9577,6 +9582,8 @@ export interface components {
         };
         /** TradePage */
         TradePage: {
+            /** Data As Of */
+            data_as_of?: string | null;
             /**
              * Has More
              * @default false

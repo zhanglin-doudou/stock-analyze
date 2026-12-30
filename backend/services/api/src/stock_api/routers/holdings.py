@@ -216,6 +216,14 @@ async def rebuild_holdings_endpoint(
         )
 
     async with state.db.session(user_id=user_id, begin=True) as session:
+        # 前置行情补拉（API-082/083 入口）活跃时直接 409，避免与即将到来的资产构建抢锁。
+        if await state.queue.has_active(
+            session, kind="sync_asset_quotes", scope_key=f"{user_id}:assets"
+        ):
+            raise ApiError(
+                ErrorCode.JOB_ALREADY_RUNNING,
+                detail="该用户的资产构建正在执行，请稍后重试",
+            )
         try:
             record = await state.idempotency.begin(
                 session,

@@ -133,12 +133,17 @@ stock_core       last_trading_day_of_month/year
 ```
 POST /reports {type,period}  (Idempotency-Key)
   → 校验 type/period；写 review.report(status=pending)（幂等键冲突则回同一 report_id）
-  → JobQueue.enqueue(kind=report_generate, scope={user}:report:{type}:{period}:manual, payload={report_id,...})
+  → JobQueue.enqueue(kind=rebuild_period, scope={user}:period:{period},
+                     params={follow_up:"report_generate", report_id, report_type, ...})
   → 202 {report_id, job_id, Location:/jobs/{job_id}}
 
-worker report_generate:
+worker rebuild_period（前置数据构建）:
+  → build_period(user_id, period)            # 与 API-083 同一编排
+  → 同事务 enqueue report_generate（scope={user}:report:{type}:{period}:{trigger}）
+  → finish 本 job，result_ref=/api/v1/jobs/{report_job_id}
+
+worker report_generate（只读工具取数 + LLM 生成，不再调用 build_period）:
   claim → status=running, started_at
-  → build_period(user_id, period)            # 抽取自 rebuild_period_job
   → resolve LLM provider（用户 llm_prefs）
   → get_or_create_conversation(user_id, kind='report')
   → create_turn(conversation, question="生成 YYYY-MM 月报")
@@ -149,6 +154,8 @@ worker report_generate:
   → status=succeeded, data_as_of, skill_hash, skill_content, finished_at
   → job.result_ref=report_id
 ```
+
+> 2026-12-30 更新：手动/自动报告均改为前置链式 `rebuild_period`，`report_generate` 不再内嵌 `build_period`；见 [资产行情补拉与 Worker 车道设计 §2.3](2026-12-30-assets-quote-prefetch-and-worker-lanes.md)。
 
 ### 4.3 plan-execute 图（delivery，无 checkpoint）
 
