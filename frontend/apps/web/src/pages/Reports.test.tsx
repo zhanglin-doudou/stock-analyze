@@ -495,11 +495,11 @@ describe("Reports", () => {
     // 生成完成自动打开最新报告：URL 同步写入 reportId。
     await waitFor(() => expect(urlState().reportId).toBe("rpt_2"));
 
-    // 终态后不再有周期轮询：报告活动探测只应发生在首次加载/切换 tab。
+    // 终态后不再有周期轮询：报告活动探测只应发生在首次加载/切换 tab（月报、年报各探一次）。
     const activityCalls = listReports.mock.calls.filter(
       ([query]) => query.limit === 1 && !query.period,
     );
-    expect(activityCalls).toHaveLength(1);
+    expect(activityCalls.map(([query]) => query.type).sort()).toEqual(["annual", "monthly"]);
   });
 
   it("报告页不创建 5s/30s 轮询定时器", async () => {
@@ -530,6 +530,55 @@ describe("Reports", () => {
     expect(listReports).toHaveBeenCalledWith({ type: "monthly", limit: 1 });
     // 未收到 SSE queued 时展示「生成中」，不展示「排队中」。
     expect(screen.queryByText("排队中")).toBeNull();
+  });
+
+  it("正在生成月报时切换到年报，生成按钮仍显示生成中并禁用", async () => {
+    const running: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_run",
+      period: CURRENT,
+      status: "running",
+      preview: "",
+    };
+    listReports.mockImplementation(async (query) => ({
+      items: query.type === "monthly" ? [running] : [],
+      next_cursor: null,
+    }));
+    renderReports();
+    await screen.findByRole("button", { name: `生成中 ${CURRENT} 月报` });
+
+    fireEvent.click(screen.getByRole("tab", { name: "年报" }));
+
+    const buttons = await screen.findAllByRole("button", { name: `生成中 ${CURRENT} 月报` });
+    expect(buttons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    expect(createReport).not.toHaveBeenCalled();
+  });
+
+  it("正在生成年报时切换到月报，生成按钮仍显示生成中并禁用", async () => {
+    const annualRunning: ReportListItemOut = {
+      ...ITEM,
+      report_id: "rpt_annual_run",
+      type: "annual",
+      period: currentPeriodOf("annual"),
+      status: "running",
+      preview: "",
+    };
+    listReports.mockImplementation(async (query) => ({
+      items: query.type === "annual" && !query.period ? [annualRunning] : [],
+      next_cursor: null,
+    }));
+    renderReports("/reports?type=annual");
+    await screen.findAllByRole("button", {
+      name: `生成中 ${currentPeriodOf("annual")} 年报`,
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "月报" }));
+
+    const buttons = await screen.findAllByRole("button", {
+      name: `生成中 ${currentPeriodOf("annual")} 年报`,
+    });
+    expect(buttons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
+    expect(createReport).not.toHaveBeenCalled();
   });
 
   it("生成状态消息单行省略，hover 用 tooltip 显示完整内容", async () => {
