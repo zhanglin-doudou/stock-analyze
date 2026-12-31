@@ -154,6 +154,20 @@ async def _insert_user(engine: AsyncEngine) -> uuid.UUID:
     return user_id
 
 
+async def _set_user_benchmark(engine: AsyncEngine, user_id: uuid.UUID, benchmark_id: str) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into platform.user_setting "
+                "(user_id, benchmark_id, benchmark_source, privacy_flags, display_prefs, version) "
+                "values (:uid, :bid, 'user', '{}'::jsonb, '{}'::jsonb, 1) "
+                "on conflict (user_id) do update set "
+                "benchmark_id = excluded.benchmark_id, benchmark_source = 'user'"
+            ),
+            {"uid": user_id, "bid": benchmark_id},
+        )
+
+
 async def _seed_trade(
     engine: AsyncEngine,
     user_id: uuid.UUID,
@@ -2336,6 +2350,80 @@ async def test_sync_asset_quotes_pull_error_still_chains(
     assert len(queue.enqueued) == 1
     assert queue.enqueued[0]["params"]["quotes_pull_attempted"] is True
     assert queue.finished[-1]["status"] is JobStatus.SUCCEEDED
+
+
+async def test_sync_asset_quotes_detects_and_pulls_user_benchmark(
+    owner_engine: AsyncEngine, app_db: Database
+) -> None:
+    """用户设置里的基准（legacy 别名 → 行情键 510500）也检测缺口并走基准同步通道。"""
+    user_id = await _insert_user(owner_engine)
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 24),
+        code="CASH",
+        category="other",
+        side="buy",
+        amount_units=0,
+        cash_balance_units=cents("100000.00"),
+        line_no=1,
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id,
+        trade_date=date(2026, 6, 25),
+        code="600519",
+        category="buy",
+        side="buy",
+        quantity_units=shares("100"),
+        price_units=price("1700.00"),
+        amount_units=-cents("170000.00"),
+        line_no=2,
+    )
+    for day in (
+        date(2026, 6, 24),
+        date(2026, 6, 25),
+        date(2026, 6, 26),
+        date(2026, 6, 29),
+        date(2026, 6, 30),
+    ):
+        await _seed_market_bar(owner_engine, "510300", day, price("4000.00"))
+        await _seed_market_bar(owner_engine, "600519", day, price("1700.00"))
+    await _set_user_benchmark(owner_engine, user_id, "zz500_tr")
+
+    async with app_db.tenant_tx(user_id) as session:
+        plan = await detect_asset_quote_gaps(session, user_id=user_id, clock=CLOCK, mode="full")
+    assert plan.by_symbol == {}
+    assert plan.benchmark_symbol == "510500"
+    assert plan.benchmark_gaps
+    assert plan.benchmark_gaps[-1] == (date(2026, 5, 10), date(2026, 6, 30))
+
+    class _BenchmarkPullableMarket(_PullableMarket):
+        def __init__(self) -> None:
+            super().__init__(as_of=date(2026, 6, 30))
+            self.benchmark_pull_calls: list[tuple[tuple[str, ...], date, date]] = []
+
+        async def sync_benchmark_bars(
+            self, symbols: Any, start: date, end: date
+        ) -> tuple[int, tuple[str, ...]]:
+            self.benchmark_pull_calls.append((tuple(symbols), start, end))
+            return 0, ()
+
+    market = _BenchmarkPullableMarket()
+    queue = _StubQuoteQueue()
+    job = {
+        "id": "job_sync",
+        "user_id": str(user_id),
+        "kind": "sync_asset_quotes",
+        "params": {"mode": "full", "follow_up": "build_assets"},
+    }
+    result = await sync_asset_quotes_job(queue, app_db, job, CLOCK, market)  # type: ignore[arg-type]
+
+    assert market.pull_calls == []
+    assert market.benchmark_pull_calls == [(("510500",), date(2026, 5, 10), date(2026, 6, 30))]
+    assert result["quotes_pull_attempted"] is True
+    assert result["pulled"] == ["510500"]
+    assert result["failed"] == []
 
 
 async def test_detect_auto_window_includes_window_start_holdings(

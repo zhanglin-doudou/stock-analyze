@@ -1375,6 +1375,38 @@ async def test_pull_quote_gaps_returns_noop_when_no_gaps() -> None:
     assert source.calls == []
 
 
+async def test_pull_quote_gaps_pulls_benchmark_via_benchmark_channel() -> None:
+    """用户基准单独走 sync_benchmark_bars，不混入个股 sync_daily_bars。"""
+
+    class _BenchmarkSyncSource(_RecordingSyncSource):
+        def __init__(self) -> None:
+            super().__init__()
+            self.benchmark_calls: list[tuple[tuple[str, ...], date, date]] = []
+
+        async def sync_benchmark_bars(
+            self, symbols, start: date, end: date, *, skip_up_to_date: bool = False
+        ) -> tuple[int, tuple[str, ...]]:
+            self.benchmark_calls.append((tuple(symbols), start, end))
+            return 0, ()
+
+    source = _BenchmarkSyncSource()
+    plan = QuoteGapPlan(
+        mode="full",
+        window_from=date(2026, 11, 18),
+        window_to=date(2026, 11, 27),
+        by_symbol={"600519": [(date(2026, 11, 18), date(2026, 11, 25))]},
+        benchmark_symbol="idx:000300",
+        benchmark_gaps=[(date(2026, 11, 18), date(2026, 11, 27))],
+    )
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
+
+    assert pulled == ("600519", "idx:000300")
+    assert failed == ()
+    assert timed_out is False
+    assert source.calls == [(("600519",), date(2026, 11, 18), date(2026, 11, 25))]
+    assert source.benchmark_calls == [(("idx:000300",), date(2026, 11, 18), date(2026, 11, 27))]
+
+
 async def test_pull_quote_gaps_marks_timeout() -> None:
     from stock_review.application import assets as assets_module
 
