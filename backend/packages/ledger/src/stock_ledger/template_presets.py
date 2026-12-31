@@ -93,7 +93,8 @@ _HUATAI_BILL_TYPES: tuple[PresetBillType, ...] = (
     PresetBillType("银行转取", "transfer"),
     PresetBillType("银行转存", "transfer"),
     PresetBillType("非交易过户确认", "broker_action"),
-    PresetBillType("[省心投]申购确认", "transfer"),
+    PresetBillType("[省心投]申购确认", "transfer"),  # 省心投申购和赎回存在缺失账单
+    PresetBillType("[省心投]赎回确认", "transfer"),
     PresetBillType("[省心投]红利发放", "interest"),
 )
 
