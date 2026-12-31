@@ -137,6 +137,10 @@ export function useStaleAssetBuild({
   const [failedKey, setFailedKey] = useState<string | null>(null);
   /** 同一个 job 可能被 SSE done 与页面轮询各通知一次：只处理一次。 */
   const handledJobRef = useRef<string | null>(null);
+  /** 本次提交的入口 job id（sync_asset_quotes）；链式续订后终态是 build_assets，两者都要记已处理。 */
+  const entryJobRef = useRef<string | null>(null);
+  /** 已处理完的入口 job id：防止 stale 指纹不变时再次接管旧链、循环重放。 */
+  const handledEntryRef = useRef<string | null>(null);
   /** 回调放 ref：避免页面每次渲染换新函数导致轮询 effect 抖动。 */
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
@@ -152,6 +156,7 @@ export function useStaleAssetBuild({
     async (jobId: string, status: JobStatus, jobError?: unknown): Promise<void> => {
       if (handledJobRef.current === jobId) return;
       handledJobRef.current = jobId;
+      if (entryJobRef.current !== null) handledEntryRef.current = entryJobRef.current;
       setActiveJobId((current) => (current === jobId ? null : current));
       if (status === "succeeded") {
         await refreshRef.current();
@@ -176,6 +181,8 @@ export function useStaleAssetBuild({
           return null;
         }
         handledJobRef.current = null;
+        handledEntryRef.current = null;
+        entryJobRef.current = accepted.job_id;
         return accepted.job_id;
       } catch (err) {
         setError(err);
@@ -281,7 +288,7 @@ export function useStaleAssetBuild({
           setFailedKey(currentKey());
           return;
         }
-        if (handledJobRef.current === jobId) return;
+        if (handledJobRef.current === jobId || handledEntryRef.current === jobId) return;
         setActiveJobId((current) => current ?? jobId);
       });
     };
