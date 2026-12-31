@@ -158,6 +158,29 @@ def test_broker_action_does_not_change_balance_or_holdings() -> None:
     assert money_fund_balances(rows) == {"119924": 1_000_00}
 
 
+def test_transfer_money_fund_row_is_external_flow_not_balance() -> None:
+    """不成对划转行（如 [省心投]赎回确认）归 transfer：不动主账户货基余额/份额正推。"""
+    redemption = _trade(
+        category="transfer",
+        security_name="博时合利货币B",
+        quantity_units=28_600_000,
+        amount_units=28_60,
+        side="unknown",
+    )
+    assert money_fund_value_units(redemption) == 0
+    # 只有一笔 transfer 赎回、没有主账户历史申购：不反推期初、不产生超卖、余额为 0。
+    assert money_fund_balances([redemption]) == {"119924": 0}
+    assert money_fund_oversells([redemption]) == ()
+    # 同日同池已有主账户货基：transfer 行既不占用也不虚增其它货基份额。
+    rows = [
+        _trade(category="buy", quantity_units=10_000_000, amount_units=-1_000_00),
+        redemption,
+        _trade(category="sell", quantity_units=10_000_000, amount_units=1_000_00),
+    ]
+    assert money_fund_oversells(rows) == ()
+    assert money_fund_balances(rows) == {"119924": 0}
+
+
 def test_balances_fold_and_backsolve_first_redemption() -> None:
     rows = [
         _trade(

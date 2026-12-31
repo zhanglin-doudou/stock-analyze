@@ -36,6 +36,9 @@ async def _seed_trade(
     amount_units: int,
     cash_balance_units: int | None,
     category: str,
+    security_code: str = "600519",
+    security_name: str = "贵州茅台",
+    summary: str | None = None,
 ) -> str:
     trade_id = f"trd_{uuid.uuid4().hex[:12]}"
     async with AsyncSession(engine) as session:
@@ -45,8 +48,8 @@ async def _seed_trade(
                 user_id=user_id,
                 batch_id=None,
                 trade_date=trade_date,
-                security_code="600519",
-                security_name="贵州茅台",
+                security_code=security_code,
+                security_name=security_name,
                 side=side,
                 quantity_units=quantity_units,
                 price_units=price_units,
@@ -60,8 +63,8 @@ async def _seed_trade(
                 occurrence_idx=0,
                 source="import",
                 version=1,
-                summary="证券买入" if side == "buy" else "证券卖出",
-                dedupe_key=f"600519:{uuid.uuid4().hex[:10]}",
+                summary=summary or ("证券买入" if side == "buy" else "证券卖出"),
+                dedupe_key=f"{security_code}:{uuid.uuid4().hex[:10]}",
             )
         )
         await session.commit()
@@ -114,6 +117,65 @@ async def _bridge(client, api_prefix, headers, period: str = _PERIOD) -> dict:
     resp = await client.get(f"{api_prefix}/reconciliation/bridge?period={period}", headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+async def test_api_027_transfer_money_fund_is_cashflow_not_fund_balance(
+    client, api_prefix, user, owner_engine: AsyncEngine
+) -> None:
+    """[省心投]申购/赎回同为 transfer：赎回行虽是货基代码，也只作外部现金流且不下沉降级。"""
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 5, 31),
+        side="unknown",
+        quantity_units=0,
+        price_units=0,
+        amount_units=1_000_000,
+        cash_balance_units=1_000_000,
+        category="transfer",
+        security_code="CASH",
+        security_name="银行转存",
+        summary="银行转存",
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 6, 1),
+        side="unknown",
+        quantity_units=0,
+        price_units=0,
+        amount_units=-200_000,
+        cash_balance_units=800_000,
+        category="transfer",
+        security_code="CASH",
+        security_name="[省心投]申购确认",
+        summary="[省心投]申购确认",
+    )
+    await _seed_trade(
+        owner_engine,
+        user_id=user.user_id,
+        trade_date=date(2026, 6, 10),
+        side="unknown",
+        quantity_units=2_860_000,
+        price_units=1_000_000,
+        amount_units=2_860,
+        cash_balance_units=802_860,
+        category="transfer",
+        security_code="002960",
+        security_name="博时合利货币B",
+        summary="[省心投]赎回确认",
+    )
+
+    body = await _bridge(client, api_prefix, user.headers)
+
+    assert body["status"] == "ok", body
+    assert body["balanced"] is True, body
+    assert body["residual"] == "0.00", body
+    identity = body["identity"]
+    assert identity["initial_cash"] == "10000.00"
+    assert identity["cashflows"] == "-1971.40"
+    assert identity["other"] == "0.00"
+    assert identity["ending_value"] == "8028.60"
 
 
 async def test_api_027_balanced_identity(

@@ -130,7 +130,9 @@ log = get_logger("stock_review.assets")
 #      → 该日 degraded，原因透出「代码+名称 行情不是最新」；口径变化，bump 触发全量重建。
 # 2.9：同一情形下构建内对陈旧标的定向补拉一次（最近收盘次日 ~ 当日）；补拉后仍陈旧时
 #      构建整体状态为 stale（而非 current），state 原因带代码+名称，便于前端提示重试。
-ASSET_DEFINITION_VERSION = "2.9"
+# 2.10：货基 `transfer` 行（如 `[省心投]赎回确认` 这类申购/赎回不成对、跨账户划转）
+#      按外部现金流处理，不再计入主账户货基余额与份额正推。口径变化，bump 触发全量重建。
+ASSET_DEFINITION_VERSION = "2.10"
 # 安全窗：每次有新数据/脏流水/行情 as_of 变化时重算最近 45 天。
 SAFETY_DAYS = 45
 # 水位线重叠窗：PG `now()` = 事务开始时间，覆盖「长事务晚提交」竞态。
@@ -530,6 +532,10 @@ def compute_daily_valuations(
                     0, fund_balances.get(fund_key, 0) + money_fund_value_units(trade)
                 )
                 day_cash_delta += trade.amount_units
+                # 不成对/跨账户划转（如 [省心投]赎回确认）按外部现金流处理，
+                # 只动券商现金、不动货基余额，避免与资金腿重复计入或虚增收益。
+                if trade_category in CASHFLOW_CATEGORIES:
+                    cashflow_units += trade.amount_units
                 if is_cash_anchor(trade):
                     balance_override = int(trade.cash_balance_units or 0)
                 continue
