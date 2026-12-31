@@ -24,7 +24,13 @@ from stock_platform.jobs import JobQueue
 from stock_platform.models import Job, JobEvent
 from stock_platform.repositories.chat import ChatRepository
 from stock_review.repositories.report import ReportRepository
-from stock_worker.handlers import HANDLERS, STATELESS_HANDLERS
+from stock_worker.handlers import (
+    HANDLERS,
+    STATELESS_HANDLERS,
+    _build_assets,
+    _enqueue_trade_flags,
+    _rebuild_period,
+)
 from stock_worker.runner import (
     ASSETS_JOB_KINDS,
     BUILD_ASSETS_JOB_KINDS,
@@ -441,3 +447,103 @@ async def test_stop_wakes_long_sleep_immediately(runner: WorkerRunner) -> None:
     await runner.stop()
     await asyncio.wait_for(waiter, timeout=1.0)
     assert runner._stopping is True
+
+
+class _RecordingQueue:
+    """捕获链式入队参数；不触库。"""
+
+    def __init__(self, *, error: ApiError | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.error = error
+
+    async def enqueue(self, session: object, **kwargs: Any) -> tuple[str, bool]:
+        if self.error is not None:
+            raise self.error
+        self.calls.append(kwargs)
+        return f"job_next_{len(self.calls)}", False
+
+
+async def test_enqueue_trade_flags_uses_lazy_auto_params() -> None:
+    """链式旗标构建固定 scope=all/auto、与 API-097 同单飞 key 且排除当前 job。"""
+    uid = uuid.uuid4()
+    queue = _RecordingQueue()
+    await _enqueue_trade_flags(
+        queue,  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        {"id": "job_main", "user_id": str(uid)},
+    )
+    assert queue.calls == [
+        {
+            "kind": "rebuild_trade_flags",
+            "user_id": uid,
+            "scope_key": f"{uid}:trade_flags",
+            "params": {"scope": "all", "months": [], "mode": "auto"},
+            "priority": 120,
+            "exclude_job_id": "job_main",
+        }
+    ]
+
+
+async def test_enqueue_trade_flags_skips_on_conflict() -> None:
+    """单飞/配额冲突只丢弃链式投递，不影响主任务。"""
+    uid = uuid.uuid4()
+    queue = _RecordingQueue(error=ApiError(ErrorCode.JOB_ALREADY_RUNNING))
+    await _enqueue_trade_flags(
+        queue,  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        {"id": "job_main", "user_id": str(uid)},
+    )
+    assert queue.calls == []
+
+
+async def test_asset_and_period_handlers_chain_trade_flags(monkeypatch: Any) -> None:
+    """build_assets / rebuild_period 成功后都链式投递逐笔上下文 + 惰性旗标构建。"""
+    uid = uuid.uuid4()
+    services = type("Svc", (), {"market_data": object()})()
+
+    async def fake_assets(
+        queue: object, session: object, job: object, clock: object, market_data: object
+    ) -> dict[str, Any]:
+        return {"job_id": job["id"], "rows": 1}  # type: ignore[index]
+
+    async def fake_period(
+        queue: object, session: object, job: object, clock: object, market_data: object
+    ) -> dict[str, Any]:
+        return {"job_id": job["id"]}  # type: ignore[index]
+
+    monkeypatch.setattr("stock_review.application.assets.build_assets_job", fake_assets)
+    monkeypatch.setattr("stock_review.application.rebuild_period.rebuild_period_job", fake_period)
+
+    for handler, job_id in ((_build_assets, "job_assets"), (_rebuild_period, "job_period")):
+        queue = _RecordingQueue()
+        job = {"id": job_id, "user_id": str(uid), "params": {"mode": "auto"}}
+        await handler(queue, object(), job, SystemClock(), services)  # type: ignore[arg-type]
+        assert [call["kind"] for call in queue.calls] == [
+            "build_trade_context",
+            "rebuild_trade_flags",
+        ]
+        flags_call = queue.calls[-1]
+        assert flags_call["params"] == {"scope": "all", "months": [], "mode": "auto"}
+        assert flags_call["exclude_job_id"] == job_id
+
+
+async def test_cancelled_asset_and_period_handlers_do_not_chain_trade_flags(
+    monkeypatch: Any,
+) -> None:
+    """取消态不投递逐笔上下文与旗标构建。"""
+    uid = uuid.uuid4()
+    services = type("Svc", (), {"market_data": object()})()
+
+    async def fake_job(
+        queue: object, session: object, job: object, clock: object, market_data: object
+    ) -> dict[str, Any]:
+        return {"job_id": job["id"], "cancelled": True}  # type: ignore[index]
+
+    monkeypatch.setattr("stock_review.application.assets.build_assets_job", fake_job)
+    monkeypatch.setattr("stock_review.application.rebuild_period.rebuild_period_job", fake_job)
+
+    for handler in (_build_assets, _rebuild_period):
+        queue = _RecordingQueue()
+        job = {"id": "job_main", "user_id": str(uid), "params": {}}
+        await handler(queue, object(), job, SystemClock(), services)  # type: ignore[arg-type]
+        assert queue.calls == []

@@ -101,6 +101,31 @@ async def _enqueue_trade_context(queue: JobQueue, session: AsyncSession, job: Jo
         )
 
 
+async def _enqueue_trade_flags(queue: JobQueue, session: AsyncSession, job: JobPayload) -> None:
+    """资产/期间重建成功后惰性投递旗标构建（mode=auto）；失败只记日志。
+
+    params 与 API-097 自动更新保持同一形状（含空 months），共用 `{user_id}:trade_flags`
+    单飞 key，避免与前台「更新账单旗标」并发；在途异参冲突时跳过，由那次任务或下次重建追平。
+    """
+    user_id = uuid.UUID(str(job["user_id"]))
+    try:
+        await queue.enqueue(
+            session,
+            kind="rebuild_trade_flags",
+            user_id=user_id,
+            scope_key=f"{user_id}:trade_flags",
+            params={"scope": "all", "months": [], "mode": "auto"},
+            priority=120,
+            exclude_job_id=str(job["id"]),
+        )
+    except ApiError as exc:
+        log.warning(
+            "worker.trade_flags_enqueue_skipped",
+            user_id=str(user_id),
+            code=exc.code.value,
+        )
+
+
 async def _import_commit(
     queue: JobQueue,
     session: AsyncSession,
@@ -174,6 +199,7 @@ async def _build_assets(
     result = await build_assets_job(queue, session, job, clock, services.market_data)
     if not result.get("cancelled"):
         await _enqueue_trade_context(queue, session, job)
+        await _enqueue_trade_flags(queue, session, job)
     return result
 
 
@@ -190,6 +216,7 @@ async def _rebuild_period(
     result = await rebuild_period_job(queue, session, job, clock, services.market_data)
     if not result.get("cancelled"):
         await _enqueue_trade_context(queue, session, job)
+        await _enqueue_trade_flags(queue, session, job)
     return result
 
 
