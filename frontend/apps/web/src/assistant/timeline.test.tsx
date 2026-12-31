@@ -71,6 +71,40 @@ describe("TimelineList", () => {
     expect(screen.getByText("处理中")).toBeTruthy();
     expect(screen.queryByText("mystery.internal.event")).toBeNull();
   });
+
+  it("report.* 事件映射为可读文案，completed 为末条时不再标记运行中", () => {
+    const { container } = render(
+      <TimelineList
+        events={[
+          event(1, "report.started", { period: "2026-11" }),
+          event(2, "report.plan.created", { round: 1, steps: ["nav_summary", "trades_query"] }),
+          event(3, "report.plan.tool_skipped", { tool: "sector_exposure" }),
+          event(4, "report.compose.started"),
+          event(5, "report.validation.failed", { retry: 1 }),
+          event(6, "report.completed"),
+        ]}
+      />,
+    );
+    expect(screen.getByText("开始生成 2026-11 报告")).toBeTruthy();
+    expect(screen.getByText("计划完成（第 1 轮，2 个取数步骤）")).toBeTruthy();
+    expect(screen.getByText("跳过不可用工具：sector_exposure")).toBeTruthy();
+    expect(screen.getByText("正在撰写报告正文")).toBeTruthy();
+    expect(screen.getByText("正文校验未通过，重试第 1 次")).toBeTruthy();
+    expect(screen.getByText("报告生成完成")).toBeTruthy();
+    expect(screen.queryByText("处理中")).toBeNull();
+    expect(container.querySelectorAll('[data-status="run"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-status="ok"]')).toHaveLength(5);
+    expect(container.querySelectorAll('[data-status="warn"]')).toHaveLength(1);
+  });
+
+  it("report.failed 为末条时标记错误终态", () => {
+    const { container } = render(
+      <TimelineList events={[event(1, "report.failed", { error: "报告正文为空" })]} />,
+    );
+    expect(screen.getByText("报告生成失败：报告正文为空")).toBeTruthy();
+    expect(container.querySelectorAll('[data-status="error"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-status="run"]')).toHaveLength(0);
+  });
 });
 
 const TRACE: ChatTraceOut = {
