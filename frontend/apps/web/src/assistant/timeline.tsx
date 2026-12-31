@@ -20,6 +20,10 @@ type TimelinePayload = {
   message?: string;
   period?: string | null;
   calls?: unknown[];
+  steps?: unknown[];
+  round?: number;
+  retry?: number;
+  error?: string;
 };
 
 function payloadOf(event: ChatTimelineEventOut): TimelinePayload {
@@ -99,6 +103,20 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
       return "回答完成";
     case "turn.failed":
       return `处理失败${payload.message ? `：${payload.message}` : ""}`;
+    case "report.started":
+      return payload.period ? `开始生成 ${payload.period} 报告` : "开始生成报告";
+    case "report.plan.created":
+      return `计划完成（第 ${payload.round ?? 1} 轮，${payload.steps?.length ?? 0} 个取数步骤）`;
+    case "report.plan.tool_skipped":
+      return `跳过不可用工具：${payload.tool || "未知"}`;
+    case "report.compose.started":
+      return "正在撰写报告正文";
+    case "report.validation.failed":
+      return payload.retry ? `正文校验未通过，重试第 ${payload.retry} 次` : "正文校验未通过";
+    case "report.completed":
+      return "报告生成完成";
+    case "report.failed":
+      return `报告生成失败：${payload.error || "未知原因"}`;
     default:
       // 未知事件不暴露内部事件名，只给中性文案。
       return "处理中";
@@ -106,15 +124,30 @@ function eventLabel(event: ChatTimelineEventOut, previous: ChatTimelineEventOut 
 }
 
 function statusOf(event: ChatTimelineEventOut, isLast: boolean): "ok" | "warn" | "error" | "run" {
-  if (event.kind === "tool.call.failed" || event.kind === "turn.failed") return "error";
+  if (
+    event.kind === "tool.call.failed" ||
+    event.kind === "turn.failed" ||
+    event.kind === "report.failed"
+  ) {
+    return "error";
+  }
   if (
     event.kind === "validation.failed" ||
     event.kind === "fallback.triggered" ||
-    event.kind === "understanding.fallback"
+    event.kind === "understanding.fallback" ||
+    event.kind === "report.validation.failed"
   ) {
     return "warn";
   }
-  if (isLast && event.kind !== "turn.completed" && event.kind !== "turn.failed") return "run";
+  if (
+    isLast &&
+    event.kind !== "turn.completed" &&
+    event.kind !== "turn.failed" &&
+    event.kind !== "report.completed" &&
+    event.kind !== "report.failed"
+  ) {
+    return "run";
+  }
   return "ok";
 }
 

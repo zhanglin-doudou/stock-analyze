@@ -12,6 +12,9 @@
 * 申赎方向看 `category`（导入行可能 `side=unknown`）：`sell` 减少余额，`buy`/
   `dividend` 等增加（红利发放/红利再投以份额形式增加余额）；`broker_action`
   （零金额登记/份额过户）一律不影响余额，避免与资金腿重复计入。
+* `transfer` 是不成对/跨账户划转行（如 `[省心投]赎回确认`：申购腿是主账户 CASH
+  转出、赎回腿却是投顾账户的多只货基代码，账单与代码都不配对）：按外部现金流
+  处理，不计入主账户货基余额与份额正推（否则会凭空多出份额并污染同池其它货基）。
 * 份额正推识别超卖：赎回份额超过当时余额时，区分两种缺口——
   - 此前**没有任何增持**（历史首笔即赎回）→ 期初已持有，计入反推期初余额；
   - 此前出现过申购/红利再投 → 超卖，券商以补记份额处理，当日按收益计入，
@@ -144,9 +147,11 @@ def money_fund_value_units(row: Trade) -> int:
     """单笔货基流水对余额的金额影响（scale=2；申购买入为正、赎回卖出为负）。
 
     `broker_action` 是登记/过户类动作（如「非交易过户确认」），份额变动只用于
-    核对，不代表余额增减；若同时存在资金腿，加回来会重复计入，故一律返回 0。
+    核对，不代表余额增减；若同时存在资金腿，加回来会重复计入。`transfer` 是
+    不成对/跨账户划转行（如 `[省心投]赎回确认`），按外部现金流处理，不代表
+    主账户货基余额变动。两者一律返回 0。
     """
-    if (row.category or "").strip().lower() == "broker_action":
+    if (row.category or "").strip().lower() in {"broker_action", "transfer"}:
         return 0
     quantity = row.quantity_units
     if quantity == 0:
@@ -173,12 +178,12 @@ class MoneyFundOversell:
 
 
 def _share_delta(row: Trade) -> int:
-    """带方向份额增量（scale=4）：赎回为负，申购/红利再投为正，登记类为 0。"""
+    """带方向份额增量（scale=4）：赎回为负，申购/红利再投为正，登记类/划转为 0。"""
     quantity = row.quantity_units
     if quantity == 0:
         return 0
     category = (row.category or "").strip().lower()
-    if category == "broker_action":
+    if category in {"broker_action", "transfer"}:
         return 0
     return -quantity if category == "sell" else quantity
 

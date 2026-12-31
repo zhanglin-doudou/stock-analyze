@@ -201,4 +201,47 @@ describe("JobProgress 收尾职责", () => {
     expect(getJob).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledWith("succeeded", null, undefined);
   });
+
+  it("切换 jobId 重置进度，并忽略 queued 这类无 progress 字段的 progress 事件", async () => {
+    let releaseB!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    jobEvents.mockImplementationOnce(() =>
+      events([
+        { event: "progress", data: { job_id: "job_a", progress: 80, stage: "chaining" } },
+        {
+          event: "done",
+          data: {
+            job_id: "job_a",
+            status: "succeeded",
+            result_ref: "/api/v1/jobs/job_b",
+          },
+        },
+      ]),
+    );
+    jobEvents.mockImplementationOnce(() => {
+      async function* generator(): AsyncGenerator<JobEvent, void, void> {
+        yield {
+          event: "progress",
+          data: { job_id: "job_b", kind: "queued" },
+        } as unknown as JobEvent;
+        await gate;
+        yield { event: "progress", data: { job_id: "job_b", progress: 80, stage: "writing" } };
+        yield { event: "done", data: { job_id: "job_b", status: "succeeded" } };
+      }
+      return generator();
+    });
+    const { rerender } = render(<JobProgress jobId="job_a" />);
+    await flush();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+
+    rerender(<JobProgress jobId="job_b" />);
+    await flush();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
+
+    releaseB();
+    await flush();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+  });
 });

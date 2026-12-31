@@ -51,6 +51,7 @@ from stock_platform.ports import MarketDataSource, SyncableMarketSource
 from stock_platform.repositories.users import UserSettingRepository
 from stock_platform.symbols import classify_symbol, needs_quote
 
+from stock_review.application.benchmark import resolve_benchmark
 from stock_review.application.bond_alias import build_bond_alias, canonical_code
 from stock_review.application.bridge import _initial_cash
 from stock_review.application.holdings import (
@@ -129,7 +130,9 @@ log = get_logger("stock_review.assets")
 #      → 该日 degraded，原因透出「代码+名称 行情不是最新」；口径变化，bump 触发全量重建。
 # 2.9：同一情形下构建内对陈旧标的定向补拉一次（最近收盘次日 ~ 当日）；补拉后仍陈旧时
 #      构建整体状态为 stale（而非 current），state 原因带代码+名称，便于前端提示重试。
-ASSET_DEFINITION_VERSION = "2.9"
+# 2.10：货基 `transfer` 行（如 `[省心投]赎回确认` 这类申购/赎回不成对、跨账户划转）
+#      按外部现金流处理，不再计入主账户货基余额与份额正推。口径变化，bump 触发全量重建。
+ASSET_DEFINITION_VERSION = "2.10"
 # 安全窗：每次有新数据/脏流水/行情 as_of 变化时重算最近 45 天。
 SAFETY_DAYS = 45
 # 水位线重叠窗：PG `now()` = 事务开始时间，覆盖「长事务晚提交」竞态。
@@ -200,23 +203,34 @@ class QuoteGapPlan:
     """`sync_asset_quotes` 检测结果：按标的的行情缺口区间（闭区间）。
 
     只由账单/持仓/`asset_build_state` 与 `market.daily_bar` 缓存覆盖求得，
-    不做估值推演；`by_symbol` 只包含有缺口的标的。
+    不做估值推演；`by_symbol` 只包含有缺口的标的，`benchmark_*` 是用户设置里的
+    收益基准（基准行情键允许 `idx:` 前缀，单独走基准同步链路）。
     """
 
     mode: str
     window_from: date | None
     window_to: date | None
     by_symbol: dict[str, list[tuple[date, date]]] = field(default_factory=dict)
+    benchmark_symbol: str | None = None
+    benchmark_gaps: list[tuple[date, date]] = field(default_factory=list)
 
     @property
     def has_gaps(self) -> bool:
-        return bool(self.by_symbol)
+        return bool(self.by_symbol) or bool(self.benchmark_gaps)
 
     def summary(self) -> dict[str, list[list[str]]]:
         """JSON 友好摘要（job.result / 日志用）。"""
         return {
             symbol: [[start.isoformat(), end.isoformat()] for start, end in gaps]
             for symbol, gaps in sorted(self.by_symbol.items())
+        }
+
+    def benchmark_summary(self) -> dict[str, object] | None:
+        if not self.benchmark_symbol:
+            return None
+        return {
+            "symbol": self.benchmark_symbol,
+            "gaps": [[start.isoformat(), end.isoformat()] for start, end in self.benchmark_gaps],
         }
 
 
@@ -518,6 +532,10 @@ def compute_daily_valuations(
                     0, fund_balances.get(fund_key, 0) + money_fund_value_units(trade)
                 )
                 day_cash_delta += trade.amount_units
+                # 不成对/跨账户划转（如 [省心投]赎回确认）按外部现金流处理，
+                # 只动券商现金、不动货基余额，避免与资金腿重复计入或虚增收益。
+                if trade_category in CASHFLOW_CATEGORIES:
+                    cashflow_units += trade.amount_units
                 if is_cash_anchor(trade):
                     balance_override = int(trade.cash_balance_units or 0)
                 continue
@@ -1264,6 +1282,60 @@ def _symbol_quote_gaps(
     return gaps
 
 
+async def _detect_benchmark_quote_gaps(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    clock: Clock,
+    start: date,
+    end: date,
+    watch_symbols: list[str],
+) -> tuple[str | None, list[tuple[date, date]]]:
+    """检测用户设置里的收益基准在 `[start, end]` 的行情缺口（只读缓存）。
+
+    基准行情键可能是 `idx:000300` 这类指数键，不能混进 `by_symbol`（个股同步走
+    `validate_symbols`），因此单独返回并交给 `sync_benchmark_bars`。
+    """
+    ref = await resolve_benchmark(session, user_id, clock=clock)
+    if ref.status == "not_found":
+        return None, []
+    symbol = ref.bar_symbol
+    query_from = start - PRICE_LOOKBACK
+    cached = set(
+        await session.scalars(
+            select(DailyBar.trade_date).where(
+                DailyBar.adjust == "",
+                DailyBar.symbol == symbol,
+                DailyBar.trade_date >= query_from,
+                DailyBar.trade_date <= end,
+            )
+        )
+    )
+    calendar_symbols = list({QUOTE_CALENDAR_SYMBOL, *watch_symbols})
+    calendar_values = await session.scalars(
+        select(DailyBar.trade_date)
+        .where(
+            DailyBar.adjust == "",
+            DailyBar.symbol.in_(calendar_symbols),
+            DailyBar.trade_date >= query_from,
+            DailyBar.trade_date <= end,
+        )
+        .distinct()
+    )
+    calendar = sorted(set(calendar_values) | cached)
+    gaps = _symbol_quote_gaps(
+        calendar=calendar,
+        calendar_set=set(calendar),
+        cached_sorted=sorted(cached),
+        cached=cached,
+        intervals=[(start, end)],
+    )
+    merged = _merge_gap_intervals(
+        [(gap_start, gap_end) for gap_start, gap_end in gaps if gap_start <= gap_end]
+    )
+    return symbol, merged
+
+
 async def detect_asset_quote_gaps(
     session: AsyncSession,
     *,
@@ -1372,8 +1444,22 @@ async def detect_asset_quote_gaps(
         fund_codes=fund_codes,
         rights=rights,
     )
+    benchmark_symbol, benchmark_gaps = await _detect_benchmark_quote_gaps(
+        session,
+        user_id=user_id,
+        clock=clock,
+        start=start,
+        end=end,
+        watch_symbols=sorted(hold_intervals),
+    )
     if not hold_intervals:
-        return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end)
+        return QuoteGapPlan(
+            mode=mode,
+            window_from=window_from,
+            window_to=end,
+            benchmark_symbol=benchmark_symbol,
+            benchmark_gaps=benchmark_gaps,
+        )
 
     # ── 3) 查缓存覆盖并求补拉区间 ────────────────────────────────
     query_from = (
@@ -1419,7 +1505,14 @@ async def detect_asset_quote_gaps(
         merged = _merge_gap_intervals([(s, e) for s, e in gaps if s <= e])
         if merged:
             by_symbol[symbol] = merged
-    return QuoteGapPlan(mode=mode, window_from=window_from, window_to=end, by_symbol=by_symbol)
+    return QuoteGapPlan(
+        mode=mode,
+        window_from=window_from,
+        window_to=end,
+        by_symbol=by_symbol,
+        benchmark_symbol=benchmark_symbol,
+        benchmark_gaps=benchmark_gaps,
+    )
 
 
 async def pull_quote_gaps(
@@ -1428,44 +1521,85 @@ async def pull_quote_gaps(
 ) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     """按缺口计划整批补拉一次，返回 (尝试标的, 失败标的, 是否阶段超时)。
 
-    整批/单标的失败/阶段超时只记录日志，不抛错（后续链式交付仍继续）。
+    证券走 `sync_daily_bars`；用户设置里的基准（可能带 `idx:` 前缀）走
+    `sync_benchmark_bars`。整批/单标的失败/阶段超时只记录日志，不抛错。
     """
     targets = sorted(plan.by_symbol)
-    if not targets:
+    bench_symbols = [plan.benchmark_symbol] if plan.benchmark_symbol and plan.benchmark_gaps else []
+    sync_benchmark = getattr(market_data, "sync_benchmark_bars", None)
+    if not callable(sync_benchmark):
+        bench_symbols = []
+    if not targets and not bench_symbols:
         return (), (), False
-    starts = [start for gaps in plan.by_symbol.values() for start, _ in gaps]
-    ends = [end for gaps in plan.by_symbol.values() for _, end in gaps]
-    pull_start = min(starts)
-    pull_end = max(ends)
+
+    def _span(gaps: list[tuple[date, date]]) -> tuple[date, date]:
+        return min(start for start, _ in gaps), max(end for _, end in gaps)
+
+    failed: list[str] = []
     try:
         async with asyncio.timeout(PULL_TIMEOUT_SECONDS):
-            _bars, symbol_failed = await market_data.sync_daily_bars(targets, pull_start, pull_end)
+            if targets:
+                pull_start, pull_end = _span(
+                    [gap for gaps in plan.by_symbol.values() for gap in gaps]
+                )
+                try:
+                    _bars, symbol_failed = await market_data.sync_daily_bars(
+                        targets, pull_start, pull_end
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "assets.quotes_pull_failed",
+                        symbols=len(targets),
+                        start=pull_start.isoformat(),
+                        end=pull_end.isoformat(),
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                    symbol_failed = tuple(targets)
+                log.info(
+                    "assets.quotes_pull",
+                    symbols=len(targets),
+                    failed=list(symbol_failed),
+                    start=pull_start.isoformat(),
+                    end=pull_end.isoformat(),
+                )
+                failed.extend(symbol_failed)
+            if bench_symbols:
+                assert callable(sync_benchmark)
+                bench_start, bench_end = _span(plan.benchmark_gaps)
+                try:
+                    _bars, bench_failed = await sync_benchmark(
+                        bench_symbols, bench_start, bench_end
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "assets.benchmark_pull_failed",
+                        symbols=len(bench_symbols),
+                        start=bench_start.isoformat(),
+                        end=bench_end.isoformat(),
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                    bench_failed = tuple(bench_symbols)
+                log.info(
+                    "assets.benchmark_pull",
+                    symbols=len(bench_symbols),
+                    failed=list(bench_failed),
+                    start=bench_start.isoformat(),
+                    end=bench_end.isoformat(),
+                )
+                failed.extend(bench_failed)
     except TimeoutError:
         log.warning(
             "assets.quotes_pull_timeout",
-            symbols=len(targets),
-            start=pull_start.isoformat(),
-            end=pull_end.isoformat(),
+            symbols=len(targets) + len(bench_symbols),
         )
-        return tuple(targets), tuple(targets), True
-    except Exception as exc:
-        # 整批失败（行情源不可用/连接中断）：不影响链式交付，行级仍按缺行情降级。
-        log.warning(
-            "assets.quotes_pull_failed",
-            symbols=len(targets),
-            start=pull_start.isoformat(),
-            end=pull_end.isoformat(),
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        return tuple(targets), tuple(targets), False
-    log.info(
-        "assets.quotes_pull",
-        symbols=len(targets),
-        failed=list(symbol_failed),
-        start=pull_start.isoformat(),
-        end=pull_end.isoformat(),
-    )
-    return tuple(targets), tuple(symbol_failed), False
+        attempted = tuple(targets) + tuple(bench_symbols)
+        pending = [symbol for symbol in attempted if symbol not in failed]
+        pulled_list = list(attempted)
+        failed_list = [*failed, *pending]
+        return tuple(pulled_list), tuple(failed_list), True
+
+    pulled = tuple(targets) + tuple(bench_symbols)
+    return pulled, tuple(failed), False
 
 
 async def _enqueue_asset_follow_up(
@@ -1607,6 +1741,7 @@ async def sync_asset_quotes_job(
             "failed": list(failed),
             "timed_out": timed_out,
             "gaps": plan.summary(),
+            "benchmark": plan.benchmark_summary(),
         }
         await queue.finish(
             session,

@@ -265,7 +265,11 @@ async def bridge_for_period(
         if not (period_start <= trade.trade_date <= period_end):
             continue
         category = _category(trade)
-        if trade.security_code and trade.security_code in fund_codes:
+        if (
+            trade.security_code
+            and trade.security_code in fund_codes
+            and category not in _CASHFLOW_CATEGORIES
+        ):
             # 货基：申赎是现金内部转换（amount 与余额变动相互抵消，净额为 0）；
             # 红利/利息（现金发放或再投份额）按净额计入收益，不产生桥接残差；
             # 超卖缺口由券商补记份额，等价于红利再投，同样计入收益。

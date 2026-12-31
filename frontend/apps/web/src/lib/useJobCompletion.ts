@@ -59,6 +59,12 @@ export function useJobCompletion(
 
   useEffect(() => {
     if (!jobId) return;
+    // 切换 jobId（如链式后续任务）时重置上一条任务残留的进度/终态，避免 100% 回退。
+    setProgress(0);
+    setStage("");
+    setMessage("");
+    setStatus(null);
+    setError(null);
     let cancelled = false;
     const controller = new AbortController();
     let lastEventId: string | undefined;
@@ -94,8 +100,9 @@ export function useJobCompletion(
       if (event.id) lastEventId = event.id;
       if (event.event === "progress") {
         const data = event.data as JobProgressData;
-        setProgress(data.progress);
-        setStage(data.stage);
+        // queued 等事件也会被映射为 progress，但 payload 可能没有 progress/stage。
+        if (typeof data.progress === "number") setProgress(data.progress);
+        if (typeof data.stage === "string") setStage(data.stage);
         setMessage(data.message ?? "");
         return false;
       }

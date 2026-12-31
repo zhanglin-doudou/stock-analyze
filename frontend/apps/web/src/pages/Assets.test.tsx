@@ -460,6 +460,59 @@ describe("Assets 资产表页", () => {
     expect(buildAssets).toHaveBeenCalledTimes(1);
   });
 
+  it("FT-03h 链式构建后仍 stale 且指纹不变：不重复订阅旧链、不循环刷新", async () => {
+    // 线上死循环复现：sync→build 链完成后资产表仍 stale（行情不是最新），
+    // 指纹（state/last_built_through/rows_count/definition_version）不变，
+    // 不得再接管旧入口 job 反复重放整条链。
+    const stalePage = makePage({
+      build: makeBuild({
+        state: "stale",
+        last_built_through: "2026-12-31",
+        rows_count: 1350,
+        definition_version: "2.9",
+        status_reason: "行情不是最新：300863",
+      }),
+    });
+    listAssets.mockResolvedValue(stalePage);
+    buildAssets.mockResolvedValue({ ...accepted(), job_id: "job_sync" });
+    getJob.mockImplementation(async (jobId: string) =>
+      makeJob({
+        job_id: jobId,
+        status: "succeeded",
+        result_ref: jobId === "job_sync" ? "/api/v1/jobs/job_build" : null,
+      }),
+    );
+    jobEvents.mockImplementation((jobId: string) => {
+      if (jobId === "job_sync") {
+        async function* first(): AsyncGenerator<JobEvent, void, void> {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          yield {
+            id: "1",
+            event: "done",
+            data: {
+              job_id: "job_sync",
+              status: "succeeded",
+              result_ref: "/api/v1/jobs/job_build",
+            },
+          };
+        }
+        return first();
+      }
+      return doneEvents();
+    });
+
+    renderPage();
+
+    await waitFor(() => expect(buildAssets).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listAssets.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(buildAssets).toHaveBeenCalledTimes(1);
+    expect(listAssets.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(jobEvents.mock.calls.filter(([jobId]) => jobId === "job_sync").length).toBe(1);
+  });
+
   it("FT-03e 自动触发失败：展示后端文案 + 手动重试按钮，且不自动重复 POST", async () => {
     listAssets.mockResolvedValue(makePage({ build: makeBuild({ state: "stale" }) }));
     buildAssets.mockRejectedValueOnce(new ApiProblemError(buildProblem()));

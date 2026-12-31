@@ -168,9 +168,12 @@ function ReportsContent() {
     return type === "monthly" ? firstTradeDate.slice(0, 7) : firstTradeDate.slice(0, 4);
   }, [firstTradeDate, type]);
 
-  const activeReport = generations.find((item) => item.type === type && !item.finished) ?? null;
+  // 一个用户同时只允许一份报告在生成：状态不按当前 tab 过滤，切 tab 后按钮仍显示生成中。
+  const activeReport = generations.find((item) => !item.finished) ?? null;
   const activeLabel = activeReport
-    ? `${generationLabel(activeReport)} ${activeReport.period} ${TYPE_LABELS[type]}`
+    ? `${generationLabel(activeReport)} ${activeReport.period} ${
+        TYPE_LABELS[activeReport.type]
+      }`
     : null;
 
   const loadPeriod = useCallback(
@@ -284,21 +287,26 @@ function ReportsContent() {
    * 不做定时轮询；之后的状态只由 SSE 推送，断线仅走 ReportStream 自带重连。
    */
   const probeActiveReport = useCallback(async (): Promise<void> => {
-    try {
-      const data = await api.reports.list({ type, limit: ACTIVITY_LIMIT });
-      const active = pickActiveReport(data.items ?? []);
-      if (active) {
-        track({
-          reportId: active.report_id,
-          type,
-          period: active.period,
-          status: active.status,
-        });
-      }
-    } catch {
-      // 活动探测失败不打扰用户：保留上次已知状态，列表错误另由 ProblemView 呈现。
-    }
-  }, [type, track]);
+    // 月报 / 年报都要探测：任一类型有生成中的报告都视为占用，避免切 tab 或刷新后并行发起第二份。
+    await Promise.all(
+      (["monthly", "annual"] as ReportType[]).map(async (reportType) => {
+        try {
+          const data = await api.reports.list({ type: reportType, limit: ACTIVITY_LIMIT });
+          const active = pickActiveReport(data.items ?? []);
+          if (active) {
+            track({
+              reportId: active.report_id,
+              type: active.type ?? reportType,
+              period: active.period,
+              status: active.status,
+            });
+          }
+        } catch {
+          // 活动探测失败不打扰用户：保留上次已知状态，列表错误另由 ProblemView 呈现。
+        }
+      }),
+    );
+  }, [track]);
 
   /** 用 URL 的 reportId 恢复详情；非法/不存在时清掉该参数并按默认期间自动打开最新报告。 */
   const restoreFromUrl = useCallback(
@@ -420,6 +428,7 @@ function ReportsContent() {
   }, [completion, type, loadPeriod, ensureYear]);
 
   async function generate(target?: string): Promise<void> {
+    if (generating || activeReport) return;
     const value = target ?? currentPeriodOf(type);
     setGenerating(true);
     try {

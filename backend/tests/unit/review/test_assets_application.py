@@ -526,6 +526,36 @@ def test_transfer_is_external_cashflow_and_excluded_from_pnl() -> None:
     assert row["daily_pnl_units"] == 0
 
 
+def test_transfer_money_fund_redemption_is_cashflow_not_balance() -> None:
+    """[省心投]赎回确认归 transfer：只增券商现金并计入外部现金流，不虚增货基余额/收益。"""
+    trades = [
+        _trade(
+            trade_date=date(2026, 1, 1),
+            category="other",
+            amount_units=0,
+            cash_balance_units=cents("100.00"),
+            line_no=1,
+        ),
+        _trade(
+            trade_date=date(2026, 1, 2),
+            category="transfer",
+            security_code="002960",
+            security_name="博时合利货币B",
+            amount_units=cents("28.60"),
+            quantity_units=shares("28.60"),
+            price_units=1_000_000,
+            cash_balance_units=cents("128.60"),
+            line_no=2,
+        ),
+    ]
+    result = _run(trades, date(2026, 1, 1), date(2026, 1, 2))
+    row = _row(result, date(2026, 1, 2))
+    assert row["cash_units"] == cents("128.60")
+    assert row["cashflow_units"] == cents("28.60")
+    assert row["total_assets_units"] == cents("128.60")
+    assert row["daily_pnl_units"] == 0
+
+
 def test_sell_carries_cost_proportionally() -> None:
     """UT-03：买 200@10（-2000），卖 100@12（+1200）→ 剩余 qty=100、cost=1000。"""
     trades = [
@@ -1373,6 +1403,38 @@ async def test_pull_quote_gaps_returns_noop_when_no_gaps() -> None:
     pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
     assert (pulled, failed, timed_out) == ((), (), False)
     assert source.calls == []
+
+
+async def test_pull_quote_gaps_pulls_benchmark_via_benchmark_channel() -> None:
+    """用户基准单独走 sync_benchmark_bars，不混入个股 sync_daily_bars。"""
+
+    class _BenchmarkSyncSource(_RecordingSyncSource):
+        def __init__(self) -> None:
+            super().__init__()
+            self.benchmark_calls: list[tuple[tuple[str, ...], date, date]] = []
+
+        async def sync_benchmark_bars(
+            self, symbols, start: date, end: date, *, skip_up_to_date: bool = False
+        ) -> tuple[int, tuple[str, ...]]:
+            self.benchmark_calls.append((tuple(symbols), start, end))
+            return 0, ()
+
+    source = _BenchmarkSyncSource()
+    plan = QuoteGapPlan(
+        mode="full",
+        window_from=date(2026, 11, 18),
+        window_to=date(2026, 11, 27),
+        by_symbol={"600519": [(date(2026, 11, 18), date(2026, 11, 25))]},
+        benchmark_symbol="idx:000300",
+        benchmark_gaps=[(date(2026, 11, 18), date(2026, 11, 27))],
+    )
+    pulled, failed, timed_out = await pull_quote_gaps(source, plan)  # type: ignore[arg-type]
+
+    assert pulled == ("600519", "idx:000300")
+    assert failed == ()
+    assert timed_out is False
+    assert source.calls == [(("600519",), date(2026, 11, 18), date(2026, 11, 25))]
+    assert source.benchmark_calls == [(("idx:000300",), date(2026, 11, 18), date(2026, 11, 27))]
 
 
 async def test_pull_quote_gaps_marks_timeout() -> None:
