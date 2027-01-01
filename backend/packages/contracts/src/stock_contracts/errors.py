@@ -28,6 +28,7 @@ class ErrorCode(StrEnum):
     EMAIL_CODE_INVALID = "EMAIL_CODE_INVALID"
     EMAIL_CODE_EXPIRED = "EMAIL_CODE_EXPIRED"
     EMAIL_SEND_FAILED = "EMAIL_SEND_FAILED"
+    EMAIL_NOT_REGISTERED = "EMAIL_NOT_REGISTERED"
     # ── 资源 ──────────────────────────────────────────────
     NOT_FOUND = "NOT_FOUND"
     METRIC_NOT_FOUND = "METRIC_NOT_FOUND"
@@ -192,6 +193,13 @@ CATALOG: dict[ErrorCode, Problem] = dict(
         _p(ErrorCode.NOT_FOUND, 404, "找不到该资源。", "确认 ID；跨账号资源按不存在处理。", False),
         _p(ErrorCode.METRIC_NOT_FOUND, 404, "没有这个指标。", "从指标目录选择有效指标。", False),
         _p(ErrorCode.EMAIL_TAKEN, 409, "该邮箱已注册。", "直接登录或找回密码。", False),
+        _p(
+            ErrorCode.EMAIL_NOT_REGISTERED,
+            404,
+            "该邮箱未注册。",
+            "检查邮箱是否输入正确，或先注册账号。",
+            False,
+        ),
         _p(
             ErrorCode.EMAIL_CODE_INVALID,
             422,
@@ -574,7 +582,7 @@ DEGRADED_CODES: frozenset[ErrorCode] = frozenset(
     }
 )
 
-SEED_ERROR_COUNT = 75
+SEED_ERROR_COUNT = 76
 
 
 def problem_catalog() -> list[Problem]:

@@ -235,8 +235,8 @@
 - 用途：发送注册/找回邮箱验证码；FR-L2；认证：公开；幂等：不支持；同步。
 - 请求：body `email`(必填,≤254) / `purpose`(可选，默认 `register`，枚举 `register|reset_password`)。
 - 响应 200：`email` / `purpose` / `expires_in`(600) / `resend_after`(60) / `max_attempts`(10) / `code_length`(6) / `expires_at`。
-- 错误码：VALIDATION_ERROR(422)、EMAIL_TAKEN(409，仅 register)、RATE_LIMITED(429，IP/register 邮箱)、EMAIL_SEND_FAILED(503，仅 register)；`reset_password` 对未注册/禁用/邮箱配额/DM 失败统一 200 通用响应，仅 IP 限流 429。
-- 验收断言：① 首次发送 200 且邮件只发请求邮箱；② 同 IP 60s 内第二次 429 且 `Retry-After` 1..60；③ 同邮箱同用途 60s 内第二次 register 429 / reset 通用 200；④ 60s 后重发旧码失效；⑤ 已注册邮箱 register 409 且不发信；⑥ 未注册/禁用邮箱 reset 200、不发信、不落码；⑦ DM 失败 register 503、reset 200；⑧ 响应/日志不含验证码。
+- 错误码：VALIDATION_ERROR(422)、EMAIL_TAKEN(409，仅 register)、EMAIL_NOT_REGISTERED(404，仅 reset_password 邮箱未注册)、RATE_LIMITED(429，IP/register 邮箱)、EMAIL_SEND_FAILED(503，仅 register)；`reset_password` 对未注册邮箱返回 404 EMAIL_NOT_REGISTERED（不发信、不落码），对禁用/邮箱配额/DM 失败保持 200 通用响应，仅 IP 限流 429。
+- 验收断言：① 首次发送 200 且邮件只发请求邮箱；② 同 IP 60s 内第二次 429 且 `Retry-After` 1..60；③ 同邮箱同用途 60s 内第二次 register 429 / reset 通用 200；④ 60s 后重发旧码失效；⑤ 已注册邮箱 register 409 且不发信；⑥ 未注册邮箱 reset 404 EMAIL_NOT_REGISTERED、不发信、不落码；禁用邮箱 reset 200、不发信、不落码；⑦ DM 失败 register 503、reset 200；⑧ 响应/日志不含验证码。
 #### API-118 GET /auth/verification-policy
 - 用途：公开认证验证策略；FR-L2；认证：公开；同步；`Cache-Control: no-store`。
 - 响应 200：`email_verification_required` / `password_reset_enabled` / `code_length`(6) / `code_ttl_seconds`(600) / `resend_after_seconds`(60) / `max_attempts`(10)。
@@ -933,6 +933,7 @@
 | NOT_FOUND | 404 | 资源不存在或跨用户 | 找不到该资源。 | 确认 ID；跨账号资源按不存在处理。 | 否 |
 | METRIC_NOT_FOUND | 404 | metric_id 不在目录 | 没有这个指标。 | 从指标目录选择有效指标。 | 否 |
 | EMAIL_TAKEN | 409 | 注册邮箱已存在 | 该邮箱已注册。 | 直接登录或找回密码。 | 否 |
+| EMAIL_NOT_REGISTERED | 404 | 找回密码邮箱未注册 | 该邮箱未注册。 | 检查邮箱是否输入正确，或先注册账号。 | 否 |
 | EMAIL_CODE_INVALID | 422 | 验证码错误且未达上限 | 验证码不正确。 | 检查邮件里的 6 位数字；还可尝试剩余次数，或重新获取。 | 是 |
 | EMAIL_CODE_EXPIRED | 410 | 过期/已消费/已锁定/无记录/第 10 次失败 | 验证码已过期，请重新获取。 | 点击「重新发送」获取新的验证码。 | 否 |
 | EMAIL_SEND_FAILED | 503 | 注册发码时 DM 超时/5xx/凭据/配额失败 | 验证码邮件发送失败。 | 稍后重试；若持续失败请联系支持。 | 是 |
@@ -1087,7 +1088,7 @@ data: {"job_id":"job_01J9Z6","status":"succeeded","result_ref":"/api/v1/reports/
 | API-005 | auth_me | 200 且 email/id/role 与登录一致，含昵称/最近登录 | fx_base | P0 |
 | API-121 | auth_update_me | 200；昵称落库并在 /auth/me 回显；null/空白清除；只读 PAT 403 | fx_base | P0 |
 | API-006 | account_delete_purge | 204；重新登录 401；业务表 0 行；审计留痕 | fx_base | P0 |
-| API-117 | auth_email_codes_send | 200/429/409/503；60s 冷却；reset 通用 200；码不可见 | fx_base | P0 |
+| API-117 | auth_email_codes_send | 200/429/409/404/503；60s 冷却；reset 未注册 404 EMAIL_NOT_REGISTERED；码不可见 | fx_base | P0 |
 | API-118 | auth_verification_policy | 200 两个开关/常量；no-store | fx_base | P0 |
 | API-119 | auth_password_reset | 204；旧密码失效；refresh/PAT 撤销；错码 410 | fx_base | P0 |
 | API-007 | tokens_create_once | 201 token 匹配 `^pat_[A-Za-z0-9]{43}$`，之后不再返回 | fx_base | P0 |

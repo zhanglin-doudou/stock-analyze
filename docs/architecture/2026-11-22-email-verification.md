@@ -1,9 +1,10 @@
 # 注册邮箱验证码 + 忘记密码服务开发设计（阿里云邮件推送）
 
-> 版本：**v1.1（2026-11-22，补充忘记密码）** ｜ 状态：**已实现（2026-11-22）**：迁移 `0023_email_verification`、API-117/118/119、注册/找回前端与验收用例已落地
+> 版本：**v1.2（2027-01-01，找回密码未注册显式提示 + 登录页邮箱回填）** ｜ 状态：**已实现（2026-11-22）**：迁移 `0023_email_verification`、API-117/118/119、注册/找回前端与验收用例已落地
 > 基线：`b315c23`（schema `0022_chat_turn_event`；API-Catalog 115 个端点 / 63 个错误码）
 > 需求来源：用户在 2026-11-22 提出的注册邮箱验证码 + 忘记密码需求；PRD-v2 **FR-L2** 与 **OQ-1**（邮箱验证是否必做）
 > **v1.1 变更**：按用户确认的推荐口径（HITL-E1~E5）冻结注册验证；新增忘记密码：复用验证码服务、`PASSWORD_RESET_ENABLED` 开关、`POST /auth/password-reset`、全量会话/PAT 撤销、防枚举发送语义。
+> **v1.2 变更（2027-01-01）**：找回密码发码对未注册邮箱改为显式 `404 EMAIL_NOT_REGISTERED`（不再静默 200，不再消耗 IP 冷却）；禁用/邮箱配额/DM 失败仍保持原通用 200 口径；登录页跳转 `/forgot-password` 携带 `email` 查询参数回填邮箱。原 D-15/HITL-E2 的找回防枚举口径由本条取代。
 > 关联：[PRD-v2](../prd/PRD-v2.md)、[API-Catalog](v2/API-Catalog.md)、[Architecture-v2](../Architecture-v2.md)、[DATABASE](../DATABASE.md)、[DEV-PLAN-v2](../DEV-PLAN-v2.md)
 > 关联代码：`backend/services/api/src/stock_api/routers/auth.py`、`backend/services/api/src/stock_api/schemas.py`、`backend/packages/platform/src/stock_platform/ratelimit.py`、`backend/packages/platform/src/stock_platform/repositories/tokens.py`、`frontend/apps/web/src/pages/Register.tsx`、`frontend/apps/web/src/pages/Login.tsx`
 > **实现记录（2026-11-22）**：迁移 `0023_email_verification`；platform 验证码/节流仓储、Argon2+pepper、DM 端口/适配器、注册/找回模板；API-117/118/119 与注册改造；前端注册验证码、登录找回入口、`/forgot-password` 页；API/前端测试已补。TTL、失败次数、限流口径、错误码、邮件模板、撤销语义在此冻结，变更须 bump 本文版本并重新评审。
@@ -30,7 +31,7 @@
 | **D-12** | 契约编号 | 新增 **API-117**（发送验证码，`purpose=register/reset_password`）、**API-118**（认证验证策略）、**API-119**（重置密码）；修订 API-001；端点 115 → **118**；建议归入 **Period3-12（认证增强）** | 先改 API-Catalog/快照，再写代码；同步 SDK 与验收矩阵 | 已定（编号可评审） |
 | **D-13** | 忘记密码流程 | **复用验证码 + 一次性提交**：`POST /auth/email-codes`（`purpose=reset_password`）发码；`POST /auth/password-reset` 校验码并设置新密码；**不自动登录**，成功后回登录页 | 少一个 reset ticket/中间态；验证码一次性消费；避免把“重置成功”直接变成会话 | 已定（推荐） |
 | **D-14** | 重置后的凭证处理 | 成功重置后：更新 `password_hash`、必要时补写 `email_verified_at`、**撤销全部 refresh token + 全部 PAT**、删除该邮箱所有验证码；现有 access JWT 最长 15 分钟内仍有效（无 token version） | 立即阻断续期与脚本访问；access 残窗是已知限制，见 §13.5；不引入全局 jti 黑名单 | 已定（推荐） |
-| **D-15** | 忘记密码防枚举 | 重置发码对“已注册/未注册/已禁用”统一返回 **200 通用语义**；只有 IP 冷却/配额返回 429；邮箱维度配额命中时**静默不发**，不返回可区分错误 | 防止通过发码接口枚举账号；代价是用户可能“看到成功但没收到”，用通用文案+重试兜底 | 已定（推荐） |
+| **D-15** | 忘记密码存在性提示 | ~~重置发码对“已注册/未注册/已禁用”统一返回 200 通用语义~~ **v1.2 取代**：未注册邮箱显式返回 **404 `EMAIL_NOT_REGISTERED`**（不发信、不落码、不消耗 IP 冷却）；禁用/邮箱配额/DM 失败仍 200 通用；只有 IP 冷却/配额返回 429 | 用户明确要求提示“邮箱未注册”；代价是发码接口可枚举账号 | 已定（v1.2 修订） |
 
 ### B. 非目标（明确不做）
 
@@ -48,7 +49,7 @@
 | # | 问题 | 选项 | 推荐 |
 |---|---|---|---|
 | **HITL-E1** | 生产是否强制邮箱验证 | A 生产 `EMAIL_VERIFICATION_ENABLED=true`，本地/CI 默认 false；B 所有环境强制 | **A**（兼顾发布顺序与本地开发） |
-| **HITL-E2** | 发送接口对已注册邮箱 | A 注册返回 409 `EMAIL_TAKEN`；找回统一 200 通用响应；B 两者都恒定 200 | **A**（注册本身已暴露存在性；找回必须防枚举） |
+| **HITL-E2** | 发送接口对已注册邮箱 | A 注册返回 409 `EMAIL_TAKEN`；找回统一 200 通用响应；B 两者都恒定 200 | **A**（注册本身已暴露存在性；找回必须防枚举；v1.2 起找回未注册改为 404 `EMAIL_NOT_REGISTERED`） |
 | **HITL-E3** | 第 10 次失败响应 | A 第 10 次直接 `EMAIL_CODE_EXPIRED`；B 第 10 次仍 `EMAIL_CODE_INVALID`、第 11 次才过期 | **A**（严格对应“10 次后提示过期”） |
 | **HITL-E4** | IP 信任边界 | A 只信 nginx 覆盖的 `X-Real-IP`，且 API 不直接暴露公网；B 直接信任 `X-Forwarded-For` | **A**（B 可被客户端伪造，等于没有 IP 限流） |
 | **HITL-E5** | 验证码位数 | A 6 位数字；B 8 位数字 | **A**（10 次上限下 6 位足够，体验更好） |
@@ -91,7 +92,7 @@
 | 层级 | 验收 |
 |---|---|
 | 单元 | 6 位补零、Argon2+pepper 校验、TTL、10 次状态迁移、60s 冷却边界、IP 解析、重置凭证撤销 |
-| API | 注册发送/校验；重置发码通用 200；重置 204/422/410；旧密码失效；refresh/PAT 撤销；防枚举 |
+| API | 注册发送/校验；重置发码未注册 404 EMAIL_NOT_REGISTERED；重置 204/422/410；旧密码失效；refresh/PAT 撤销 |
 | 契约 | API-Catalog §1/§2/§3/§6 同步；`make api-snapshot`、`make api-check`、`make sdk` 无漂移 |
 | 前端 | 策略显示/隐藏、60s 倒计时、验证码错误/过期展示、注册提交带 `email_code`、忘记密码两步表单、可访问性 |
 | 手工 | 真实 DM 发信到 Gmail/QQ/Outlook；SPF/DKIM/DMARC 通过；HTML 不被截断 |
@@ -107,7 +108,7 @@
 | 配额（quota） | 小时/日固定窗口内的最大成功发送次数；与冷却独立 |
 | 锁定（locked） | 失败次数达到 `max_attempts` 后的终态；后续验证统一按过期处理 |
 | 认证验证策略 | `GET /auth/verification-policy` 返回的公开配置：注册是否要求验证码、是否开放找回密码 |
-| 通用 200 | 忘记密码发码对存在/不存在账号返回同一响应体，不暴露账号是否存在 |
+| 通用 200 | 忘记密码发码对禁用/邮箱配额/DM 失败返回通用响应；未注册邮箱显式 404 EMAIL_NOT_REGISTERED（v1.2） |
 | 默认凭据链 | 阿里云 SDK `CredentialClient()` 依次读取环境变量、配置文件、ECS RAM 角色、OIDC 等 |
 
 ---
@@ -199,7 +200,7 @@
 
 ### 3.3 发送流程（API-117）
 
-> `purpose` 只允许 `register` / `reset_password`。两者的**发码基础设施相同**，但错误语义不同：注册严格报错，忘记密码防枚举。
+> `purpose` 只允许 `register` / `reset_password`。两者的**发码基础设施相同**；v1.2 起找回密码对未注册邮箱显式返回 404 `EMAIL_NOT_REGISTERED`，禁用/配额/DM 失败仍保持通用 200。
 
 ```text
 1. 校验 email / purpose；normalize_email（trim + lower）；检查对应开关
@@ -212,9 +213,10 @@
       A3. 生成 6 位码/哈希；UPSERT purpose=register；审计；提交
       A4. 事务外发信；失败 → 标记 failed + 清哈希 → 503 EMAIL_SEND_FAILED
    B. purpose=reset_password：
-      B1. 查用户；不存在/非 active → 提交（IP 冷却已消耗）→ 200 通用响应，不发信
-      B2. 用户存在 → 预占邮箱冷却/配额（scope=email，key 含 purpose=reset_password）
-          拒绝 → 提交（IP 冷却已消耗）→ 200 通用响应，不发信（不返回 429，防枚举）
+      B1. 查用户；不存在 → 404 EMAIL_NOT_REGISTERED（不预占 IP 冷却、不发信、不落码）
+          非 active（禁用/删除）→ 预占 IP 冷却后 200 通用响应，不发信
+      B2. 用户 active → 预占邮箱冷却/配额（scope=email，key 含 purpose=reset_password）
+          拒绝 → 提交（IP 冷却已消耗）→ 200 通用响应，不发信（不返回 429）
       B3. 生成 6 位码/哈希；UPSERT purpose=reset_password；审计；提交
       B4. 事务外发信；失败 → 标记 failed + 清哈希、记日志/告警 → 仍返回 200 通用响应
 ```
@@ -223,7 +225,7 @@
 
 - 冷却与验证码写入在**同一事务**；邮件发送在事务外，避免网络 I/O 持有行锁/连接。
 - 注册发送失败会消耗本轮冷却（已提交的节流计数不回滚），用户最多等 60s 重试；这是为了避免“供应商故障时无限重试”放大故障。
-- 忘记密码的 IP 冷却即使账号不存在也会消耗（否则可无限探测）；邮箱配额拒绝/发信失败**不改变响应**，避免枚举。
+- 忘记密码未注册邮箱在预占 IP 冷却前即返回 404 `EMAIL_NOT_REGISTERED`（避免用户输错邮箱后被 60s 冷却卡住）；禁用账号的 IP 冷却仍会消耗；邮箱配额拒绝/发信失败**不改变响应**。
 - 发送成功但响应丢失时，用户重试会得到 429（注册）或通用 200（找回，可能静默不发）；邮件可能已到达，属于可接受重复。
 
 ### 3.4 注册校验流程（API-001 修订）
@@ -288,7 +290,7 @@ return response
 
 | 场景 | 机制 | 结果 |
 |---|---|---|
-| 同一 IP 并发两次发送 | `email_code_send_throttle` 行 `FOR UPDATE`，串行判断 60s | 一次成功，另一次 429（注册）或通用 200（找回） |
+| 同一 IP 并发两次发送 | `email_code_send_throttle` 行 `FOR UPDATE`，串行判断 60s | 一次成功，另一次 429（IP 冷却共享） |
 | 同一邮箱并发两次发送（同用途） | 同一行邮箱节流键 + 验证码行 UPSERT | 一次成功；后一次被 60s 冷却拒绝 |
 | 同一邮箱同时发注册码/重置码 | 邮箱节流 key 含 purpose，两行独立；IP 行共享 | 受 IP 60s 限制，最多一个；另一用途需等 60s |
 | 不同 IP、同一邮箱 | 邮箱节流键串行 | 只有一次成功 |
@@ -317,9 +319,11 @@ return response
 
 ```text
 1. 登录页读取策略；password_reset_enabled=true 才显示“忘记密码”
-2. 用户输入邮箱 → POST /auth/email-codes {email, purpose=reset_password}
+2. 登录页“忘记密码？”携带已输入邮箱（`/forgot-password?email=...`）回填；用户可修改后提交
+   POST /auth/email-codes {email, purpose=reset_password}
    - IP 60s 内重复 → 429
-   - 邮箱存在/不存在/禁用 → 统一 200 通用响应
+   - 邮箱未注册 → 404 EMAIL_NOT_REGISTERED（明确提示）
+   - 邮箱已注册 → 200 并发送；禁用/配额/DM 失败 → 200 通用响应
 3. 用户输入邮件中的 6 位码 + 新密码 + 确认密码
 4. POST /auth/password-reset {email, email_code, new_password}
    4.1 校验 PASSWORD_RESET_ENABLED / 密码强度 / 新旧密码不同（不消耗次数）
@@ -550,9 +554,10 @@ RETURNING attempts, status;
   | code | HTTP | 触发 | Retry-After |
   |---|---|---|---|
   | `VALIDATION_ERROR` | 422 | email 非法 / purpose 非法 / `PASSWORD_RESET_ENABLED=false` | 无 |
+  | `EMAIL_NOT_REGISTERED` | 404 | 邮箱未注册（v1.2 起显式提示） | 无 |
   | `RATE_LIMITED` | 429 | **仅 IP** 冷却/配额 | 正整数秒 |
   | `INTERNAL_ERROR` | 500 | 未预期异常 | 无 |
-  | 其他 | 200 | 邮箱存在/不存在/禁用、邮箱配额命中、DM 失败 | 无（通用响应） |
+  | 其他 | 200 | 邮箱存在（已发送）、禁用、邮箱配额命中、DM 失败 | 无（通用响应） |
 - 验收断言：
   1. 首次发送 200，`expires_in==600`，`resend_after==60`，邮件只发给请求邮箱；
   2. 同 IP 60s 内第二次（即使换邮箱/用途）→ 429，`Retry-After` 在 1..60；
@@ -561,7 +566,7 @@ RETURNING attempts, status;
   5. 已注册邮箱 + purpose=register → 409，且不发送邮件；
   6. DM 抛错（register）→ 503，数据库无 active 码，`Retry-After: 60`；
   7. DM 抛错（reset）→ 200 通用响应，无 active 码，日志告警；
-  8. 未注册/禁用邮箱 + purpose=reset_password → 200 通用响应，不发送、不落码；
+  8. 未注册邮箱 + purpose=reset_password → 404 `EMAIL_NOT_REGISTERED`，不发送、不落码；禁用邮箱 → 200 通用响应，不发送、不落码；
   9. 响应/日志不含验证码。
 
 ### 5.3 API-001 `POST /auth/register`（修订）
@@ -591,15 +596,16 @@ RETURNING attempts, status;
   6. 重发后旧码失效、新码可用；
   7. 并发用同一码注册 → 最多一个 201，另一个 409/410，用户表只有一行。
 
-### 5.4 错误码（新增 3 个）
+### 5.4 错误码（新增 4 个）
 
 | code | HTTP | 触发条件 | user_message | what_to_do | retryable |
 |---|---|---|---|---|---|
 | `EMAIL_CODE_INVALID` | 422 | 验证码不匹配且未达上限 | 验证码不正确。 | 检查邮件里的 6 位数字；还可以尝试 N 次，或重新获取验证码。 | 是 |
 | `EMAIL_CODE_EXPIRED` | 410 | 过期/已消费/已锁定/无记录/第 10 次失败 | 验证码已过期，请重新获取。 | 点击「重新发送」获取新的验证码。 | 否 |
 | `EMAIL_SEND_FAILED` | 503 | DM 超时/5xx/凭据或配额错误 | 验证码邮件发送失败。 | 稍后重试；若持续失败请联系支持。 | 是 |
+| `EMAIL_NOT_REGISTERED` | 404 | 找回密码邮箱未注册（v1.2） | 该邮箱未注册。 | 检查邮箱是否输入正确，或先注册账号。 | 否 |
 
-> `EMAIL_SEND_FAILED` 只用于注册发码；忘记密码发码遇到 DM 失败时返回通用 200（§13.2），避免通过 503/200 差异枚举账号。注册/找回共用 `EMAIL_CODE_INVALID` / `EMAIL_CODE_EXPIRED`。
+> `EMAIL_SEND_FAILED` 只用于注册发码；忘记密码发码遇到 DM 失败时返回通用 200（§13.2）。注册/找回共用 `EMAIL_CODE_INVALID` / `EMAIL_CODE_EXPIRED`；`EMAIL_NOT_REGISTERED` 只用于找回密码发码。
 
 第 10 次失败时 `EMAIL_CODE_EXPIRED` 额外带字段错误，便于前端/测试区分“次数用尽”：
 
@@ -846,7 +852,7 @@ def render_password_reset_email(*, code: str, ttl_minutes: int,
 - 小时/日为固定窗口（`hour_start`/`day_start`），配额是防轰炸的粗粒度上限，不要求精确滚动。
 - 配额设为 `0` 表示不限制（仅排障），生产禁止 0。
 - 注册发送：IP 或邮箱限制 → 429，`Retry-After` 取较大值。
-- 忘记密码发送：**只有 IP 限制返回 429**；邮箱限制/发信失败一律通用 200（见 §13.2），避免通过响应差异枚举账号。
+- 忘记密码发送：未注册邮箱返回 404 `EMAIL_NOT_REGISTERED`；**IP 限制返回 429**；邮箱限制/发信失败返回通用 200（见 §13.2）。
 
 ### 7.2 IP 解析与信任边界
 
@@ -888,14 +894,14 @@ def client_ip_hash(request: Request, settings: Settings) -> str:
 
 | 风险 | 处理 |
 |---|---|
-| 邮箱枚举 | 注册发码对已注册邮箱 409；找回发码对存在/不存在/禁用统一 200（§13.2） |
+| 邮箱枚举 | 注册发码对已注册邮箱 409；找回发码对未注册邮箱 404 EMAIL_NOT_REGISTERED（v1.2），禁用仍 200（§13.2） |
 | 验证码重放 | `status='active'` 条件消费 + 行锁；成功即 `consumed` |
 | 并发注册 | 行锁 + 用户表 `citext unique` 兜底；失败回滚不消费 |
 | 并发重置 | 行锁 + 一次性消费；密码只改一次，另一个 410 |
 | 多 IP 轰炸同一邮箱 | 邮箱 60s 冷却 + 5/h + 10/d（注册/找回各自计数） |
 | 单 IP 轰炸多邮箱 | IP 60s + 30/h + 100/d + DM 配额告警；找回未注册邮箱也占 IP 冷却 |
 | 伪造 `X-Forwarded-For` | 只信受信代理的 `X-Real-IP`（§7.2） |
-| 找回账号枚举（状态码/响应体） | `purpose=reset_password` 对存在/不存在/禁用统一 200；只有 IP 级 429；邮箱配额/发信失败静默 |
+| 找回账号枚举（状态码/响应体） | v1.2 起未注册邮箱 404 `EMAIL_NOT_REGISTERED`；禁用/邮箱配额/发信失败仍 200 通用；IP 级 429 |
 | 找回账号枚举（时序） | 残余风险：邮件发送耗时可能被观测；见 §7.6，严格恒定时间需异步队列/固定延迟 |
 | 日志泄露 | 结构化日志只记 email_hash/ip_hash/request_id；禁止 body/code/新密码 |
 | 备份泄露 | 码为 Argon2+pepper，离线撞库成本高；终态清空；24h 清理 |
@@ -1299,7 +1305,7 @@ cd frontend && pnpm -r build && pnpm budget
 2. `EMAIL_PROVIDER=aliyun` 预发：真实发信到 Gmail/QQ/Outlook；检查注册/找回两套主题、验证码显示、10 分钟文案、移动端换行、垃圾箱。
 3. 连续发送：60s 内第二次看到 429 和倒计时；60s 后可重发。
 4. 输错 10 次：第 10 次看到“验证码已过期，请重新获取”；重发后新码可注册/重置。
-5. 找回防枚举：未注册/已注册邮箱发码都返回 200，页面文案一致；未注册邮箱收不到邮件。
+5. 找回未注册提示：未注册邮箱发码返回 404 `EMAIL_NOT_REGISTERED` 且页面明确提示“该邮箱未注册。”；已注册邮箱 200 并收到邮件；登录页输入邮箱后跳转找回页自动回填。
 6. 重置收口：重置成功回登录页；旧密码登录失败、新密码成功；旧 refresh/PAT 失效。
 7. 关闭开关：注册页不显示验证码区、登录页不显示找回入口，旧流程可用；重新打开后显示。
 8. 检查日志/审计/DB：无验证码/新密码明文、无完整邮箱、无 AK。
@@ -1405,26 +1411,26 @@ cd frontend && pnpm -r build && pnpm budget
 - 成功重置后，用户用新密码重新登录；不自动签发会话，避免把“邮箱验证”直接变成登录态。
 - 本期不做：密码历史、密码过期、修改邮箱、登录二次验证、短信找回、管理员代重置。
 
-### 13.2 防枚举：响应矩阵
+### 13.2 找回密码发码响应矩阵（v1.2）
 
-`POST /auth/email-codes`（`purpose=reset_password`）对以下情况返回**同一响应体**（200 + `expires_in/resend_after/max_attempts/code_length`）：
+`POST /auth/email-codes`（`purpose=reset_password`）按以下口径返回：
 
 | 内部情况 | HTTP | 是否发信 | 是否落码 | 备注 |
 |---|---|---|---|---|
 | 邮箱存在且 active | 200 | 是（正常） | 是 | 正常路径 |
-| 邮箱不存在 | 200 | 否 | 否 | 只消耗 IP 冷却 |
-| 用户 disabled/deleted | 200 | 否 | 否 | 与不存在同语义 |
+| 邮箱不存在 | 404 | 否 | 否 | `EMAIL_NOT_REGISTERED`；不消耗 IP 冷却（v1.2） |
+| 用户 disabled/deleted | 200 | 否 | 否 | 通用响应 |
 | 邮箱命中 60s 冷却/小时/日配额 | 200 | 否 | 否 | 静默，不返回 429 |
 | DM 超时/5xx/凭据/配额失败 | 200 | 否 | 码置 failed | 日志 + 指标告警 |
-| IP 命中 60s/小时/日限制 | 429 | 否 | 否 | 唯一可区分的限流响应；与邮箱无关 |
-| email/purpose 非法、开关关闭 | 422 | 否 | 否 | 参数/配置错误，不泄露账号 |
+| IP 命中 60s/小时/日限制 | 429 | 否 | 否 | 与邮箱无关 |
+| email/purpose 非法、开关关闭 | 422 | 否 | 否 | 参数/配置错误 |
 
 原则：
 
-- **响应体/状态码不泄露账号存在性**；只有 IP 级限流允许 429（对所有邮箱一致）。
-- 邮箱维度配额命中时“假装已发送”：用户按通用文案等待/重试；这是防枚举的代价。
+- 未注册邮箱显式返回 404 `EMAIL_NOT_REGISTERED`，前端直接展示“该邮箱未注册”；其他情况不泄露账号状态。
+- 邮箱维度配额命中时“假装已发送”：用户按通用文案等待/重试。
 - 时序侧信道仍在（发码时未注册邮箱不调用 DM；重置提交时无码/无用户不做 Argon2 校验，有码时较慢），见 §7.6；严格恒定时间需要异步队列/dummy verify/固定延迟，本期不承诺。
-- 前端文案必须条件式：“如果该邮箱已注册，我们已发送验证码”，不得写“已发送至该邮箱”。
+- 前端发送成功文案：“验证码已发送到该邮箱，10 分钟内有效，请检查收件箱和垃圾箱。”；未注册由后端 `ProblemView` 明确展示“该邮箱未注册。”。
 
 ### 13.3 数据与用途隔离
 
@@ -1718,7 +1724,7 @@ async def reserve(session, *, scope, key_hash, now, cooldown, hour_limit, day_li
     return Reservation.allowed()
 ```
 
-> 注册：IP/邮箱两个 scope 在同一事务内、按 `ip` → `email` 固定顺序预占；任一拒绝则回滚，避免 IP 被白占。找回：只预占 IP；用户存在时才预占邮箱，邮箱拒绝时保留 IP 冷却并返回通用 200。`Reservation.denied` 不写计数。
+> 注册：IP/邮箱两个 scope 在同一事务内、按 `ip` → `email` 固定顺序预占；任一拒绝则回滚，避免 IP 被白占。找回：先查用户，未注册直接 404 `EMAIL_NOT_REGISTERED`（不预占 IP）；已存在/禁用再预占 IP，active 用户预占邮箱，邮箱拒绝时保留 IP 冷却并返回通用 200。`Reservation.denied` 不写计数。
 
 ### B.2 验证码校验
 

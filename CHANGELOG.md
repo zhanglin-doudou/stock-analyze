@@ -2,6 +2,14 @@
 
 本项目变更按时间倒序记录（最新在顶部）。原分散在 [README.md](README.md) 与 [AGENTS.md](AGENTS.md) 中的阶段交付说明统一迁移到本文件；新增变更请追加到顶部对应日期下。
 
+## 2027-01-01
+
+### 忘记密码未注册邮箱显式提示 + 登录页邮箱回填
+
+- API-117 `POST /auth/email-codes`（`purpose=reset_password`）对未注册邮箱改为 404 `EMAIL_NOT_REGISTERED`（不再静默 200、不消耗 IP 冷却）；禁用/邮箱配额/DM 失败仍保持通用 200；新增错误码同步 contracts/CATALOG（75→76）、API-Catalog §3/§6 与 OpenAPI 元数据。
+- 登录页“忘记密码？”跳转携带已输入邮箱 `/forgot-password?email=...`，找回页读取查询参数回填；发送成功文案改为“验证码已发送到该邮箱…”。
+- 同步设计文档 `docs/architecture/2026-11-22-email-verification.md` v1.2、API 测试与前端测试。
+
 ## 2026-12-30
 
 ### 报告链统一改为 `sync_asset_quotes → rebuild_period → report_generate`（统一单飞语义）

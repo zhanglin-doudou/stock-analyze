@@ -33,6 +33,11 @@ export function Login() {
     };
   }, []);
 
+  const trimmedEmail = email.trim();
+  const forgotPasswordTo = trimmedEmail
+    ? `/forgot-password?email=${encodeURIComponent(trimmedEmail)}`
+    : "/forgot-password";
+
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     setBusy(true);
@@ -91,7 +96,7 @@ export function Login() {
         </p>
         {showForgot ? (
           <p className="muted">
-            <Link to="/forgot-password">忘记密码？</Link>
+            <Link to={forgotPasswordTo}>忘记密码？</Link>
           </p>
         ) : null}
         <GuideEntryLink />

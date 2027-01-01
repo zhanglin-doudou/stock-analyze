@@ -101,14 +101,15 @@ async def test_api_117_send_register_email_taken(
     assert resp.json()["code"] == "EMAIL_TAKEN"
 
 
-async def test_api_117_reset_code_is_generic_for_unknown_email(
+async def test_api_117_reset_code_rejects_unknown_email(
     email_client: httpx.AsyncClient, email_harness: EmailHarness
 ) -> None:
     resp = await email_client.post(
         f"{API}/auth/email-codes",
         json={"email": "missing@example.com", "purpose": "reset_password"},
     )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["code"] == "EMAIL_NOT_REGISTERED"
     assert email_harness.sender.messages == []
 
 
