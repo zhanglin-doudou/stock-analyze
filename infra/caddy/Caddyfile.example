@@ -28,6 +28,8 @@ your.domain, www.your.domain {
         health_timeout 3s
         lb_try_duration 2s
         lb_try_interval 250ms
-        dial_timeout 2s
+        transport http {
+            dial_timeout 2s
+        }
     }
 }

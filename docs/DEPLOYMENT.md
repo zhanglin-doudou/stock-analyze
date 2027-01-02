@@ -267,7 +267,9 @@
            health_timeout 3s
            lb_try_duration 2s                   # 短暂重试，避免单次抖动直接 502
            lb_try_interval 250ms
-           dial_timeout 2s                      # 上游不可用快速 502（可在 access log 观察）
+           transport http {
+               dial_timeout 2s                  # 上游不可用快速 502（可在 access log 观察）
+           }
        }
    }
    ```
