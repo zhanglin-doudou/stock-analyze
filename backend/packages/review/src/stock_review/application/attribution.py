@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
@@ -945,7 +945,10 @@ async def build_attribution(
     # ── 3. 取数 + 资产窗口（§3.2；blocked 短路，不读行情/板块）─────
     # 稳定序（日期 → 行号 → 补差行优先 → id）：`_mirror_view` 的期初/期末快照按顺序截取，
     # 与资产表 `_build` 同序；`list_all` 无序会导致持仓/成本错位（验收 P0-B）。
-    trades = await TradeRepository(session).balances_ordered(user_id)
+    trades = cast(
+        "list[Trade]",
+        await TradeRepository(session).balances_ordered_rows(user_id),
+    )
     assets = await AssetRepository(session).series(
         user_id, definition_version=ASSET_DEFINITION_VERSION
     )
@@ -993,6 +996,8 @@ async def build_attribution(
         period_start=resolved.start,
         period_end=resolved.end,
         clock=clock,
+        # 复用已加载明细（截至 resolved.end，与桥接内部同口径查询一致）。
+        trades=[trade for trade in trades if trade.trade_date <= resolved.end],
     )
 
     # ── 5. PIT（§4.3）：blocked 短路（不读行情/板块）──────────────

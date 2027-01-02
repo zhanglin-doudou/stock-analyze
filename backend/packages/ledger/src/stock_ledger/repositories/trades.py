@@ -127,6 +127,61 @@ def _trade_to_row(trade: Trade) -> TradeRow:
     )
 
 
+# 只读重计算路径的轻量列集：覆盖 nav/dashboard/attribution/sectors/bridge 的全部属性访问，
+# 不取 user_id/note/account_masked 等冗余列（50k 笔时列宽直接决定网络解码耗时）。
+_READ_COLUMNS = (
+    Trade.id,
+    Trade.trade_date,
+    Trade.security_code,
+    Trade.security_name,
+    Trade.summary,
+    Trade.summary_code,
+    Trade.side,
+    Trade.quantity_units,
+    Trade.price_units,
+    Trade.amount_units,
+    Trade.commission_units,
+    Trade.stamp_tax_units,
+    Trade.other_fee_units,
+    Trade.cash_balance_units,
+    Trade.category,
+    Trade.dedupe_key,
+    Trade.revision_of,
+    Trade.version,
+    Trade.line_no,
+    Trade.deleted_at,
+    Trade.updated_at,
+    Trade.source,
+)
+
+
+def _balances_stmt(
+    columns: Any,
+    user_id: uuid.UUID,
+    *,
+    period_start: date | None,
+    period_end: date | None,
+) -> Any:
+    """`balances_ordered` 的同序查询（`columns` 为 Trade 模型或显式列元组）。"""
+    stmt = select(*columns) if isinstance(columns, tuple) else select(columns)
+    stmt = stmt.where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
+    if period_start is not None:
+        stmt = stmt.where(Trade.trade_date >= period_start)
+    if period_end is not None:
+        stmt = stmt.where(Trade.trade_date <= period_end)
+    return stmt.order_by(
+        Trade.trade_date.asc(),
+        Trade.line_no.asc().nulls_first(),
+        case((Trade.side == Side.MISSING.value, 0), else_=1).asc(),
+        case(
+            (Trade.category.in_(["buy", "bonus", "rights", "new_stock"]), 0),
+            (Trade.category == "sell", 1),
+            else_=2,
+        ).asc(),
+        Trade.id.asc(),
+    )
+
+
 class TradeRepository:
     """明细仓储；构造只注入 session，所有查询强制带 user_id。"""
 
@@ -633,23 +688,27 @@ class TradeRepository:
         这样 `上一行余额 + 补差金额 == 补差行余额` 与 `补差行余额 + 断链行金额 == 断链行余额`
         两条链式断言都能成立。
         """
-        stmt = select(Trade).where(Trade.user_id == user_id, Trade.deleted_at.is_(None))
-        if period_start is not None:
-            stmt = stmt.where(Trade.trade_date >= period_start)
-        if period_end is not None:
-            stmt = stmt.where(Trade.trade_date <= period_end)
-        stmt = stmt.order_by(
-            Trade.trade_date.asc(),
-            Trade.line_no.asc().nulls_first(),
-            case((Trade.side == Side.MISSING.value, 0), else_=1).asc(),
-            case(
-                (Trade.category.in_(["buy", "bonus", "rights", "new_stock"]), 0),
-                (Trade.category == "sell", 1),
-                else_=2,
-            ).asc(),
-            Trade.id.asc(),
-        )
+        stmt = _balances_stmt(Trade, user_id, period_start=period_start, period_end=period_end)
         return list(await self._session.scalars(stmt))
+
+    async def balances_ordered_rows(
+        self,
+        user_id: uuid.UUID,
+        *,
+        period_start: date | None = None,
+        period_end: date | None = None,
+    ) -> list[Any]:
+        """与 `balances_ordered` 同过滤/同排序的只读轻量行（Core 列查询，不构造 ORM 实体）。
+
+        行对象属性名与 Trade 列名一致（`row.security_code` ...）；只读列集不含
+        user_id/note/account_masked 等未在重计算路径使用的列。仅供不写库的重计算读路径
+        （nav/dashboard/attribution/sectors/bridge）使用；需要 ORM 身份或写回的路径
+        必须继续用 `balances_ordered`。
+        """
+        stmt = _balances_stmt(
+            _READ_COLUMNS, user_id, period_start=period_start, period_end=period_end
+        )
+        return list((await self._session.execute(stmt)).all())
 
     async def first_bill(self, user_id: uuid.UUID, *, account: str | None = None) -> Trade | None:
         """库内首条账单（未删除），顺序与 `balances_ordered` 一致。"""

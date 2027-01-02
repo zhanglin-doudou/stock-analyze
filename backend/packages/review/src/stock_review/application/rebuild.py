@@ -174,6 +174,30 @@ def rights_resolution(
     return resolve_rights(_base_events(trades, bond_alias=bond_alias))
 
 
+def trades_to_events_with_rights(
+    trades: Sequence[Trade],
+    *,
+    bond_alias: dict[str, str] | None = None,
+) -> tuple[list[FifoEvent], RightsResolution]:
+    """一次映射同时返回（配股降级后的）事件与配股有效分类结论。
+
+    读路径（/nav）既需要 events 又需要 rights，原实现各自调用一次 `_base_events`，
+    在 5 万笔重用户上重复映射；合并为一次扫描，口径与 `trades_to_events` 完全一致。
+    """
+    base = _base_events(trades, bond_alias=bond_alias)
+    rights = resolve_rights(base)
+    demoted = rights.demoted
+    if not demoted:
+        return base, rights
+    return (
+        [
+            replace(event, kind=EventKind.BROKER_ACTION) if event.trade_id in demoted else event
+            for event in base
+        ],
+        rights,
+    )
+
+
 def trades_to_events(
     trades: list[Trade] | tuple[Trade, ...],
     *,
@@ -185,14 +209,7 @@ def trades_to_events(
     `BROKER_ACTION`：引擎因此不建仓、不产生回合，资产表/净值/归因共用同一结论。
     有持仓的配股与金额非 0 的配股不受影响。
     """
-    events = _base_events(trades, bond_alias=bond_alias)
-    demoted = resolve_rights(events).demoted
-    if not demoted:
-        return events
-    return [
-        replace(event, kind=EventKind.BROKER_ACTION) if event.trade_id in demoted else event
-        for event in events
-    ]
+    return trades_to_events_with_rights(trades, bond_alias=bond_alias)[0]
 
 
 def build_round_id(user_id: uuid.UUID, security_code: str, key: str) -> str:

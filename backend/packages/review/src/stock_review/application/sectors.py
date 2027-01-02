@@ -744,7 +744,9 @@ async def build_sector_overview(
 
     assert latest is not None
     snapshot = latest.trade_date
-    trades = list(await TradeRepository(session).balances_ordered(user_id, period_end=snapshot))
+    trades = list(
+        await TradeRepository(session).balances_ordered_rows(user_id, period_end=snapshot)
+    )
     bond_alias, _unresolved = build_bond_alias(
         (trade.security_code, trade.security_name) for trade in trades
     )

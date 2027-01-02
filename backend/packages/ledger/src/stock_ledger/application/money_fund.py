@@ -55,35 +55,40 @@ def _is_money_fund_name(name: str) -> bool:
     return any(keyword in text for keyword in NAME_KEYWORDS)
 
 
-def _looks_like_cash_product(code: str, rows: list[Trade]) -> bool:
-    """兜底证据：非行情品种 + 全部有效申赎都是 1 元零费。"""
-    if needs_quote(code):
-        return False
-    quantity_rows = [row for row in rows if row.quantity_units != 0]
-    if not quantity_rows:
-        return False
-    return all(
-        row.price_units == UNIT_PRICE_UNITS
-        and not row.commission_units
-        and not row.stamp_tax_units
-        and not row.other_fee_units
-        for row in quantity_rows
-    )
-
-
 def money_fund_codes(rows: Iterable[Trade]) -> frozenset[str]:
-    """整只证券代码维度的货基集合（强证据命中即命中，兜底证据需全量一致）。"""
-    grouped: dict[str, list[Trade]] = {}
+    """整只证券代码维度的货基集合（强证据命中即命中，兜底证据需全量一致）。
+
+    单次扫描、不按代码分组列表：50k 笔流水在 /nav、/dashboard 等热路径上会被多次调用，
+    原实现按代码 `any()` 扫全量并构造每组行列表，是重用户只读端点的热点之一。
+    """
+    strong: set[str] = set()
+    has_quantity: set[str] = set()
+    cash_like: dict[str, bool] = {}
     for row in rows:
         code = _name(row.security_code)
-        if code:
-            grouped.setdefault(code, []).append(row)
-    matched: set[str] = set()
-    for code, items in grouped.items():
-        if any(_is_money_fund_name(row.security_name) for row in items):
-            matched.add(code)  # 强证据：名称含「货币」/「现金」
-        elif _looks_like_cash_product(code, items):
-            matched.add(code)  # 兜底证据：非行情品种 + 全部申赎 1 元零费
+        if not code or code in strong:
+            continue
+        if _is_money_fund_name(row.security_name):
+            strong.add(code)  # 强证据：名称含「货币」/「现金」
+            cash_like.pop(code, None)
+            has_quantity.discard(code)
+            continue
+        if code not in cash_like:
+            cash_like[code] = True
+        if row.quantity_units != 0:
+            has_quantity.add(code)
+            if cash_like[code] and (
+                row.price_units != UNIT_PRICE_UNITS
+                or row.commission_units
+                or row.stamp_tax_units
+                or row.other_fee_units
+            ):
+                cash_like[code] = False
+    matched = set(strong)
+    for code, ok in cash_like.items():
+        # 兜底证据：非行情品种 + 至少一笔数量非 0 申赎 + 全部 1 元零费
+        if ok and code in has_quantity and not needs_quote(code):
+            matched.add(code)
     return frozenset(matched)
 
 
