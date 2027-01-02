@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.errors import ApiError, ErrorCode
+from stock_platform.batching import chunked
 from stock_platform.cursor import decode_cursor, encode_cursor
 
 from stock_review.models import TradeContext
@@ -75,15 +76,18 @@ class TradeContextRepository:
     ) -> int:
         if not dedupe_keys:
             return 0
-        result = await self._session.execute(
-            delete(TradeContext).where(
-                TradeContext.user_id == user_id,
-                TradeContext.definition_version == definition_version,
-                TradeContext.scenario_hash == scenario_hash,
-                TradeContext.trade_dedupe_key.in_(tuple(dedupe_keys)),
+        deleted = 0
+        for batch in chunked(dedupe_keys):
+            result = await self._session.execute(
+                delete(TradeContext).where(
+                    TradeContext.user_id == user_id,
+                    TradeContext.definition_version == definition_version,
+                    TradeContext.scenario_hash == scenario_hash,
+                    TradeContext.trade_dedupe_key.in_(batch),
+                )
             )
-        )
-        return int(getattr(result, "rowcount", 0) or 0)
+            deleted += int(getattr(result, "rowcount", 0) or 0)
+        return deleted
 
     async def delete_all(self, user_id: uuid.UUID) -> int:
         result = await self._session.execute(
@@ -102,16 +106,19 @@ class TradeContextRepository:
         """软删/撤销流水的上下文置 `orphan`（最高优先级；恢复时重算翻转）。"""
         if not dedupe_keys:
             return 0
-        stmt = update(TradeContext).where(
-            TradeContext.user_id == user_id,
-            TradeContext.trade_dedupe_key.in_(tuple(dedupe_keys)),
-        )
-        if date_from is not None:
-            stmt = stmt.where(TradeContext.trade_date >= date_from)
-        if date_to is not None:
-            stmt = stmt.where(TradeContext.trade_date <= date_to)
-        result = await self._session.execute(stmt.values(status="orphan"))
-        return int(getattr(result, "rowcount", 0) or 0)
+        updated = 0
+        for batch in chunked(dedupe_keys):
+            stmt = update(TradeContext).where(
+                TradeContext.user_id == user_id,
+                TradeContext.trade_dedupe_key.in_(batch),
+            )
+            if date_from is not None:
+                stmt = stmt.where(TradeContext.trade_date >= date_from)
+            if date_to is not None:
+                stmt = stmt.where(TradeContext.trade_date <= date_to)
+            result = await self._session.execute(stmt.values(status="orphan"))
+            updated += int(getattr(result, "rowcount", 0) or 0)
+        return updated
 
     async def get(
         self,

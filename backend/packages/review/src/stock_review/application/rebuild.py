@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
@@ -394,6 +394,19 @@ async def _upsert_build_state(
     await session.execute(stmt)
 
 
+async def _acquire_rounds_lock(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """按用户序列化回合重建（事务级阻塞锁，随调用方 tenant_tx 提交/回滚释放）。
+
+    `rebuild_period`（scope=period）与 `rebuild_rounds`（full/period）属于不同 job 与
+    scope_key，可被 worker 不同车道同时执行；两者都是「先删后插确定性 ID」。READ COMMITTED
+    下后提交者看不到前者刚插入的同 PK 行（删除落空）→ 插入撞 `round_pkey`。
+    """
+    await session.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"{user_id}:rounds"},
+    )
+
+
 async def rebuild_rounds_for_user(
     session: AsyncSession,
     *,
@@ -412,6 +425,7 @@ async def rebuild_rounds_for_user(
     """
     if scope not in _VALID_SCOPES:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知 rebuild scope: {scope}")
+    await _acquire_rounds_lock(session, user_id)
     rebuilt_at = clock.now()
     repo = RoundRepository(session)
     window_from: date | None = None

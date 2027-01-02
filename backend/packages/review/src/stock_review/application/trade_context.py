@@ -44,6 +44,7 @@ from stock_core.insights.forward import ForwardTrade, price_net
 from stock_core.stats.numeric import div_round
 from stock_ledger.corporate_actions import is_corporate_action
 from stock_ledger.models import Trade
+from stock_platform.batching import chunked
 from stock_platform.jobs import JobQueue
 from stock_platform.obs import get_logger
 from stock_platform.ports import MarketDataSource
@@ -1024,6 +1025,30 @@ async def acquire_context_lock(session: AsyncSession, user_id: uuid.UUID) -> boo
     )
 
 
+async def _load_forward_returns(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    keys: tuple[str, ...],
+) -> dict[str, dict[int, TradeForwardReturn]]:
+    """按批加载前向收益缓存（规避 asyncpg 32767 绑定参数上限）。
+
+    5 万笔重用户按 `trade_dedupe_key` 一次性 `IN (...)` 会直接让
+    `build_trade_context` 报 INTERNAL_ERROR；这里按 `IN_BATCH_SIZE` 分批。
+    """
+    cached: dict[str, dict[int, TradeForwardReturn]] = defaultdict(dict)
+    for batch in chunked(keys):
+        rows = await session.scalars(
+            select(TradeForwardReturn).where(
+                TradeForwardReturn.user_id == user_id,
+                TradeForwardReturn.trade_dedupe_key.in_(batch),
+                TradeForwardReturn.definition_version == FORWARD_DEFINITION_VERSION,
+            )
+        )
+        for forward in rows:
+            cached[forward.trade_dedupe_key][forward.horizon] = forward
+    return cached
+
+
 async def build_trade_context(
     session: AsyncSession,
     *,
@@ -1095,15 +1120,7 @@ async def build_trade_context(
 
     forward_rows: dict[str, dict[int, TradeForwardReturn]] = defaultdict(dict)
     if trades_by_key:
-        rows = await session.scalars(
-            select(TradeForwardReturn).where(
-                TradeForwardReturn.user_id == user_id,
-                TradeForwardReturn.trade_dedupe_key.in_(tuple(trades_by_key)),
-                TradeForwardReturn.definition_version == FORWARD_DEFINITION_VERSION,
-            )
-        )
-        for forward in rows:
-            forward_rows[forward.trade_dedupe_key][forward.horizon] = forward
+        forward_rows = await _load_forward_returns(session, user_id, tuple(trades_by_key))
 
     existing = {
         row.trade_dedupe_key: row

@@ -43,6 +43,7 @@ from stock_core.trade_flags import (
 )
 from stock_ledger.corporate_actions import is_corporate_action
 from stock_ledger.models import Trade
+from stock_platform.batching import chunked
 from stock_platform.ports import Bar, MarketDataSource
 from stock_platform.repositories.users import UserSettingRepository
 
@@ -308,26 +309,28 @@ async def load_trade_flags(
     keys = list(dict.fromkeys(dedupe_keys))
     if not keys:
         return {}
-    rows = await session.scalars(
-        select(TradeFlag).where(
-            TradeFlag.user_id == user_id,
-            TradeFlag.definition_version == DEFINITION_VERSION,
-            TradeFlag.flags_hash == flags_hash,
-            TradeFlag.trade_dedupe_key.in_(keys),
-            TradeFlag.status.in_(DISPLAY_STATUSES),
-        )
-    )
     order = {code: index for index, code in enumerate(TRADE_FLAG_CODES)}
     grouped: dict[str, list[TradeFlagRecord]] = {}
-    for row in rows:
-        grouped.setdefault(row.trade_dedupe_key, []).append(
-            TradeFlagRecord(
-                code=row.flag_code,
-                status=row.status,
-                reason=row.reason,
-                lookahead=row.lookahead,
+    # 5 万笔重用户大 IN 会超 asyncpg 32767 参数上限 → 分批查询合并。
+    for batch in chunked(keys):
+        rows = await session.scalars(
+            select(TradeFlag).where(
+                TradeFlag.user_id == user_id,
+                TradeFlag.definition_version == DEFINITION_VERSION,
+                TradeFlag.flags_hash == flags_hash,
+                TradeFlag.trade_dedupe_key.in_(batch),
+                TradeFlag.status.in_(DISPLAY_STATUSES),
             )
         )
+        for row in rows:
+            grouped.setdefault(row.trade_dedupe_key, []).append(
+                TradeFlagRecord(
+                    code=row.flag_code,
+                    status=row.status,
+                    reason=row.reason,
+                    lookahead=row.lookahead,
+                )
+            )
     for records in grouped.values():
         records.sort(key=lambda item: order[item.code])
     return grouped
@@ -395,17 +398,20 @@ async def has_stale_flags(
     keys = list(dict.fromkeys(dedupe_keys))
     if not keys:
         return False
-    found = await session.scalar(
-        select(TradeFlag.id)
-        .where(
-            TradeFlag.user_id == user_id,
-            TradeFlag.definition_version == DEFINITION_VERSION,
-            TradeFlag.trade_dedupe_key.in_(keys),
-            TradeFlag.flags_hash != flags_hash,
+    for batch in chunked(keys):
+        found = await session.scalar(
+            select(TradeFlag.id)
+            .where(
+                TradeFlag.user_id == user_id,
+                TradeFlag.definition_version == DEFINITION_VERSION,
+                TradeFlag.trade_dedupe_key.in_(batch),
+                TradeFlag.flags_hash != flags_hash,
+            )
+            .limit(1)
         )
-        .limit(1)
-    )
-    return found is not None
+        if found is not None:
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)

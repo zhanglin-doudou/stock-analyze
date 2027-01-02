@@ -21,6 +21,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
 from stock_contracts.constants import CURSOR_MAX_LIMIT
 from stock_contracts.errors import ApiError, ErrorCode
+from stock_platform.batching import chunked
 from stock_platform.cursor import decode_cursor, encode_cursor
 
 from stock_review.models import HoldingDaily, PortfolioExposureDaily, TradePositionSnapshot
@@ -430,24 +431,32 @@ class TradePositionSnapshotRepository:
         status: str | None = None,
         dedupe_keys: Sequence[str] | None = None,
     ) -> list[dict[str, object]]:
-        stmt = select(TradePositionSnapshot).where(TradePositionSnapshot.user_id == user_id)
-        if status is not None:
-            stmt = stmt.where(TradePositionSnapshot.status == status)
-        if dedupe_keys is not None:
-            if not dedupe_keys:
-                return []
-            stmt = stmt.where(TradePositionSnapshot.trade_dedupe_key.in_(tuple(dedupe_keys)))
-        if date_from is not None:
-            stmt = stmt.where(TradePositionSnapshot.trade_date >= date_from)
-        if date_to is not None:
-            stmt = stmt.where(TradePositionSnapshot.trade_date <= date_to)
-        rows = list(await self._session.scalars(stmt))
         columns = [
             column.name
             for column in TradePositionSnapshot.__table__.columns
             if column.name not in {"created_at", "updated_at"}
         ]
-        return [{name: getattr(row, name) for name in columns} for row in rows]
+        batches: list[Sequence[str] | None]
+        if dedupe_keys is None:
+            batches = [None]
+        else:
+            if not dedupe_keys:
+                return []
+            batches = list(chunked(dedupe_keys))
+        out: list[dict[str, object]] = []
+        for batch in batches:
+            stmt = select(TradePositionSnapshot).where(TradePositionSnapshot.user_id == user_id)
+            if status is not None:
+                stmt = stmt.where(TradePositionSnapshot.status == status)
+            if batch is not None:
+                stmt = stmt.where(TradePositionSnapshot.trade_dedupe_key.in_(batch))
+            if date_from is not None:
+                stmt = stmt.where(TradePositionSnapshot.trade_date >= date_from)
+            if date_to is not None:
+                stmt = stmt.where(TradePositionSnapshot.trade_date <= date_to)
+            rows = list(await self._session.scalars(stmt))
+            out.extend({name: getattr(row, name) for name in columns} for row in rows)
+        return out
 
     async def mark_orphans(
         self,
@@ -460,16 +469,19 @@ class TradePositionSnapshotRepository:
         """把窗口内软删/撤销流水的快照置 `orphan`（不删除、不重放）。"""
         if not dedupe_keys:
             return 0
-        stmt = update(TradePositionSnapshot).where(
-            TradePositionSnapshot.user_id == user_id,
-            TradePositionSnapshot.trade_dedupe_key.in_(tuple(dedupe_keys)),
-        )
-        if date_from is not None:
-            stmt = stmt.where(TradePositionSnapshot.trade_date >= date_from)
-        if date_to is not None:
-            stmt = stmt.where(TradePositionSnapshot.trade_date <= date_to)
-        result = await self._session.execute(stmt.values(status="orphan"))
-        return int(getattr(result, "rowcount", 0) or 0)
+        updated = 0
+        for batch in chunked(dedupe_keys):
+            stmt = update(TradePositionSnapshot).where(
+                TradePositionSnapshot.user_id == user_id,
+                TradePositionSnapshot.trade_dedupe_key.in_(batch),
+            )
+            if date_from is not None:
+                stmt = stmt.where(TradePositionSnapshot.trade_date >= date_from)
+            if date_to is not None:
+                stmt = stmt.where(TradePositionSnapshot.trade_date <= date_to)
+            result = await self._session.execute(stmt.values(status="orphan"))
+            updated += int(getattr(result, "rowcount", 0) or 0)
+        return updated
 
     async def count(self, user_id: uuid.UUID) -> int:
         return int(
