@@ -1,10 +1,21 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatDateTime } from "../lib/datetime";
 import { FromNow } from "./FromNow";
 
-afterEach(cleanup);
+// 相对时间依赖「当前时间」，冻结基准日避免断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("FromNow", () => {
   it("正文显示中文相对时间，绝对时间写入 <time datetime>", () => {

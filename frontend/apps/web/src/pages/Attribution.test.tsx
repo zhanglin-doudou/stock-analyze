@@ -257,12 +257,18 @@ function renderPage(
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
+// 默认区间/兜底重试依赖「当前日期」，冻结基准日避免跨年/跨月导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
   getAttribution.mockReset();
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("AttributionPage", () => {

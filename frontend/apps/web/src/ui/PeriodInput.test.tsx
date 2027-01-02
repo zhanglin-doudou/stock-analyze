@@ -1,8 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { PeriodInput } from "./PeriodInput";
 
-afterEach(cleanup);
+// 自定义区间的默认结束日依赖「当前日期」，冻结基准日避免跨日/跨年导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("PeriodInput 半年度与既有期间回归", () => {
   it("年度切换半年度保留年份，默认上半年；可改年份与上下半年", () => {

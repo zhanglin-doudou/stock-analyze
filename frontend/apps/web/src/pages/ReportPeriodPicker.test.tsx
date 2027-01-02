@@ -1,12 +1,22 @@
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ReportPeriodPicker } from "./ReportPeriodPicker";
 import { currentPeriodOf, periodYear, type ReportType } from "./reportPeriod";
 
-afterEach(() => cleanup());
+// 默认期间与可选年份依赖「当前日期」，冻结基准日避免跨年导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+const CURRENT_YEAR = periodYear(currentPeriodOf("annual", FROZEN_NOW));
 
-const CURRENT_YEAR = periodYear(currentPeriodOf("annual"));
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function Harness({
   type,

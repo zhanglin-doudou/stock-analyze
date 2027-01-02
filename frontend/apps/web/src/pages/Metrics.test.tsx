@@ -26,7 +26,9 @@ const getJob = vi.mocked(api.jobs.get);
 const jobEvents = vi.mocked(api.jobs.events);
 const rebuildPeriod = vi.mocked(api.jobs.rebuildPeriod);
 
-const CURRENT_PERIOD = currentYearToken();
+// 默认期间依赖「当前年份」，冻结基准日避免跨年导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+const CURRENT_PERIOD = currentYearToken(FROZEN_NOW);
 
 function makeItem(overrides: Partial<MetricItem> = {}): MetricItem {
   return {
@@ -150,6 +152,8 @@ function doneEvents(): AsyncGenerator<JobEvent, void, void> {
 
 describe("Metrics 指标页（API-083）", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(FROZEN_NOW);
     batchMetrics.mockResolvedValue(makeBatch());
     listJobs.mockResolvedValue(emptyJobs());
     getJob.mockResolvedValue(makeJob());
@@ -160,6 +164,7 @@ describe("Metrics 指标页（API-083）", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    vi.useRealTimers();
   });
 
   it("进入页面按今年加载指标并渲染值/状态/原因", async () => {
