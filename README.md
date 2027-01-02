@@ -56,8 +56,9 @@
 | 任务 | PG 队列 + 独立 worker（SKIP LOCKED / 租约 / 心跳 / 单飞；含报告自动调度协程） |
 | AI / 检索 | LangGraph 编排 + 多供应商 LLM（智谱 GLM / 小米 MiMo）· 硅基流动 `bge-m3` embedding / `bge-reranker-v2-m3` rerank |
 | 前端 | Vite · React 18 · TypeScript（strict）· React Router · TanStack Query · Tailwind 3.4（`tw-` 前缀 / `preflight:false`）· Radix 包装层 · Nivo 0.99（图表）· assistant-ui（星星助手）· Vitest/RTL |
-| 明确未引入 | ECharts、Playwright（无直接依赖，不要假设已安装）；MSW 仅作为 assistant-ui 的可选 peer 出现在 lock，不用于本项目测试 |
-| 质量 | ruff · mypy strict · import-linter · pytest · vitest · tsc |
+| 明确未引入 | ECharts；MSW 仅作为 assistant-ui 的可选 peer 出现在 lock，不用于本项目测试 |
+| E2E | Playwright：前端关键路径 `frontend/e2e/`（独立 workspace `@sa/e2e`，`make e2e` / `pnpm e2e`，未接入 frontend CI）+ 后端分享截图 API-172（Python Playwright） |
+| 质量 | ruff · mypy strict · import-linter · pytest · vitest · tsc · Playwright |
 
 ## 目录结构
 
