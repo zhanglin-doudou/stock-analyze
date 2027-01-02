@@ -267,7 +267,7 @@ async def get_verification_policy(request: Request) -> VerificationPolicyOut:
     operation_id="sendEmailVerificationCode",
 )
 async def send_email_code(payload: SendEmailCodeIn, request: Request) -> SendEmailCodeOut:
-    """发送注册/找回验证码；找回对存在性统一通用 200。"""
+    """发送注册/找回验证码；找回密码邮箱未注册返回 404 EMAIL_NOT_REGISTERED。"""
     state = get_state(request)
     settings = state.settings
     email = _normalize_email(payload.email)
@@ -323,7 +323,9 @@ async def send_email_code(payload: SendEmailCodeIn, request: Request) -> SendEma
     prepared = None
     async with state.db.session(begin=True) as session:
         user = await UserRepository(session).by_email(email)
-        account_active = bool(user is not None and user.status == "active")
+        if user is None:
+            raise ApiError(ErrorCode.EMAIL_NOT_REGISTERED)
+        account_active = user.status == "active"
         try:
             prepared = await state.email_codes.issue_password_reset(
                 session,

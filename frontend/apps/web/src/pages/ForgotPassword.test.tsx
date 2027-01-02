@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ApiProblemError } from "@sa/api-client";
 import { ForgotPassword } from "./ForgotPassword";
 import { api } from "../client";
 
@@ -40,9 +41,9 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function renderPage(): void {
+function renderPage(path = "/forgot-password"): void {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <ForgotPassword />
     </MemoryRouter>,
   );
@@ -54,7 +55,13 @@ describe("ForgotPassword", () => {
     expect(screen.getByRole("link", { name: /使用引导/ }).getAttribute("href")).toBe("/guide");
   });
 
-  it("发送后显示通用文案与验证码/新密码表单", async () => {
+  it("从查询参数回填邮箱", () => {
+    renderPage("/forgot-password?email=prefill%40example.com");
+    const input = screen.getAllByRole("textbox")[0] as HTMLInputElement;
+    expect(input.value).toBe("prefill@example.com");
+  });
+
+  it("发送后显示已发送提示与验证码/新密码表单", async () => {
     renderPage();
     await waitFor(() => expect(getPolicy).toHaveBeenCalled());
     fireEvent.change(screen.getAllByRole("textbox")[0], {
@@ -64,9 +71,30 @@ describe("ForgotPassword", () => {
     await waitFor(() =>
       expect(sendCode).toHaveBeenCalledWith({ email: "a@example.com", purpose: "reset_password" }),
     );
-    expect(await screen.findByText(/如果该邮箱已注册/)).toBeTruthy();
+    expect(await screen.findByText(/验证码已发送到该邮箱/)).toBeTruthy();
     expect(screen.getByPlaceholderText("输入邮件中的 6 位数字")).toBeTruthy();
     expect(screen.getByText("新密码")).toBeTruthy();
+  });
+
+  it("未注册邮箱明确提示", async () => {
+    sendCode.mockRejectedValueOnce(
+      new ApiProblemError({
+        type: "about:blank",
+        title: "EMAIL_NOT_REGISTERED",
+        status: 404,
+        detail: "该邮箱未注册。",
+        code: "EMAIL_NOT_REGISTERED",
+        user_message: "该邮箱未注册。",
+        what_to_do: "检查邮箱是否输入正确，或先注册账号。",
+        retryable: false,
+        request_id: "req_1",
+      }),
+    );
+    renderPage("/forgot-password?email=missing%40example.com");
+    await waitFor(() => expect(getPolicy).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "发送验证码" }));
+    expect(await screen.findByText("该邮箱未注册。")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("输入邮件中的 6 位数字")).toBeNull();
   });
 
   it("策略关闭时显示未开放", async () => {

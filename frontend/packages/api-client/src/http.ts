@@ -481,6 +481,20 @@ async function readProblem(res: Response): Promise<Problem> {
     payload = undefined;
   }
   const p = isProblem(payload) ? payload : undefined;
+  // 网关/nginx 413 兜底（非 RFC 7807 HTML 或旧网关）：明确提示请求体超限，而非笼统「请求失败」。
+  if (!p && res.status === 413) {
+    return {
+      type: "about:blank",
+      title: "Payload Too Large",
+      status: 413,
+      detail: "请求体超过网关 3MB 上限",
+      code: "PAYLOAD_TOO_LARGE",
+      user_message: "上传内容超过 3MB 限制，请压缩或拆分文件后重试。",
+      what_to_do: "请将文件压缩至 3MB 以内后重新上传。",
+      retryable: false,
+      request_id: res.headers.get("X-Request-Id") ?? "",
+    };
+  }
   return {
     type: p?.type ?? "about:blank",
     title: p?.title ?? res.statusText ?? "Request failed",

@@ -19,6 +19,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import cast
 
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -39,7 +40,7 @@ from stock_review.application.money_fund import (
     money_fund_identity,
     money_fund_value_units,
 )
-from stock_review.application.rebuild import rights_resolution, trades_to_events
+from stock_review.application.rebuild import trades_to_events_with_rights
 from stock_review.application.replay import stable_order
 from stock_review.application.valuation import (
     CASHFLOW_CATEGORIES as _CASHFLOW_CATEGORIES,
@@ -204,11 +205,12 @@ async def compute_nav_points(
     # 用 canonical 代码，避免「754019 申购持仓 + 113xxx 上市卖出」被当成两只证券。
     bond_alias, _unresolved = build_bond_alias((t.security_code, t.security_name) for t in trades)
 
-    # 配股前置校验：零金额且此前无持仓的配股按 broker_action 处理（与 FIFO/资产表同源）。
-    rights = rights_resolution(trades, bond_alias=bond_alias)
+    # 配股前置校验 + FIFO 事件：一次映射同时得到（降级后的）事件与配股有效分类结论
+    # （与 FIFO/资产表同源；避免对全量流水重复做两次 _base_events 映射）。
+    events, rights = trades_to_events_with_rights(trades, bond_alias=bond_alias)
 
     # 2. FIFO 结果用于检测 data_error（降级）
-    fifo_all = build_rounds(trades_to_events(trades, bond_alias=bond_alias))
+    fifo_all = build_rounds(events)
     degraded = any(r.status == "data_error" for r in fifo_all.rounds)
     # 超卖净卖款已随卖出流水进入现金；从当日外部现金流中剔除，不计收益。
     oversell_proceeds = {
@@ -221,9 +223,8 @@ async def compute_nav_points(
     pending_new_stock_codes = {
         canonical_code(bond_alias, code) for code in _new_stock_pending_codes(trades)
     }
-    fifo_before = build_rounds(
-        trades_to_events([t for t in trades if t.trade_date < period_start], bond_alias=bond_alias)
-    )
+    # 区间前持仓 = 同一事件序列的日期前缀（配股降级只看更早事件，前缀决策与全量一致）。
+    fifo_before = build_rounds([e for e in events if e.trade_date < period_start])
     initial_holdings: dict[str, int] = defaultdict(int)
     initial_cost: dict[str, int] = defaultdict(int)
     code_names: dict[str, str] = {}
@@ -512,7 +513,10 @@ async def compute_and_store_nav(
     阻断时不落库资产值（total_value/nav/return 均为 0，status=blocked）。
     逐日阻断（缺行情）的日期不计入 TWR/XIRR，只落 0 值 blocked 行。
     """
-    trades = await TradeRepository(session).balances_ordered(user_id, period_end=period_end)
+    trade_rows = await TradeRepository(session).balances_ordered_rows(
+        user_id, period_end=period_end
+    )
+    trades = cast("list[Trade]", trade_rows)
 
     (
         points,

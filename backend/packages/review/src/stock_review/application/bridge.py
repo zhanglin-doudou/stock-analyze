@@ -36,6 +36,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
@@ -203,14 +204,22 @@ async def bridge_for_period(
     period_start: date,
     period_end: date,
     clock: Clock,
+    trades: list[Trade] | None = None,
 ) -> BridgeResult:
     """计算区间桥接恒等式（API-027）。
 
     读取截至 `period_end` 的全部未删除明细（FIFO 路径依赖要求全历史），
     再分别取期初/期末锚点与区间分类现金流。
+
+    `trades` 可由调用方传入（必须已按 `balances_ordered` 同序且截至 `period_end`），
+    供 /dashboard、/attribution 复用已加载的明细，避免 5 万笔重用户重复加载。
     """
     period = f"{period_start.year:04d}-{period_start.month:02d}"
-    trades = await TradeRepository(session).balances_ordered(user_id, period_end=period_end)
+    if trades is None:
+        trades = cast(
+            "list[Trade]",
+            await TradeRepository(session).balances_ordered_rows(user_id, period_end=period_end),
+        )
     if not any(_is_cash_balance(trade) for trade in trades):
         return _blocked(period, clock)
 

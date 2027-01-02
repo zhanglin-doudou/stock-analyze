@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>stock-analyze 项目介绍 · 面试技术分享</title>
+<style>
+  :root {
+    --bg: #0a0f1e;
+    --bg2: #0f1730;
+    --panel: rgba(255, 255, 255, 0.045);
+    --panel2: rgba(255, 255, 255, 0.075);
+    --line: rgba(148, 163, 184, 0.18);
+    --text: #e8eefc;
+    --muted: #9fb0cc;
+    --dim: #6f81a0;
+    --cyan: #4fd1c5;
+    --blue: #60a5fa;
+    --violet: #a78bfa;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --green: #34d399;
+    --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "SFMono-Regular", "JetBrains Mono", "Menlo", "Consolas", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; }
+  body {
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(79, 209, 197, 0.16), transparent 62%),
+      radial-gradient(900px 560px at 92% 4%, rgba(167, 139, 250, 0.14), transparent 60%),
+      radial-gradient(1000px 600px at 60% 112%, rgba(96, 165, 250, 0.12), transparent 64%),
+      var(--bg);
+  }
+
+  .viewport { position: fixed; inset: 0; display: grid; place-items: center; }
+  .stage {
+    position: relative; width: 1280px; height: 720px;
+    transform-origin: center center;
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.14);
+    background: linear-gradient(160deg, #0d1428 0%, #0a1020 58%, #0b1224 100%);
+  }
+
+  .slide {
+    position: absolute; inset: 0;
+    width: 1280px; height: 720px;
+    padding: 46px 64px 54px;
+    display: flex; flex-direction: column;
+    opacity: 0; visibility: hidden; transform: translateY(14px) scale(0.995);
+    transition: opacity .32s ease, transform .32s ease, visibility .32s;
+    pointer-events: none;
+  }
+  .slide.active { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
+
+  /* 背景纹理 */
+  .slide::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(148, 163, 184, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(to bottom, rgba(0,0,0,.9), rgba(0,0,0,.25));
+  }
+  .slide > * { position: relative; z-index: 1; }
+
+  .kicker { font-size: 13px; letter-spacing: .16em; color: var(--cyan); font-weight: 700; text-transform: uppercase; display: flex; align-items: center; gap: 10px; }
+  .kicker::before { content: ""; width: 22px; height: 2px; background: linear-gradient(90deg, var(--cyan), transparent); border-radius: 2px; }
+  .kicker.violet { color: var(--violet); } .kicker.violet::before { background: linear-gradient(90deg, var(--violet), transparent); }
+  .kicker.amber { color: var(--amber); } .kicker.amber::before { background: linear-gradient(90deg, var(--amber), transparent); }
+
+  h1 { font-size: 46px; line-height: 1.16; font-weight: 800; letter-spacing: -0.5px; }
+  h2 { font-size: 30px; line-height: 1.22; font-weight: 800; margin-top: 10px; letter-spacing: -0.2px; }
+  h3 { font-size: 17px; font-weight: 700; }
+  .lead { color: var(--muted); font-size: 15px; line-height: 1.65; margin-top: 10px; }
+  .head { margin-bottom: 18px; }
+  .head .lead { max-width: 1050px; }
+
+  .grow { flex: 1; min-height: 0; }
+  .grid { display: grid; gap: 14px; }
+  .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .rows2 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .rows3 { grid-template-rows: repeat(3, minmax(0, 1fr)); }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 7px;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .card.hoverline::after {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: linear-gradient(180deg, var(--cyan), var(--blue));
+    opacity: .85;
+  }
+  .card h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+  .card p, .card li { color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+  .card ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+  .card .big { font-size: 30px; font-weight: 800; color: var(--text); letter-spacing: -0.5px; line-height: 1; }
+  .card .small { font-size: 12px; color: var(--dim); }
+
+  .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 700; letter-spacing: .02em;
+    padding: 3px 9px; border-radius: 999px;
+    background: rgba(79, 209, 197, 0.12); color: var(--cyan);
+    border: 1px solid rgba(79, 209, 197, 0.28);
+    white-space: nowrap;
+  }
+  .tag.blue { background: rgba(96, 165, 250, 0.12); color: var(--blue); border-color: rgba(96, 165, 250, 0.28); }
+  .tag.violet { background: rgba(167, 139, 250, 0.12); color: var(--violet); border-color: rgba(167, 139, 250, 0.28); }
+  .tag.amber { background: rgba(251, 191, 36, 0.12); color: var(--amber); border-color: rgba(251, 191, 36, 0.28); }
+  .tag.rose { background: rgba(251, 113, 133, 0.12); color: var(--rose); border-color: rgba(251, 113, 133, 0.28); }
+  .tag.green { background: rgba(52, 211, 153, 0.12); color: var(--green); border-color: rgba(52, 211, 153, 0.28); }
+  .tag.gray { background: rgba(148, 163, 184, 0.10); color: var(--muted); border-color: rgba(148, 163, 184, 0.22); }
+
+  .num {
+    display: inline-grid; place-items: center;
+    width: 24px; height: 24px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 800;
+    background: rgba(79, 209, 197, 0.14); color: var(--cyan);
+    border: 1px solid rgba(79, 209, 197, 0.3);
+    flex: 0 0 auto;
+  }
+  .num.violet { background: rgba(167,139,250,.14); color: var(--violet); border-color: rgba(167,139,250,.3); }
+  .num.amber { background: rgba(251,191,36,.14); color: var(--amber); border-color: rgba(251,191,36,.3); }
+  .num.rose { background: rgba(251,113,133,.14); color: var(--rose); border-color: rgba(251,113,133,.3); }
+
+  .flow { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
+  .flow .step {
+    flex: 1; min-width: 0; text-align: center;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 11px 8px;
+  }
+  .flow .step b { display: block; font-size: 14px; color: var(--text); }
+  .flow .step span { display: block; font-size: 11.5px; color: var(--dim); margin-top: 3px; }
+  .flow .arrow { color: var(--dim); font-size: 16px; flex: 0 0 auto; }
+
+  .kv { display: flex; flex-direction: column; gap: 8px; }
+  .kv .row { display: grid; grid-template-columns: 92px 1fr; gap: 10px; font-size: 13.5px; line-height: 1.55; }
+  .kv .k { color: var(--cyan); font-weight: 700; }
+  .kv .v { color: var(--muted); }
+
+  .pb { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pb .item { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; }
+  .pb .p { display: flex; gap: 8px; font-size: 14px; font-weight: 700; color: var(--text); align-items: flex-start; }
+  .pb .s { margin-top: 6px; font-size: 13px; color: var(--muted); line-height: 1.55; padding-left: 32px; }
+
+  .mono { font-family: var(--mono); font-size: 12px; color: #b9c8e6; }
+  .hl { color: var(--text); font-weight: 700; }
+  .cy { color: var(--cyan); } .vi { color: var(--violet); } .am { color: var(--amber); } .gr { color: var(--green); } .ro { color: var(--rose); } .bl { color: var(--blue); }
+
+  /* 封面 */
+  .cover { justify-content: center; padding: 0 84px; }
+  .cover .badge { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--cyan); letter-spacing: .1em; font-weight: 700; }
+  .cover h1 { font-size: 58px; margin-top: 18px; line-height: 1.1; }
+  .cover h1 em { font-style: normal; background: linear-gradient(92deg, var(--cyan), var(--blue) 55%, var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .cover .sub { margin-top: 16px; font-size: 19px; color: var(--muted); line-height: 1.6; max-width: 980px; }
+  .cover .meta { margin-top: 26px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .cover .stats { margin-top: 38px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; max-width: 1040px; }
+  .cover .stats .card { padding: 14px 16px; }
+  .cover .stats .big { font-size: 28px; }
+
+  /* 时间线 */
+  .timeline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; position: relative; margin-top: 6px; }
+  .timeline::before { content: ""; position: absolute; left: 8px; right: 8px; top: 30px; height: 2px; background: linear-gradient(90deg, var(--cyan), var(--blue), var(--violet), var(--amber)); opacity: .45; }
+  .tl { position: relative; padding-top: 56px; }
+  .tl .dot { position: absolute; top: 20px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--bg2); border: 3px solid var(--cyan); box-shadow: 0 0 0 4px rgba(79,209,197,.12); }
+  .tl:nth-child(2) .dot { border-color: var(--blue); box-shadow: 0 0 0 4px rgba(96,165,250,.12); }
+  .tl:nth-child(3) .dot { border-color: var(--violet); box-shadow: 0 0 0 4px rgba(167,139,250,.12); }
+  .tl:nth-child(4) .dot { border-color: var(--amber); box-shadow: 0 0 0 4px rgba(251,191,36,.12); }
+  .tl .card { height: 100%; }
+
+  /* 表格 */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tbl th { text-align: left; font-size: 12px; letter-spacing: .06em; color: var(--cyan); font-weight: 700; padding: 8px 10px; border-bottom: 1px solid rgba(79,209,197,.3); }
+  .tbl td { padding: 8px 10px; border-bottom: 1px solid rgba(148,163,184,.12); color: var(--muted); line-height: 1.5; vertical-align: top; }
+  .tbl td:first-child { color: var(--text); font-weight: 700; }
+  .tbl tr:last-child td { border-bottom: none; }
+
+  /* 架构 SVG */
+  .arch { width: 100%; height: 100%; }
+
+  /* 控件 */
+  .progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--cyan), var(--blue), var(--violet)); z-index: 50; transition: width .25s ease; }
+  .controls {
+    position: fixed; right: 20px; bottom: 16px; z-index: 60;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(10, 15, 30, 0.72); backdrop-filter: blur(10px);
+    border: 1px solid rgba(148,163,184,.2); border-radius: 999px; padding: 6px 10px;
+  }
+  .controls button {
+    width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgba(148,163,184,.25);
+    background: rgba(255,255,255,.04); color: var(--text); cursor: pointer; font-size: 14px;
+    display: grid; place-items: center;
+  }
+  .controls button:hover { background: rgba(79,209,197,.16); border-color: rgba(79,209,197,.4); }
+  .controls .counter { font-size: 12.5px; color: var(--muted); min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+  .hint { position: fixed; left: 20px; bottom: 18px; font-size: 11.5px; color: var(--dim); z-index: 60; letter-spacing: .02em; }
+  .hint b { color: var(--muted); font-weight: 600; }
+
+  .page-foot { position: absolute; left: 64px; right: 64px; bottom: 20px; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--dim); letter-spacing: .04em; }
+
+  /* 封面/结束页装饰 */
+  .orb { position: absolute; border-radius: 50%; filter: blur(2px); pointer-events: none; }
+  .orb.a { width: 380px; height: 380px; right: -110px; top: -130px; background: radial-gradient(circle at 35% 35%, rgba(79,209,197,.28), rgba(79,209,197,0) 68%); }
+  .orb.b { width: 460px; height: 460px; right: -160px; bottom: -200px; background: radial-gradient(circle at 40% 40%, rgba(167,139,250,.26), rgba(167,139,250,0) 68%); }
+  .orb.c { width: 300px; height: 300px; left: -100px; bottom: -120px; background: radial-gradient(circle at 50% 50%, rgba(96,165,250,.20), rgba(96,165,250,0) 68%); }
+
+  /* 打印 / 导出 PDF */
+  @media print {
+    html, body { overflow: visible; background: #0a0f1e; }
+    .viewport { position: static; display: block; }
+    .stage { transform: none !important; width: 1280px; height: auto; border-radius: 0; box-shadow: none; overflow: visible; }
+    .slide { position: relative; opacity: 1 !important; visibility: visible !important; transform: none !important; page-break-after: always; break-after: page; }
+    .slide:last-child { page-break-after: auto; break-after: auto; }
+    .controls, .hint, .progress { display: none !important; }
+    @page { size: 1280px 720px; margin: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress"></div>
+<div class="viewport">
+  <div class="stage" id="stage">
+
+    <!-- 1. 封面 -->
+    <section class="slide cover active">
+      <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+      <div class="badge">● 面试技术分享 · 全栈 / 工程化 / AI 协作</div>
+      <h1>stock-analyze<br /><em>个人交易复盘平台</em></h1>
+      <p class="sub">从券商对账单到可复盘的结论：多租户数据隔离、标度整数口径、FIFO 回合、净值与指标、五因子归因、LLM 报告与只读工具问答。<br />以及：如果从 0 到 1 再做一套「柜体设计出图生产自动化」系统，我会怎么设计。</p>
+      <div class="meta">
+        <span class="tag">Python 3.12 · FastAPI · SQLAlchemy 2</span>
+        <span class="tag blue">React 18 · TypeScript · TanStack Query</span>
+        <span class="tag violet">PostgreSQL 16 · RLS · pgvector</span>
+        <span class="tag amber">LangGraph · 多模型 · 只读工具</span>
+      </div>
+      <div class="stats">
+        <div class="card"><div class="big cy">166</div><div class="small">登记 API 端点（147 已实现）</div></div>
+        <div class="card"><div class="big bl">42</div><div class="small">Alembic 迁移（多 schema）</div></div>
+        <div class="card"><div class="big vi">96</div><div class="small">人日基线 · 1 人 + AI 协作</div></div>
+        <div class="card"><div class="big am">2.5<span style="font-size:15px"> 个月</span></div><div class="small">2026-10 → 2026-12 持续迭代</div></div>
+      </div>
+    </section>
+
+    <!-- 2. 议程 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">Agenda</div>
+        <h2>今天聊什么</h2>
+        <p class="lead">先讲「做成了什么、怎么做的」，再讲「踩过什么坑、沉淀了什么」，最后讲「换一个行业从 0 到 1 怎么复用」。</p>
+      </div>
+      <div class="grid g3 grow">
+        <div class="card hoverline">
+          <div class="tag">01</div>
+          <h3>项目与技术栈</h3>
+          <p>产品定位、技术全景、架构与数据流。<br /><span class="mono">4 张</span></p>
+        </div>
+        <div class="card hoverline">
+          <div class="tag blue">02</div>
+          <h3>周期与核心决策</h3>
+          <p>四阶段推进节奏；架构、数据、AI 三类关键决策与取舍。</p>
+        </div>
+        <div class="card hoverline">
+          <div class="tag violet">03</div>
+          <h3>困难与解决</h3>
+          <p>8 个真实问题：隔离串号、浮点、口径自证、外部数据、长任务、LLM 幻觉……</p>
+        </div>
+        <div class="card hoverline">
+          <div class="tag amber">04</div>
+          <h3>经验沉淀与优势</h3>
+          <p>可复用的方法论、工程资产，以及我在团队里能补什么位。</p>
+        </div>
+        <div class="card hoverline">
+          <div class="tag green">05</div>
+          <h3>从 0 到 1：柜体自动化</h3>
+          <p>柜体设计 → 出图 → 生产：业务链路、设计思路、核心决策、风险。</p>
+        </div>
+        <div class="card hoverline">
+          <div class="tag gray">06</div>
+          <h3>开发规范与落地</h3>
+          <p>新系统我会重点抓哪些规范；90 天里程碑；总结与 Q&amp;A。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>stock-analyze · 项目介绍</span><span>02</span></div>
+    </section>
+
+    <!-- 3. 项目一页纸 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">01 / 项目一页纸</div>
+        <h2>把「一笔笔成交」变成「可复盘的结论」</h2>
+        <p class="lead">个人 A 股投资者在券商 App 里只看得到流水，看不到「这笔卖出赚没赚、亏损该归因于选股还是买点、自己的坏习惯有没有重复」。这个系统把原始对账单变成可验证的复盘结论。</p>
+      </div>
+      <div class="grid g3 grow" style="grid-template-rows: 1fr 1fr;">
+        <div class="card">
+          <span class="tag">看清流水</span>
+          <h3>导入 · 解析 · 对账</h3>
+          <p>券商无关的两阶段映射、预览不落库、bag 去重、隔离区、批次撤销、超卖人工修订。</p>
+        </div>
+        <div class="card">
+          <span class="tag">看清交易</span>
+          <h3>FIFO 回合 + 洞察</h3>
+          <p>稳定配对、分批减仓、股息/送转/配股；持有期分桶、前瞻收益、追涨/卖飞旗标、逐笔理由。</p>
+        </div>
+        <div class="card">
+          <span class="tag">看清账户</span>
+          <h3>资产 · 净值 · 基准</h3>
+          <p>逐日资产快照、份额法 TWR / XIRR、总资产/累积收益/基准三线（基期=100）。</p>
+        </div>
+        <div class="card">
+          <span class="tag">看清原因</span>
+          <h3>18 指标 + 五因子归因</h3>
+          <p>绩效/择时/行为/选股四域；选股/板块/买点/卖点/费用 + 残差七桶；板块配置与集中度。</p>
+        </div>
+        <div class="card">
+          <span class="tag">看清自己</span>
+          <h3>认知策略 + 人物画像</h3>
+          <p>策略文档版本化、LLM 抽 12 类规则并逐条确认、按期间评估；行为标签与证据；匿名分享。</p>
+        </div>
+        <div class="card">
+          <span class="tag">随时提问</span>
+          <h3>星星助手 + 可定制报告</h3>
+          <p>LangGraph 编排、13 个只读工具、数字必须来自工具证据；月/年报模板可编辑，SSE 进度与 trace 回放。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>01 / 项目一页纸</span><span>03</span></div>
+    </section>
+
+    <!-- 4. 技术栈 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">01 / 技术栈全景</div>
+        <h2>一套「少组件、可离线、可验收」的技术栈</h2>
+        <p class="lead">原则：不引入额外有状态中间件；外部依赖可替换（replay 夹具）；本地断网也能把核心逻辑验完。</p>
+      </div>
+      <div class="grid g4 grow">
+        <div class="card">
+          <span class="tag">前端</span>
+          <h3>React SPA</h3>
+          <ul>
+            <li>Vite 5 + React 18 + TS strict</li>
+            <li>React Router 6 · TanStack Query 5</li>
+            <li>Tailwind 3.4（<span class="mono">tw-</span> 前缀）</li>
+            <li>Radix 包装层 · Nivo 0.99</li>
+            <li>assistant-ui · Vitest/RTL · Playwright E2E</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag blue">后端</span>
+          <h3>模块化单体</h3>
+          <ul>
+            <li>Python 3.12 · uv workspace</li>
+            <li>FastAPI · Pydantic v2</li>
+            <li>SQLAlchemy 2 async · asyncpg</li>
+            <li>Alembic（42 个迁移）</li>
+            <li>6 包 + api/worker 两部署单元</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag violet">数据与异步</span>
+          <h3>PostgreSQL 为中心</h3>
+          <ul>
+            <li>PG 16 · 多 schema · RLS</li>
+            <li>自建任务队列：<span class="mono">SKIP LOCKED</span></li>
+            <li>租约/心跳/单飞/链式 job</li>
+            <li>pgvector（帮助文档检索）</li>
+            <li>对象/夹具：replay 模式</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag amber">AI 与质量</span>
+          <h3>受约束的智能</h3>
+          <ul>
+            <li>LangGraph 固定拓扑编排</li>
+            <li>智谱 GLM / 小米 MiMo 动态路由</li>
+            <li>硅基流动 embedding + rerank</li>
+            <li>ruff · mypy strict · import-linter</li>
+            <li>pytest 分层 · golden/oracle</li>
+          </ul>
+        </div>
+      </div>
+      <div style="margin-top:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="tag gray">未引入：Redis/Celery/Kafka · K8s · ECharts · MSW（Playwright 用于 E2E 与分享截图）</span>
+        <span class="tag gray">部署：Docker + 宿主 Caddy + web 内 nginx</span>
+        <span class="tag gray">外部数据只在 live 模式由 CLI 同步进公共缓存</span>
+      </div>
+      <div class="page-foot"><span>01 / 技术栈全景</span><span>04</span></div>
+    </section>
+
+    <!-- 5. 架构 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">01 / 运行时架构</div>
+        <h2>同源部署 · 读写分离 · 长任务异步 · 外部数据离线同步</h2>
+      </div>
+      <div class="grow" style="display:grid; grid-template-columns: 1.55fr 1fr; gap:14px;">
+        <div class="card" style="padding:10px 12px;">
+          <svg class="arch" viewBox="0 0 760 470" xmlns="http://www.w3.org/2000/svg" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+            <defs>
+              <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#6f81a0"/>
+              </marker>
+              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#4fd1c5" stop-opacity=".18"/><stop offset="1" stop-color="#4fd1c5" stop-opacity=".04"/>
+              </linearGradient>
+              <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#60a5fa" stop-opacity=".18"/><stop offset="1" stop-color="#60a5fa" stop-opacity=".04"/>
+              </linearGradient>
+              <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#a78bfa" stop-opacity=".18"/><stop offset="1" stop-color="#a78bfa" stop-opacity=".04"/>
+              </linearGradient>
+              <linearGradient id="g4" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#fbbf24" stop-opacity=".16"/><stop offset="1" stop-color="#fbbf24" stop-opacity=".04"/>
+              </linearGradient>
+            </defs>
+            <!-- 浏览器 -->
+            <rect x="250" y="10" width="260" height="46" rx="10" fill="url(#g1)" stroke="#4fd1c5" stroke-opacity=".5"/>
+            <text x="380" y="30" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">浏览器 SPA（React / Vite）</text>
+            <text x="380" y="46" text-anchor="middle" fill="#9fb0cc" font-size="11">同源 /api/v1 · 无 CORS · access 仅内存</text>
+            <!-- 网关 -->
+            <rect x="250" y="78" width="260" height="46" rx="10" fill="url(#g2)" stroke="#60a5fa" stroke-opacity=".5"/>
+            <text x="380" y="98" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">宿主 Caddy（TLS）→ web nginx</text>
+            <text x="380" y="114" text-anchor="middle" fill="#9fb0cc" font-size="11">静态 + 反代 + 限流 120r/s + 安全头 + SSE 不缓冲</text>
+            <!-- API -->
+            <rect x="250" y="146" width="260" height="56" rx="10" fill="url(#g2)" stroke="#60a5fa" stroke-opacity=".55"/>
+            <text x="380" y="168" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">FastAPI api × N（无状态）</text>
+            <text x="380" y="185" text-anchor="middle" fill="#9fb0cc" font-size="11">中间件：request_id → 认证 → 租户 → 限流</text>
+            <text x="380" y="198" text-anchor="middle" fill="#6f81a0" font-size="10.5">RFC 7807 错误 · 202 + Location /jobs/{id}</text>
+            <!-- 应用层 -->
+            <rect x="250" y="224" width="260" height="50" rx="10" fill="url(#g3)" stroke="#a78bfa" stroke-opacity=".5"/>
+            <text x="380" y="245" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">应用层：review · ledger · delivery</text>
+            <text x="380" y="262" text-anchor="middle" fill="#9fb0cc" font-size="11">用例编排 · 事务边界 · 工具取数</text>
+            <!-- PG -->
+            <rect x="250" y="304" width="260" height="56" rx="10" fill="url(#g1)" stroke="#4fd1c5" stroke-opacity=".55"/>
+            <text x="380" y="326" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">PostgreSQL 16（多 schema + RLS）</text>
+            <text x="380" y="343" text-anchor="middle" fill="#9fb0cc" font-size="11">platform · ledger · review · market · kb</text>
+            <!-- worker -->
+            <rect x="545" y="224" width="200" height="50" rx="10" fill="url(#g4)" stroke="#fbbf24" stroke-opacity=".5"/>
+            <text x="645" y="245" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">worker（车道隔离）</text>
+            <text x="645" y="262" text-anchor="middle" fill="#9fb0cc" font-size="11">assets: 2+2 · general: 2</text>
+            <!-- core -->
+            <rect x="15" y="224" width="200" height="50" rx="10" fill="url(#g3)" stroke="#a78bfa" stroke-opacity=".5"/>
+            <text x="115" y="245" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">stock_core（纯计算）</text>
+            <text x="115" y="262" text-anchor="middle" fill="#9fb0cc" font-size="11">零 I/O · 零 wall-clock</text>
+            <!-- CLI / market -->
+            <rect x="15" y="304" width="200" height="56" rx="10" fill="url(#g4)" stroke="#fbbf24" stroke-opacity=".45"/>
+            <text x="115" y="326" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">CLI 同步（live）</text>
+            <text x="115" y="343" text-anchor="middle" fill="#9fb0cc" font-size="11">行情 / 板块 / 基准 → market.*</text>
+            <!-- LLM -->
+            <rect x="545" y="304" width="200" height="56" rx="10" fill="url(#g3)" stroke="#a78bfa" stroke-opacity=".45"/>
+            <text x="645" y="326" text-anchor="middle" fill="#e8eefc" font-size="14" font-weight="700">LangGraph → LLM</text>
+            <text x="645" y="343" text-anchor="middle" fill="#9fb0cc" font-size="11">GLM / MiMo · 只读工具 · 校验</text>
+            <!-- 箭头 -->
+            <line x1="380" y1="56" x2="380" y2="76" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="380" y1="124" x2="380" y2="144" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="380" y1="202" x2="380" y2="222" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="380" y1="274" x2="380" y2="302" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="215" y1="249" x2="248" y2="249" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="510" y1="249" x2="543" y2="249" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="645" y1="274" x2="645" y2="302" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <line x1="115" y1="304" x2="115" y2="276" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)"/>
+            <path d="M215 332 L248 332" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)" stroke-dasharray="4 4"/>
+            <path d="M510 332 L543 332" stroke="#6f81a0" stroke-width="1.6" marker-end="url(#ar)" stroke-dasharray="4 4"/>
+            <!-- 注 -->
+            <text x="380" y="392" text-anchor="middle" fill="#6f81a0" font-size="11">读路径只读缓存，不联网；外部依赖通过 CLI 离线同步；长任务一律 202 + JobQueue</text>
+            <text x="380" y="414" text-anchor="middle" fill="#6f81a0" font-size="11">RLS：每事务 SET LOCAL app.user_id；应用角色非 owner、无 BYPASSRLS</text>
+            <text x="380" y="436" text-anchor="middle" fill="#6f81a0" font-size="11">公开分享 /s/:token 匿名只读，token 哈希命中，撤销即 410</text>
+          </svg>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3><span class="num">1</span>单向依赖</h3>
+            <p>contracts → core → platform → ledger/review/delivery → api/worker；import-linter 强制，下层禁止反向依赖。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num violet">2</span>公共缓存隔离</h3>
+            <p><span class="mono">market.*</span> 与 <span class="mono">platform.kb_*</span> 无 RLS、可再生；写路径只在 CLI，不开放 HTTP 写。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num amber">3</span>链式任务</h3>
+            <p class="mono" style="line-height:1.7">sync_asset_quotes<br />→ build_assets / rebuild_period<br />→ report_generate</p>
+            <p>入口 202 的 <span class="mono">result_ref</span> 逐段指向下一 job，前端续订。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num rose">4</span>降级而非报错</h3>
+            <p>数据缺失返回 200 + <span class="mono">missing[]</span> + 数值 <span class="mono">null</span>；指标 <span class="mono">blocked</span> 不返回 value。</p>
+          </div>
+        </div>
+      </div>
+      <div class="page-foot"><span>01 / 运行时架构</span><span>05</span></div>
+    </section>
+
+    <!-- 6. 开发周期 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">02 / 开发周期</div>
+        <h2>四阶段推进：每期都「跑得起来 + 点得开 + 断言绿」</h2>
+        <p class="lead">1 名全栈 + AI 编码辅助；基线 96 人日（1 人日 = 6h）。实际从 2026-10 到 2026-12 约 2.5 个月持续迭代，期间追加了归因、策略、画像、分享、RAG、资产链重构等任务。</p>
+      </div>
+      <div class="timeline grow">
+        <div class="tl">
+          <div class="dot"></div>
+          <div class="card">
+            <span class="tag">一期 · 29 人日</span>
+            <h3>跑通、看得见、可断言</h3>
+            <ul>
+              <li>认证 / PAT / 多租户 RLS</li>
+              <li>对账单导入、任务队列、流水维护</li>
+              <li>契约链路 + 前端骨架</li>
+              <li><span class="gr">30/30 端点有验收</span></li>
+            </ul>
+          </div>
+        </div>
+        <div class="tl">
+          <div class="dot"></div>
+          <div class="card">
+            <span class="tag blue">二期 · 36 人日</span>
+            <h3>口径、四问与月报</h3>
+            <ul>
+              <li>FIFO 回合、净值、资产表</li>
+              <li>18 指标引擎 + 五因子归因</li>
+              <li>板块底座、基准三线、Dashboard</li>
+              <li>报告、策略、画像、分享、RAG</li>
+            </ul>
+          </div>
+        </div>
+        <div class="tl">
+          <div class="dot"></div>
+          <div class="card">
+            <span class="tag violet">三期 · 23 人日</span>
+            <h3>闭环、问答与运维能力</h3>
+            <ul>
+              <li>对话子系统（已落地）</li>
+              <li>分享、审计、邮件验证码（已落地）</li>
+              <li>趋势/提醒/Brinson/限流/压测/可观测</li>
+              <li>部分待排期（诚实标注）</li>
+            </ul>
+          </div>
+        </div>
+        <div class="tl">
+          <div class="dot"></div>
+          <div class="card">
+            <span class="tag amber">交付 · 8 人日</span>
+            <h3>能上线、能演练恢复</h3>
+            <ul>
+              <li>Docker 多阶段镜像、compose</li>
+              <li>宿主 Caddy + web nginx</li>
+              <li>迁移/备份/回滚流程</li>
+              <li>准入清单逐项验收</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="grid g4" style="margin-top:14px;">
+        <div class="card" style="padding:11px 14px;"><div class="big cy" style="font-size:24px">166 / 147</div><div class="small">登记端点 / OpenAPI 已实现</div></div>
+        <div class="card" style="padding:11px 14px;"><div class="big bl" style="font-size:24px">42</div><div class="small">迁移（0001 ~ 0042），启动校验版本</div></div>
+        <div class="card" style="padding:11px 14px;"><div class="big vi" style="font-size:24px">60+</div><div class="small">API 测试文件（每端点 ≥3 条）</div></div>
+        <div class="card" style="padding:11px 14px;"><div class="big am" style="font-size:24px">2.5 个月</div><div class="small">2026-10-19 ADR → 2026-12-30 资产链重构</div></div>
+      </div>
+      <div class="page-foot"><span>02 / 开发周期</span><span>06</span></div>
+    </section>
+
+    <!-- 7. 核心决策点 1 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">02 / 核心决策点（架构与数据）</div>
+        <h2>六个「先定规则，再写功能」的决策</h2>
+      </div>
+      <div class="grid g3 grow rows2">
+        <div class="card">
+          <span class="tag">架构形态</span>
+          <h3>模块化单体 + 两个部署单元</h3>
+          <p><b class="hl">决策：</b>不拆微服务、不上 K8s；api 无状态可扩，worker 独立扩。</p>
+          <p><b class="hl">理由：</b>单人维护、100 用户量级、事务一致、调试集中。</p>
+          <p><b class="hl">代价：</b>单机单故障域、PG 单点 → api≥2 副本 + PITR 演练。</p>
+        </div>
+        <div class="card">
+          <span class="tag">多租户</span>
+          <h3>双层隔离：仓储显式 user_id + RLS</h3>
+          <p><b class="hl">决策：</b>共享库共享 schema；每事务 <span class="mono">SET LOCAL app.user_id</span>；应用角色非 owner。</p>
+          <p><b class="hl">理由：</b>结构性防呆，不依赖开发者自觉；越权测试可直连 SQL 断言 0 行。</p>
+          <p><b class="hl">语义：</b>跨账号 404；admin 读明细 403。</p>
+        </div>
+        <div class="card">
+          <span class="tag">异步</span>
+          <h3>PostgreSQL 自建任务队列</h3>
+          <p><b class="hl">决策：</b><span class="mono">SKIP LOCKED</span> 出队 + 租约/心跳 + 单飞索引 + 链式 job。</p>
+          <p><b class="hl">理由：</b>少一个有状态中间件；任务与业务同库，同事务写结果+完成。</p>
+          <p><b class="hl">代价：</b>轮询延迟/锁争用 → 索引 + LISTEN 唤醒 + 短事务。</p>
+        </div>
+        <div class="card">
+          <span class="tag blue">数值</span>
+          <h3>全仓禁止 float：标度整数</h3>
+          <p><b class="hl">决策：</b>金额 2 / 价格 6 / 数量 4 / 比率 8 位，内部 <span class="mono">int units</span>，DB <span class="mono">BigInteger</span>，边界转定点字符串。</p>
+          <p><b class="hl">理由：</b>浮点误差在对账/收益复算中累积成「假断链」。</p>
+          <p><b class="hl">配套：</b>Clock 注入，测试用 FrozenClock 复放。</p>
+        </div>
+        <div class="card">
+          <span class="tag blue">契约</span>
+          <h3>OpenAPI 单源 + 生成式 SDK</h3>
+          <p><b class="hl">决策：</b>FastAPI 生成 → 快照 <span class="mono">openapi.json</span> → 生成 <span class="mono">schema.d.ts</span>，禁止手改。</p>
+          <p><b class="hl">理由：</b>契约漂移是前后端头号故障源；让「完成」可判定（端点/越权 100% 覆盖门禁）。</p>
+          <p><b class="hl">成本：</b>改接口要同步三处门禁数据，流程变重但值得。</p>
+        </div>
+        <div class="card">
+          <span class="tag blue">前端</span>
+          <h3>前端零口径</h3>
+          <p><b class="hl">决策：</b>前端只渲染后端 <span class="mono">value/conclusion/status</span>；定点字符串不做 number 算术。</p>
+          <p><b class="hl">理由：</b>口径双实现必然漂移；<span class="mono">blocked</span> 不返回 value，前端算不出错数。</p>
+          <p><b class="hl">落地：</b>ESLint 规则 + 全 src 扫描 + 格式化白名单。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>02 / 核心决策点（一）</span><span>07</span></div>
+    </section>
+
+    <!-- 8. 核心决策点 2 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">02 / 核心决策点（业务与 AI）</div>
+        <h2>把「业务口径」和「AI 边界」也做成可执行的约束</h2>
+      </div>
+      <div class="grid g3 grow rows2">
+        <div class="card">
+          <span class="tag violet">行情口径</span>
+          <h3>不复权估值 + 区间并集缓存</h3>
+          <p>NAV 需要真实市价；前复权会重复计入股息且历史时变。缓存按 <span class="mono">pull_range</span> 并集 + 尾部刷新 + TTL，失败降级 <span class="mono">blocked</span> 200。</p>
+        </div>
+        <div class="card">
+          <span class="tag violet">板块口径</span>
+          <h3>行业/概念分开 + SCD2 + fail-closed</h3>
+          <p>行业互斥可加总（分母 <span class="mono">E_map</span>，Σweight≈1）；概念多归属只出 exposure，Σ&gt;1 带 caveat；成分按 as_of 读，缺失即 not_covered。</p>
+        </div>
+        <div class="card">
+          <span class="tag violet">可验证</span>
+          <h3>独立 oracle + 手算 golden</h3>
+          <p>期望值来自手算表或朴素实现，<b class="hl">禁止用被测代码生成</b>；FIFO、指标、归因、板块都有独立对拍。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">AI 边界</span>
+          <h3>LLM 旁路 + 工具证据 + 出站守卫</h3>
+          <p>工具只读、经应用层取数；数字后端填充并校验来源；未配置/故障走模板降级；写操作不属于聊天工具。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">降级语义</span>
+          <h3>缺失 200 + missing[]，不出 0</h3>
+          <p>不可用数值显式 null；指标 blocked 不出 value；基准缺失不静默回退 hs300_tr；等权近似被禁止。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">演进</span>
+          <h3>口径版本化 + 可复现</h3>
+          <p><span class="mono">definition_version</span> 变更写新行、旧行标 stale；<span class="mono">inputs_hash</span> 复用；规则/提示词/后处理模板皆可版本化。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>02 / 核心决策点（二）</span><span>08</span></div>
+    </section>
+
+    <!-- 9. 困难与解决 1 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">03 / 困难与解决（一）</div>
+        <h2>最隐蔽的四类问题：数据错、口径错、边界错</h2>
+      </div>
+      <div class="grid g2 grow rows2">
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag rose">坑 1</span><span class="tag gray">多租户</span></div>
+          <h3>连接池串号：A 的请求读到 B 的数据</h3>
+          <p><b class="hl">根因：</b>RLS 依赖事务级 <span class="mono">app.user_id</span>，连接归还池后变量残留会串号；owner 连接会绕过 RLS。</p>
+          <p><b class="hl">解决：</b><span class="mono">SET LOCAL</span>（事务结束自动失效）+ 连接归还强制 RESET + 应用角色非 owner/无 BYPASSRLS + 并发 A/B 交错 100 次专项测试 + 越权矩阵。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag rose">坑 2</span><span class="tag gray">数值</span></div>
+          <h3>浮点误差让对账「断链」</h3>
+          <p><b class="hl">根因：</b>金额、成本、收益在多处累加，二进制浮点误差会累积成假的余额不平。</p>
+          <p><b class="hl">解决：</b>全仓标度整数（<span class="mono">Money/Price/Qty/Ratio</span>），DB <span class="mono">BigInteger</span> 列，边界才转定点字符串；禁止 float 构造 Scaled；舍入规则显式。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag rose">坑 3</span><span class="tag gray">口径</span></div>
+          <h3>指标「自证正确」：实现和期望值一起错</h3>
+          <p><b class="hl">根因：</b>用被测代码生成 golden，等于自己给自己判卷。</p>
+          <p><b class="hl">解决：</b>期望值只来自手算表或独立朴素实现（<span class="mono">tests/oracle/naive_*</span>）；三方对拍；口径变更必须 bump <span class="mono">definition_version</span>；变异测试看趋势。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag rose">坑 4</span><span class="tag gray">前端</span></div>
+          <h3>前端顺手算了个差值，口径漂了</h3>
+          <p><b class="hl">根因：</b>赶工期最容易在前端拼数字、拼结论，前后端两套口径无人能判对错。</p>
+          <p><b class="hl">解决：</b>后端 blocked 不返回 value；SDK 类型生成；ESLint 禁 <span class="mono">Number/parseFloat/toFixed</span> + 全 src 扫描；格式化只走白名单。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>03 / 困难与解决（一）</span><span>09</span></div>
+    </section>
+
+    <!-- 10. 困难与解决 2 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">03 / 困难与解决（二）</div>
+        <h2>系统级难题：外部数据、长任务、AI 幻觉、真实输入</h2>
+      </div>
+      <div class="grid g2 grow rows2">
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag amber">坑 5</span><span class="tag gray">外部数据</span></div>
+          <h3>行情/板块：反爬、时点正确性、不能等</h3>
+          <p><b class="hl">做法：</b>请求路径不联网，CLI 同步进 <span class="mono">market.*</span>；THS cookie 失效 <b>fail-closed</b>（整批放弃保留旧快照）；分页完整性闸门（行数/去重不一致即失败）；限速 8 req/s、并发 6、连续 403/429 熔断；成分 SCD2 + as_of 读取，缺数据 200 + missing[]。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag amber">坑 6</span><span class="tag gray">长任务</span></div>
+          <h3>补行情 + 重算 + 报告挤在一个长事务里</h3>
+          <p><b class="hl">根因：</b>网络 I/O 与重计算混在一起，事务长、易超时、职责混乱。</p>
+          <p><b class="hl">解决：</b>拆出独立前置 job <span class="mono">sync_asset_quotes</span>（短读事务 → 无事务补拉 → 短事务链式入队）；worker 按车道隔离（assets 2+2 / general 2）；统一 300s 超时 + JOB_TIMEOUT；入口 <span class="mono">result_ref</span> 串链。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag amber">坑 7</span><span class="tag gray">AI</span></div>
+          <h3>LLM 编数字、越权取数、隐私出站</h3>
+          <p><b class="hl">解决：</b>工具只读且经应用层（带 user_id/RLS）；回答数字必须来自工具证据（validator 校验，未知数字重试）；出站守卫禁止金额/账号/邮箱；模型失败或未配置走模板降级；工具白名单单一路径。</p>
+        </div>
+        <div class="card">
+          <div style="display:flex; gap:8px; align-items:center;"><span class="tag amber">坑 8</span><span class="tag gray">真实输入</span></div>
+          <h3>券商账单千奇百怪，解析器被真实数据打脸</h3>
+          <p><b class="hl">解决：</b>券商无关映射 v2：列映射 + 账单类型两阶段确认；预览不落库、隔离区明细随预览展示；<span class="mono">dedupe_key+occurrence_idx</span> 防吞并；批次可撤销；超卖人工修订注入行带 <span class="mono">revision_of</span>、可撤回；legacy 路径有退役设计。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>03 / 困难与解决（二）</span><span>10</span></div>
+    </section>
+
+    <!-- 11. 经验沉淀 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">04 / 经验沉淀</div>
+        <h2>做完这个系统，我沉淀下来的六条方法论</h2>
+      </div>
+      <div class="grid g3 grow rows2">
+        <div class="card">
+          <div class="num">1</div>
+          <h3>把模糊需求变成可失败的验收标准</h3>
+          <p>先写「怎么算完成」：API-Catalog、验收判据、每端点 happy/越权/错误码三用例，再写实现。</p>
+        </div>
+        <div class="card">
+          <div class="num">2</div>
+          <h3>契约先行，门禁自动化</h3>
+          <p>契约单源 + 快照 diff + 生成 SDK + 端点/越权/RLS 覆盖门禁；靠机器而不是记忆守边界。</p>
+        </div>
+        <div class="card">
+          <div class="num">3</div>
+          <h3>口径只能有一个实现</h3>
+          <p>纯计算内核 + 后端格式化 + 前端零口径；口径变更走版本化，旧数据保留可追溯。</p>
+        </div>
+        <div class="card">
+          <div class="num violet">4</div>
+          <h3>确定性工程</h3>
+          <p>Clock 注入、FrozenClock、标度整数、replay 夹具、独立 oracle、可复放 seed；测试不靠运气。</p>
+        </div>
+        <div class="card">
+          <div class="num violet">5</div>
+          <h3>降级是一种一等公民语义</h3>
+          <p>200 + missing[] + null + status 机；宁可显式说「不可用」，不输出假数字、不做等权近似。</p>
+        </div>
+        <div class="card">
+          <div class="num violet">6</div>
+          <h3>人与 AI 的责任边界</h3>
+          <p>AI 可以写代码/提候选，但金标期望值、验收结论、合并、规范修改必须人签字；规范是受保护变更。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>04 / 经验沉淀</span><span>11</span></div>
+    </section>
+
+    <!-- 12. 优势介绍 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker">04 / 优势介绍</div>
+        <h2>我在团队里能补什么位</h2>
+        <p class="lead">不是「会用框架」，而是能对一条业务线端到端负责：从需求拆解、口径设计、工程体系到上线交付。</p>
+      </div>
+      <div class="grid g2 grow rows2">
+        <div class="card hoverline">
+          <h3>① 复杂业务建模能力</h3>
+          <p>能把「对账单/回合/净值/归因/板块/策略评估」这类高口径业务拆成纯计算内核 + 应用编排 + 数据契约；对时点数据（SCD2/PIT）、恒等式、降级语义有实战经验。</p>
+        </div>
+        <div class="card hoverline">
+          <h3>② 工程质量体系搭建能力</h3>
+          <p>分层与依赖强制、契约单源与 SDK 生成、越权矩阵、RLS 真库测试、golden/oracle、清库守卫、迁移校验——不只写功能，还能把「不退化」变成自动门禁。</p>
+        </div>
+        <div class="card hoverline">
+          <h3>③ 全栈交付闭环</h3>
+          <p>后端 FastAPI/PostgreSQL/任务队列、前端 React/TS/图表、Docker/Caddy/nginx、迁移与回滚、准入清单与验收记录，能独立把系统送到线上。</p>
+        </div>
+        <div class="card hoverline">
+          <h3>④ AI 协作与边界治理</h3>
+          <p>长期用 AI 做主力编码辅助：把规范写成 AGENTS/Skill、把证据分级、把人工签字点前置；也清楚 AI 的风险面（幻觉、越权、数据最小化）。</p>
+        </div>
+      </div>
+      <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+        <span class="tag">可讲深的案例：RLS 串号 · 链式任务 · 独立 oracle · 零口径 · LLM 证据链</span>
+        <span class="tag blue">可迁移到：金融/ERP/MES/CAD 工具/任何强口径业务系统</span>
+      </div>
+      <div class="page-foot"><span>04 / 优势介绍</span><span>12</span></div>
+    </section>
+
+    <!-- 13. 新系统：柜体自动化业务链路 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker green">05 / 从 0 到 1 · 新系统设想</div>
+        <h2>柜体设计出图生产自动化：先把业务链路画对</h2>
+        <p class="lead">目标不是做一个「画柜子的 CAD」，而是让「量尺数据 → 设计 → 出图 → 拆单 → 开料/加工 → 安装」这条链路里，<b class="hl">同一份设计模型只算一次，所有产物自动派生</b>。</p>
+      </div>
+      <div class="grow" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="flow">
+          <div class="step"><b>量尺 / 订单</b><span>尺寸、墙体、水电、需求</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>方案设计</b><span>参数化柜体 · 模块库</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>拆单</b><span>板件 / 孔位 / 封边 / 五金</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>出图</b><span>平面 / 立面 / 剖面 / 安装</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>BOM / 报价</b><span>板材 / 五金 / 工时</span></div>
+        </div>
+        <div class="flow">
+          <div class="step"><b>排版开料</b><span>利用率 · 锯缝 · 余料</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>NC / 设备文件</b><span>开料锯 / 加工中心 / 钻孔</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>标签 / 包装</b><span>板件码 · 分拣 · 齐套</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>安装交付</b><span>安装图 · 现场核对</span></div>
+          <div class="arrow">→</div>
+          <div class="step"><b>复盘</b><span>误差 / 返工 / 利用率</span></div>
+        </div>
+        <div class="grid g3" style="flex:1;">
+          <div class="card">
+            <span class="tag green">单一数据源</span>
+            <h3>设计模型 = 唯一真相</h3>
+            <p>板件、孔位、封边、五金都从设计模型派生；图纸、BOM、NC 只是「视图/产物」，不允许各模块各自算一套。</p>
+          </div>
+          <div class="card">
+            <span class="tag green">领域本质</span>
+            <h3>这是「强口径 + 强版本」的业务</h3>
+            <p>和 stock-analyze 很像：几何精度、工艺规则、时点版本、变更重算，错了就是真金白银（板材、返工、安装不上）。</p>
+          </div>
+          <div class="card">
+            <span class="tag green">可验证</span>
+            <h3>黄金样板订单</h3>
+            <p>先拿 3~5 套真实订单做黄金样板：尺寸链、孔位、封边、BOM、NC 全部可对拍；试切是最终验收。</p>
+          </div>
+        </div>
+      </div>
+      <div class="page-foot"><span>05 / 柜体自动化 · 业务链路</span><span>13</span></div>
+    </section>
+
+    <!-- 14. 新系统设计思路 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker green">05 / 设计思路</div>
+        <h2>四层结构 + 三个端口：把「几何」和「业务」隔开</h2>
+        <p class="lead">复用 stock-analyze 的经验：纯计算内核零 I/O；外部设备/文件格式/渲染都是可替换适配器；规则库数据化并可版本化。</p>
+      </div>
+      <div class="grow" style="display:grid; grid-template-columns: 1.15fr 1fr; gap:14px;">
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="card" style="flex:1;">
+            <span class="tag">L4 适配层</span>
+            <h3>渲染 / 出图 / 设备后处理 / 存储</h3>
+            <p>Three.js 预览、PDF/DXF 出图、NC 后处理器（每家设备一个适配器）、对象存储、ERP/MES 对接；全部可替换、可回滚。</p>
+          </div>
+          <div class="card" style="flex:1;">
+            <span class="tag blue">L3 应用与任务层</span>
+            <h3>拆单 / 出图 / 排版 / NC 生成</h3>
+            <p>全部异步 job：幂等、可重跑、单飞、版本化；设计变更触发重算与差异对比；旧订单可复现。</p>
+          </div>
+          <div class="card" style="flex:1;">
+            <span class="tag violet">L2 领域内核（纯计算）</span>
+            <h3>板件 / 孔位 / 封边 / 五金 / 排版</h3>
+            <p>零 I/O、零 wall-clock、整数标度（0.1mm 或 0.01mm）；输入输出都是纯数据；可单测、可 oracle 对拍。</p>
+          </div>
+          <div class="card" style="flex:1;">
+            <span class="tag amber">L1 参数化设计层</span>
+            <h3>柜体模块库 + 约束 + 尺寸链</h3>
+            <p>参数化约束建模（宽高深、板厚、间隙、封边、孔位规则）；用户改一个尺寸，约束传播自动重算关联件。</p>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3><span class="num">1</span>先 2D 参数化，3D 只做渲染</h3>
+            <p>先不追求通用 3D CAD 内核：用参数化板件/孔位模型作为真相，2D 出图满足生产，3D 仅用于预览与沟通；降低几何内核风险。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num violet">2</span>几何内核做端口</h3>
+            <p>把「几何求交/展开/碰撞/尺寸链」封装成接口，先自研 2D 实现；未来需要复杂曲面再换 OpenCASCADE 等，不影响上层业务。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num amber">3</span>规则库数据化 + 版本化</h3>
+            <p>板材、封边、五金、孔位规则、锯缝、排版间隙、设备后处理模板全部进库并带版本；订单绑定当时版本，保证可复现。</p>
+          </div>
+          <div class="card">
+            <h3><span class="num rose">4</span>范围围栏</h3>
+            <p>首版不做通用 CAD、不做自由曲面、不直连设备（先输出文件对接）、不做全自动排产；先打通「设计→出图→拆单→NC」闭环。</p>
+          </div>
+        </div>
+      </div>
+      <div class="page-foot"><span>05 / 柜体自动化 · 设计思路</span><span>14</span></div>
+    </section>
+
+    <!-- 15. 新系统核心决策 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker green">05 / 核心决策点</div>
+        <h2>如果从 0 到 1，我会先拍这 8 个决策</h2>
+      </div>
+      <div class="grow" style="overflow:hidden;">
+        <table class="tbl">
+          <thead>
+            <tr><th style="width:22%">决策点</th><th style="width:40%">选择与理由</th><th style="width:38%">代价与缓解</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>① 建模方式</td>
+              <td><b class="hl">参数化约束建模 + 模块库</b>，不做通用自由建模；家具柜体是有限构件组合，参数化更稳、更快、更可测。</td>
+              <td>非标异形需扩展模块；预留「自由件」逃生口，但默认走参数化。</td>
+            </tr>
+            <tr>
+              <td>② 几何内核</td>
+              <td><b class="hl">几何能力端口化</b>：先自研 2D/2.5D 板件几何，3D 只渲染；接口隔离，未来可替换为成熟内核。</td>
+              <td>自研边界要收敛（尺寸链/孔位/碰撞），避免重造 CAD；用黄金样板约束范围。</td>
+            </tr>
+            <tr>
+              <td>③ 单一数据源</td>
+              <td><b class="hl">设计模型 → 拆单结果 → 图/BOM/NC 全部派生</b>；禁止各模块独立算，口径只实现一次。</td>
+              <td>改模型要触发全链重算；用异步 job + 版本化 + 差异对比。</td>
+            </tr>
+            <tr>
+              <td>④ 精度与单位</td>
+              <td><b class="hl">整数标度（0.1mm 或 0.01mm）</b>，禁止 float 做尺寸累加/孔位计算；舍入规则显式。</td>
+              <td>与外部 CAD/DXF 交互需边界转换；统一转换层 + 往返测试。</td>
+            </tr>
+            <tr>
+              <td>⑤ 工艺规则</td>
+              <td><b class="hl">规则库数据化 + 版本化</b>（板材/封边/五金/孔位/锯缝/余量），订单绑定版本，可复现、可回滚。</td>
+              <td>规则录入成本高；先沉淀黄金订单规则，再做规则编辑器与校验。</td>
+            </tr>
+            <tr>
+              <td>⑥ 设备对接</td>
+              <td><b class="hl">后处理器适配器 + 文件对接优先</b>（NC/DXF/XML）；每家设备一个适配器，golden 文件回归。</td>
+              <td>设备协议碎片化；首版不直连，按工厂灰度，适配器版本可回滚。</td>
+            </tr>
+            <tr>
+              <td>⑦ 异步与版本</td>
+              <td><b class="hl">拆单/出图/排版/NC 全部 job 化</b>；幂等、单飞、租约、超时；设计变更版本化，旧单可复现。</td>
+              <td>任务链复杂；用状态机 + 事件表 + 全链路 trace，失败可重跑。</td>
+            </tr>
+            <tr>
+              <td>⑧ 验证与灰度</td>
+              <td><b class="hl">黄金样板订单 + 独立 oracle + 试切</b>；尺寸链/孔位/BOM/利用率可对拍；按工厂/设备灰度。</td>
+              <td>试切有成本；用小批量样板 + 首件确认，把风险挡在批量生产前。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="page-foot"><span>05 / 柜体自动化 · 核心决策</span><span>15</span></div>
+    </section>
+
+    <!-- 16. 新系统开发规范 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker green">05 / 开发规范重点</div>
+        <h2>新系统我会重点抓这 9 条规范</h2>
+        <p class="lead">规范不是文档摆设：每条都要能落成代码结构、门禁或测试，否则就会被工期吞掉。</p>
+      </div>
+      <div class="grid g3 grow rows3">
+        <div class="card">
+          <h3><span class="num">1</span>契约先行</h3>
+          <p>API、文件格式（NC/DXF/JSON）、事件 schema 都先定契约并快照；破坏性变更有版本与弃用窗口。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num">2</span>精度与时间</h3>
+          <p>整数标度、统一单位、显式舍入；时间通过 Clock 注入；订单/工艺版本绑定，保证可复现。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num">3</span>分层与依赖</h3>
+          <p>纯计算内核零 I/O；几何/规则/应用/适配器单向依赖；用 import-linter 类工具强制。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num violet">4</span>测试与金标</h3>
+          <p>分层测试 + 黄金样板订单 + 独立 oracle；禁止用被测代码生成期望值；试切结果回填回归。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num violet">5</span>异步与幂等</h3>
+          <p>长任务 202 + job；幂等键、单飞、租约/心跳、超时与重试；失败可定位、可重跑、不重复产出。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num violet">6</span>权限与审计</h3>
+          <p>门店/设计/工厂/安装多角色；租户隔离（RLS 思路）；跨账号 404；写操作留痕、不含敏感明文。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num amber">7</span>版本与迁移</h3>
+          <p>迁移不可变、expand-contract；工艺库/模板/后处理版本化；旧订单永远能按当时版本重放。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num amber">8</span>可观测与降级</h3>
+          <p>全链路 trace（订单→job→文件）；状态语义明确（ok/degraded/blocked）；缺数据显式 null，不造数。</p>
+        </div>
+        <div class="card">
+          <h3><span class="num amber">9</span>文档与 AI 协作</h3>
+          <p>ADR 记决策、CHANGELOG 记变更、AGENTS 写约束；AI 可写代码/提候选，金标与验收人签字。</p>
+        </div>
+      </div>
+      <div class="page-foot"><span>05 / 柜体自动化 · 开发规范</span><span>16</span></div>
+    </section>
+
+    <!-- 17. 90天路线 + 风险 -->
+    <section class="slide">
+      <div class="head">
+        <div class="kicker green">05 / 落地路线与风险</div>
+        <h2>90 天：先闭环，再优化，最后灰度</h2>
+      </div>
+      <div class="grow" style="display:grid; grid-template-columns: 1.2fr 1fr; gap:14px;">
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="card">
+            <div style="display:flex; gap:8px; align-items:center;"><span class="tag">第 0~2 周</span><span class="tag gray">打地基</span></div>
+            <h3>领域建模 + 黄金样板 + 规范</h3>
+            <p>和老师傅/工厂确认工艺规则；整理 3~5 套真实订单做黄金样板；定精度、单位、契约、分层与门禁。</p>
+          </div>
+          <div class="card">
+            <div style="display:flex; gap:8px; align-items:center;"><span class="tag blue">第 3~6 周</span><span class="tag gray">最小闭环</span></div>
+            <h3>参数化柜体 + 拆单 + 2D 出图</h3>
+            <p>模块库与约束传播；板件/孔位/封边/五金拆单；2D 图纸输出；黄金样板逐项对拍。</p>
+          </div>
+          <div class="card">
+            <div style="display:flex; gap:8px; align-items:center;"><span class="tag violet">第 7~10 周</span><span class="tag gray">生产链</span></div>
+            <h3>BOM + 排版 + NC 后处理</h3>
+            <p>板材利用率优化（锯缝/余料/纹理方向）；设备后处理器与 golden 文件回归；异步任务与版本化。</p>
+          </div>
+          <div class="card">
+            <div style="display:flex; gap:8px; align-items:center;"><span class="tag amber">第 11~13 周</span><span class="tag gray">验证与灰度</span></div>
+            <h3>试切 → 首件确认 → 小批量灰度</h3>
+            <p>选一个工厂/一台设备灰度；对比人工出图与自动出图差异；补齐观测、告警、回滚与交付文档。</p>
+          </div>
+        </div>
+        <div class="card">
+          <h3 style="margin-bottom:4px;">主要风险与应对</h3>
+          <div class="kv" style="margin-top:6px;">
+            <div class="row"><div class="k">工艺知识</div><div class="v">规则在老师傅脑子里 → 驻厂跟单、录规则库、每条规则有来源与版本。</div></div>
+            <div class="row"><div class="k">几何精度</div><div class="v">尺寸链/孔位/封边余量易错 → 整数标度 + 黄金样板 + 试切首件确认。</div></div>
+            <div class="row"><div class="k">设备碎片</div><div class="v">各家 NC 格式不同 → 后处理器适配器 + 文件优先 + golden 回归 + 可回滚。</div></div>
+            <div class="row"><div class="k">排版效果</div><div class="v">利用率不达标 → 先基线算法可解释，再迭代；用真实订单对比利用率与耗时。</div></div>
+            <div class="row"><div class="k">性能</div><div class="v">大订单拆单/排版慢 → 异步 job + 缓存 + 分块；设定 p95 预算。</div></div>
+            <div class="row"><div class="k">范围蔓延</div><div class="v">想做成通用 CAD → 明确围栏：先闭环、先文件对接、不做自由曲面。</div></div>
+            <div class="row"><div class="k">变更重算</div><div class="v">设计一改全链重算 → 版本化 + 差异对比 + 只重算受影响板件。</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="page-foot"><span>05 / 柜体自动化 · 路线与风险</span><span>17</span></div>
+    </section>
+
+    <!-- 18. 总结 Q&A -->
+    <section class="slide cover" style="justify-content:center;">
+      <div class="orb a"></div><div class="orb b"></div>
+      <div class="badge">● 总结 · Q&amp;A</div>
+      <h1 style="font-size:46px; margin-top:16px;">三句话，带走这个项目</h1>
+      <div class="grid g3" style="margin-top:26px; gap:14px;">
+        <div class="card" style="padding:18px 20px;">
+          <span class="tag">做对了什么</span>
+          <h3 style="margin-top:4px;">先定契约与口径，再写功能</h3>
+          <p>标度整数、RLS 双层隔离、契约单源、前端零口径、独立 oracle——让「正确」可被机器验证。</p>
+        </div>
+        <div class="card" style="padding:18px 20px;">
+          <span class="tag blue">难在哪</span>
+          <h3 style="margin-top:4px;">把不确定性关进笼子</h3>
+          <p>外部数据反爬/时点、长任务事务、LLM 幻觉、真实账单差异——都用「降级语义 + 证据链 + 门禁」接住。</p>
+        </div>
+        <div class="card" style="padding:18px 20px;">
+          <span class="tag green">换行业也能用</span>
+          <h3 style="margin-top:4px;">单一数据源 + 版本化 + 可验证</h3>
+          <p>柜体自动化同理：参数化模型是唯一真相，工艺/设备适配版本化，黄金样板与试切做最终验收。</p>
+        </div>
+      </div>
+      <div style="margin-top:30px; display:flex; gap:10px; flex-wrap:wrap;">
+        <span class="tag gray">可展开聊：RLS 串号排查</span>
+        <span class="tag gray">链式 job 与车道隔离</span>
+        <span class="tag gray">FIFO/指标独立 oracle</span>
+        <span class="tag gray">LLM 工具证据链</span>
+        <span class="tag gray">柜体几何内核选型</span>
+        <span class="tag gray">90 天里程碑拆解</span>
+      </div>
+      <p class="sub" style="margin-top:30px; font-size:16px;">谢谢 · 欢迎追问任何一层实现细节</p>
+    </section>
+
+  </div>
+</div>
+
+<div class="hint"><b>← →</b> 翻页 · <b>F</b> 全屏 · <b>Home/End</b> 首尾 · 支持打印导出 PDF</div>
+<div class="controls">
+  <button id="prev" title="上一页">‹</button>
+  <span class="counter" id="counter">1 / 18</span>
+  <button id="next" title="下一页">›</button>
+  <button id="full" title="全屏">⛶</button>
+</div>
+
+<script>
+(function () {
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var idx = 0;
+  var total = slides.length;
+  var counter = document.getElementById('counter');
+  var progress = document.getElementById('progress');
+
+  function fit() {
+    var pad = 24;
+    var w = window.innerWidth - pad * 2;
+    var h = window.innerHeight - pad * 2;
+    var scale = Math.min(w / 1280, h / 720);
+    if (!isFinite(scale) || scale <= 0) scale = 1;
+    stage.style.transform = 'scale(' + scale + ')';
+  }
+
+  function render() {
+    slides.forEach(function (s, i) { s.classList.toggle('active', i === idx); });
+    counter.textContent = (idx + 1) + ' / ' + total;
+    progress.style.width = ((idx + 1) / total * 100) + '%';
+    if (history.replaceState) history.replaceState(null, '', '#slide-' + (idx + 1));
+  }
+
+  function go(n) {
+    idx = Math.max(0, Math.min(total - 1, n));
+    render();
+  }
+
+  function next() { if (idx < total - 1) go(idx + 1); }
+  function prev() { if (idx > 0) go(idx - 1); }
+
+  document.getElementById('next').addEventListener('click', next);
+  document.getElementById('prev').addEventListener('click', prev);
+  document.getElementById('full').addEventListener('click', function () {
+    if (!document.fullscreenElement) {
+      (document.documentElement.requestFullscreen || function(){}).call(document.documentElement);
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen();
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
+      e.preventDefault(); next();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+      e.preventDefault(); prev();
+    } else if (e.key === 'Home') {
+      e.preventDefault(); go(0);
+    } else if (e.key === 'End') {
+      e.preventDefault(); go(total - 1);
+    } else if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      if (!document.fullscreenElement) {
+        (document.documentElement.requestFullscreen || function(){}).call(document.documentElement);
+      } else if (document.exitFullscreen) {
+        document.exitFullscreen();
+      }
+    }
+  });
+
+  // 触屏左右滑动
+  var sx = null;
+  document.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; }, { passive: true });
+  document.addEventListener('touchend', function (e) {
+    if (sx === null) return;
+    var dx = e.changedTouches[0].clientX - sx;
+    if (Math.abs(dx) > 50) { dx < 0 ? next() : prev(); }
+    sx = null;
+  }, { passive: true });
+
+  window.addEventListener('resize', fit);
+  fit();
+
+  var m = /#slide-(\d+)/.exec(location.hash || '');
+  if (m) {
+    var n = parseInt(m[1], 10);
+    if (n >= 1 && n <= total) idx = n - 1;
+  }
+  render();
+})();
+</script>
+</body>
+</html>

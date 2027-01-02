@@ -206,7 +206,7 @@ export interface paths {
         put?: never;
         /**
          * Send Email Code
-         * @description 发送注册/找回验证码；找回对存在性统一通用 200。
+         * @description 发送注册/找回验证码；找回密码邮箱未注册返回 404 EMAIL_NOT_REGISTERED。
          */
         post: operations["sendEmailVerificationCode"];
         delete?: never;
@@ -962,6 +962,7 @@ export interface paths {
          *     任务链：入口 `sync_asset_quotes`（单飞 scope `{user_id}:assets`，同参复用/异参 409）
          *     → 链式 `rebuild_period`（`scope={user_id}:period:{period}`）；202 响应体 `type` 保持
          *     `"rebuild_period"`，`job_id` 指向入口补拉 job（后续 rebuild job 通过 `result_ref` 暴露）。
+         *     与 API-082/039/自动调度统一单飞：同一用户共享入口补拉 scope，同 period 共享重建 scope。
          */
         post: operations["rebuildPeriod"];
         delete?: never;
@@ -10547,6 +10548,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailCodeOut"];
+                };
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Error"];
                 };
             };
             /** @description 资源状态冲突 */

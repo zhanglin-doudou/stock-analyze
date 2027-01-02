@@ -1905,6 +1905,7 @@ OPERATION_META: dict[str, dict[str, Any]] = {
         "error_codes": [
             "VALIDATION_ERROR",
             "EMAIL_TAKEN",
+            "EMAIL_NOT_REGISTERED",
             "RATE_LIMITED",
             "EMAIL_SEND_FAILED",
             "INTERNAL_ERROR",

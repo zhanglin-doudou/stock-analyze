@@ -16,6 +16,7 @@ from stock_core.insights.calendar import is_late_annotated
 from stock_ledger.models import Trade
 from stock_ledger.parsers.dedupe import dedupe_key as logical_dedupe_key
 from stock_platform.audit import record as audit_record
+from stock_platform.batching import chunked
 from stock_platform.ids import new_id
 from stock_review.models import TradeReason
 
@@ -84,14 +85,18 @@ async def active_by_dedupe(
     keys = list(dict.fromkeys(dedupe_keys))
     if not keys:
         return {}
-    rows = await session.scalars(
-        select(TradeReason).where(
-            TradeReason.user_id == user_id,
-            TradeReason.trade_dedupe_key.in_(keys),
-            TradeReason.deleted_at.is_(None),
+    result: dict[str, TradeReason] = {}
+    for batch in chunked(keys):
+        rows = await session.scalars(
+            select(TradeReason).where(
+                TradeReason.user_id == user_id,
+                TradeReason.trade_dedupe_key.in_(batch),
+                TradeReason.deleted_at.is_(None),
+            )
         )
-    )
-    return {row.trade_dedupe_key: row for row in rows}
+        for row in rows:
+            result[row.trade_dedupe_key] = row
+    return result
 
 
 async def active_by_trade_ids(
@@ -100,14 +105,18 @@ async def active_by_trade_ids(
     ids = list(dict.fromkeys(trade_ids))
     if not ids:
         return {}
-    rows = await session.scalars(
-        select(TradeReason).where(
-            TradeReason.user_id == user_id,
-            TradeReason.trade_id.in_(ids),
-            TradeReason.deleted_at.is_(None),
+    result: dict[str, TradeReason] = {}
+    for batch in chunked(ids):
+        rows = await session.scalars(
+            select(TradeReason).where(
+                TradeReason.user_id == user_id,
+                TradeReason.trade_id.in_(batch),
+                TradeReason.deleted_at.is_(None),
+            )
         )
-    )
-    return {row.trade_id: row for row in rows}
+        for row in rows:
+            result[row.trade_id] = row
+    return result
 
 
 async def matching_dedupe_keys(

@@ -590,7 +590,10 @@ async def build_dashboard(
         user_id, definition_version=definition_version, on_or_before=today
     )
     series = await asset_repo.series(user_id, definition_version=definition_version)
-    trades = list(await TradeRepository(session).balances_ordered(user_id, period_end=today))
+    trades = cast(
+        "list[Trade]",
+        await TradeRepository(session).balances_ordered_rows(user_id, period_end=today),
+    )
     # 货币基金按现金等价物处理：不参与历史概览/交易次数等「证券」口径统计。
     fund_codes = money_fund_codes(trades)
     rounds = [
@@ -753,6 +756,8 @@ async def build_dashboard(
             period_start=trades[0].trade_date,
             period_end=latest.trade_date,
             clock=clock,
+            # 复用本次已加载的明细（截至 latest.trade_date，与桥接内部同口径查询一致）。
+            trades=[trade for trade in trades if trade.trade_date <= latest.trade_date],
         )
         if bridge.status != STATUS_BLOCKED:
             # 期初资金 = 期初现金 + 期初持仓成本（与桥接总收益公式同源）。

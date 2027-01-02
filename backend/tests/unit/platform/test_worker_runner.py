@@ -408,6 +408,9 @@ async def test_run_wires_lane_kind_filters_and_reaper(settings: Settings, monkey
     async def fake_reaper() -> None:
         calls.append(("reaper", None))
 
+    async def fake_heartbeat() -> None:
+        calls.append(("heartbeat", None))
+
     assets_runner = WorkerRunner(
         cfg,
         lane="assets",
@@ -417,12 +420,14 @@ async def test_run_wires_lane_kind_filters_and_reaper(settings: Settings, monkey
     )
     monkeypatch.setattr(assets_runner, "_loop", fake_loop)
     monkeypatch.setattr(assets_runner, "_reaper", fake_reaper)
+    monkeypatch.setattr(assets_runner, "_health_heartbeat", fake_heartbeat)
     await assets_runner.run()
     assert calls == [
         (BUILD_ASSETS_JOB_KINDS, None),
         (BUILD_ASSETS_JOB_KINDS, None),
         (REBUILD_PERIOD_JOB_KINDS, None),
         (REBUILD_PERIOD_JOB_KINDS, None),
+        ("heartbeat", None),
     ]
 
     calls.clear()
@@ -431,8 +436,37 @@ async def test_run_wires_lane_kind_filters_and_reaper(settings: Settings, monkey
     )
     monkeypatch.setattr(general_runner, "_loop", fake_loop)
     monkeypatch.setattr(general_runner, "_reaper", fake_reaper)
+    monkeypatch.setattr(general_runner, "_health_heartbeat", fake_heartbeat)
     await general_runner.run()
-    assert calls == [(None, ASSETS_JOB_KINDS), (None, ASSETS_JOB_KINDS), ("reaper", None)]
+    assert calls == [
+        (None, ASSETS_JOB_KINDS),
+        (None, ASSETS_JOB_KINDS),
+        ("reaper", None),
+        ("heartbeat", None),
+    ]
+
+
+async def test_health_heartbeat_touches_file_until_stop(
+    tmp_path: Any, monkeypatch: Any, settings: Settings
+) -> None:
+    """事件循环存活心跳：启动即写文件、周期刷新 mtime，stop() 后尽快退出。"""
+    import stock_worker.runner as runner_module
+
+    heartbeat = tmp_path / "worker-heartbeat"
+    monkeypatch.setattr(runner_module, "HEALTH_HEARTBEAT_FILE", heartbeat)
+    monkeypatch.setattr(runner_module, "HEALTH_HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    worker = WorkerRunner(settings, concurrency=1)
+    try:
+        task = asyncio.create_task(worker._health_heartbeat())
+        await asyncio.sleep(0.02)
+        assert heartbeat.exists()
+        first_mtime = heartbeat.stat().st_mtime_ns
+        await asyncio.sleep(0.09)
+        assert heartbeat.stat().st_mtime_ns > first_mtime
+        await worker.stop()
+        await asyncio.wait_for(task, timeout=1.0)
+    finally:
+        await worker.close()
 
 
 async def test_frozen_clock_type_is_clock() -> None:

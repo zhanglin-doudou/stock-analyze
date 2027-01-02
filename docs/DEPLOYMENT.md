@@ -31,11 +31,11 @@
 
 | 位置 | 规则 | 上游 | 说明 |
 |---|---|---|---|
-| web nginx | `location /api/` | api:8000 | 业务 API，路径原样透传（应用无 `root_path`）；限流 120r/s、SSE 不缓冲 |
-| web nginx | `~ ^/(healthz\|readyz\|version)$` | api:8000 | 容器探针与版本 |
+| web nginx | `location /api/` | api:8000 | 业务 API，路径原样透传（应用无 `root_path`）；限流 120r/s、SSE 不缓冲；`client_max_body_size 3m`（超限返回 RFC 7807 `PAYLOAD_TOO_LARGE` JSON）；`proxy_connect_timeout 2s` 快速 502 |
+| web nginx | `~ ^/(healthz\|readyz\|version)$` | api:8000 | 容器探针与版本；`ops_limit` 限流 5r/s burst 20 |
 | web nginx | 其余路径 | 本机静态 | SPA 静态 + history fallback |
-| web nginx | `/metrics`、`/docs`、`/redoc` | **显式 404** | 公网不可达（避免 SPA fallback 造成“假可达”） |
-| 宿主 Caddy | `reverse_proxy` | 127.0.0.1:8002 | 只做 TLS 与入口；`flush_interval -1` 保 SSE、`X-Real-IP` 逐跳传递 |
+| web nginx | `/metrics`、`/docs`、`/redoc` | **显式 404** | 公网不可达（避免 SPA fallback 造成“假可达”）；`/metrics` 同样受 `ops_limit` 限流 |
+| 宿主 Caddy | `reverse_proxy` | 127.0.0.1:8002 | 只做 TLS 与入口；`flush_interval -1` 保 SSE、`X-Real-IP` 逐跳传递；主动健康检查 `/healthz` 10s + `lb_try_duration 2s` 重试 + `dial_timeout 2s` + JSON access log |
 | 宿主机地址（可选） | `${METRICS_BIND_IP}:8000` | api:8000 | 仅运维采集：叠加 `docker-compose.metrics.yml` 才开启（缺省 127.0.0.1），且要求 api 单副本；不经过 nginx、不暴露公网 |
 
 **服务矩阵**
@@ -45,7 +45,8 @@
 | caddy | 宿主机已有（编排外） | 1 | 80/443、TLS 自动签发/续期、入口反代到 `127.0.0.1:8002` |
 | web | `stock-analyze/web` | 1 | `vite build` 产物 + nginx（栈内唯一前端入口：静态 + /api 反代/限流/安全头） |
 | api | `stock-analyze/api` | ≥2 | 同镜像入口 `api`，无状态，可水平扩（nginx 经 Docker DNS 自动发现）；默认不发布宿主端口，需要宿主抓指标时叠加 `docker-compose.metrics.yml`（限单副本） |
-| worker | `stock-analyze/api` | 1 | 同镜像入口 `worker`（JobQueue 租约天然单飞）；`WORKER_LANE` 分车道，`assets` 车道内 `build_assets`/`rebuild_period` 默认每进程 2+2 独立配额，多进程由 compose 副本编排管理，扩副本前先评估连接池与 `max_connections` 预算 |
+| worker | `stock-analyze/api` | 1 | 同镜像入口 `worker`（JobQueue 租约天然单飞）；`WORKER_LANE` 分车道，`assets` 车道内 `build_assets`/`rebuild_period` 默认每进程 2+2 独立配额，多进程由 compose 副本编排管理，扩副本前先评估连接池与 `max_connections` 预算；事件循环心跳文件 `/tmp/stock-worker-heartbeat`（10s 刷新），healthcheck >45s 未更新即 unhealthy |
+| watchdog | `docker:27-cli` | 1 | 外部 watchdog：轮询 worker `Health.Status`，unhealthy 时 `docker restart`（Docker 自身不会因 unhealthy 重启容器）；需读写挂载 `/var/run/docker.sock` |
 | migrate | `stock-analyze/api` | 一次性 | `alembic upgrade head`，api 依赖其成功退出 |
 | db | 云主机 PostgreSQL:16+ | — | **不在编排内**：5432 由云主机提供；角色由 `init-prod/00-bootstrap.sh` 手工初始化 |
 | cron | 复用 api 镜像 | 1 | 收盘同步、清理任务（P1，可先用宿主 cron） |
@@ -63,7 +64,7 @@
 | 结构化日志 | prod 自动 JSON 输出 | `configure_logging(..., json_output=env=="prod")` |
 | 三角色 + RLS | owner 迁移 / app 运行 / backup 只读 | [DATABASE.md](DATABASE.md) |
 | 迁移校验 | 启动即校验 schema 版本，`readyz` 二次确认 | `_check_schema_version` |
-| worker 租约/心跳 | 过期租约回收、心跳续租、单飞 | [runner.py](../backend/services/worker/src/stock_worker/runner.py) |
+| worker 租约/心跳 | 过期租约回收、心跳续租、单飞 + 事件循环存活心跳文件（healthcheck/watchdog） | [runner.py](../backend/services/worker/src/stock_worker/runner.py) |
 | SSE 不缓冲提示 | `X-Accel-Buffering: no`、`Cache-Control: no-cache` | jobs / chat 两个流 |
 | 同源前端 | API 基址为相对路径 `/api/v1` | [api-client](../frontend/packages/api-client/src/http.ts) |
 | 开发用 PG 编排 | `infra/compose/docker-compose.dev.yml`（仅 db） | 端口 5433 |
@@ -118,7 +119,7 @@
 | P0-1.1 | `infra/docker/Dockerfile.api` 多阶段构建 | 非 root（uid 10001）、`uv sync --frozen`、`live`/`email` extra 可开关、镜像内可跑 `api/worker/migrate/cli` 四入口 | [~] | Dockerfile 已落地（多阶段、非 root、四入口，`--build-arg EXTRAS=` 开关 live/email）；构建被 Docker Hub 拉层阻塞，四入口待镜像复验 |
 | P0-1.2 | `infra/docker/Dockerfile.web` 多阶段构建 | Node 22 + pnpm 构建 → nginx alpine；产物含 `dist/index.html`；镜像 <100MB | [~] | Dockerfile 已落地；构建、`dist/index.html` 与镜像体积待复验 |
 | P0-1.3 | `infra/compose/docker-compose.prod.yml` | `docker compose config` 通过；服务 web/api/worker/migrate 齐全（db 与 Caddy 均在编排外）；api 可 `--scale api=2` | [x] | prod + local 两套 `docker compose config -q` 均 exit 0；nginx 经 Docker DNS 发现 api 副本 |
-| P0-1.4 | 镜像/编排健康检查 | db `pg_isready`；api `/readyz`；web `GET /`；worker 进程存活 | [~] | db/api/web 健康检查已声明（traefik 容器已移除）；worker 以进程存活为准，待起栈验证。注意：网关级「摘除不健康副本」（原 Traefik healthcheck）不再有，api 探针失败由人工/重启兜底，单副本部署无影响 |
+| P0-1.4 | 镜像/编排健康检查 | db `pg_isready`；api `/readyz`；web `GET /`；worker 存活心跳 + 外部 watchdog | [~] | db/api/web 健康检查已声明；worker 新增事件循环心跳 healthcheck（>45s 过期 unhealthy）+ `watchdog` 服务自动 `docker restart`；Caddy 新增主动健康检查 `/healthz` 与短重试；待起栈验证 |
 | P0-1.5 | 迁移先于 api | api `depends_on: migrate: service_completed_successfully`；migrate 失败则 api 不起 | [~] | api/worker 均 `depends_on: migrate: service_completed_successfully`，待起栈验证失败阻断 |
 | P0-1.6 | 本地全套预演 | `make deploy-local` 后 `http://localhost` 可登录并完成一次导入 | [ ] | 待镜像构建完成后执行 `make deploy-local` + `make deploy-smoke` |
 | P0-1.7 | `.dockerignore` | 排除 `.git/.venv/node_modules/var/.env`；构建上下文 <50MB | [x] | 实测上下文 6.0 MiB / 550 files；排除 .git/.venv/node_modules/var/.env |
@@ -253,10 +254,22 @@
 
    ```caddyfile
    xingst.site, www.xingst.site {
+       log {
+           output stdout
+           format json
+       }
        reverse_proxy 127.0.0.1:8002 {
            flush_interval -1                    # SSE 逐帧透传（chat/任务进度）
            header_up X-Real-IP {remote_host}    # 真实客户端 IP（登录限流按它计）
            header_up X-Forwarded-Proto {scheme}
+           health_uri /healthz                  # 主动健康检查
+           health_interval 10s
+           health_timeout 3s
+           lb_try_duration 2s                   # 短暂重试，避免单次抖动直接 502
+           lb_try_interval 250ms
+           transport http {
+               dial_timeout 2s                  # 上游不可用快速 502（可在 access log 观察）
+           }
        }
    }
    ```
@@ -267,6 +280,7 @@
    顺序建议先 `make deploy-prod` 再 reload；反了也只是暂时 502，栈起来即恢复。TLS 证书由 Caddy 自动签发/续期，无需配置证书路径。
 3. **验证**：`curl -I https://xingst.site/` 与 `https://www.xingst.site/` 均 200 且带 HSTS/CSP、证书链校验通过；`BASE_URL=https://xingst.site ./scripts/deploy-smoke.sh` 全绿；`curl -N` 看 SSE 逐帧（P0-2.5）。
 4. **边界**：80/443 必须由 Caddy 独占（Traefik 已从编排移除，不会冲突）；若 Caddy 以**容器**方式运行，上游改 `host.docker.internal:8002`（或宿主机 IP），其余不变。
+   **单副本故障域**：Caddy 单进程 + web 单副本 + api 默认单副本均为单点。Caddy 已启用主动健康检查（`/healthz` 10s）与短重试（`lb_try_duration 2s`、`dial_timeout 2s`），上游不可用时约 2s 返回 502 并记录 JSON access log（可观察）；web 容器 unhealthy 不会自动重启（Docker 仅在进程退出时重启），需外部 watchdog/人工兜底；api 可 `--scale api=2` 消除单点（nginx 经 Docker DNS 10s 自动发现）。
 5. **备案期间临时访问**：备案拦截只按域名（Host/SNI）触发，**按 IPv4 直连不拦**——可加临时段
    `http://<服务器IP> { reverse_proxy 127.0.0.1:8002 { ...同上 } }` 供公网访问应用；
    备案通过、域名 HTTPS 可用后删除该临时段（2026-11-23 已在云主机这样配置，冒烟全绿；**2026-11-27 域名 HTTPS 可用后已删除该临时段**，IP 直连回到 `:80` 兜底默认页）。

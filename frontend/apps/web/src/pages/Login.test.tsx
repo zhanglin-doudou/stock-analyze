@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { Login } from "./Login";
 import { api } from "../client";
@@ -37,6 +37,17 @@ describe("Login 找回入口", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByRole("link", { name: "忘记密码？" })).toBeTruthy();
+  });
+
+  it("把已输入的邮箱带到忘记密码链接", async () => {
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: " a@example.com " } });
+    const link = await screen.findByRole("link", { name: "忘记密码？" });
+    expect(link.getAttribute("href")).toBe("/forgot-password?email=a%40example.com");
   });
 
   it("策略关闭时隐藏忘记密码", async () => {

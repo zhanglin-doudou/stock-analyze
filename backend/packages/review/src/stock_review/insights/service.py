@@ -37,6 +37,7 @@ from stock_core.trade_flags.engine import TradeContext, evaluate_trade_flags
 from stock_core.values import Money, Price, Ratio, format_quantity
 from stock_ledger.corporate_actions import is_corporate_action
 from stock_ledger.models import Trade
+from stock_platform.batching import chunked
 from stock_platform.ids import new_id
 from stock_platform.ports import Bar, MarketDataSource
 from stock_platform.repositories.users import UserSettingRepository
@@ -727,14 +728,17 @@ async def _load_fills(
     """批量读取当前筛选集合的 fill（fill 级波段配对，设计 §3.4）。"""
     if not round_ids:
         return []
-    return list(
-        await session.scalars(
-            select(RoundFill).where(
-                RoundFill.user_id == user_id,
-                RoundFill.round_id.in_(list(round_ids)),
+    rows: list[RoundFill] = []
+    for batch in chunked(list(round_ids)):
+        rows.extend(
+            await session.scalars(
+                select(RoundFill).where(
+                    RoundFill.user_id == user_id,
+                    RoundFill.round_id.in_(list(batch)),
+                )
             )
         )
-    )
+    return rows
 
 
 async def _cached_forwards(
@@ -742,14 +746,19 @@ async def _cached_forwards(
 ) -> dict[tuple[str, int], TradeForwardReturn]:
     if not keys:
         return {}
-    rows = await session.scalars(
-        select(TradeForwardReturn).where(
-            TradeForwardReturn.user_id == user_id,
-            TradeForwardReturn.trade_dedupe_key.in_(list(set(keys))),
-            TradeForwardReturn.definition_version == DEFINITION_VERSION,
+    unique_keys = list(set(keys))
+    cached: dict[tuple[str, int], TradeForwardReturn] = {}
+    for batch in chunked(unique_keys):
+        rows = await session.scalars(
+            select(TradeForwardReturn).where(
+                TradeForwardReturn.user_id == user_id,
+                TradeForwardReturn.trade_dedupe_key.in_(batch),
+                TradeForwardReturn.definition_version == DEFINITION_VERSION,
+            )
         )
-    )
-    return {(row.trade_dedupe_key, row.horizon): row for row in rows}
+        for row in rows:
+            cached[(row.trade_dedupe_key, row.horizon)] = row
+    return cached
 
 
 def _cached_result(row: TradeForwardReturn) -> ForwardResult:

@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     db_app_dsn_override: str | None = Field(None, alias="STOCK_DB_APP_DSN")
     db_pool_size: int = Field(10, alias="STOCK_DB_POOL_SIZE")
     db_max_overflow: int = Field(10, alias="STOCK_DB_MAX_OVERFLOW")
+    # 取连接等待上限（秒）：默认 30s 会把排队放大成客户端 30s 超时级联，改为快速失败。
+    db_pool_timeout: int = Field(5, alias="STOCK_DB_POOL_TIMEOUT")
     db_echo: bool = Field(False, alias="STOCK_DB_ECHO")
 
     # ── 认证 ──────────────────────────────────────────────

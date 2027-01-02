@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { isApiProblemError } from "@sa/api-client";
 import { api } from "../client";
 import { ProblemView } from "../ui/Problem";
@@ -7,8 +7,9 @@ import { GuideEntryLink } from "../guide/GuideEntryLink";
 
 export function ForgotPassword() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [available, setAvailable] = useState(true);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => searchParams.get("email")?.trim() ?? "");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -66,7 +67,7 @@ export function ForgotPassword() {
       setSent(true);
       setCooldown(result.resend_after);
       setNotice(
-        `如果该邮箱已注册，我们会发送 6 位验证码。${Math.floor(result.expires_in / 60)} 分钟内有效，请检查收件箱和垃圾箱。`,
+        `验证码已发送到该邮箱，${Math.floor(result.expires_in / 60)} 分钟内有效，请检查收件箱和垃圾箱。`,
       );
     } catch (err) {
       setError(err);

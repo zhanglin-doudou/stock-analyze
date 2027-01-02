@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from stock_contracts.clock import Clock
@@ -174,6 +174,30 @@ def rights_resolution(
     return resolve_rights(_base_events(trades, bond_alias=bond_alias))
 
 
+def trades_to_events_with_rights(
+    trades: Sequence[Trade],
+    *,
+    bond_alias: dict[str, str] | None = None,
+) -> tuple[list[FifoEvent], RightsResolution]:
+    """一次映射同时返回（配股降级后的）事件与配股有效分类结论。
+
+    读路径（/nav）既需要 events 又需要 rights，原实现各自调用一次 `_base_events`，
+    在 5 万笔重用户上重复映射；合并为一次扫描，口径与 `trades_to_events` 完全一致。
+    """
+    base = _base_events(trades, bond_alias=bond_alias)
+    rights = resolve_rights(base)
+    demoted = rights.demoted
+    if not demoted:
+        return base, rights
+    return (
+        [
+            replace(event, kind=EventKind.BROKER_ACTION) if event.trade_id in demoted else event
+            for event in base
+        ],
+        rights,
+    )
+
+
 def trades_to_events(
     trades: list[Trade] | tuple[Trade, ...],
     *,
@@ -185,14 +209,7 @@ def trades_to_events(
     `BROKER_ACTION`：引擎因此不建仓、不产生回合，资产表/净值/归因共用同一结论。
     有持仓的配股与金额非 0 的配股不受影响。
     """
-    events = _base_events(trades, bond_alias=bond_alias)
-    demoted = resolve_rights(events).demoted
-    if not demoted:
-        return events
-    return [
-        replace(event, kind=EventKind.BROKER_ACTION) if event.trade_id in demoted else event
-        for event in events
-    ]
+    return trades_to_events_with_rights(trades, bond_alias=bond_alias)[0]
 
 
 def build_round_id(user_id: uuid.UUID, security_code: str, key: str) -> str:
@@ -377,6 +394,19 @@ async def _upsert_build_state(
     await session.execute(stmt)
 
 
+async def _acquire_rounds_lock(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """按用户序列化回合重建（事务级阻塞锁，随调用方 tenant_tx 提交/回滚释放）。
+
+    `rebuild_period`（scope=period）与 `rebuild_rounds`（full/period）属于不同 job 与
+    scope_key，可被 worker 不同车道同时执行；两者都是「先删后插确定性 ID」。READ COMMITTED
+    下后提交者看不到前者刚插入的同 PK 行（删除落空）→ 插入撞 `round_pkey`。
+    """
+    await session.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"{user_id}:rounds"},
+    )
+
+
 async def rebuild_rounds_for_user(
     session: AsyncSession,
     *,
@@ -395,6 +425,7 @@ async def rebuild_rounds_for_user(
     """
     if scope not in _VALID_SCOPES:
         raise ApiError(ErrorCode.VALIDATION_ERROR, detail=f"未知 rebuild scope: {scope}")
+    await _acquire_rounds_lock(session, user_id)
     rebuilt_at = clock.now()
     repo = RoundRepository(session)
     window_from: date | None = None

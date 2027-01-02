@@ -96,6 +96,33 @@ services:
     cpus: 2.0
     # worker 手里可能有长任务：给足优雅退出时间，避免租约到期前被杀
     stop_grace_period: 60s
+    # 事件循环存活心跳（runner._health_heartbeat 每 10s 触碰）：>45s 未更新即 unhealthy；
+    # Docker 自身不因 unhealthy 重启容器，由下方 watchdog 服务执行 docker restart。
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; p=os.environ.get('WORKER_HEALTH_HEARTBEAT_FILE','/tmp/stock-worker-heartbeat'); sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 45 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # 外部 watchdog：轮询 worker 容器 Health.Status，unhealthy 自动 docker restart。
+  # 需读写挂载 docker.sock（仅本栈用途）；不部署时可用 docker compose up --scale watchdog=0 跳过。
+  watchdog:
+    image: docker:27-cli
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/worker-watchdog.sh"]
+    environment:
+      WATCHDOG_INTERVAL_SECONDS: "15"
+      WATCHDOG_CONTAINERS: "${WATCHDOG_CONTAINERS:-stock-analyze-worker-1}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../scripts/worker-watchdog.sh:/usr/local/bin/worker-watchdog.sh:ro
+    depends_on:
+      - worker
 
   # db 不在编排内：生产数据库由云主机 PostgreSQL:5432 提供。
   # 角色初始化用 infra/postgres/init-prod/00-bootstrap.sh 在云主机上手工执行（幂等）。
