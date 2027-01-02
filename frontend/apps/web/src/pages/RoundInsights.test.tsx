@@ -26,6 +26,9 @@ vi.mock("@nivo/bar", () => ({
   ResponsiveBar: () => <div data-testid="nivo-bar" />,
 }));
 
+// 默认期间依赖「当前年份」，冻结基准日避免跨年导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
 const listInsights = vi.mocked(api.rounds.insights);
 const refreshInsights = vi.mocked(api.rounds.refreshInsights);
 
@@ -189,6 +192,8 @@ function renderPage(entry = "/rounds-insights"): ReturnType<typeof render> {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
   vi.clearAllMocks();
   listInsights.mockResolvedValue(makePage());
   refreshInsights.mockResolvedValue({
@@ -199,7 +204,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("RoundInsights 回合洞察页", () => {
   it("带符号数值统一着色：负为跌色、正为涨色、零与缺失保持中性", async () => {

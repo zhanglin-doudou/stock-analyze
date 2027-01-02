@@ -133,7 +133,12 @@ function mockCurrent(
   );
 }
 
+// 无历史时默认「今年」年度，冻结基准日避免跨年导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
   window.localStorage.clear();
   vi.clearAllMocks();
   personaApi.history.mockResolvedValue({ items: [], next_cursor: null } as never);
@@ -146,7 +151,10 @@ beforeEach(() => {
   } as never);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("人物画像页（/persona）", () => {
   it("初始化按最近快照回填期间，并展示四个模块固定顺序与四行标签", async () => {

@@ -61,8 +61,10 @@ const revertTemplate = vi.mocked(api.promptTemplates.revert);
 const getTrace = vi.mocked(api.chat.getTrace);
 const listTrades = vi.mocked(api.trades.list);
 
-const CURRENT = currentPeriodOf("monthly");
-const PREVIOUS = previousPeriodOf("monthly");
+// 冻结日期，避免 1 月跨年时默认期间落到上一年；模块级期间常量与运行时保持同一基准日。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+const CURRENT = currentPeriodOf("monthly", FROZEN_NOW);
+const PREVIOUS = previousPeriodOf("monthly", FROZEN_NOW);
 
 const ITEM: ReportListItemOut = {
   report_id: "rpt_1",
@@ -191,6 +193,9 @@ function idleStream(_reportId: string, opts: { signal?: AbortSignal } = {}): Asy
 }
 
 beforeEach(() => {
+  // 期间选择器、年份列表基于「当前日期」，冻结日期避免 1 月跨年时默认期间落到上一年。
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
   listReports.mockResolvedValue({ items: [ITEM], next_cursor: null });
   getReport.mockResolvedValue(DETAIL);
   createReport.mockResolvedValue({
@@ -216,6 +221,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 /** 把 URL 的 type/reportId 与最近一次导航类型暴露为可断言属性。 */

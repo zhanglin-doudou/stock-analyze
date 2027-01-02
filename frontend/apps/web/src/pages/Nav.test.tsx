@@ -16,6 +16,9 @@ vi.mock("../client", () => ({
 
 const getNav = vi.mocked(api.nav.get);
 
+// 默认期间依赖「当前月份」，冻结基准日避免跨月导致断言漂移。
+const FROZEN_NOW = new Date(2026, 11, 15, 12, 0, 0);
+
 function makeNav(overrides: Partial<NavResult> = {}): NavResult {
   return {
     period: "2026-06",
@@ -78,11 +81,16 @@ function renderPage(initialEntries: string[] = ["/nav"]): ReturnType<typeof rend
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(FROZEN_NOW);
   vi.clearAllMocks();
   getNav.mockResolvedValue(makeNav());
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("Nav 净值与收益页", () => {
   it("进入页面默认以最新月份自动构建，且不再有构建/查看回合按钮", async () => {
