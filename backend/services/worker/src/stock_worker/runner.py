@@ -7,6 +7,7 @@ import contextlib
 import os
 import signal
 import uuid
+from pathlib import Path
 from typing import Any, Literal
 
 from stock_contracts.clock import Clock, SystemClock
@@ -31,6 +32,13 @@ log = get_logger("stock_worker")
 BUILD_ASSETS_JOB_KINDS: tuple[str, ...] = ("build_assets",)
 REBUILD_PERIOD_JOB_KINDS: tuple[str, ...] = ("rebuild_period",)
 ASSETS_JOB_KINDS: tuple[str, ...] = BUILD_ASSETS_JOB_KINDS + REBUILD_PERIOD_JOB_KINDS
+
+# 事件循环存活心跳：`_health_heartbeat` 每 10s 触碰文件；Docker healthcheck 按 mtime 判活
+# （文件过期=事件循环卡死 → unhealthy → compose watchdog 外部重启）。测试可 monkeypatch 这两个名字。
+HEALTH_HEARTBEAT_FILE = Path(
+    os.environ.get("WORKER_HEALTH_HEARTBEAT_FILE", "/tmp/stock-worker-heartbeat")
+)
+HEALTH_HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 
 class WorkerRunner:
@@ -176,12 +184,23 @@ class WorkerRunner:
                 asyncio.create_task(self._loop(kinds=REBUILD_PERIOD_JOB_KINDS))
                 for _ in range(self.rebuild_period_concurrency)
             )
+        # 所有 lane 都写存活心跳：worker 进程/事件循环卡死时 healthcheck 能发现，供外部 watchdog 重启。
+        tasks.append(asyncio.create_task(self._health_heartbeat()))
         try:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.gather(*tasks)
         finally:
             await self.close()
         log.info("worker.stop")
+
+    async def _health_heartbeat(self) -> None:
+        """事件循环存活心跳：每 10s 触碰心跳文件（卡死时 mtime 停止推进 → healthcheck unhealthy）。"""
+        while not self._stopping:
+            try:
+                HEALTH_HEARTBEAT_FILE.touch()
+            except OSError as exc:  # pragma: no cover - 磁盘/权限异常
+                log.warning("worker.health_heartbeat_failed", error=str(exc))
+            await self._sleep(HEALTH_HEARTBEAT_INTERVAL_SECONDS)
 
     async def _reaper(self) -> None:
         """租约回收：崩溃/被杀的任务不悬挂（§5.1）。队列控制面走 owner。"""

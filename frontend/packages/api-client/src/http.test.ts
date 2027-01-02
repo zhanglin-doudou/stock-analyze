@@ -136,6 +136,30 @@ describe("createClient", () => {
     expect((err as ApiProblemError).code).toBe("NETWORK_ERROR");
   });
 
+  it("413 非 JSON（网关 HTML）兜底为 PAYLOAD_TOO_LARGE 中文提示", async () => {
+    const fetchImpl = vi.fn(
+      async (): Promise<Response> =>
+        new Response("<html>413 Request Entity Too Large</html>", {
+          status: 413,
+          statusText: "Payload Too Large",
+          headers: { "Content-Type": "text/html" },
+        }),
+    );
+    const client = createClient({
+      baseUrl: "/api/v1",
+      getToken: () => ({ access: "token" }),
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    const err = await client.ops.version().catch((e: unknown) => e);
+    expect(isApiProblemError(err)).toBe(true);
+    const problem = (err as ApiProblemError).problem;
+    expect(problem.status).toBe(413);
+    expect(problem.code).toBe("PAYLOAD_TOO_LARGE");
+    expect(problem.user_message).toContain("3MB");
+    expect(problem.retryable).toBe(false);
+  });
+
   it("回合列表/明细/配对明细走 /rounds 契约端点并原样透传过滤条件", async () => {
     const paths: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {

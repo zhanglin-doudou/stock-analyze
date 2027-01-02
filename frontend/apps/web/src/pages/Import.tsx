@@ -652,7 +652,7 @@ export function Import() {
             没有账单时，后面的看板都会是空的。
           </p>
           <ol className="import-welcome-steps">
-            <li>选择账单文件（.xls / .xlsx / .csv，≤20MB）</li>
+            <li>选择账单文件（.xls / .xlsx / .csv，≤3MB）</li>
             <li>逐项确认列对应与账单类型</li>
             <li>确认导入，自动建立回合与看板</li>
           </ol>
@@ -663,7 +663,7 @@ export function Import() {
         <CardHeader>
           <CardTitle>1 · 上传</CardTitle>
           <CardDescription>
-            支持 .xls / .xlsx / .csv，≤20MB；
+            支持 .xls / .xlsx / .csv，≤3MB；
             {lockedBroker ? (
               <>一个账号仅支持一家券商，券商模板已锁定为 <b>{brokerLabel(lockedBroker)}</b>。</>
             ) : (
